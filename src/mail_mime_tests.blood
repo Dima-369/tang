@@ -1,0 +1,77 @@
+namespace bfiles.mail_mime_tests
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text.replace("\n", "\r\n")) }
+
+test "encoded words, also split in the middle of a letter" {
+    provide { bfiles.mail_net.Post } {
+        assert bfiles.mail_mime.words("=?utf-8?Q?Gr=C3=BC=C3=9Fe_aus?= =?utf-8?B?S8O2bG4=?=") == "Grüße ausKöln"
+        assert bfiles.mail_mime.words("Re: =?ISO-8859-1?Q?M=FCller?= (alt)") == "Re: Müller (alt)"
+        assert bfiles.mail_mime.words("=?UTF-8?Q?=C3?= =?UTF-8?Q?=A4?=") == "ä"
+        assert bfiles.mail_mime.words("=?koi8-r?B?8NLJ18XU?=") == "Привет"
+        assert bfiles.mail_mime.words("=?iso-2022-jp?B?GyRCJDMkcyRLJEEkTxsoQg==?=") == "こんにちは"
+        assert bfiles.mail_mime.words("a =? b ?= c") == "a =? b ?= c"
+        assert bfiles.mail_mime.words("=?utf-8?X?abc?=") == "=?utf-8?X?abc?="
+    }
+}
+
+test "quoted-printable and base64 read broken input" {
+    assert std.text.from_utf8_lossy(bfiles.mail_mime.unquoted(std.bytes.of_str("a=3D1 =\r\nb=\nc=zz=4"), false)) == "a=1 bc=zz=4"
+    assert std.text.from_utf8_lossy(bfiles.mail_mime.unbased(std.bytes.of_str("SGFs\r\nbG8g!V2Vs\ndA=="))) == "Hallo Welt"
+    assert std.text.from_utf8_lossy(bfiles.mail_mime.unbased(std.bytes.of_str("SGE=SGE="))) == "HaHa"
+}
+
+test "folded headers and parameters" {
+    provide { bfiles.mail_net.Post } {
+        let (all, at) = bfiles.mail_mime.headers(bytes("Subject: one\n two\nX: 1\n\nbody"), 0, 29)
+        assert bfiles.mail_mime.header(all, "subject") == "one two" && at == 28
+        let (kind, of) = bfiles.mail_mime.params("Text/Plain; charset=\"utf-8\"; name*0*=utf-8''a%C3%A4; name*1=\"b;c.txt\"; x=y")
+        assert kind == "text/plain" && bfiles.mail_mime.header(of, "charset") == "utf-8"
+        assert bfiles.mail_mime.header(of, "name") == "aäb;c.txt" && bfiles.mail_mime.header(of, "x") == "y"
+    }
+}
+
+test "addresses with commas, comments and groups" {
+    provide { bfiles.mail_net.Post } {
+        let all = bfiles.mail_mime.addresses("\"Doe, Jane\" <jane@x.org>, bob@x.org (Bob B), Team: a@b.c, <d@e.f>;, =?utf-8?Q?J=C3=B6rg?= <j@x.org>")
+        assert all.len() == 5
+        assert all[0].name == "Doe, Jane" && all[0].email == "jane@x.org"
+        assert all[1].name == "Bob B" && all[1].email == "bob@x.org"
+        assert all[2].email == "a@b.c" && all[3].email == "d@e.f"
+        assert all[4].shown() == "Jörg • j@x.org"
+        assert bfiles.mail_mime.addresses("").is_empty()
+    }
+}
+
+test "dates of mails and of the server" {
+    assert bfiles.mail_mime.date("Thu, 01 Jan 1970 00:00:10 +0000") == .Some(10)
+    assert bfiles.mail_mime.date("Tue, 1 Jul 2003 10:52:37 +0200") == .Some(1057049557)
+    assert bfiles.mail_mime.date("29-Feb-2024 23:59:59 -0130") == .Some(1709256599)
+    assert bfiles.mail_mime.date(" 1-Mar-2024 00:00:00 +0000") == .Some(1709251200)
+    assert bfiles.mail_mime.date("yesterday") is .None
+}
+
+test "format=flowed" {
+    let text = "Hello \nyou.\n> quoted \n> more\n>> deep\n-- \nme"
+    assert bfiles.mail_mime.flowed(text, false) == "Hello you.\n> quoted more\n>> deep\n-- \nme"
+    assert bfiles.mail_mime.flowed("Don \naudampf", true) == "Donaudampf"
+}
+
+const MIXED: str = "From: a@b.c\nContent-Type: multipart/mixed; boundary=\"X Y\"\n\nignored\n--X Y\nContent-Type: multipart/alternative; boundary=in\n\n--in\nContent-Type: text/plain; charset=iso-8859-1\nContent-Transfer-Encoding: quoted-printable\n\nGr=FC=DFe\n--in\nContent-Type: text/html\n\n<p>Hi</p>\n--in--\n\n--X Y\nContent-Type: application/pdf; name=\"r.pdf\"\nContent-Disposition: attachment; filename=\"../re.pdf\"\nContent-Transfer-Encoding: base64\n\nSGFsbG8=\n--X Y\nContent-Type: image/png\nContent-ID: <pic@1>\nContent-Disposition: inline\nContent-Transfer-Encoding: base64\n\nSGE=\n--X Y--\n"
+
+test "parts of a mail, a name can not leave its directory" {
+    provide { bfiles.mail_net.Post } {
+        let data = bytes(MIXED)
+        let b = bfiles.mail_mime.body(data)
+        assert b.plain == "Grüße" && b.html == "<p>Hi</p>"
+        assert b.files.len() == 2 && b.files[0].name == ".._re.pdf" && b.files[1].name == "attachment.png" && b.files[1].cid == "pic@1"
+        let all = bfiles.mail_mime.parts(data)
+        assert std.text.from_utf8_lossy(bfiles.mail_mime.content(data, all[b.files[0].part])) == "Hallo"
+    }
+}
+
+test "a mail which ends anywhere does not crash" {
+    provide { bfiles.mail_net.Post } {
+        let data = bytes(MIXED)
+        for n in 0..data.len() { let _ = bfiles.mail_mime.body(data[0..n].to_vec()) }
+    }
+}

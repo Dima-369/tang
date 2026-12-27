@@ -1,0 +1,36 @@
+namespace bfiles.mail_html_tests
+
+priv fn md(html: str) -> str { bfiles.mail_html.read(html).written(true) }
+
+test "paragraphs, headings, lists and links" {
+    assert md("<h2>Hi  <i>you</i></h2><p>One<br>two</p><p>three &amp; <a href='https://x.org/?a=1&amp;b=2'>four</a>.</p>") == "## Hi you\n\nOne\ntwo\n\nthree & [four](https://x.org/?a=1&b=2)."
+    assert md("<ul><li>a<li>b<ul><li>c</ul></ul>end") == "- a\n- b\n  - c\n\nend"
+    assert md("a <b>bold</b> word") == "a **bold** word"
+    assert md("<blockquote>q<blockquote>r</blockquote></blockquote>s") == "> q\n\n> > r\n\ns"
+}
+
+test "nothing of scripts, styles, comments and hidden texts is left" {
+    assert md("<html><head><title>T</title><style>p{}</style></head><body><script>alert('</p>')</script><!-- c --><p>ok</p><div style='display: none'>hidden<b>!</b></div></body></html>") == "ok"
+    assert md("<p onclick=evil()>x</p><iframe src=y>z</iframe>") == "x"
+}
+
+test "cells of a row stay on a line" {
+    assert bfiles.mail_html.read("<table><tr><td>Tea</td><td>3 €</td></tr><tr><td>Milk</td><td>2 €</td></tr></table>").written(false) == "Tea   3 €\n\nMilk   2 €"
+}
+
+test "a picture is only named, one pixel is nothing" {
+    let d = bfiles.mail_html.read("<img src='https://t.co/1.gif' width=1 height=1><a href='https://a.b'><img alt='The  logo' src='https://a.b/l.png'></a><p>x</p>")
+    assert d.blocks.len() == 2 && d.blocks[0].kind == .Image && d.blocks[0].text() == "The logo" && d.blocks[0].src == "https://a.b/l.png" && d.blocks[0].runs[0].link == 1
+}
+
+test "a plain text gets links and quotes" {
+    let d = bfiles.mail_html.plain("See https://x.org/a(1).\n\n> > old\nnew")
+    assert d.links == ["https://x.org/a(1"] && d.blocks.len() == 3
+    assert d.blocks[1].quote == 2 && !d.blocks[1].is_close && d.blocks[2].is_close
+    assert d.written(false) == "See https://x.org/a(1).\n\n> > old\nnew"
+}
+
+test "HTML which ends anywhere does not crash" {
+    let html = "<!DOCTYPE html><!-- x --><p style=\"a\">h&auml; <a href='b'>c</a><img src=x alt='ü'/><ul><li>1</ul><table><tr><td>a</td></tr></table></p>"
+    for n in 0..html.len() { if std.text.is_char_boundary(html, n) { let _ = md(html[0..n].clone()) } }
+}
