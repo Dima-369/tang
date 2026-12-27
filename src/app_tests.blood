@@ -1,0 +1,257 @@
+namespace bfiles.app_tests
+
+priv fn entry(name: str, kind: bfiles.files.Kind, size: u64 = 1, modified: i64 = 0) -> bfiles.files.Entry {
+    bfiles.files.Entry { name: name.clone(), kind, size, modified }
+}
+
+priv fn start() -> bfiles.app.App {
+    let s = bfiles.app.App.new("/home", "/home/pics", "")
+    s.wishes.clear()
+    let all: Vec<bfiles.files.Entry> = [entry("b10.jpg", .Photo, 5, 3), entry("b2.jpg", .Photo, 9, 1), entry("sub", .Directory), entry("a.txt", .Text, 7, 2)]
+    s.panes[0].files.fill(move all)
+    s
+}
+
+priv fn send(mut s: bfiles.app.App, kind: ui.InputKind, mods: ui.Mods = ui.Mods {}) {
+    s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods, time_ns: 0 })
+}
+priv fn text(mut s: bfiles.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
+priv fn key(mut s: bfiles.app.App, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { send(mut s, .Key { key: k, repeat: false }, mods) }
+priv fn release(mut s: bfiles.app.App, ch: u32) { send(mut s, .KeyUp { key: .Char { ch } }) }
+priv fn names(s: bfiles.app.App) -> str {
+    let out = ""
+    for i in s.panes[s.active].files.shown { out.push("${s.panes[s.active].files.all[i].name} ") }
+    out
+}
+
+test "names are sorted like people do, directories first" {
+    let s = start()
+    assert names(s) == "sub a.txt b2.jpg b10.jpg "
+    s.panes[0].files.sort = .Size
+    let all: Vec<bfiles.files.Entry> = [entry("small", .Text, 1), entry("d", .Directory), entry("big", .Text, 9)]
+    s.panes[0].files.fill(move all)
+    assert names(s) == "d big small "
+    assert bfiles.files.natural("a02", "a2") != .Equal
+    assert bfiles.files.natural("IMG_9", "img_10") == .Less
+}
+
+test "c t v m move, h goes back and n enters" {
+    let s = start()
+    text(mut s, "tt")
+    assert s.panes[0].files.name() == "b2.jpg"
+    text(mut s, "c")
+    assert s.panes[0].files.name() == "a.txt"
+    text(mut s, "m")
+    assert s.panes[0].files.name() == "b10.jpg"
+    text(mut s, "v")
+    assert s.panes[0].files.name() == "sub"
+    text(mut s, "n")
+    assert s.panes[0].files.dir == "/home/pics/sub"
+    text(mut s, "h")
+    assert s.panes[0].files.dir == "/home/pics" && s.panes[0].files.want == "sub"
+    text(mut s, "h")
+    text(mut s, "h")
+    text(mut s, "h")
+    assert s.panes[0].files.dir == "/"
+}
+
+test "held keys zoom and move a picture until they are released" {
+    let s = start()
+    text(mut s, "ttt")
+    key(mut s, .Enter)
+    assert s.panes[0].files.in_preview
+    text(mut s, "m")
+    let _ = s.tick(1, 0.4)
+    assert (s.panes[0].files.zoom - 2.05).abs() < 0.01
+    release(mut s, 'm')
+    let _ = s.tick(2, 0.4)
+    assert (s.panes[0].files.zoom - 2.05).abs() < 0.01
+    text(mut s, "h")
+    let _ = s.tick(3, 0.1)
+    release(mut s, 'h')
+    assert (s.panes[0].files.x - 60.0).abs() < 0.1
+    // The picture stays selected while the preview has the keys.
+    assert s.panes[0].files.name() == "b10.jpg"
+    key(mut s, .Enter)
+    assert s.panes[0].files.zoom == 1.0 && s.panes[0].files.x == 0.0
+    text(mut s, "v")
+    let _ = s.tick(4, 5.0)
+    assert s.panes[0].files.zoom > 0.1
+    key(mut s, .Escape)
+    assert !s.panes[0].files.in_preview && !s.is_moving()
+}
+
+test "space switches apps and goes to places" {
+    let s = start()
+    key(mut s, .Space)
+    assert s.leader_text() == "SPC-"
+    text(mut s, "t")
+    assert s.leader_text() == "SPC t-"
+    text(mut s, "z")
+    assert s.panes[0].files.dir == "/home/Downloads" && s.leader_text() == ""
+    key(mut s, .Space)
+    text(mut s, "a")
+    assert s.program() == .Terminal && s.types_in_terminal
+    // Keys go to the shell, also Space.
+    text(mut s, "w")
+    key(mut s, .Space)
+    assert s.to_terminal.len() == 2 && s.leader_text() == ""
+    key(mut s, .Escape)
+    assert !s.types_in_terminal
+    key(mut s, .Space)
+    text(mut s, "e")
+    assert s.program() == .Files && s.panes[0].files.dir == "/home/Downloads"
+    key(mut s, .Char { ch: 'f' }, ui.Mods { cmd: true })
+    assert s.program() == .Terminal
+    key(mut s, .Char { ch: 'f' }, ui.Mods { cmd: true })
+    assert s.program() == .Files
+    key(mut s, .Space)
+    text(mut s, "q")
+    assert s.is_error && s.note == "SPC q is not bound"
+}
+
+test "panes: 2 opens, w switches, 1 leaves one" {
+    let s = start()
+    text(mut s, "2")
+    assert s.panes.len() == 2 && s.active == 1
+    text(mut s, "w")
+    assert s.active == 0
+    text(mut s, "w1")
+    assert s.panes.len() == 1 && s.active == 0
+}
+
+test "nothing goes to the trash without Enter" {
+    let s = start()
+    text(mut s, "td")
+    assert s.dialog is .Trash(_)
+    text(mut s, "d")
+    key(mut s, .Escape)
+    assert s.wishes.is_empty()
+    text(mut s, "yd")
+    key(mut s, .Enter)
+    assert s.wishes.len() == 1
+    let paths: Vec<str> = if s.wishes[0] is .Trash { paths } { paths.clone() } else { [] }
+    assert paths == ["/home/pics/a.txt"]
+}
+
+test "search and rename take the letters" {
+    let s = start()
+    text(mut s, "b")
+    text(mut s, "JPG 1")
+    assert names(s) == "b10.jpg "
+    key(mut s, .Enter)
+    text(mut s, "u")
+    for _ in 0..4 { key(mut s, .Backspace) }
+    text(mut s, "x.png")
+    key(mut s, .Enter)
+    assert s.wishes.len() == 1
+    let to = if s.wishes[0] is .Rename { to, .. } { to.clone() } else { "" }
+    assert to == "/home/pics/b10x.png"
+    key(mut s, .Escape)
+    assert s.panes[0].files.shown.len() == 4
+}
+
+priv fn long() -> bfiles.app.App {
+    let s = start()
+    let all: Vec<bfiles.files.Entry> = []
+    for n in 0..500 { all.push(entry("f$n", .Text)) }
+    s.panes[0].files.fill(move all)
+    text(mut s, "c")
+    let _ = s.tick(1, 1.0)
+    s
+}
+priv fn mouse(mut s: bfiles.app.App, kind: ui.InputKind, x: f32, y: f32) {
+    s.input(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+}
+
+test "the trackpad scrolls the list until a key moves the selection" {
+    let s = long()
+    let _ = s.tick(1_000_000_000, 0.01)
+    mouse(mut s, .Wheel { dx: 0.0, dy: 700.0, precise: true }, 100.0, 300.0)
+    let _ = s.tick(1_010_000_000, 0.01)
+    assert s.panes[0].files.scroll == 700.0 && s.panes[0].files.at == 0
+    // Never over the ends.
+    mouse(mut s, .Wheel { dx: 0.0, dy: 1.0e6, precise: true }, 100.0, 300.0)
+    let _ = s.tick(1_020_000_000, 0.01)
+    assert (s.panes[0].files.scroll - (500.0 * bfiles.app.ROW - (860.0 - 48.0))).abs() < 0.1
+    // The rest of the swing does not take the list away from the key.
+    text(mut s, "t")
+    mouse(mut s, .Wheel { dx: 0.0, dy: 50.0, precise: true }, 100.0, 300.0)
+    for n: u64 in 0..100 { let _ = s.tick(1_030_000_000 + n * 10_000_000, 0.05) }
+    assert s.panes[0].files.scroll == 0.0 && s.panes[0].files.at == 1
+    mouse(mut s, .Wheel { dx: 0.0, dy: 50.0, precise: true }, 100.0, 300.0)
+    assert s.panes[0].files.scroll == 50.0
+}
+
+test "the scrollbar can be dragged, and a click keeps the list in place" {
+    let s = long()
+    let (list, _) = s.areas(0)
+    let .Some(b) = bfiles.app.list_bar(s.panes[0].files, list) else { assert false; return }
+    let x = b.thumb.x + 3.0
+    mouse(mut s, .Down { button: .Left, clicks: 1 }, x, b.thumb.y + 5.0)
+    assert s.is_dragging() && s.panes[0].files.scroll == 0.0
+    mouse(mut s, .Move, x, 5000.0)
+    assert (s.panes[0].files.scroll - b.most).abs() < 0.1
+    mouse(mut s, .Up { button: .Left }, x, 5000.0)
+    assert !s.is_dragging()
+    mouse(mut s, .Down { button: .Left, clicks: 1 }, 100.0, list.y + 100.0)
+    let _ = s.tick(2, 0.05)
+    assert (s.panes[0].files.scroll - b.most).abs() < 0.1 && s.panes[0].files.at > 400
+}
+
+test "rows with a picture are higher, and a click finds the right one" {
+    let s = start()
+    // sub, a.txt, b2.jpg, b10.jpg
+    let f = s.panes[0].files
+    assert f.top(2) == 64.0 && f.top(3) == 166.0 && f.top(4) == 268.0
+    let (list, _) = s.areas(0)
+    mouse(mut s, .Down { button: .Left, clicks: 1 }, 100.0, list.y + 165.0)
+    assert s.panes[0].files.name() == "b2.jpg"
+    mouse(mut s, .Down { button: .Left, clicks: 1 }, 100.0, list.y + 167.0)
+    assert s.panes[0].files.name() == "b10.jpg"
+    mouse(mut s, .Down { button: .Left, clicks: 1 }, 100.0, list.y + 300.0)
+    assert s.panes[0].files.name() == "b10.jpg"
+}
+
+test "the list always glides to the next entry, and is at once at its place in another directory" {
+    let s = long()
+    for _ in 0..40 { text(mut s, "t") }
+    for n: u64 in 0..200 { let _ = s.tick(10 + n, 0.016) }
+    let from = s.panes[0].files.scroll
+    // Also after a slow frame no step is more than a third of the way.
+    for dt in [0.05f32, 0.016, 0.008] {
+        let before = s.panes[0].files.scroll
+        text(mut s, "m")
+        let _ = s.tick(300, dt)
+        let moved = s.panes[0].files.scroll - before
+        assert moved > 10.0 && moved < 6.0 * bfiles.app.ROW * 0.6
+    }
+    assert s.panes[0].files.scroll > from
+    text(mut s, "h")
+    let all: Vec<bfiles.files.Entry> = []
+    for n in 0..100 { all.push(entry("d$n", .Directory)) }
+    all.push(entry("pics", .Directory))
+    s.panes[0].files.fill(move all)
+    let _ = s.tick(400, 0.016)
+    let there = s.panes[0].files.scroll
+    assert there > 1_000.0
+    let _ = s.tick(401, 0.016)
+    assert s.panes[0].files.scroll == there
+}
+
+test "long names are broken after spaces and hyphens, else in the word but never in a letter" {
+    assert bfiles.files.break_at("one two three", 9) == 8
+    assert bfiles.files.break_at("one two three", 7) == 8
+    assert bfiles.files.break_at("song-name", 7) == 5
+    assert bfiles.files.break_at("2026-12-27", 7) == 7
+    assert bfiles.files.break_at("aaaaaaaa", 5) == 5
+    assert bfiles.files.break_at("aa\u{00E4}aa", 3) == 2
+}
+
+test "a row with a broken name is higher, and the next ones are below it" {
+    let s = long()
+    s.panes[0].files.broken = [["a", "b", "c"]]
+    s.panes[0].files.measure()
+    assert s.panes[0].files.top(1) == 72.0 && s.panes[0].files.top(2) == 72.0 + bfiles.app.ROW
+    assert s.panes[0].files.row_at(71.0) == 0 && s.panes[0].files.row_at(73.0) == 1
+}

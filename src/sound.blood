@@ -1,0 +1,101 @@
+/// Sound files and the player.
+namespace bfiles.sound
+
+pub struct Facts { pub artist: str, pub album: str, pub ms: u64, pub rate: u64, pub bits: u64, pub channels: u64 }
+
+priv fn number(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) >= '0' && s.byte(i) <= '9' { n = n * 10 + (s.byte(i) - '0').to_u64() } }
+    n
+}
+
+/// What `fx_sound_facts` writes.
+pub fn facts_of(text: str) -> Option<Facts> {
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push(l.clone()) }
+    if lines.len() != 6 { return .None }
+    .Some(Facts { artist: lines[0].trim().clone(), album: lines[1].trim().clone(), ms: number(lines[2]), rate: number(lines[3]), bits: number(lines[4]), channels: number(lines[5]) })
+}
+
+pub fn read(path: str) -> Option<Facts> needs { bfiles.mac.Pictures } {
+    let room: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = {
+        let out: [u8] = room.slice_mut(0, room.len())
+        bfiles.mac.Pictures.facts(path[0..path.len()], mut out)
+    }
+    if n == 0 { .None } else { facts_of(std.text.from_utf8_lossy(room[0..n])) }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// 0:07, 12:45 or 1:02:30.
+pub fn clock(ms: u64) -> str {
+    let s = ms / 1000
+    if s >= 3600 { "${s / 3600}:${two(s % 3600 / 60)}:${two(s % 60)}" } else { "${s / 60}:${two(s % 60)}" }
+}
+
+/// 44.1 kHz
+priv fn rate_text(hz: u64) -> str {
+    if hz < 1000 { return "$hz Hz" }
+    let rest = "${1000 + hz % 1000}"
+    let end = rest.len()
+    while end > 2 && rest.byte(end - 1) == '0' { end -= 1 }
+    "${hz / 1000}.${rest[1..end]} kHz"
+}
+
+/// The same rows as in Kotlin Explorer: a WAV has its bits, only an MP3 its artist, and an Opus or OGG just the length.
+pub fn rows(name: str, f: Facts) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let kind = bfiles.files.extension(name)
+    if kind == "mp3" {
+        if !f.artist.is_empty() { out.push(("Artist", f.artist.clone())) }
+        if !f.album.is_empty() { out.push(("Album", f.album.clone())) }
+    }
+    out.push(("Duration", clock(f.ms)))
+    if kind == "opus" || kind == "ogg" { return out }
+    if f.rate > 0 { out.push(("Sample rate", rate_text(f.rate))) }
+    if kind == "wav" {
+        let channels = match f.channels { 1 => "mono", 2 => "stereo", _ => "${f.channels} channels" }
+        out.push(("Format", if f.bits > 0 { "${f.bits} bit, $channels" } else { channels }))
+    }
+    out
+}
+
+/// `~/D/m/song.mp3`, like the prompt of fish.
+pub fn fish(short: str) -> str {
+    let parts: Vec<str> = []
+    for p in short.split("/") { parts.push(p.clone()) }
+    let out = ""
+    for i in 0..parts.len() {
+        let p = parts[i]
+        if i + 1 == parts.len() { out.push(p); break }
+        let end = std.num.min(if p.starts_with(".") { 2 } else { 1 }, p.len())
+        while end < p.len() && !std.text.is_char_boundary(p, end) { end += 1 }
+        out.push(p[0..end])
+        out.push("/")
+    }
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub enum State { Nothing, Loading, Playing, Paused }
+
+/// What plays.
+pub struct Player {
+    pub path: str = ""
+    pub state: State = .Nothing
+    pub at: u64 = 0
+    pub all: u64 = 0
+    /// A picture beside the file, or the file itself.
+    pub cover: str = ""
+    /// The size of the cover, 0 without one.
+    pub cover_w: f32 = 0.0
+    pub cover_h: f32 = 0.0
+    pub is_quiet: bool = false
+    pub loops: bool = false
+    /// After a track comes another one of its directory.
+    pub is_random: bool = false
+}
+
+pub fn Player.volume(p: Player) -> u32 { if p.is_quiet { 10 } else { 100 } }
+pub fn Player.part(p: Player) -> f32 { if p.all == 0 { 0.0 } else { std.f32.min(p.at.to_f32() / p.all.to_f32(), 1.0) } }

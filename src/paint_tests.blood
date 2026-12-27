@@ -1,0 +1,37 @@
+namespace bfiles.paint_tests
+
+priv fn on(mut d: bfiles.paint.Desk, move msg: bfiles.app.Msg, move cmds: ui.Cmds<bfiles.app.Msg>) -> ui.Cmds<bfiles.app.Msg> {
+    match msg { .Input { ev } => d.app.input(ev) }
+    cmds
+}
+
+test "trackpad and mouse reach the list, the text and the scrollbar of a drawn window" {
+    let d = bfiles.paint.Desk {
+        app: bfiles.app.App.new("/home", "/home/pics", "")
+        photos: bfiles.shelf.Shelf.new(8)
+        thumbs: bfiles.shelf.Shelf.new(8)
+        term: ui.terminal.PaneState.new(24, 80, .Dark)
+    }
+    d.app.w = 1280.0
+    d.app.h = 769.0
+    let all: Vec<bfiles.files.Entry> = []
+    for n in 0..500 { all.push(bfiles.files.Entry { name: "f$n", kind: .Text, size: 1, modified: 0 }) }
+    d.app.panes[0].files.fill(move all)
+    for n in 0..500 { d.app.panes[0].files.lines.push("line $n") }
+    let _ = d.app.tick(1, 1.0)
+    let w = ui.Scene.open<bfiles.app.Msg>(512, 1280.0, 769.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(d, mut shell, ui.OutlineText {}, bfiles.paint.draw)
+    w.input_with(mut d, .Wheel { x: 200.0, y: 300.0, dy: 330.0 }, bfiles.paint.draw, on)
+    assert d.app.panes[0].files.scroll == 330.0 && d.app.panes[0].files.line == 0.0
+    w.input_with(mut d, .Wheel { x: 900.0, y: 300.0, dy: 34.0 }, bfiles.paint.draw, on)
+    assert d.app.panes[0].files.scroll == 330.0 && d.app.panes[0].files.line == 2.0
+    // The scrollbar is at the left.
+    w.input_with(mut d, .Down { x: 6.0, y: 400.0 }, bfiles.paint.draw, on)
+    let at = d.app.panes[0].files.scroll
+    assert at > 5000.0
+    w.input_with(mut d, .Move { x: 6.0, y: 500.0 }, bfiles.paint.draw, on)
+    assert d.app.panes[0].files.scroll > at + 1000.0
+    w.input_with(mut d, .Up { x: 6.0, y: 500.0 }, bfiles.paint.draw, on)
+    assert !d.app.is_dragging() && d.app.panes[0].files.at == 0
+}

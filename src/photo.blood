@@ -1,0 +1,205 @@
+/// Decodes pictures on own threads, turned like the camera was held and scaled to the size on the screen.
+namespace bfiles.photo
+
+/// The most a texture of the GPU can have.
+pub const MAX_EDGE: u32 = 16_384
+/// 200 megapixels, 800 MB. Larger ones come from macOS, which reads them in parts.
+const MAX_PIXELS: u64 = 200_000_000
+/// `resample` takes no more at once.
+const MAX_RESAMPLED: u64 = 32_000_000
+
+pub struct Job {
+    /// Names the picture in the answer.
+    pub key: str
+    pub path: str
+    /// The longer side which is needed, in pixels of the screen.
+    pub edge: u32
+    pub is_own: bool
+    pub is_thumb: bool = false
+    /// Keeps all pixels for the next size, while someone zooms.
+    pub keep: bool = false
+}
+
+pub struct Done {
+    pub key: str
+    pub is_thumb: bool
+    /// The size of the whole picture as it is seen, `made` may be smaller.
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub made: Option<image.Image> = .None
+    pub ms: u64 = 0
+    pub facts: Option<bfiles.sound.Facts> = .None
+}
+
+/// The orientation 1 to 8 which the camera wrote into a JPEG.
+pub fn orientation(data: [u8]) -> u8 {
+    if data.len < 4 || data[0] != 0xFF || data[1] != 0xD8 { return 1 }
+    let at: u64 = 2
+    while at + 4 <= data.len && data[at] == 0xFF && data[at + 1] != 0xDA {
+        let size = data[at + 2].to_u64() * 256 + data[at + 3].to_u64()
+        if data[at + 1] == 0xE1 && at + 2 + size <= data.len && size >= 16 && data[at + 4] == 'E' && data[at + 5] == 'x' && data[at + 6] == 'i' && data[at + 7] == 'f' {
+            return tag(data[at + 10..at + 2 + size])
+        }
+        at += 2 + size
+    }
+    1
+}
+
+/// A number of `n` bytes, 0 behind the end.
+priv fn number(tiff: [u8], at: u64, n: u64) -> u64 {
+    if at + n > tiff.len { return 0 }
+    let little = tiff[0] == 'I'
+    let all: u64 = 0
+    for i in 0..n { all = all * 256 + tiff[if little { at + n - 1 - i } else { at + i }].to_u64() }
+    all
+}
+
+priv fn tag(tiff: [u8]) -> u8 {
+    if tiff.len < 8 { return 1 }
+    let dir = number(tiff, 4, 4)
+    for k in 0..number(tiff, dir, 2) {
+        let e = dir + 2 + k * 12
+        if number(tiff, e, 2) == 0x0112 {
+            let value = number(tiff, e + 8, 2)
+            return if value >= 1 && value <= 8 { value.to_u8() } else { 1 }
+        }
+    }
+    1
+}
+
+/// Turns and mirrors the pixels, so that `how` is 1 afterwards.
+pub fn turned(move from: image.Image, how: u8) -> image.Image {
+    if how <= 1 || how > 8 { return move from }
+    let w = from.w.to_u64()
+    let h = from.h.to_u64()
+    let swaps = how >= 5
+    let to_w = if swaps { h } else { w }
+    let to_h = if swaps { w } else { h }
+    // Where the first pixel goes to, and how far the next one and the next row are.
+    let last_x = to_w.to_i64() - 1
+    let last_y = to_h.to_i64() - 1
+    let row = to_w.to_i64()
+    let (start, step, line) = match how {
+        2 => (last_x, -1i64, row)
+        3 => (last_y * row + last_x, -1i64, -row)
+        4 => (last_y * row, 1i64, -row)
+        5 => (0i64, row, 1i64)
+        6 => (last_x, row, -1i64)
+        7 => (last_y * row + last_x, -row, -1i64)
+        _ => (last_y * row, -row, 1i64)
+    }
+    let out: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+    for y in 0..h {
+        let to = start + line * y.to_i64()
+        for x in 0..w {
+            let a = (y * w + x) * 4
+            let b = to.to_u64() * 4
+            for c in 0..4 { out[b + c] = from.pixels[a + c] }
+            // The last step may leave the picture, it is not used then.
+            if x + 1 < w { to += step }
+        }
+    }
+    image.Image { w: to_w.to_u32(), h: to_h.to_u32(), pixels: out }
+}
+
+/// The size with the longer side `edge`, never larger than the picture.
+pub fn fitted(w: u32, h: u32, edge: u32) -> (u32, u32) {
+    let long = std.num.max(w, h)
+    if long <= edge || long == 0 { return (w, h) }
+    let by = edge.to_f64() / long.to_f64()
+    (std.num.max((w.to_f64() * by + 0.5).to_u32(), 1), std.num.max((h.to_f64() * by + 0.5).to_u32(), 1))
+}
+
+priv struct Kept { path: str = "", how: u8 = 1, whole: Option<image.Image> = .None }
+
+priv fn scaled(whole: view image.Image, w: u32, h: u32) -> image.Image fails { image.Error } {
+    if whole.w == w && whole.h == h { return image.Image { w, h, pixels: whole.pixels.clone() } }
+    if whole.w.to_u64() * whole.h.to_u64() > MAX_RESAMPLED {
+        // Halved first, which is exact enough as the result is smaller again.
+        let half = halved(whole)
+        if half.w >= w && half.h >= h { return scaled(half, w, h)? }
+        return image.resize_with_cap(whole, w, h, MAX_PIXELS)?
+    }
+    image.resample(whole, w, h, .Bicubic)?
+}
+
+/// Each pixel is the middle of four.
+pub fn halved(from: view image.Image) -> image.Image {
+    let w = (from.w / 2).to_u64()
+    let h = (from.h / 2).to_u64()
+    let row = from.w.to_u64() * 4
+    let out: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+    for y in 0..h {
+        let above = from.pixels[y * 2 * row..y * 2 * row + row]
+        let below = from.pixels[(y * 2 + 1) * row..(y * 2 + 2) * row]
+        let to: [u8] = out.slice_mut(y * w * 4, (y + 1) * w * 4)
+        for x in 0..w {
+            for c in 0..4 {
+                let a = x * 8 + c
+                let sum = above[a].to_u32() + above[a + 4].to_u32() + below[a].to_u32() + below[a + 4].to_u32()
+                to[x * 4 + c] = ((sum + 2) / 4).to_u8()
+            }
+        }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: out }
+}
+
+priv fn decode(job: Job, mut kept: Kept) -> Done needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
+    let answer = Done { key: job.key.clone(), is_thumb: job.is_thumb }
+    if kept.path != job.path || kept.whole is .None {
+        kept = Kept {}
+        let data = std.sys.Fs.read(job.path)?
+        let caps = image.Caps { max_pixels: MAX_PIXELS }
+        let head = image.inspect(data, caps)?
+        let how = orientation(data)
+        let (w, h) = fitted(head.w, head.h, std.num.min(job.edge, MAX_EDGE))
+        // A JPEG can be read at an eighth, a quarter or the half, which saves most of the work.
+        let eighths: u32 = 8
+        if !job.keep && data[0] == 0xFF {
+            for e: u32 in [1u32, 2, 4] {
+                if eighths == 8 && std.num.max(head.w, head.h) * e / 8 >= std.num.max(w, h) { eighths = e }
+            }
+        }
+        let whole = if eighths < 8 { image.jpeg_decode(data, caps, eighths)? } else { image.decode(data, caps)? }
+        answer.w = if how >= 5 { head.h } else { head.w }
+        answer.h = if how >= 5 { head.w } else { head.h }
+        if !job.keep {
+            answer.made = .Some(turned(scaled(whole, w, h)?, how))
+            return answer
+        }
+        kept = Kept { path: job.path.clone(), how, whole: .Some(move whole) }
+    }
+    if kept.whole is .Some(whole) {
+        let (w, h) = fitted(whole.w, whole.h, std.num.min(job.edge, MAX_EDGE))
+        answer.w = if kept.how >= 5 { whole.h } else { whole.w }
+        answer.h = if kept.how >= 5 { whole.w } else { whole.h }
+        answer.made = .Some(turned(scaled(whole, w, h)?, kept.how))
+    }
+    answer
+}
+
+priv fn work(job: Job, mut kept: Kept) -> Done needs { std.sys.Fs, std.sys.Clock, bfiles.mac.Pictures } {
+    let began = std.sys.Clock.now()
+    let done = if job.is_own { decode(job, mut kept) catch { _ => Done { key: job.key.clone(), is_thumb: job.is_thumb } } } else { Done { key: job.key.clone(), is_thumb: job.is_thumb } }
+    if done.made is .None {
+        // Also for a JPEG or PNG which Blood does not understand.
+        let made = bfiles.mac.picture_of(job.path, std.num.min(job.edge, MAX_EDGE))
+        if move made is .Some(m) {
+            done.w = m.w
+            done.h = m.h
+            done.made = .Some(m.image)
+        }
+    }
+    if !job.is_thumb && bfiles.files.kind_of(job.path) == .Audio { done.facts = bfiles.sound.read(job.path) }
+    done.ms = (std.sys.Clock.now() - began) / 1_000_000
+    done
+}
+
+/// Runs until the jobs are closed.
+pub fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { std.sys.Fs, std.sys.Clock, bfiles.mac.Pictures } {
+    let kept = Kept {}
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        if job.path.is_empty() { kept = Kept {} } else if out.send(work(job, mut kept)) is .Err(_) { return }
+    }
+}

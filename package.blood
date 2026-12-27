@@ -1,0 +1,30 @@
+/// `bfiles`: a file explorer with the keys of Kotlin Explorer, big pictures and a terminal.
+Package {
+    name: "bfiles"
+    version: "0.1.0"
+    toolchain: "0.0.25"
+    entry: "bfiles.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.terminal", source: .Blood, allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "pty", source: .Blood, allow_ffi: true },
+        Dep { name: "vt", source: .Blood },
+        Dep { name: "ui.tokens", source: .Blood },
+        Dep { name: "image", source: .Blood },
+    ]
+    ffi: Ffi {
+        symbols: ["fx_*"]
+        common: Link { include_dirs: ["native"] }
+        macos: Link {
+            c_sources: ["native/mac.m", "native/sound.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "Foundation", "ImageIO", "CoreGraphics", "QuickLookThumbnailing", "AVFoundation", "AudioToolbox"]
+        }
+    }
+    grants: [
+        Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] },
+        Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] },
+        Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] },
+    ]
+}

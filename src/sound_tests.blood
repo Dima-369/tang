@@ -1,0 +1,51 @@
+namespace bfiles.sound_tests
+
+priv fn text(rows: Vec<(str, str)>) -> str {
+    let out = ""
+    for (a, b) in rows { out.push("$a=$b;") }
+    out
+}
+
+test "the rows of a sound are the ones of Kotlin Explorer" {
+    let .Some(f) = bfiles.sound.facts_of("Jürgen\nGröße\n3750500\n44100\n16\n2") else { assert false; return }
+    assert text(bfiles.sound.rows("a.MP3", f)) == "Artist=Jürgen;Album=Größe;Duration=1:02:30;Sample rate=44.1 kHz;"
+    assert text(bfiles.sound.rows("a.wav", f)) == "Duration=1:02:30;Sample rate=44.1 kHz;Format=16 bit, stereo;"
+    assert text(bfiles.sound.rows("a.opus", f)) == "Duration=1:02:30;"
+    let .Some(g) = bfiles.sound.facts_of("\n\n7999\n48000\n0\n1") else { assert false; return }
+    assert text(bfiles.sound.rows("a.mp3", g)) == "Duration=0:07;Sample rate=48.0 kHz;"
+    assert text(bfiles.sound.rows("a.wav", g)) == "Duration=0:07;Sample rate=48.0 kHz;Format=mono;"
+    assert bfiles.sound.facts_of("") is .None
+    assert bfiles.sound.fish("~/.config/über uns/Lied.mp3") == "~/.c/ü/Lied.mp3"
+}
+
+priv fn press(mut s: bfiles.app.App, kind: ui.InputKind) {
+    s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+}
+
+test "enter plays, resumes, and the keys of the player ask for the right things" {
+    let s = bfiles.app.App.new("/home", "/m", "")
+    s.panes[0].files.fill([bfiles.files.Entry { name: "a.mp3", kind: .Audio }])
+    s.wishes.clear()
+    let enter: ui.InputKind = .Key { key: .Enter, repeat: false }
+    let space: ui.InputKind = .Key { key: .Space, repeat: false }
+    press(mut s, enter)
+    assert s.wishes == [bfiles.app.Wish.Play { path: "/m/a.mp3", permille: 0 }]
+    s.wishes.clear()
+    s.sound = bfiles.sound.Player { path: "/m/a.mp3", state: .Playing, at: 3_000, all: 100_000 }
+    press(mut s, enter)
+    assert s.wishes.is_empty() && s.note == "Already playing"
+    s.sound.state = .Paused
+    press(mut s, enter)
+    assert s.wishes == [bfiles.app.Wish.TogglePlay] && s.note == "Resumed"
+    s.wishes.clear()
+    press(mut s, space)
+    press(mut s, .Text { text: "-" })
+    assert s.dialog is .Sound
+    press(mut s, .Text { text: "hnnct" })
+    assert s.wishes == [bfiles.app.Wish.Seek { ms: 0 }, .Seek { ms: 5_000 }, .Seek { ms: 10_000 }, .Seek { ms: 70_000 }, .Seek { ms: 10_000 }]
+    s.wishes.clear()
+    press(mut s, space)
+    press(mut s, .Text { text: "lavq" })
+    assert s.wishes == [bfiles.app.Wish.TogglePlay, .Volume, .StopPlay]
+    assert s.dialog is .Nothing && s.sound.path == "" && s.sound.is_quiet && !s.sound.loops && !s.sound.is_random
+}

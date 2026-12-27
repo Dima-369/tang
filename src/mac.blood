@@ -1,0 +1,53 @@
+/// The macOS side, `native/mac.h`.
+namespace bfiles.mac
+
+/// Safe on every thread.
+pub shareable extern service Pictures {
+    fn picture(path: [u8], edge: u32, mut w: u32, mut h: u32, mut full_w: u32, mut full_h: u32) -> u64 = "fx_picture"
+    fn facts(path: [u8], mut out: [u8]) -> u64 = "fx_sound_facts"
+    fn svg(text: [u8], w: u32, h: u32) -> u64 = "fx_svg"
+    fn drawing(which: u32, w: u32, h: u32) -> u64 = "fx_drawing"
+    fn take(picture: u64, mut out: [u8]) -> i32 = "fx_picture_take"
+}
+
+pub extern service Mac {
+    fn trash(path: [u8]) -> i32 = "fx_trash"
+    fn open(path: [u8]) -> i32 = "fx_open"
+    fn reveal(path: [u8]) -> i32 = "fx_reveal"
+    fn launch(path: [u8]) -> i32 = "fx_launch"
+    fn sound_play(path: [u8], permille: u32, volume: u32) = "fx_sound_play"
+    fn sound_toggle() = "fx_sound_toggle"
+    fn sound_seek(ms: u64) = "fx_sound_seek"
+    fn sound_volume(percent: u32) = "fx_sound_volume"
+    fn sound_stop() = "fx_sound_stop"
+    fn sound_state(mut at_ms: u64, mut all_ms: u64) -> i32 = "fx_sound_state"
+}
+
+/// `w` and `h` are the size of the whole picture.
+pub struct Made { pub image: image.Image, pub w: u32, pub h: u32 }
+
+/// A picture of any file macOS can show, with the longer side at most `edge`.
+pub fn picture_of(path: str, edge: u32) -> Option<Made> needs { Pictures } {
+    let w: u32 = 0
+    let h: u32 = 0
+    let full_w: u32 = 0
+    let full_h: u32 = 0
+    let handle = Pictures.picture(path[0..path.len()], edge, mut w, mut h, mut full_w, mut full_h)
+    let made = taken(handle, w, h)?
+    .Some(Made { image: made, w: full_w, h: full_h })
+}
+
+/// The tile, the badges and the bar of the player.
+pub fn drawing(which: u32, w: u32, h: u32) -> Option<image.Image> needs { Pictures } { taken(Pictures.drawing(which, w, h), w, h) }
+
+pub fn svg(text: str, edge: u32) -> Option<image.Image> needs { Pictures } { taken(Pictures.svg(text[0..text.len()], edge, edge), edge, edge) }
+
+priv fn taken(handle: u64, w: u32, h: u32) -> Option<image.Image> needs { Pictures } {
+    if handle == 0 { return .None }
+    let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8)
+    let ok = {
+        let out: [u8] = pixels.slice_mut(0, pixels.len())
+        Pictures.take(handle, mut out)
+    }
+    if ok == 1 { .Some(image.Image { w, h, pixels }) } else { .None }
+}

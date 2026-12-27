@@ -1,0 +1,52 @@
+/// The pictures which are on the GPU. The longest unused ones make room.
+namespace bfiles.shelf
+
+@derive(Copy)
+pub struct Picture {
+    pub image: ui.ImageId
+    /// The size of the whole picture, the texture may be smaller.
+    pub w: u32
+    pub h: u32
+    /// The longer side of the texture.
+    pub edge: u32
+    pub ms: u64 = 0
+    pub used: u64 = 0
+}
+
+pub fn Picture.is_broken(p: Picture) -> bool { p.w == 0 }
+
+pub struct Shelf { priv items: std.Map<str, Picture> = std.Map.new<str, Picture>(), priv most: u64, priv clock: u64 = 0 }
+
+pub fn Shelf.new(most: u64) -> Shelf { Shelf { most } }
+pub fn Shelf.get(s: Shelf, key: str) -> Option<Picture> { s.items.get_cloned_str(key) }
+
+pub fn Shelf.touch(mut s: Shelf, key: str) {
+    s.clock += 1
+    if s.items.get_cloned_str(key) is .Some(p) { s.items.insert(key.clone(), Picture { used: s.clock, ..p }) }
+}
+
+pub fn Shelf.put(mut s: Shelf, mut sh: ui.Window, key: str, done: bfiles.photo.Done) needs { ui.WindowHost } {
+    s.clock += 1
+    let next = Picture { image: ui.ImageId.none(), w: 0, h: 0, edge: 0, ms: done.ms, used: s.clock }
+    if done.made is .Some(m) {
+        let id = sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64())
+        if !id.is_none() { next = Picture { image: id, w: done.w, h: done.h, edge: std.num.max(m.w, m.h), ..next } }
+    }
+    if s.items.get_cloned_str(key) is .Some(old) { sh.release_image(old.image) }
+    s.items.insert(key.clone(), next)
+    while s.items.len() > s.most {
+        let oldest: Option<(str, Picture)> = .None
+        for (k, p) in s.items.entries() {
+            let is_older = if oldest is .Some(o) { p.used < o.1.used } else { true }
+            if is_older { oldest = .Some((k.clone(), p)) }
+        }
+        let .Some((k, p)) = oldest else { return }
+        sh.release_image(p.image)
+        let _ = s.items.remove(k)
+    }
+}
+
+pub fn Shelf.clear(mut s: Shelf, mut sh: ui.Window) needs { ui.WindowHost } {
+    for (_, p) in s.items.entries() { sh.release_image(p.image) }
+    s.items = std.Map.new<str, Picture>()
+}

@@ -1,0 +1,46 @@
+# bfiles
+
+A prototype of a file explorer in [Blood](https://blood-lang.org) with the keys of Kotlin Explorer,
+for big pictures. macOS only.
+
+```sh
+blood build --release -o bfiles
+./bfiles ~/Downloads
+```
+
+`?` shows all keys. `--times` prints at the end how long the frames took while a key was held.
+
+Enter plays a sound (MP3, M4A, WAV, FLAC, OGG, Opus), Space - opens the player.
+
+The trackpad scrolls the list and texts and zooms a picture. The list then stays where it is until a key moves the selection.
+The scrollbars can be dragged, or clicked beside the thumb.
+
+## Tests
+
+`blood test` tests the state, the drawing and the pictures. The real app can also run without a window, with real
+drawing on the GPU: `src/script.blood` has the words of a script.
+
+```sh
+echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/try
+./bfiles --headless-daemon --script /tmp/try ~/Downloads
+```
+
+## How it works
+
+- `src/app.blood` is the state and what each key does to it, without any I/O. It asks in `wishes`, which `src/main.blood` fulfils.
+- `src/photo.blood` decodes on four threads: the selected picture, its neighbours, and two for thumbnails.
+  JPEG, PNG, WebP, GIF and BMP are decoded by Blood, everything else (HEIC, PDF, video, Office) by macOS over `native/mac.m`.
+- A picture is read as large as it is on the screen. Zooming in reads it twice, four times ... as large, up to all its pixels.
+- `src/sound.blood` and `native/sound.m`: macOS reads and plays the sounds, on a queue of its own.
+- `src/icons.blood` has the icons of the files, from [Lucide](https://lucide.dev) (`LICENSE-lucide`).
+- `src/shelf.blood` keeps the textures and releases the ones not used for longest.
+- The terminal is `ui.terminal` of Blood with the login shell.
+
+## Missing
+
+Moving and copying files (R, S), finding files (I), new files (O), an editor, playing video, scrolling PDFs,
+color profiles for the pictures which Blood decodes, and all other apps of Kotlin Explorer.
+
+## License
+
+MIT, see `LICENSE`.

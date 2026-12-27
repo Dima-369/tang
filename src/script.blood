@@ -1,0 +1,80 @@
+/// Tests the real app without a window: `bfiles --headless-daemon --script FILE [PATH]`.
+///
+/// The words of the file are pressed one after the other: `esc ret tab spc`, `cmd:x`, `down:x` and `up:x` hold a key,
+/// `wait` and `ms:N` sleep, `click:X,Y`, `press:X,Y`, `move:X,Y`, `release:X,Y` and `wheel:X,Y,DY` are the mouse,
+/// `shot:FILE.png` saves what is seen. All others are typed. It quits after the last word.
+namespace bfiles.script
+
+const WAIT_NS: u64 = 400_000_000
+const NEXT_NS: u64 = 15_000_000
+
+pub struct Script { pub words: Vec<str> = [], priv at: u64 = 0, priv due: u64 = 0 }
+
+pub enum Step {
+    Nothing
+    Keys { events: Vec<ui.InputKind>, mods: ui.Mods }
+    Mouse { inputs: Vec<ui.Input> }
+    Shot { path: str }
+    Quit
+}
+
+pub fn Script.of(text: str) -> Script {
+    let words: Vec<str> = []
+    for line in text.split("\n") { for w in line.split(" ") { if !w.trim().is_empty() { words.push(w.trim().clone()) } } }
+    Script { words }
+}
+
+pub fn Script.is_on(s: Script) -> bool { !s.words.is_empty() }
+
+/// How many milliseconds until the next word, so that the app sleeps as it does without a script.
+pub fn Script.rest(s: Script, now: u64) -> u64 { std.num.max(s.due.saturating_sub(now) / 1_000_000, 1) }
+
+priv fn numbers(text: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for part in text.split(",") {
+        let minus = part.starts_with("-")
+        let n: f32 = 0.0
+        for i in 0..part.len() { if part.byte(i) >= '0' && part.byte(i) <= '9' { n = n * 10.0 + (part.byte(i) - '0').to_f32() } }
+        out.push(if minus { -n } else { n })
+    }
+    while out.len() < 3 { out.push(0.0) }
+    out
+}
+
+priv fn key(k: ui.KeyIn) -> Step { .Keys { events: [.Key { key: k, repeat: false }, .KeyUp { key: k }], mods: ui.Mods {} } }
+
+pub fn Script.next(mut s: Script, now: u64) -> Step {
+    if !s.is_on() || now < s.due { return .Nothing }
+    s.due = now + NEXT_NS
+    if s.at >= s.words.len() { return .Quit }
+    let word = s.words[s.at].clone()
+    s.at += 1
+    let cut = std.text.find(word, ":") catch { _ => 0 }
+    let name = if cut > 1 { word[0..cut].clone() } else { word.clone() }
+    let rest = if cut > 1 { word[cut + 1..word.len()].clone() } else { "" }
+    let n = numbers(rest)
+    let (x, y) = (n[0], n[1])
+    let ch: u32 = if rest.is_empty() { 0 } else { rest.byte(0).to_u32() }
+    match name {
+        "wait" => { s.due = now + WAIT_NS; .Nothing }
+        "ms" => { s.due = now + x.to_u64() * 1_000_000; .Nothing }
+        "esc" => key(.Escape)
+        "ret" => key(.Enter)
+        "tab" => key(.Tab)
+        "spc" => key(.Space)
+        "cmd" => .Keys { events: [.Key { key: .Char { ch }, repeat: false }, .KeyUp { key: .Char { ch } }], mods: ui.Mods { cmd: true } }
+        "down" => .Keys { events: [.Text { text: rest }], mods: ui.Mods {} }
+        "up" => .Keys { events: [.KeyUp { key: .Char { ch } }], mods: ui.Mods {} }
+        "click" => .Mouse { inputs: [.Move { x, y }, .Down { x, y }, .Up { x, y }] }
+        "press" => .Mouse { inputs: [.Move { x, y }, .Down { x, y }] }
+        "move" => .Mouse { inputs: [.Move { x, y }] }
+        "release" => .Mouse { inputs: [.Up { x, y }] }
+        "wheel" => .Mouse { inputs: [.Wheel { x, y, dy: n[2], precise: true }] }
+        "shot" => .Shot { path: rest }
+        _ => {
+            let events: Vec<ui.InputKind> = [.Text { text: word.clone() }]
+            for i in 0..word.len() { events.push(.KeyUp { key: .Char { ch: word.byte(i).to_u32() } }) }
+            .Keys { events, mods: ui.Mods {} }
+        }
+    }
+}

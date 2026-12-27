@@ -1,0 +1,1142 @@
+/// The state and what a key does to it, like in Kotlin Explorer. Pure: what the system has to do is
+/// asked for in `wishes`, which `main.blood` fulfils.
+namespace bfiles.app
+
+pub const PAD: f32 = 12.0
+/// A row without a picture, and one with it.
+pub const ROW: f32 = 32.0
+pub const THUMB_ROW: f32 = 102.0
+pub const THUMB: f32 = 90.0
+pub const CELL_H: f32 = 122.0
+pub const LINE: f32 = 17.0
+/// One line of a name.
+pub const NAME_LINE: f32 = 20.0
+const MIN_ZOOM: f32 = 0.15
+const MAX_ZOOM: f32 = 60.0
+/// Kotlin Explorer steps every 20 ms while a key is held: 0.05 of the zoom and 20 pixels.
+const ZOOM_PER_S: f32 = 2.5
+const MOVE_PER_S: f32 = 500.0
+const LINES_PER_S: f32 = 45.0
+const NOTE_NS: u64 = 1_500_000_000
+/// Events of one swing of the trackpad are closer together.
+const SWING_NS: u64 = 100_000_000
+
+@derive(Copy, Eq, Show) pub enum Program { Files, Terminal }
+@derive(Copy, Eq, Show) pub enum Thumbs { No, List, Grid }
+
+@derive(Eq)
+pub enum Wish {
+    List { pane: u64 }
+    Trash { paths: Vec<str> }
+    Rename { from: str, to: str }
+    Open { path: str }
+    Reveal { path: str }
+    Copy { text: str }
+    CopyContents { path: str }
+    GoToClipboard
+    Browser
+    /// The terminal starts in this directory when it does not run yet.
+    Terminal { dir: str }
+    PasteToTerminal
+    /// Starts at `permille` of the length.
+    Play { path: str, permille: u32 }
+    PlayRandom
+    TogglePlay
+    Seek { ms: u64 }
+    SeekRandom
+    StopPlay
+    Volume
+    Quit
+}
+
+/// What a dialog does when it is confirmed.
+@derive(Eq)
+pub struct Choice { pub key: str, pub label: str, pub value: str }
+
+@derive(Eq)
+pub enum Dialog {
+    Nothing
+    Trash { paths: Vec<str> }
+    Copy { choices: Vec<Choice> }
+    Menu
+    Rename { from: str }
+    Help
+    Sound
+}
+
+/// One line of text with a cursor.
+@derive(Eq)
+pub struct Line { pub text: str = "", pub at: u64 = 0 }
+
+pub fn Line.of(text: str) -> Line { Line { text: text.clone(), at: text.len() } }
+
+pub fn Line.type_in(mut l: Line, text: str) {
+    l.text = "${l.text[0..l.at]}$text${l.text[l.at..l.text.len()]}"
+    l.at += text.len()
+}
+
+pub fn Line.key(mut l: Line, key: ui.KeyIn, mods: ui.Mods) {
+    let n = l.text.len()
+    let before = if l.at == 0 || mods.cmd { 0 } else { std.text.floor_char_boundary(l.text, l.at - 1) }
+    match key {
+        .Space => l.type_in(" ")
+        .Left => l.at = before
+        .Right => {
+            if mods.cmd { l.at = n } else if l.at < n {
+                l.at += 1
+                while l.at < n && !std.text.is_char_boundary(l.text, l.at) { l.at += 1 }
+            }
+        }
+        .Home => l.at = 0
+        .End => l.at = n
+        .Backspace => {
+            l.text = "${l.text[0..before]}${l.text[l.at..n]}"
+            l.at = before
+        }
+        _ => {}
+    }
+}
+
+pub struct Files {
+    pub dir: str
+    pub all: Vec<bfiles.files.Entry> = []
+    /// The lines of each name in `all` which is too long for one, else nothing.
+    pub broken: Vec<Vec<str>> = []
+    /// For which place the names were broken.
+    pub broken_for: str = ""
+    /// The entries which match the search.
+    pub shown: Vec<u64> = []
+    pub at: u64 = 0
+    /// Selected after the next listing.
+    pub want: str = ""
+    pub scroll: f32 = 0.0
+    /// Scrolled by hand, so the list does not follow the selected entry until a key moves it.
+    pub is_free: bool = false
+    /// Other rows than before, so the list is at its place at once instead of gliding there.
+    is_new: bool = true
+    pub search: Line = Line {}
+    pub is_searching: bool = false
+    pub shows_hidden: bool = false
+    pub sort: bfiles.files.Sort = .Name
+    pub thumbs: Thumbs = .List
+    priv before_grid: Thumbs = .List
+    /// Where each row begins, and the end of the last one. The grid does not need it.
+    priv tops: Vec<f32> = []
+    /// Some row has a picture, so the names of the others are moved to the same place.
+    pub has_thumbs: bool = false
+    /// The preview has the keys.
+    pub in_preview: bool = false
+    pub is_wide: bool = false
+    pub zoom: f32 = 1.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// The first line of a text in the preview.
+    pub line: f32 = 0.0
+    pub lines: Vec<str> = []
+    pub lines_of: str = ""
+    pub columns: u64 = 1
+}
+
+pub fn Files.new(dir: str, want: str) -> Files { Files { dir: dir.clone(), want: want.clone() } }
+
+/// A new pane shows the same place.
+priv fn Files.twin(f: Files) -> Files {
+    Files { dir: f.dir.clone(), want: f.name(), sort: f.sort, thumbs: f.thumbs, shows_hidden: f.shows_hidden }
+}
+
+pub fn Files.entry(f: Files) -> Option<u64> { if f.at < f.shown.len() { .Some(f.shown[f.at]) } else { .None } }
+pub fn Files.name(f: Files) -> str { if f.entry() is .Some(i) { f.all[i].name.clone() } else { "" } }
+pub fn Files.path(f: Files) -> str { if f.entry() is .Some(i) { bfiles.files.join(f.dir, f.all[i].name) } else { "" } }
+pub fn Files.kind(f: Files) -> bfiles.files.Kind { if f.entry() is .Some(i) { f.all[i].kind } else { .Other } }
+
+priv fn Files.reset_view(mut f: Files) {
+    f.zoom = 1.0
+    f.x = 0.0
+    f.y = 0.0
+    f.line = 0.0
+}
+
+priv fn Files.pick(mut f: Files, at: u64) {
+    if at != f.at { f.reset_view() }
+    f.at = at
+    f.is_free = false
+}
+
+/// Shows what matches, and keeps the selected entry when it is still there.
+pub fn Files.refresh(mut f: Files, name: str) {
+    let shown: Vec<u64> = []
+    let found: Option<u64> = .None
+    for i in 0..f.all.len() {
+        if !bfiles.files.matches(f.all[i].name, f.search.text) { continue }
+        if f.all[i].name == name { found = .Some(shown.len()) }
+        shown.push(i)
+    }
+    f.shown = shown
+    f.measure()
+    let last = f.shown.len().saturating_sub(1)
+    if found is .Some(i) { f.at = i } else { f.pick(std.num.min(f.at, last)) }
+}
+
+/// How many lines the name has.
+pub fn Files.lines_at(f: Files, i: u64) -> u64 { if i < f.broken.len() { std.num.max(f.broken[i].len(), 1) } else { 1 } }
+
+pub fn Files.measure(mut f: Files) {
+    let tops: Vec<f32> = []
+    let y: f32 = 0.0
+    f.has_thumbs = false
+    for i in f.shown {
+        tops.push(y)
+        let has = f.all[i].kind.is_read()
+        if has { f.has_thumbs = true }
+        let base = if has && f.thumbs == .List { THUMB_ROW } else { ROW }
+        y += std.f32.max(base, f.lines_at(i).to_f32() * NAME_LINE + 12.0)
+    }
+    tops.push(y)
+    f.tops = tops
+}
+
+/// The new entries of the directory.
+pub fn Files.fill(mut f: Files, move all: Vec<bfiles.files.Entry>) {
+    if !f.want.is_empty() { f.is_free = false }
+    if f.all.is_empty() { f.is_new = true }
+    let name = if f.want.is_empty() { f.name() } else { std.mem.replace(mut f.want, "") }
+    f.all = move all
+    f.broken.clear()
+    f.broken_for = ""
+    bfiles.files.sorted(mut f.all, f.sort)
+    f.refresh(name)
+}
+
+priv fn Files.move_by(mut f: Files, by: i64) {
+    if f.shown.is_empty() { return }
+    let to = std.num.max(f.at.to_i64() + by, 0).to_u64()
+    f.pick(std.num.min(to, f.shown.len() - 1))
+}
+
+/// `inner` is the directory in the preview, when one is selected.
+pub struct Pane { pub program: Program = .Files, pub files: Files, pub inner: Files = Files.new("", "") }
+
+/// The height of all what the preview can scroll.
+pub fn Pane.preview_h(p: Pane) -> f32 { if p.files.kind() == .Directory { p.inner.whole() } else { p.files.lines.len().to_f32() * LINE } }
+
+/// What the mouse holds. `grab` is where in the thumb of the scrollbar.
+@derive(Eq)
+pub enum Drag { Nothing, Picture, Bar { pane: u64, is_text: bool, grab: f32 } }
+
+/// Space, and the first key after it.
+@derive(Eq)
+pub enum Leader { Off, Waits { first: str } }
+
+pub struct App {
+    pub panes: Vec<Pane>
+    pub active: u64 = 0
+    pub marked: Vec<str> = []
+    pub dialog: Dialog = .Nothing
+    /// The new name in the dialog.
+    pub line: Line = Line {}
+    pub leader: Leader = .Off
+    pub note: str = ""
+    pub is_error: bool = false
+    pub note_until: u64 = 0
+    /// The programs which were used, the last one first.
+    pub ring: Vec<Program> = [.Files]
+    /// The terminal has the keys. Escape gives them back.
+    pub types_in_terminal: bool = false
+    pub wishes: Vec<Wish> = []
+    pub to_terminal: Vec<ui.InputEvent> = []
+    pub remembered: std.Map<str, str> = std.Map.new<str, str>()
+    pub sound: bfiles.sound.Player = bfiles.sound.Player {}
+    pub home: str
+    pub w: f32 = 1400.0
+    pub h: f32 = 860.0
+    pub now: u64 = 0
+    priv held: Vec<str> = []
+    priv drag: Drag = .Nothing
+    priv wheel_at: u64 = 0
+    /// A key was pressed, so the rest of the swing of the trackpad does not count.
+    priv mutes_wheel: bool = false
+    priv from_x: f32 = 0.0
+    priv from_y: f32 = 0.0
+}
+
+@derive(Eq)
+pub enum Msg { Input { ev: ui.InputEvent } }
+
+pub fn App.new(home: str, dir: str, want: str) -> App {
+    let s = App { home: home.clone(), panes: [Pane { files: Files.new(dir, want) }] }
+    s.wishes.push(.List { pane: 0 })
+    s
+}
+
+pub fn App.say(mut s: App, text: str, is_error: bool = false) {
+    s.note = text.clone()
+    s.is_error = is_error
+    s.note_until = s.now + NOTE_NS
+}
+
+/// `~/Downloads` instead of the whole path.
+pub fn App.short(s: App, path: str) -> str {
+    if path == s.home { "~" } else if path.starts_with("${s.home}/") { "~${path[s.home.len()..path.len()]}" } else { path.clone() }
+}
+
+pub fn App.is_marked(s: App, path: str) -> bool { s.marked.contains(path) }
+
+// Where things are.
+
+pub fn App.pane_rect(s: App, i: u64) -> ui.Rect {
+    let w = s.w / s.panes.len().to_f32()
+    ui.Rect.new(w * i.to_f32(), 0.0, w, s.h)
+}
+
+/// The list on the left and the preview on the right.
+pub fn App.areas(s: App, i: u64) -> (ui.Rect, ui.Rect) {
+    let all = s.pane_rect(i)
+    let f = s.panes[i].files
+    let top: f32 = if f.is_searching || !f.search.text.is_empty() { 66.0 } else { 36.0 }
+    let part: f32 = if f.is_wide { 0.25 } else { 0.5 }
+    let w = all.w * part
+    let h = all.h - top - PAD
+    (
+        ui.Rect.new(all.x + PAD, top, w - PAD * 1.5, h),
+        ui.Rect.new(all.x + w + PAD * 0.5, top, all.w - w - PAD * 1.5, h),
+    )
+}
+
+/// The part of the preview for a picture, below its name.
+pub fn picture_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 1.0, area.y + 48.0, area.w - 2.0, std.f32.max(area.h - 49.0, 1.0)) }
+
+priv fn Files.per_row(f: Files) -> u64 { if f.thumbs == .Grid { f.columns } else { 1 } }
+
+/// The top of the row, counted from the first one. In the grid a row has several entries.
+pub fn Files.top(f: Files, row: u64) -> f32 {
+    match f.thumbs {
+        .Grid => row.to_f32() * CELL_H
+        _ => if row < f.tops.len() { f.tops[row] } else { 0.0 }
+    }
+}
+
+/// The row at this place, the last one below all.
+pub fn Files.row_at(f: Files, y: f32) -> u64 {
+    let rows = (f.shown.len() + f.per_row() - 1) / f.per_row()
+    let low: u64 = 0
+    let high = rows
+    while low + 1 < high {
+        let mid = (low + high) / 2
+        if f.top(mid) <= y { low = mid } else { high = mid }
+    }
+    low
+}
+
+pub fn text_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 12.0, area.y + 50.0, area.w - 26.0, std.f32.max(area.h - 60.0, 1.0)) }
+
+/// The height of all rows.
+priv fn Files.whole(f: Files) -> f32 {
+    f.top((f.shown.len() + f.per_row() - 1) / f.per_row())
+}
+
+/// `most` is how far it can be scrolled.
+@derive(Copy)
+pub struct Bar { pub track: ui.Rect, pub thumb: ui.Rect, pub most: f32 }
+
+priv fn bar(track: ui.Rect, whole: f32, at: f32) -> Option<Bar> {
+    let most = whole - track.h
+    if most < 1.0 { return .None }
+    let h = std.f32.min(std.f32.max(track.h * track.h / whole, 32.0), track.h)
+    let y = track.y + (track.h - h) * std.f32.min(at / most, 1.0)
+    .Some(Bar { track, thumb: ui.Rect.new(track.x, y, track.w, h), most })
+}
+
+/// The scrollbar at the left of the list.
+pub fn list_bar(f: Files, list: ui.Rect) -> Option<Bar> {
+    bar(ui.Rect.new(list.x - 9.0, list.y, 6.0, list.h), f.whole(), f.scroll)
+}
+
+/// The scrollbar of a text or a directory in the preview.
+pub fn text_bar(p: Pane, area: ui.Rect) -> Option<Bar> {
+    if p.files.kind().is_read() { return .None }
+    let text = text_box(area)
+    bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h(), p.files.line * LINE)
+}
+
+// Changes of the place.
+
+priv fn App.go(mut s: App, dir: str, want: str) {
+    let i = s.active
+    let old = s.panes[i].files.dir.clone()
+    let name = s.panes[i].files.name()
+    if !name.is_empty() { s.remembered.insert(old, name) }
+    let f = s.panes[i].files.twin()
+    f.dir = dir.clone()
+    f.want = if want.is_empty() { s.remembered.get(dir) ?? "" } else { want.clone() }
+    f.is_wide = s.panes[i].files.is_wide
+    f.before_grid = s.panes[i].files.before_grid
+    s.panes[i].files = move f
+    s.wishes.push(.List { pane: i })
+}
+
+/// Also out of the terminal, like Space M.
+pub fn App.show_dir(mut s: App, dir: str, want: str) {
+    s.switch_to(.Files)
+    s.go(dir, want)
+}
+
+pub fn App.switch_to(mut s: App, to: Program) {
+    s.held.clear()
+    if to == .Terminal {
+        s.types_in_terminal = true
+        s.wishes.push(.Terminal { dir: s.panes[s.active].files.dir.clone() })
+        // There is only one, so its pane gets the keys instead.
+        for i in 0..s.panes.len() { if s.panes[i].program == .Terminal { s.active = i } }
+    }
+    s.panes[s.active].program = to
+    let ring: Vec<Program> = [to]
+    for p in s.ring { if p != to { ring.push(p) } }
+    s.ring = ring
+}
+
+pub fn App.program(s: App) -> Program { s.panes[s.active].program }
+
+priv fn App.next_pane(mut s: App) {
+    if s.panes.len() == 1 { s.say("There is only one pane", true) } else {
+        s.held.clear()
+        s.active = (s.active + 1) % s.panes.len()
+    }
+}
+
+priv fn App.open_pane(mut s: App) {
+    if s.panes.len() >= 4 { s.say("No room for another pane", true) } else {
+        s.held.clear()
+        s.panes.push(Pane { files: s.panes[s.active].files.twin() })
+        s.active = s.panes.len() - 1
+        s.wishes.push(.List { pane: s.active })
+    }
+}
+
+priv fn App.close_pane(mut s: App) {
+    if s.panes.len() == 1 { s.say("Can not close the last pane", true) } else {
+        s.held.clear()
+        let _ = try s.panes.remove(s.active)
+        s.active = s.active.saturating_sub(1)
+    }
+}
+
+priv fn App.single_pane(mut s: App) {
+    let i: u64 = 0
+    while s.panes.len() > 1 {
+        if i == s.active { i += 1 } else {
+            let _ = try s.panes.remove(i)
+            if i < s.active { s.active -= 1 }
+        }
+    }
+}
+
+// The leader key.
+
+pub fn App.leader_text(s: App) -> str {
+    match s.leader { .Off => "", .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
+}
+
+priv fn App.leader_key(mut s: App, first: str, key: str) {
+    s.leader = .Off
+    let keys = if first.is_empty() { key.clone() } else { "$first $key" }
+    match keys {
+        "n" | "t" | "w" | "h" => s.leader = .Waits { first: key.clone() }
+        "a" => s.switch_to(.Terminal)
+        "m" => { let home = s.home.clone(); s.show_dir(home, "") }
+        "t z" => s.show_dir("${s.home}/Downloads", "")
+        "t s" => s.show_dir("${s.home}/Desktop", "")
+        "t l" => s.wishes.push(.Browser)
+        "e" => if s.ring.len() > 1 { let to = s.ring[1]; s.switch_to(to) } else { s.say("No previous app") }
+        "d" => s.to_edge(false)
+        "b" => s.to_edge(true)
+        "-" => s.dialog = .Sound
+        "w w" => s.note_until = 0
+        "y" | "p" | "k" | "f" | "c" | "r" | "u" | "t c" | "t k" | "t e" | "t d" | "t f" | "t j" | "t v" | "t ." | "t w" | "t o" | "t m" => s.say("SPC $keys is only in Kotlin Explorer")
+        _ => s.say("SPC $keys is not bound", true)
+    }
+}
+
+priv fn App.to_edge(mut s: App, end: bool) {
+    let i = s.active
+    if s.panes[i].files.in_preview { s.panes[i].files.line = if end { 1.0e9 } else { 0.0 } } else {
+        let n = s.panes[i].files.shown.len()
+        s.panes[i].files.pick(if end { n.saturating_sub(1) } else { 0 })
+    }
+}
+
+// Dialogs.
+
+priv fn App.ask_trash(mut s: App) {
+    let f = s.panes[s.active].files
+    let paths: Vec<str> = []
+    for p in s.marked { if (bfiles.files.parent(p) ?? "") == f.dir { paths.push(p.clone()) } }
+    if paths.is_empty() && !f.path().is_empty() { paths.push(f.path()) }
+    if paths.is_empty() { s.say("No file selected to trash", true) } else { s.dialog = .Trash { paths } }
+}
+
+priv fn App.ask_copy(mut s: App) {
+    let f = s.panes[s.active].files
+    let path = f.path()
+    if path.is_empty() {
+        s.say("No entry selected", true)
+        return
+    }
+    let name = f.name()
+    let kind = f.kind()
+    let home = s.short(path)
+    let choices: Vec<Choice> = [Choice { key: "b", label: "Base", value: name.clone() }]
+    let stem = bfiles.files.stem(name)
+    if stem != name { choices.push(Choice { key: "n", label: "Base no extension", value: stem }) }
+    if name.contains(" ") || name.contains("'") { choices.push(Choice { key: "q", label: "Quoted", value: bfiles.files.quoted(name) }) }
+    choices.push(Choice { key: "j", label: "Home", value: home })
+    choices.push(Choice { key: "f", label: "Full", value: path.clone() })
+    if path.contains(" ") || path.contains("'") { choices.push(Choice { key: "u", label: "Full quoted", value: bfiles.files.quoted(path) }) }
+    if kind == .Text { choices.push(Choice { key: "o", label: "Contents", value: "" }) }
+    s.dialog = .Copy { choices }
+}
+
+/// The keys of Z.
+pub const MENU: [(str, str); 5] = [
+    ("s", "Cycle sort: Name, Size, Last Modified"),
+    ("tab", "Cycle left side file thumbnails: No, List, Grid"),
+    ("b", "Select the last modified file"),
+    ("f", "Reveal in Finder"),
+    ("m", "Browse to the trash"),
+]
+
+priv fn App.menu_key(mut s: App, key: str) {
+    let i = s.active
+    match key {
+        "s" => {
+            let next = match s.panes[i].files.sort { .Name => bfiles.files.Sort.Size, .Size => bfiles.files.Sort.Modified, .Modified => bfiles.files.Sort.Name }
+            s.panes[i].files.sort = next
+            s.panes[i].files.is_new = true
+            s.panes[i].files.want = s.panes[i].files.name()
+            s.wishes.push(.List { pane: i })
+            return
+        }
+        "tab" => {
+            s.panes[i].files.is_free = false
+            s.panes[i].files.is_new = true
+            s.panes[i].files.thumbs = match s.panes[i].files.thumbs { .No => Thumbs.List, .List => .Grid, .Grid => .No }
+            s.panes[i].files.measure()
+            return
+        }
+        "b" => {
+            let best: Option<u64> = .None
+            for k in 0..s.panes[i].files.shown.len() {
+                let time = s.panes[i].files.all[s.panes[i].files.shown[k]].modified
+                let is_later = if best is .Some(b) { time > s.panes[i].files.all[s.panes[i].files.shown[b]].modified } else { true }
+                if is_later { best = .Some(k) }
+            }
+            if best is .Some(k) { s.panes[i].files.pick(k) }
+        }
+        "f" => { let path = s.panes[i].files.path(); if !path.is_empty() { s.wishes.push(.Reveal { path }) } }
+        "m" => { let dir = "${s.home}/.Trash"; s.go(dir, "") }
+        _ => return
+    }
+    s.dialog = .Nothing
+}
+
+// The player.
+
+/// Enter on a sound.
+priv fn App.play(mut s: App, path: str) {
+    if s.sound.path != path { s.wishes.push(.Play { path: path.clone(), permille: 0 }) } else if s.sound.state == .Paused {
+        s.wishes.push(.TogglePlay)
+        s.say("Resumed")
+    } else { s.say("Already playing") }
+}
+
+priv fn App.toggle_play(mut s: App) { if !s.sound.path.is_empty() { s.wishes.push(.TogglePlay) } }
+
+priv fn App.seek_by(mut s: App, ms: i64) {
+    if s.sound.path.is_empty() { return }
+    // The next press counts from here, the player answers later.
+    s.sound.at = std.num.min(std.num.max(s.sound.at.to_i64() + ms, 0).to_u64(), s.sound.all)
+    s.wishes.push(.Seek { ms: s.sound.at })
+}
+
+/// The directory of the track, with the track selected.
+priv fn App.show_track(mut s: App) {
+    s.dialog = .Nothing
+    if s.sound.path.is_empty() { return }
+    let path = s.sound.path.clone()
+    s.show_dir(bfiles.files.parent(path) ?? "/", bfiles.files.last(path))
+}
+
+pub fn App.forget_track(mut s: App) {
+    s.sound = bfiles.sound.Player { is_quiet: s.sound.is_quiet }
+}
+
+/// The keys of Space -, as in Kotlin Explorer.
+priv fn App.sound_key(mut s: App, key: str) {
+    let has_track = !s.sound.path.is_empty()
+    match key {
+        "-" | "=" | "0" | "9" if !has_track => s.say("No track is playing", true)
+        "-" | "=" => s.wishes.push(.SeekRandom)
+        "0" => {
+            s.wishes.push(.Seek { ms: 0 })
+            s.dialog = .Nothing
+        }
+        "9" => s.wishes.push(.Seek { ms: s.sound.all })
+        "h" => s.seek_by(-5_000)
+        "n" => s.seek_by(5_000)
+        "t" => s.seek_by(-60_000)
+        "c" => s.seek_by(60_000)
+        "a" => s.sound.is_random = !s.sound.is_random
+        "l" => s.sound.loops = !s.sound.loops
+        "v" => {
+            s.sound.is_quiet = !s.sound.is_quiet
+            s.wishes.push(.Volume)
+            s.say(if s.sound.is_quiet { "Quiet volume" } else { "Normal volume" })
+        }
+        "x" | "q" => {
+            s.wishes.push(.StopPlay)
+            s.forget_track()
+            if key == "q" { s.dialog = .Nothing }
+        }
+        "r" => {
+            s.wishes.push(.PlayRandom)
+            s.dialog = .Nothing
+        }
+        "z" => s.show_track()
+        "o" => {
+            s.show_track()
+            if s.program() == .Files { s.panes[s.active].files.is_searching = true }
+        }
+        _ => {}
+    }
+}
+
+/// The box of the player, and its cover or its tile.
+pub fn App.sound_box(s: App) -> (ui.Rect, ui.Rect) {
+    let w = std.f32.min(std.f32.max(s.w / 2.0, 780.0), s.w - 40.0)
+    let (pic_w, pic_h) = if s.sound.path.is_empty() { (0.0f32, 0.0f32) } else if s.sound.cover_w > 0.0 {
+        let by = std.f32.min((w - 40.0) / s.sound.cover_w, s.h / 2.5 / s.sound.cover_h)
+        (s.sound.cover_w * by, s.sound.cover_h * by)
+    } else { (150.0f32, 150.0f32) }
+    let h = 208.0 + (if s.sound.path.is_empty() { 0.0 } else { 122.0 + pic_h + (if s.sound.cover_w > 0.0 { 0.0 } else { 62.0 }) })
+    let box = ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.0, 6.0), w, h)
+    (box, ui.Rect.new(box.x + (w - pic_w) / 2.0, box.y + (if s.sound.cover_w > 0.0 { 96.0 } else { 118.0 }), pic_w, pic_h))
+}
+
+// Keys of the files.
+
+priv fn App.mark(mut s: App) {
+    let path = s.panes[s.active].files.path()
+    if path.is_empty() { return }
+    let kept: Vec<str> = []
+    for p in s.marked { if p != path { kept.push(p.clone()) } }
+    if kept.len() == s.marked.len() { kept.push(path) }
+    s.marked = kept
+    s.panes[s.active].files.move_by(1)
+}
+
+priv fn App.mark_all(mut s: App) {
+    let i = s.active
+    let dir = s.panes[i].files.dir.clone()
+    let kept: Vec<str> = []
+    for p in s.marked { if (bfiles.files.parent(p) ?? "") != dir { kept.push(p.clone()) } }
+    if kept.len() == s.marked.len() {
+        for k in s.panes[i].files.shown { kept.push(bfiles.files.join(dir, s.panes[i].files.all[k].name)) }
+        s.say("Marked ${s.panes[i].files.shown.len()} paths")
+    } else { s.say("Unmarked ${s.marked.len() - kept.len()} paths") }
+    s.marked = kept
+}
+
+priv fn App.enter_dir(mut s: App) {
+    let path = s.panes[s.active].files.path()
+    if s.panes[s.active].files.kind() == .Directory && !path.is_empty() { s.go(path, "") }
+}
+
+priv fn App.dir_back(mut s: App) {
+    let dir = s.panes[s.active].files.dir.clone()
+    if bfiles.files.parent(dir) is .Some(up) { s.go(up, bfiles.files.last(dir)) } else { s.say("No parent directory to go back", true) }
+}
+
+priv fn App.enter(mut s: App) {
+    let i = s.active
+    let path = s.panes[i].files.path()
+    if path.is_empty() {
+        s.say("No selected file to open", true)
+        return
+    }
+    match s.panes[i].files.kind() {
+        .Directory => s.enter_dir()
+        .Other => s.wishes.push(.Open { path })
+        .Audio => s.play(path)
+        _ => {
+            if s.panes[i].files.in_preview {
+                s.panes[i].files.reset_view()
+                s.say("Reset image zoom and translation")
+            } else { s.panes[i].files.in_preview = true }
+        }
+    }
+}
+
+/// These act as long as they are held while the preview has the keys.
+priv fn is_held_key(ch: str) -> bool { match ch { "c" | "t" | "v" | "m" | "h" | "n" => true, _ => false } }
+
+priv fn App.files_letter(mut s: App, ch: str) {
+    let i = s.active
+    let is_grid = s.panes[i].files.thumbs == .Grid
+    let columns = s.panes[i].files.columns.to_i64()
+    if s.panes[i].files.in_preview && is_held_key(ch) {
+        if !s.held.contains(ch) {
+            s.held.push(ch.clone())
+            // The first step at once, also for a short press.
+            s.hold(ch, 0.02)
+        }
+        return
+    }
+    match ch {
+        "c" => s.panes[i].files.move_by(if is_grid { -columns } else { -1 })
+        "t" => s.panes[i].files.move_by(if is_grid { columns } else { 1 })
+        "v" => s.panes[i].files.move_by(-6)
+        "m" => s.panes[i].files.move_by(6)
+        "h" => if is_grid { s.panes[i].files.move_by(-1) } else { s.dir_back() }
+        "n" => if is_grid { s.panes[i].files.move_by(1) } else { s.enter_dir() }
+        "b" => {
+            s.panes[i].files.is_searching = true
+            s.panes[i].files.in_preview = false
+        }
+        "." => {
+            let shows = !s.panes[i].files.shows_hidden
+            s.panes[i].files.shows_hidden = shows
+            s.wishes.push(.List { pane: i })
+            s.say(if shows { "Dotfiles are shown" } else { "Dotfiles are hidden" })
+        }
+        "y" => s.mark()
+        "x" => s.mark_all()
+        "X" => {
+            if s.marked.is_empty() { s.say("There are no files to unmark", true) } else {
+                s.say("Unmarked ${s.marked.len()} paths across all directories")
+                s.marked.clear()
+            }
+        }
+        "d" => s.ask_trash()
+        "j" => s.ask_copy()
+        "u" => {
+            let from = s.panes[i].files.path()
+            if from.is_empty() { s.say("No file selected to rename", true) } else {
+                s.line = Line.of(bfiles.files.last(from))
+                s.dialog = .Rename { from }
+            }
+        }
+        "f" => { let path = s.panes[i].files.path(); if !path.is_empty() { s.wishes.push(.Open { path }) } }
+        "p" => {
+            s.panes[i].files.is_free = false
+            s.panes[i].files.is_new = true
+            if is_grid { s.panes[i].files.thumbs = s.panes[i].files.before_grid } else {
+                s.panes[i].files.before_grid = s.panes[i].files.thumbs
+                s.panes[i].files.thumbs = .Grid
+            }
+            s.panes[i].files.measure()
+        }
+        "z" => s.dialog = .Menu
+        "r" | "R" | "s" | "S" | "o" | "i" | "k" | "e" | "g" | "a" => s.say("$ch is not in this prototype")
+        _ => {}
+    }
+}
+
+priv fn App.hold(mut s: App, ch: str, dt: f32) {
+    let i = s.active
+    if s.panes[i].files.kind().has_picture() {
+        let zoom = s.panes[i].files.zoom
+        match ch {
+            "m" => s.panes[i].files.zoom = std.f32.min(zoom + ZOOM_PER_S * dt, MAX_ZOOM)
+            "v" => s.panes[i].files.zoom = std.f32.max(zoom - ZOOM_PER_S * dt, MIN_ZOOM)
+            "h" => s.panes[i].files.x += MOVE_PER_S * dt
+            "n" => s.panes[i].files.x -= MOVE_PER_S * dt
+            "c" => s.panes[i].files.y += MOVE_PER_S * dt
+            _ => s.panes[i].files.y -= MOVE_PER_S * dt
+        }
+    } else {
+        let by = match ch { "t" => LINES_PER_S, "c" => -LINES_PER_S, "m" => LINES_PER_S * 4.0, "v" => -LINES_PER_S * 4.0, _ => 0.0 }
+        s.panes[i].files.line += by * dt
+    }
+}
+
+pub fn App.is_moving(s: App) -> bool { s.held.len() > 0 }
+
+/// The list glides to the selected entry, and nothing leaves its range.
+priv fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, dt: f32) -> bool {
+    let last = std.f32.max((preview_h - text_box(preview).h) / LINE, 0.0)
+    f.line = std.f32.max(std.f32.min(f.line, last), 0.0)
+    f.columns = std.num.max((list.w / (THUMB + 14.0)).to_u64(), 1)
+    let most = std.f32.max(f.whole() - list.h, 0.0)
+    if f.is_free {
+        let to = std.f32.max(std.f32.min(f.scroll, most), 0.0)
+        let moved = to != f.scroll
+        f.scroll = to
+        return moved
+    }
+    let row = f.at / f.per_row()
+    let middle = (f.top(row) + f.top(row + 1) - list.h) / 2.0
+    let to = std.f32.max(std.f32.min(middle, most), 0.0)
+    let gap = to - f.scroll
+    if f.is_new && !f.shown.is_empty() {
+        f.is_new = false
+        f.scroll = to
+        return true
+    }
+    if gap == 0.0 { return false }
+    if gap.abs() < 0.5 {
+        f.scroll = to
+        return true
+    }
+    // A far jump starts near its end, so that no long directory flies by.
+    let far = list.h * 1.5
+    if gap.abs() > far { f.scroll = if gap > 0.0 { to - far } else { to + far } }
+    // A slow frame makes the movement later, never a jump.
+    f.scroll += (to - f.scroll) * (1.0 - std.f32.exp(-18.0 * std.f32.min(dt, 0.02)))
+    true
+}
+
+/// Moves on by `dt` seconds. True when something has to be drawn.
+pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
+    s.now = now
+    let any = s.held.len() > 0
+    let held = s.held.clone()
+    for ch in held { s.hold(ch, dt) }
+    if !s.note.is_empty() && now > s.note_until {
+        s.note = ""
+        any = true
+    }
+    for i in 0..s.panes.len() {
+        if s.panes[i].program != .Files { continue }
+        let (list, preview) = s.areas(i)
+        let preview_h = s.panes[i].preview_h()
+        any = s.panes[i].files.settle(list, preview, preview_h, dt) || any
+        s.panes[i].inner.scroll = s.panes[i].files.line * LINE
+    }
+    any
+}
+
+// The input.
+
+priv fn App.dialog_letter(mut s: App, ch: str) {
+    let copied: Option<(str, str)> = .None
+    match s.dialog {
+        .Rename { .. } => s.line.type_in(ch)
+        .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
+        .Menu => { let key = ch.clone(); s.menu_key(key); return }
+        .Help => s.dialog = .Nothing
+        .Sound => { let key = ch.clone(); s.sound_key(key); return }
+        _ => {}
+    }
+    if copied is .Some((label, value)) {
+        s.dialog = .Nothing
+        if label == "Contents" { s.wishes.push(.CopyContents { path: s.panes[s.active].files.path() }) } else {
+            s.say("Copied $value")
+            s.wishes.push(.Copy { text: value })
+        }
+    }
+}
+
+priv fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    if key is .Escape {
+        s.dialog = .Nothing
+        return
+    }
+    if key is .Enter {
+        if s.dialog is .Sound { return }
+        let was = std.mem.replace(mut s.dialog, Dialog.Nothing)
+        match was {
+            .Trash { paths } => s.wishes.push(.Trash { paths })
+            .Rename { from } => {
+                let to = s.line.text.trim().clone()
+                if to.is_empty() || to.contains("/") { s.say("This is no name", true) } else if to != bfiles.files.last(from) {
+                    s.wishes.push(.Rename { to: bfiles.files.join(bfiles.files.parent(from) ?? "/", to), from })
+                }
+            }
+            _ => {}
+        }
+        return
+    }
+    if key is .Space && s.dialog is .Sound {
+        s.toggle_play()
+        return
+    }
+    if key is .Tab && s.dialog is .Menu {
+        s.menu_key("tab")
+        return
+    }
+    if s.dialog is .Rename { .. } { s.line.key(key, mods) }
+}
+
+priv fn App.letter(mut s: App, ch: str) {
+    if s.leader is .Waits { first } {
+        let before = first.clone()
+        s.leader_key(before, ch)
+        return
+    }
+    if !(s.dialog is .Nothing) {
+        s.dialog_letter(ch)
+        return
+    }
+    let i = s.active
+    if s.panes[i].program == .Files && s.panes[i].files.is_searching {
+        s.panes[i].files.search.type_in(ch)
+        s.searched()
+        return
+    }
+    match ch {
+        "1" => s.single_pane()
+        "2" => s.open_pane()
+        "w" => s.next_pane()
+        "=" => s.wishes.push(.Browser)
+        "?" => s.dialog = .Help
+        "+" => { for p in 0..s.panes.len() { s.wishes.push(.List { pane: p }) }; s.say("Reloaded") }
+        "4" | "6" | "-" => s.say("$ch is only in Kotlin Explorer")
+        _ => if s.panes[i].program == .Files { s.files_letter(ch) }
+    }
+}
+
+priv fn App.searched(mut s: App) {
+    let i = s.active
+    let name = s.panes[i].files.name()
+    s.panes[i].files.is_free = false
+    s.panes[i].files.is_new = true
+    s.panes[i].files.refresh(name)
+}
+
+/// Fast typing brings several characters at once.
+priv fn App.text(mut s: App, text: str) {
+    let from: u64 = 0
+    while from < text.len() {
+        let to = from + 1
+        while to < text.len() && !std.text.is_char_boundary(text, to) { to += 1 }
+        s.letter(text[from..to].clone())
+        from = to
+    }
+}
+
+priv fn letter_of(key: ui.KeyIn) -> str {
+    let name = ""
+    if key is .Char { ch } { std.text.push_char(mut name, std.text.Char.check(ch) ?? '?') }
+    name
+}
+
+priv fn App.command(mut s: App, ch: str) {
+    match ch {
+        "t" => s.open_pane()
+        "w" => s.close_pane()
+        "q" => s.wishes.push(.Quit)
+        "f" => if s.program() == .Files { s.switch_to(.Terminal) } else { s.switch_to(.Files) }
+        "v" => if s.program() == .Files { s.wishes.push(.GoToClipboard) } else { s.wishes.push(.PasteToTerminal) }
+        "-" => s.next_pane()
+        _ => {}
+    }
+}
+
+priv fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
+    if mods.cmd && key is .Char { .. } {
+        let ch = letter_of(key)
+        s.command(ch)
+        return
+    }
+    if !(s.leader is .Off) {
+        if key is .Escape { s.leader = .Off }
+        return
+    }
+    if !(s.dialog is .Nothing) {
+        s.dialog_key(key, mods)
+        return
+    }
+    let i = s.active
+    if s.panes[i].program == .Terminal {
+        match key {
+            .Enter => s.types_in_terminal = true
+            .Space => s.leader = .Waits { first: "" }
+            _ => {}
+        }
+        return
+    }
+    if s.panes[i].files.is_searching {
+        match key {
+            .Escape => {
+                s.panes[i].files.search = Line {}
+                s.panes[i].files.is_searching = false
+            }
+            .Enter => s.panes[i].files.is_searching = false
+            _ => s.panes[i].files.search.key(key, mods)
+        }
+        s.searched()
+        return
+    }
+    match key {
+        .Char { .. } if mods.ctrl => { let ch = letter_of(key); if s.panes[i].files.in_preview && is_held_key(ch) { s.files_letter(ch) } }
+        .Space => s.leader = .Waits { first: "" }
+        .Escape => {
+            s.held.clear()
+            if s.panes[i].files.in_preview { s.panes[i].files.in_preview = false } else if !s.panes[i].files.search.text.is_empty() {
+                s.panes[i].files.search = Line {}
+                s.searched()
+            }
+        }
+        .Enter | .Right => if !repeat { s.enter() }
+        .Left => s.dir_back()
+        .Up => s.files_arrow("c", repeat)
+        .Down => s.files_arrow("t", repeat)
+        .Tab => s.panes[i].files.is_wide = !s.panes[i].files.is_wide
+        _ => {}
+    }
+}
+
+/// The arrows never hold, their release has another name.
+priv fn App.files_arrow(mut s: App, ch: str, _repeat: bool) {
+    if s.panes[s.active].files.in_preview { s.hold(ch, 0.04) } else { s.files_letter(ch) }
+}
+
+priv fn App.released(mut s: App, key: ui.KeyIn) {
+    let ch = std.text.ascii_lower_str(letter_of(key))
+    let kept: Vec<str> = []
+    for h in s.held { if h != ch { kept.push(h.clone()) } }
+    s.held = kept
+}
+
+priv fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+/// Takes the scrollbar at this place. Beside its thumb, the thumb jumps there.
+priv fn App.take_bar(mut s: App, i: u64, x: f32, y: f32) -> bool {
+    let (list, preview) = s.areas(i)
+    for is_text in [false, true] {
+        let found = if is_text { text_bar(s.panes[i], preview) } else { list_bar(s.panes[i].files, list) }
+        let .Some(b) = found else { continue }
+        if !inside(ui.Rect.new(b.track.x - 3.0, b.track.y, b.track.w + 6.0, b.track.h), x, y) { continue }
+        let grab = if y >= b.thumb.y && y < b.thumb.y + b.thumb.h { y - b.thumb.y } else { b.thumb.h / 2.0 }
+        s.drag = .Bar { pane: i, is_text, grab }
+        s.move_bar(i, is_text, y - grab)
+        return true
+    }
+    false
+}
+
+priv fn App.move_bar(mut s: App, i: u64, is_text: bool, top: f32) {
+    if i >= s.panes.len() { return }
+    let (list, preview) = s.areas(i)
+    let found = if is_text { text_bar(s.panes[i], preview) } else { list_bar(s.panes[i].files, list) }
+    let .Some(b) = found else { return }
+    let part = (top - b.track.y) / std.f32.max(b.track.h - b.thumb.h, 1.0)
+    let to = std.f32.max(std.f32.min(part, 1.0), 0.0) * b.most
+    if is_text { s.panes[i].files.line = to / LINE } else {
+        s.panes[i].files.is_free = true
+        s.panes[i].files.scroll = to
+    }
+}
+
+priv fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
+    if s.dialog is .Sound {
+        let (_, tile) = s.sound_box()
+        if s.sound.cover_w == 0.0 && inside(ui.Rect.new(tile.x, tile.y, tile.w + 10.0, tile.h + 10.0), x, y) { s.toggle_play() }
+    }
+    if !(s.dialog is .Nothing) { return }
+    for i in 0..s.panes.len() { if inside(s.pane_rect(i), x, y) { s.active = i } }
+    let i = s.active
+    if s.panes[i].program == .Terminal {
+        s.types_in_terminal = true
+        return
+    }
+    if s.take_bar(i, x, y) { return }
+    let (list, preview) = s.areas(i)
+    if inside(preview, x, y) && s.panes[i].files.kind().has_picture() {
+        s.panes[i].files.in_preview = true
+        if clicks == 2 { s.panes[i].files.reset_view() }
+        s.drag = .Picture
+        s.from_x = x
+        s.from_y = y
+        return
+    }
+    if !inside(list, x, y) { return }
+    s.panes[i].files.in_preview = false
+    let below = y - list.y + s.panes[i].files.scroll
+    if below >= s.panes[i].files.whole() { return }
+    let row = s.panes[i].files.row_at(below)
+    let at = if s.panes[i].files.thumbs == .Grid {
+        row * s.panes[i].files.columns + std.num.min(((x - list.x) / (list.w / s.panes[i].files.columns.to_f32())).to_u64(), s.panes[i].files.columns - 1)
+    } else { row }
+    if at < s.panes[i].files.shown.len() {
+        s.panes[i].files.pick(at)
+        // It is seen already, so the rows stay under the mouse.
+        s.panes[i].files.is_free = true
+        if clicks == 2 { s.enter() }
+    }
+}
+
+priv fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
+    if !(s.dialog is .Nothing) { return }
+    let still_swings = s.mutes_wheel && s.now.saturating_sub(s.wheel_at) < SWING_NS
+    s.wheel_at = s.now
+    if still_swings { return }
+    s.mutes_wheel = false
+    for i in 0..s.panes.len() {
+        if !inside(s.pane_rect(i), x, y) || s.panes[i].program != .Files { continue }
+        let (list, preview) = s.areas(i)
+        if x < list.x + list.w + PAD * 0.5 {
+            s.panes[i].files.is_free = true
+            s.panes[i].files.scroll += dy
+            continue
+        }
+        if !inside(preview, x, y) { continue }
+        if s.panes[i].files.kind().has_picture() {
+            // By a part of the size, so that it feels the same when far in.
+            let zoom = s.panes[i].files.zoom * std.f32.exp(-dy * 0.01)
+            s.panes[i].files.zoom = std.f32.max(std.f32.min(zoom, MAX_ZOOM), MIN_ZOOM)
+        } else { s.panes[i].files.line += dy / LINE }
+    }
+}
+
+pub fn App.input(mut s: App, ev: ui.InputEvent) {
+    let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.dialog is .Nothing && s.leader is .Off
+    if in_terminal {
+        match ev.kind {
+            .Key { key, .. } => {
+                if key is .Escape && !ev.mods.cmd {
+                    s.types_in_terminal = false
+                    return
+                }
+                let ch = letter_of(key)
+                let is_mine = ev.mods.cmd && (ch == "f" || ch == "t" || ch == "w" || ch == "q" || ch == "v" || ch == "-")
+                if !is_mine {
+                    s.to_terminal.push(ev.clone())
+                    return
+                }
+            }
+            .Text { .. } => { s.to_terminal.push(ev.clone()); return }
+            _ => {}
+        }
+    }
+    match ev.kind {
+        .Text { text } => { s.mutes_wheel = true; s.text(text) }
+        .Key { key, repeat } => { s.mutes_wheel = true; s.key(key, ev.mods, repeat) }
+        .KeyUp { key } => s.released(key)
+        .Down { clicks, .. } => s.down(ev.x, ev.y, clicks)
+        .Move => if s.drag is .Bar { pane, is_text, grab } {
+            let (i, text, top) = (pane, is_text, ev.y - grab)
+            s.move_bar(i, text, top)
+        } else if s.drag is .Picture {
+            let i = s.active
+            s.panes[i].files.x += (ev.x - s.from_x) / s.panes[i].files.zoom
+            s.panes[i].files.y += (ev.y - s.from_y) / s.panes[i].files.zoom
+            s.from_x = ev.x
+            s.from_y = ev.y
+        }
+        .Up { .. } | .Cancel => s.drag = .Nothing
+        .Wheel { dy, .. } => s.wheel(ev.x, ev.y, dy)
+        .Blur => s.held.clear()
+        _ => {}
+    }
+}
+
+pub fn App.is_dragging(s: App) -> bool { !(s.drag is .Nothing) }
+pub fn App.is_scrolling(s: App) -> bool { s.now.saturating_sub(s.wheel_at) < SWING_NS }
+
+/// The shell has ended, so its panes show files again.
+pub fn App.terminal_ended(mut s: App) {
+    s.types_in_terminal = false
+    s.to_terminal.clear()
+    for i in 0..s.panes.len() { s.panes[i].program = .Files }
+    s.ring = [.Files]
+}

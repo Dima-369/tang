@@ -1,0 +1,761 @@
+/// `bfiles [PATH]` shows a directory, or a file in its directory.
+/// `--times` says at the end how long the frames took while a key was held.
+namespace bfiles
+
+const W: f32 = 1400.0
+const H: f32 = 860.0
+const FONT_PT: f32 = 13.0
+const TEXT_MAX: u64 = 262_144
+const LINES_MAX: u64 = 5_000
+const LOOK_NS: u64 = 2_000_000_000
+const MAX_THUMB_JOBS: u64 = 6
+const BROWSER: str = "Developer/bbrowser/bbrowser"
+
+/// What the threads are busy with, by the key of the picture.
+struct Busy {
+    photo: str = ""
+    ahead: str = ""
+    thumbs: Vec<str> = []
+    /// Until when the pixels of the last picture stay with the thread.
+    keeps: bool = false
+}
+priv fn Busy.any(b: Busy) -> bool { !b.photo.is_empty() || !b.ahead.is_empty() || !b.thumbs.is_empty() }
+
+priv fn on(mut d: bfiles.paint.Desk, move msg: bfiles.app.Msg, move cmds: ui.Cmds<bfiles.app.Msg>) -> ui.Cmds<bfiles.app.Msg> {
+    match msg { .Input { ev } => d.app.input(ev) }
+    cmds
+}
+
+priv fn read_start(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    let data = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, TEXT_MAX, mut data)?
+    data
+}
+
+priv fn is_binary(data: [u8]) -> bool {
+    for b in data { if b == 0 { return true } }
+    false
+}
+
+priv fn lines_of(data: [u8]) -> Vec<str> {
+    if is_binary(data) { return ["No text"] }
+    let out: Vec<str> = []
+    for line in std.text.from_utf8_lossy(data).split("\n") {
+        if out.len() >= LINES_MAX { break }
+        out.push(line.replace("\t", "    ").replace("\r", ""))
+    }
+    out
+}
+
+priv fn width(sh: ui.Window, name: str) -> f32 needs { ui.WindowHost } { sh.measure_text(name, bfiles.paint.NAME.size_pt, bfiles.paint.NAME.face, "") }
+
+priv fn broken(sh: ui.Window, name: str, w: f32) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    // No letter is wider than its size, so most names need no measuring.
+    if name.len().to_f32() * bfiles.paint.NAME.size_pt <= w || width(sh, name) <= w { return out }
+    let rest = name.clone()
+    while width(sh, rest) > w && rest.len() > 1 {
+        let bytes = std.bytes.of_str(rest)
+        let fits: u64 = 1
+        let over = rest.len()
+        while fits + 1 < over {
+            let mid = (fits + over) / 2
+            if width(sh, std.text.from_utf8_lossy(bytes.view_of()[0..mid])) <= w { fits = mid } else { over = mid }
+        }
+        let at = bfiles.files.break_at(rest, fits)
+        out.push(rest[0..at].trim().clone())
+        rest = rest[at..rest.len()].clone()
+    }
+    if !rest.is_empty() { out.push(rest) }
+    out
+}
+
+/// Breaks the long names of a list, only when it has another place or other entries than before.
+priv fn fit(mut f: bfiles.app.Files, list_w: f32, breaks: bool, sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let does = breaks && f.thumbs != .Grid
+    let key = "$list_w $does ${f.sort} ${f.thumbs} ${f.has_thumbs}"
+    if f.broken_for == key { return false }
+    f.broken_for = key
+    let all: Vec<Vec<str>> = []
+    if does { for e in f.all { all.push(broken(sh, e.name, list_w - bfiles.paint.name_left(f, e) - 6.0)) } }
+    f.broken = all
+    f.measure()
+    true
+}
+
+/// Like Kotlin Explorer only with one pane, there is no room beside another one.
+priv fn fit_all(mut s: bfiles.app.App, sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let any = false
+    for i in 0..s.panes.len() {
+        let (list, _) = s.areas(i)
+        let breaks = s.panes.len() == 1
+        any = fit(mut s.panes[i].files, list.w, breaks, sh) || any
+        let thumbs = inner_thumbs(s.panes[i].files.thumbs)
+        if s.panes[i].inner.thumbs != thumbs {
+            s.panes[i].inner.thumbs = thumbs
+            s.panes[i].inner.measure()
+            any = true
+        }
+    }
+    any
+}
+
+/// The preview has no room for a grid.
+priv fn inner_thumbs(t: bfiles.app.Thumbs) -> bfiles.app.Thumbs { if t == .Grid { .List } else { t } }
+
+/// The text or the entries of the selected file.
+priv fn peek(mut s: bfiles.app.App, i: u64) -> bool needs { std.sys.Fs } {
+    let .Some(e) = s.panes[i].files.entry() else { return false }
+    let shows = s.panes[i].files.shows_hidden
+    let key = "${bfiles.paint.key_of(s.panes[i].files, e)} $shows"
+    if s.panes[i].files.lines_of == key { return false }
+    s.panes[i].files.lines_of = key
+    let path = s.panes[i].files.path()
+    let next: Vec<str> = match s.panes[i].files.all[e].kind {
+        .Directory => {
+            let all = bfiles.files.list(path, shows) catch { _ => [] }
+            let last = s.remembered.get(path) ?? ""
+            let inner = bfiles.app.Files.new(path, last)
+            inner.thumbs = inner_thumbs(s.panes[i].files.thumbs)
+            inner.fill(move all)
+            // Only what was selected there is marked.
+            if last.is_empty() || inner.name() != last { inner.at = inner.shown.len() }
+            s.panes[i].inner = move inner
+            []
+        }
+        .Text => {
+            let data = read_start(path) catch { _ => std.bytes.Bytes.new() }
+            lines_of(data.view_of())
+        }
+        _ => []
+    }
+    s.panes[i].files.lines = next
+    true
+}
+
+priv fn list(mut s: bfiles.app.App, i: u64) needs { std.sys.Fs } {
+    if i >= s.panes.len() { return }
+    let dir = s.panes[i].files.dir.clone()
+    let shows = s.panes[i].files.shows_hidden
+    let all = bfiles.files.list(dir, shows) catch {
+        _ => {
+            s.say("Failed to list ${s.short(dir)}", true)
+            []
+        }
+    }
+    s.panes[i].files.fill(move all)
+}
+
+priv fn list_all(mut s: bfiles.app.App) needs { std.sys.Fs } { for i in 0..s.panes.len() { list(mut s, i) } }
+
+priv fn changed_at(dir: str) -> i64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(dir) catch { _ => return 0 }
+    st.modified.ns
+}
+
+/// Moves on to a neighbour, never over a file which is there.
+priv fn rename(mut s: bfiles.app.App, from: str, to: str) needs { std.sys.Fs } {
+    let is_case = std.text.eq_fold(from, to)
+    if !is_case && (std.sys.Fs.exists(to) catch { _ => true }) {
+        s.say("${bfiles.files.last(to)} exists already", true)
+        return
+    }
+    if (try std.sys.Fs.rename(from, to)) is .Err(_) {
+        s.say("Failed to rename", true)
+        return
+    }
+    let i = s.active
+    s.panes[i].files.want = bfiles.files.last(to)
+    list_all(mut s)
+}
+
+priv fn go_to(mut s: bfiles.app.App, typed: str) needs { std.sys.Fs } {
+    let t = typed.trim()
+    let path = if t == "~" { s.home.clone() } else if t.starts_with("~/") { "${s.home}${t[1..t.len()]}" } else { t.clone() }
+    let st = std.sys.Fs.stat(path) catch {
+        _ => {
+            s.say("The clipboard has no path which exists", true)
+            return
+        }
+    }
+    if !path.starts_with("/") { s.say("The clipboard has no path which exists", true) } else if st.kind is .Dir { s.show_dir(path, "") } else {
+        s.show_dir(bfiles.files.parent(path) ?? "/", bfiles.files.last(path))
+    }
+}
+
+priv fn metrics(sh: ui.Window) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let base = ui.terminal.CellMetrics.default_mono()
+    let w = sh.measure_text("MMMMMMMMMM", FONT_PT, bfiles.paint.MONO, "") / 10.0
+    let m = ui.terminal.CellMetrics { cell_w: if w > 2.0 { w } else { base.cell_w }, scale_factor: 2.0, ..base }
+    if sh.font_metrics(FONT_PT, bfiles.paint.MONO) is .Some(f) {
+        if f.valid() { return ui.terminal.CellMetrics { cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..m } }
+    }
+    m
+}
+
+/// The picture is read as large as it is on the screen, then twice, four times ... as large while someone zooms in.
+priv fn wanted_edge(box: ui.Rect, p: Option<bfiles.shelf.Picture>, f: bfiles.app.Files, scale: f32) -> u32 {
+    let base = std.num.max((std.f32.max(box.w, box.h) * scale / 256.0).to_u32() + 1, 1) * 256
+    let .Some(known) = p else { return base }
+    if known.is_broken() { return 0 }
+    let at = bfiles.paint.placed(box, known.w, known.h, f)
+    let need = std.f32.max(at.w, at.h) * scale
+    let edge = base
+    while edge.to_f32() < need && edge < bfiles.photo.MAX_EDGE { edge *= 2 }
+    std.num.min(std.num.min(edge, bfiles.photo.MAX_EDGE), std.num.max(known.w, known.h))
+}
+
+priv fn job(f: bfiles.app.Files, i: u64, edge: u32, is_thumb: bool, keep: bool) -> bfiles.photo.Job {
+    let name = f.all[i].name
+    bfiles.photo.Job { key: bfiles.paint.key_of(f, i), path: bfiles.files.join(f.dir, name), edge, is_own: bfiles.files.is_own_photo(name), is_thumb, keep }
+}
+
+/// Gives the threads what is seen first, then the neighbours. Never more than they can do, so nothing old waits in a queue.
+priv fn plan(mut d: bfiles.paint.Desk, mut b: Busy, photos: std.sync.Channel<bfiles.photo.Job>, ahead: std.sync.Channel<bfiles.photo.Job>, thumbs: std.sync.Channel<bfiles.photo.Job>, scale: f32) {
+    let s = d.app
+    for step in 0..s.panes.len() {
+        let i = (s.active + step) % s.panes.len()
+        if s.panes[i].program != .Files { continue }
+        let f = s.panes[i].files
+        let (list, preview) = s.areas(i)
+        // A cover is at most 300 wide.
+        let box = if f.kind() == .Audio { ui.Rect.new(0.0, 0.0, 300.0, 300.0) } else { bfiles.app.picture_box(preview) }
+        if f.entry() is .Some(e) {
+            if f.all[e].kind.is_read() && b.photo.is_empty() {
+                let key = bfiles.paint.key_of(f, e)
+                let known = d.photos.get(key)
+                let edge = wanted_edge(box, known, f, scale)
+                let has = if known is .Some(p) { p.edge } else { 0 }
+                if edge > has && b.ahead != key {
+                    let keep = i == s.active && f.in_preview
+                    b.photo = key
+                    b.keeps = b.keeps || keep
+                    let _ = photos.send(job(f, e, edge, false, keep))
+                }
+            }
+        }
+        if step == 0 && b.photo.is_empty() && b.ahead.is_empty() {
+            for k in [f.at + 1, f.at.saturating_sub(1)] {
+                if k >= f.shown.len() || !b.ahead.is_empty() { continue }
+                let e = f.shown[k]
+                if f.all[e].kind.is_read() && d.photos.get(bfiles.paint.key_of(f, e)) is .None {
+                    b.ahead = bfiles.paint.key_of(f, e)
+                    let _ = ahead.send(job(f, e, wanted_edge(box, .None, f, scale), false, false))
+                }
+            }
+        }
+        for is_inner in [false, true] {
+            if is_inner && f.kind() != .Directory { continue }
+            let f = if is_inner { s.panes[i].inner } else { s.panes[i].files }
+            if f.thumbs == .No { continue }
+            let (first, last) = bfiles.paint.in_sight(f, if is_inner { bfiles.app.text_box(preview) } else { list })
+            for k in first..last {
+                if b.thumbs.len() >= MAX_THUMB_JOBS { break }
+                let e = f.shown[k]
+                let key = bfiles.paint.key_of(f, e)
+                if f.all[e].kind.is_read() && d.thumbs.get(key) is .None && !b.thumbs.contains(key) {
+                    let _ = thumbs.send(job(f, e, (bfiles.app.THUMB * scale * 2.0).to_u32(), true, false))
+                    b.thumbs.push(key)
+                }
+            }
+        }
+    }
+}
+
+priv fn keep_in_sight(mut d: bfiles.paint.Desk) {
+    for i in 0..d.app.panes.len() {
+        let f = d.app.panes[i].files
+        let .Some(e) = f.entry() else { continue }
+        let .Some(p) = d.photos.get(bfiles.paint.key_of(f, e)) else { continue }
+        if p.is_broken() { continue }
+        let (_, preview) = d.app.areas(i)
+        let (x, y) = bfiles.paint.limits(bfiles.app.picture_box(preview), p.w, p.h, f)
+        d.app.panes[i].files.x = std.f32.max(std.f32.min(d.app.panes[i].files.x, x), -x)
+        d.app.panes[i].files.y = std.f32.max(std.f32.min(d.app.panes[i].files.y, y), -y)
+    }
+}
+
+/// Puts what the threads have made on the GPU. One big picture per round, a copy of 96 MB takes its time.
+priv fn collect(mut d: bfiles.paint.Desk, mut b: Busy, mut sh: ui.Window, done: std.sync.Channel<bfiles.photo.Done>) -> bool needs { ui.WindowHost } {
+    let any = false
+    loop {
+        let got = done.try_recv()
+        let .Ok(x) = move got else { return any }
+        any = true
+        let key = x.key.clone()
+        if x.facts is .Some(facts) { d.facts.insert(key.clone(), facts.clone()) }
+        if x.is_thumb {
+            let left: Vec<str> = []
+            for t in b.thumbs { if t != key { left.push(t.clone()) } }
+            b.thumbs = left
+            d.thumbs.put(mut sh, key, x)
+            continue
+        }
+        if b.photo == key { b.photo = "" }
+        if b.ahead == key { b.ahead = "" }
+        // A broken larger size must not take away the smaller one.
+        if x.made is .Some(_) || d.photos.get(key) is .None { d.photos.put(mut sh, key, x) }
+        return true
+    }
+}
+
+priv fn term_key(key: ui.KeyIn) -> Option<vt.Key> {
+    match key {
+        .Tab => .Some(.Tab)
+        .Enter => .Some(.Enter)
+        .Escape => .Some(.Escape)
+        .Backspace => .Some(.Backspace)
+        .Insert => .Some(.Insert)
+        .Delete => .Some(.Delete)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .F { n } => .Some(.F(n))
+        .Space => .Some(.Char(32))
+        .Char { ch } => .Some(.Char(ch))
+        .Hotkey { .. } => .None
+    }
+}
+
+priv fn term_input(ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> {
+    let c: u32 = 'c'
+    let l: u32 = 'l'
+    match ev.kind {
+        .Text { text } => .Some(.Commit { text: text.clone(), composed: false })
+        .Key { key, repeat } => {
+            if key is .Space && !ev.mods.ctrl { return .Some(.Commit { text: " ", composed: false }) }
+            // Cmd Escape and Cmd L are the Escape of the program.
+            let is_escape = ev.mods.cmd && (key is .Escape || key == (ui.KeyIn.Char { ch: l }))
+            if is_escape { return .Some(.Key(vt.KeyEvent { key: .Escape })) }
+            if ev.mods.cmd { return if key == (ui.KeyIn.Char { ch: c }) { .Some(.Copy) } else { .None } }
+            let k = term_key(key)?
+            .Some(.Key(vt.KeyEvent { key: k, mods: vt.KeyMods { shift: ev.mods.shift, alt: ev.mods.opt, ctrl: ev.mods.ctrl }, action: if repeat { .Repeat } else { .Press } }))
+        }
+        _ => .None
+    }
+}
+
+/// Keys to the shell and its output to the screen. True when something has to be drawn, false in the second when it ended.
+priv fn run_term(mut d: bfiles.paint.Desk, mut shell: ui.terminal.LocalSession, sh: ui.Window, mut room: std.bytes.Bytes, now: u64) -> (bool, bool) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+    let actions: Vec<ui.terminal.PaneAction> = []
+    let any = false
+    let lives = true
+    let events: Vec<ui.InputEvent> = std.mem.replace(mut d.app.to_terminal, [])
+    for ev in events {
+        if term_input(ev) is .Some(input) { d.term.handle_input(input, now, mut actions) }
+        any = true
+    }
+    // At most 1 MB per round, so that the window stays quick.
+    for _ in 0..16 {
+        room.clear()
+        let got = shell.poll_read(mut room) catch { _ => ui.terminal.PollRead.Eof }
+        if got is .Eof { lives = false }
+        if room.len() == 0 { break }
+        d.term.feed(room.view_of(), now, mut actions)
+        any = true
+    }
+    d.term.tick(now, mut actions)
+    for a in actions {
+        match a {
+            .SendBytes(bytes) => { let _ = shell.send(bytes.view_of()) catch { _ => 0 } }
+            .ResizePty { size, pixels } => { let _ = try shell.resize(size, pixels) }
+            .CopyText(text) => { let _ = sh.clipboard_write(text) }
+            _ => {}
+        }
+        any = true
+    }
+    if shell.has_pending_tx() { let _ = try shell.flush_tx() }
+    (any, lives)
+}
+
+/// Good enough to pick a song.
+priv fn chance(below: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000 % std.num.max(below, 1) }
+
+priv fn play(mut s: bfiles.app.App, path: str, permille: u32) needs { std.sys.Fs, bfiles.mac.Mac } {
+    let cover = path.clone()
+    let base = path[0..path.len() - bfiles.files.extension(path).len()].clone()
+    // yt-dlp puts them beside the sound.
+    for end in ["webp", "jpg"] {
+        let beside = "$base$end"
+        if std.sys.Fs.exists(beside) catch { _ => false } { cover = beside }
+    }
+    s.sound = bfiles.sound.Player { path: path.clone(), state: .Loading, cover, is_quiet: s.sound.is_quiet, loops: s.sound.loops, is_random: s.sound.is_random }
+    bfiles.mac.Mac.sound_play(path[0..path.len()], permille, s.sound.volume())
+}
+
+/// Another sound of the directory of the track, or of the pane when nothing plays.
+priv fn play_random(mut s: bfiles.app.App) needs { std.sys.Fs, std.sys.Clock, bfiles.mac.Mac } {
+    let dir = if s.sound.path.is_empty() { s.panes[s.active].files.dir.clone() } else { bfiles.files.parent(s.sound.path) ?? "/" }
+    let all = bfiles.files.list(dir, false) catch { _ => [] }
+    let tracks: Vec<str> = []
+    for e in all {
+        let path = bfiles.files.join(dir, e.name)
+        if e.kind == .Audio && path != s.sound.path { tracks.push(path) }
+    }
+    if tracks.is_empty() {
+        s.sound.is_random = false
+        s.say("No tracks found")
+        return
+    }
+    let next = tracks[chance(tracks.len())].clone()
+    s.say("Playing ${bfiles.files.stem(bfiles.files.last(next))}")
+    play(mut s, next, chance(800).to_u32())
+}
+
+/// How far the player is. True when something has to be drawn.
+priv fn hear(mut d: bfiles.paint.Desk) -> bool needs { std.sys.Fs, std.sys.Clock, bfiles.mac.Mac } {
+    if d.app.sound.path.is_empty() { return false }
+    let at: u64 = 0
+    let all: u64 = 0
+    let code = bfiles.mac.Mac.sound_state(mut at, mut all)
+    if code == 1 { return false }
+    if code == 2 || code == 3 {
+        let state: bfiles.sound.State = if code == 2 { .Playing } else { .Paused }
+        // Only what is seen: the seconds, and each pixel of the bar.
+        let step = if d.app.sound.cover_w > 0.0 { 1_000 } else { std.num.max(std.num.min(all / 600, 1_000), 1) }
+        let moved = d.app.sound.state != state || (d.app.dialog is .Sound && (d.app.sound.at / step != at / step || d.app.sound.at / 1_000 != at / 1_000))
+        d.app.sound.state = state
+        d.app.sound.at = at
+        d.app.sound.all = all
+        return moved
+    }
+    let path = d.app.sound.path.clone()
+    if code == 5 {
+        d.app.forget_track()
+        bfiles.mac.Mac.sound_stop()
+        d.app.say("Failed to play ${bfiles.files.last(path)}", true)
+    } else if d.app.sound.loops { play(mut d.app, path, 0) } else if d.app.sound.is_random { play_random(mut d.app) } else {
+        d.app.forget_track()
+        bfiles.mac.Mac.sound_stop()
+    }
+    true
+}
+
+/// The cover of the track, for its dialog.
+priv fn plan_cover(mut d: bfiles.paint.Desk, mut b: Busy, photos: std.sync.Channel<bfiles.photo.Job>) {
+    if !(d.app.dialog is .Sound) || d.app.sound.path.is_empty() { return }
+    let key = bfiles.paint.cover_key(d.app.sound.path)
+    if d.photos.get(key) is .Some(p) {
+        d.app.sound.cover_w = p.w.to_f32()
+        d.app.sound.cover_h = p.h.to_f32()
+    } else if b.photo.is_empty() {
+        b.photo = key.clone()
+        let path = d.app.sound.cover.clone()
+        let _ = photos.send(bfiles.photo.Job { key, path, edge: 1024, is_own: bfiles.files.is_own_photo(path) })
+    }
+}
+
+/// The icons are drawn when they are seen for the first time.
+priv fn need_icon(mut d: bfiles.paint.Desk, mut sh: ui.Window, key: str) needs { ui.WindowHost, bfiles.mac.Pictures } {
+    if d.icons.get_cloned_str(key) is .Some(_) { return }
+    let is_big = key.starts_with("big ")
+    let made = bfiles.mac.svg(bfiles.icons.svg(if is_big { key[4..key.len()].clone() } else { key.clone() }), if is_big { 72 } else { 48 })
+    let id = if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }
+    d.icons.insert(key.clone(), id)
+}
+
+priv fn need_icons(mut d: bfiles.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, bfiles.mac.Pictures } {
+    let keys: Vec<str> = [bfiles.icons.MARK.clone(), bfiles.icons.CORNER_DOC.clone(), bfiles.icons.CORNER_VIDEO.clone()]
+    for i in 0..d.app.panes.len() {
+        let (list, preview) = d.app.areas(i)
+        for is_inner in [false, true] {
+            if is_inner && d.app.panes[i].files.kind() != .Directory { continue }
+            let f = if is_inner { d.app.panes[i].inner } else { d.app.panes[i].files }
+            let (first, last) = bfiles.paint.in_sight(f, if is_inner { bfiles.app.text_box(preview) } else { list })
+            for k in first..last {
+                let key = bfiles.icons.key_of(f.all[f.shown[k]])
+                if keys.contains(key) { continue }
+                if f.thumbs != .No { keys.push("big $key") }
+                keys.push(key)
+            }
+        }
+    }
+    for key in keys { need_icon(mut d, mut sh, key) }
+}
+
+priv fn drawn(mut sh: ui.Window, which: u32, w: u32, h: u32) -> ui.ImageId needs { ui.WindowHost, bfiles.mac.Pictures } {
+    let .Some(m) = bfiles.mac.drawing(which, w, h) else { return ui.ImageId.none() }
+    sh.upload_image(m.pixels.view_of(), w.to_u64(), h.to_u64())
+}
+
+priv fn fulfil(mut d: bfiles.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>, sh: ui.Window) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, bfiles.mac.Mac, pty.PtySys, std.os.Libc } {
+    if d.app.wishes.is_empty() { return true }
+    while d.app.wishes.len() > 0 {
+        let now: Vec<bfiles.app.Wish> = std.mem.replace(mut d.app.wishes, [])
+        for wish in now {
+            match wish {
+                .List { pane } => list(mut d.app, pane)
+                .Trash { paths } => {
+                    let failed: u64 = 0
+                    for p in paths { if bfiles.mac.Mac.trash(p[0..p.len()]) == 0 { failed += 1 } }
+                    let left: Vec<str> = []
+                    for m in d.app.marked { if !paths.contains(m) { left.push(m.clone()) } }
+                    d.app.marked = left
+                    let i = d.app.active
+                    d.app.panes[i].files.in_preview = false
+                    list_all(mut d.app)
+                    if failed > 0 { d.app.say("Failed to trash $failed", true) } else { d.app.say("Trashed ${paths.len()}") }
+                }
+                .Rename { from, to } => rename(mut d.app, from, to)
+                .Open { path } => if bfiles.mac.Mac.open(path[0..path.len()]) == 0 { d.app.say("No app opens this", true) }
+                .Reveal { path } => { let _ = bfiles.mac.Mac.reveal(path[0..path.len()]) }
+                .Copy { text } => { let _ = sh.clipboard_write(text) }
+                .CopyContents { path } => {
+                    let data = std.sys.Fs.read(path) catch { _ => [] }
+                    let _ = sh.clipboard_write(std.text.from_utf8_lossy(data))
+                    d.app.say("Copied the contents")
+                }
+                .GoToClipboard => go_to(mut d.app, sh.clipboard_read() ?? "")
+                .Browser => {
+                    let path = "${d.app.home}/$BROWSER"
+                    if bfiles.mac.Mac.launch(path[0..path.len()]) == 0 { d.app.say("Can not start $path", true) }
+                }
+                .Terminal { dir } => if shells.is_empty() {
+                    let size = d.term.metrics.grid_for(600.0, 700.0)
+                    d.term = fresh_term(sh)
+                    let made = try ui.terminal.LocalSession.spawn(std.sys.Env.var("SHELL") ?? "/bin/zsh", ["-il"], dir, size)
+                    match move made {
+                        .Ok(shell) => shells.push(move shell)
+                        .Err(_) => d.app.say("The shell does not start", true)
+                    }
+                }
+                .PasteToTerminal => {
+                    let actions: Vec<ui.terminal.PaneAction> = []
+                    d.term.handle_input(.Paste(sh.clipboard_read() ?? ""), d.app.now, mut actions)
+                    for a in actions { if a is .SendBytes(bytes) && !shells.is_empty() { let _ = shells[0].send(bytes.view_of()) catch { _ => 0 } } }
+                }
+                .Play { path, permille } => play(mut d.app, path, permille)
+                .PlayRandom => play_random(mut d.app)
+                .TogglePlay => bfiles.mac.Mac.sound_toggle()
+                .Seek { ms } => bfiles.mac.Mac.sound_seek(ms)
+                .SeekRandom => bfiles.mac.Mac.sound_seek(d.app.sound.all * chance(800) / 1000)
+                .StopPlay => bfiles.mac.Mac.sound_stop()
+                .Volume => bfiles.mac.Mac.sound_volume(d.app.sound.volume())
+                .Quit => return false
+            }
+        }
+    }
+    true
+}
+
+priv fn fresh_term(sh: ui.Window) -> ui.terminal.PaneState needs { ui.WindowHost } {
+    let term = ui.terminal.PaneState.new(30, 90, .Dark)
+    term.set_metrics(metrics(sh), FONT_PT)
+    term
+}
+
+priv fn spawn_worker(jobs: std.sync.Channel<bfiles.photo.Job>, done: std.sync.Channel<bfiles.photo.Done>) -> Option<std.sys.Thread<u8>> needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, bfiles.mac.Pictures } {
+    let from = jobs.with_receiver { r => r.share() }
+    let to = done.sink()
+    match std.sys.Thread.spawn((move from, move to), { move ends =>
+        let (r, s) = move ends
+        bfiles.photo.worker(r, s)
+        std.sync.Receiver.release(move r)
+        std.sync.Sink.release(move s)
+        0u8
+    }) {
+        .Ok(t) => .Some(move t)
+        .Err(e) => {
+            let (r, s) = move e.arg
+            std.sync.Receiver.release(move r)
+            std.sync.Sink.release(move s)
+            .None
+        }
+    }
+}
+
+priv fn say_times(mut frames: Vec<f32>) needs { std.sys.Stdio } {
+    if frames.is_empty() { return }
+    frames.sort_by({ (a: f32, b: f32) -> std.Ordering => (a * 1000.0).to_u64().cmp((b * 1000.0).to_u64()) })
+    let last = frames.len() - 1
+    std.sys.Stdio.eprintln("${frames.len()} frames, ms: median ${frames[last / 2]}, 99 % ${frames[last * 99 / 100]}, slowest ${frames[last]}")
+}
+
+/// Does the next word of the script. False when it is over.
+priv fn follow(mut script: bfiles.script.Script, now: u64, mut w: ui.Scene<bfiles.app.Msg>, mut d: bfiles.paint.Desk, sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Stdio } {
+    match script.next(now) {
+        .Nothing => {}
+        .Keys { events, mods } => {
+            for kind in events { d.app.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods, time_ns: now }) }
+            w.invalidate()
+        }
+        .Mouse { inputs } => { for input in inputs { w.input_with(mut d, input, bfiles.paint.draw, on) } }
+        .Shot { path } => if !sh.screenshot(path) { std.sys.Stdio.eprintln("No picture $path") }
+        .Quit => return false
+    }
+    true
+}
+
+priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfiles.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, pty.PtySys, std.os.Libc } {
+    let sh = ui.Window.open(W, H, "bfiles", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    let wall = std.time.Timestamp { ns: std.time.wall_ns() }
+    let here = std.time.local(wall) catch { _ => std.time.utc(wall) }
+    let d = bfiles.paint.Desk {
+        app: bfiles.app.App.new(home, dir, want)
+        photos: bfiles.shelf.Shelf.new(8)
+        thumbs: bfiles.shelf.Shelf.new(200)
+        term: fresh_term(sh)
+        offset: seconds(here) - seconds(std.time.utc(wall))
+        art: bfiles.paint.Art { tile: drawn(mut sh, 0, 300, 300), small_tile: drawn(mut sh, 0, 128, 128), play: drawn(mut sh, 1, 104, 104), pause: drawn(mut sh, 2, 104, 104), bar: drawn(mut sh, 3, 600, 12) }
+    }
+    let photos = std.sync.Channel.new<bfiles.photo.Job>(4)
+    let ahead = std.sync.Channel.new<bfiles.photo.Job>(4)
+    let thumbs = std.sync.Channel.new<bfiles.photo.Job>(16)
+    let done = std.sync.Channel.new<bfiles.photo.Done>(32)
+    let threads: Vec<std.sys.Thread<u8>> = []
+    if spawn_worker(photos, done) is .Some(t) { threads.push(move t) }
+    if spawn_worker(ahead, done) is .Some(t) { threads.push(move t) }
+    if spawn_worker(thumbs, done) is .Some(t) { threads.push(move t) }
+    if spawn_worker(thumbs, done) is .Some(t) { threads.push(move t) }
+
+    let shells: Vec<ui.terminal.LocalSession> = []
+    let wake: Option<ui.FdWake> = .None
+    let b = Busy {}
+    let w = ui.Scene.open<bfiles.app.Msg>(512, W, H)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let room = std.bytes.Bytes.new()
+    let text = ui.OutlineText {}
+    let page = ui.key("page")
+    let before = std.sys.Clock.now()
+    let looked = before
+    let times: Vec<i64> = []
+    let lively: u64 = 30
+    let frames: Vec<f32> = []
+    let was_moving = false
+    let rested = true
+    let term_w: f32 = 0.0
+    let term_h: f32 = 0.0
+    loop {
+        let size = w.draft.vp()
+        // macOS makes a window smaller which does not fit on the screen.
+        let resized = size.w != d.app.w || size.h != d.app.h
+        d.app.w = size.w
+        d.app.h = size.h
+        let now = std.sys.Clock.now()
+        // After a rest the first frame is one like all others, else half of a movement would be over in it.
+        let dt = if rested { 0.016 } else { std.f32.min((now - before).to_f32() / 1.0e9, 0.05) }
+        let moves = d.app.is_moving() || d.app.is_scrolling()
+        if times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
+        was_moving = moves
+        before = now
+        if !fulfil(mut d, mut shells, sh) { break }
+        // Before the tick, so that the list goes to its place with the right heights.
+        let changed = fit_all(mut d.app, sh) || resized
+        changed = d.app.tick(now, dt) || changed
+        changed = collect(mut d, mut b, mut sh, done) || changed
+        changed = hear(mut d) || changed
+        plan_cover(mut d, mut b, photos)
+        for i in 0..d.app.panes.len() { if d.app.panes[i].program == .Files { changed = peek(mut d.app, i) || changed } }
+        keep_in_sight(mut d)
+        need_icons(mut d, mut sh)
+        plan(mut d, mut b, photos, ahead, thumbs, 2.0)
+        if b.keeps && !d.app.panes[d.app.active].files.in_preview && b.photo.is_empty() {
+            // Nobody zooms any more, so the thread lets the pixels go.
+            b.keeps = false
+            let _ = photos.send(bfiles.photo.Job { key: "", path: "", edge: 0, is_own: true })
+        }
+        if !shells.is_empty() {
+            if wake is .None && shells[0].wait_handle().as_raw_fd() is .Some(fd) { wake = sh.watch_fd(fd) }
+            for i in 0..d.app.panes.len() {
+                if d.app.panes[i].program == .Terminal {
+                    let at = bfiles.paint.term_box(d.app, i)
+                    if at.w != term_w || at.h != term_h {
+                        term_w = at.w
+                        term_h = at.h
+                        let actions: Vec<ui.terminal.PaneAction> = []
+                        d.term.handle_input(.Resize { width_pt: at.w, height_pt: at.h }, now, mut actions)
+                        lively = 30
+                    }
+                }
+            }
+            let (moved, lives) = run_term(mut d, mut shells[0], sh, mut room, now)
+            changed = moved || changed
+            if !lives {
+                if wake is .Some(x) { let last = x; last.close() }
+                wake = .None
+                term_w = 0.0
+                if (try shells.pop()) is .Ok(gone) { let _ = gone.close() }
+                d.app.terminal_ended()
+                changed = true
+            } else if wake is .Some(x) { let _ = x.rearm() }
+        }
+        if now - looked > LOOK_NS {
+            looked = now
+            let next: Vec<i64> = []
+            for p in d.app.panes { next.push(changed_at(p.files.dir)) }
+            if next.len() == times.len() {
+                for i in 0..next.len() { if next[i] != times[i] { list(mut d.app, i); changed = true } }
+            }
+            times = next
+        }
+        if changed { w.invalidate() }
+        let kind = w.step_host_with(d, mut sh, bfiles.paint.draw)
+        if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        if w.focused() != page { w.input_with(mut d, .Focus { id: page }, bfiles.paint.draw, on) }
+        lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
+        let wait: u64 = if d.app.is_moving() || lively > 0 || w.wants_frame() { 8 } else if b.any() { 12 } else if d.app.sound.state == .Loading { 12 } else if d.app.sound.state == .Playing { if d.app.dialog is .Sound { 50 } else { 250 } } else if !d.app.note.is_empty() { 200 } else { 2_000 }
+        if script.is_on() { wait = std.num.min(wait, script.rest(now)) }
+        rested = wait > 12
+        let open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut(mut ev, 0, 32)
+            sh.poll_inputs_with(wait, mut into, mut w, mut d, text, bfiles.paint.draw, on)
+        }
+        if !open || w.quit { break }
+        if script.is_on() && !follow(mut script, std.sys.Clock.now(), mut w, mut d, sh) { break }
+    }
+    if wake is .Some(x) { let last = x; last.close() }
+    say_times(mut frames)
+    for shell in move shells { let _ = shell.kill_and_close() }
+    std.sync.Channel.close(photos)
+    std.sync.Channel.close(ahead)
+    std.sync.Channel.close(thumbs)
+    std.sync.Channel.close(done)
+    for t in move threads { let _ = std.sys.Thread.join(move t) }
+    std.sync.Channel.release(move photos)
+    std.sync.Channel.release(move ahead)
+    std.sync.Channel.release(move thumbs)
+    std.sync.Channel.release(move done)
+    0
+}
+
+priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures } {
+        let home = std.sys.Env.var("HOME") ?? "/"
+        let args = std.os.args()
+        let path = home.clone()
+        let times_frames = false
+        let script = bfiles.script.Script.of("")
+        let reads_script = false
+        for a in args {
+            if reads_script {
+                reads_script = false
+                let data = std.sys.Fs.read(a) catch { _ => [] }
+                script = bfiles.script.Script.of(std.text.from_utf8_lossy(data))
+                if !script.is_on() {
+                    std.sys.Stdio.eprintln("bfiles: the script $a is empty")
+                    return 1
+                }
+            } else if a == "--times" { times_frames = true } else if a == "--script" { reads_script = true } else if a != "--headless-daemon" { path = a.clone() }
+        }
+        if !path.starts_with("/") { path = bfiles.files.join(std.sys.Env.var("PWD") ?? home, path) }
+        while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+        let st = std.sys.Fs.stat(path) catch {
+            _ => {
+                std.sys.Stdio.eprintln("bfiles: there is no $path")
+                return 1
+            }
+        }
+        if st.kind is .Dir { run(path, "", home, times_frames, move script) } else { run(bfiles.files.parent(path) ?? "/", bfiles.files.last(path), home, times_frames, move script) }
+    }
+}
