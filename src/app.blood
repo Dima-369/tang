@@ -34,6 +34,8 @@ pub enum Wish {
     Copy { text: str }
     CopyContents { path: str }
     GoToClipboard
+    /// The clipboard into the text of the dialog.
+    PasteLine
     Browser
     /// The terminal starts in this directory when it does not run yet.
     Terminal { dir: str }
@@ -46,6 +48,15 @@ pub enum Wish {
     SeekRandom
     StopPlay
     Volume
+    /// The nearest directory above the path, filtered by the name below it, for `side`.
+    SideList { path: str }
+    /// Only this path in `side`, for its preview.
+    SideEntry { path: str }
+    Transfer { sources: Vec<str>, target: str, is_copy: bool, overwrites: bool }
+    /// The picker with the recent paths, only directories to move or copy there.
+    Recent { use: PickUse }
+    /// A directory or a file in its directory.
+    Show { path: str }
     Quit
 }
 
@@ -62,6 +73,10 @@ pub enum Dialog {
     Rename { from: str }
     Help
     Sound
+    Transfer { sources: Vec<str>, is_copy: bool }
+    /// These `names` are there already.
+    Overwrite { sources: Vec<str>, target: str, is_copy: bool, names: Vec<str> }
+    Pick { use: PickUse }
 }
 
 /// One line of text with a cursor.
@@ -119,9 +134,9 @@ pub struct Files {
     pub shows_hidden: bool = false
     pub sort: bfiles.files.Sort = .Name
     pub thumbs: Thumbs = .List
-    priv before_grid: Thumbs = .List
+    before_grid: Thumbs = .List
     /// Where each row begins, and the end of the last one. The grid does not need it.
-    priv tops: Vec<f32> = []
+    tops: Vec<f32> = []
     /// Some row has a picture, so the names of the others are moved to the same place.
     pub has_thumbs: bool = false
     /// The preview has the keys.
@@ -140,7 +155,7 @@ pub struct Files {
 pub fn Files.new(dir: str, want: str) -> Files { Files { dir: dir.clone(), want: want.clone() } }
 
 /// A new pane shows the same place.
-priv fn Files.twin(f: Files) -> Files {
+fn Files.twin(f: Files) -> Files {
     Files { dir: f.dir.clone(), want: f.name(), sort: f.sort, thumbs: f.thumbs, shows_hidden: f.shows_hidden }
 }
 
@@ -149,14 +164,14 @@ pub fn Files.name(f: Files) -> str { if f.entry() is .Some(i) { f.all[i].name.cl
 pub fn Files.path(f: Files) -> str { if f.entry() is .Some(i) { bfiles.files.join(f.dir, f.all[i].name) } else { "" } }
 pub fn Files.kind(f: Files) -> bfiles.files.Kind { if f.entry() is .Some(i) { f.all[i].kind } else { .Other } }
 
-priv fn Files.reset_view(mut f: Files) {
+fn Files.reset_view(mut f: Files) {
     f.zoom = 1.0
     f.x = 0.0
     f.y = 0.0
     f.line = 0.0
 }
 
-priv fn Files.pick(mut f: Files, at: u64) {
+fn Files.pick(mut f: Files, at: u64) {
     if at != f.at { f.reset_view() }
     f.at = at
     f.is_free = false
@@ -195,6 +210,18 @@ pub fn Files.measure(mut f: Files) {
     f.tops = tops
 }
 
+/// Entries which are sorted already, the first one is selected.
+pub fn Files.show(mut f: Files, dir: str, move all: Vec<bfiles.files.Entry>) {
+    f.dir = dir.clone()
+    f.all = move all
+    f.broken.clear()
+    f.at = 0
+    f.is_new = true
+    f.reset_view()
+    f.refresh("")
+    f.is_free = false
+}
+
 /// The new entries of the directory.
 pub fn Files.fill(mut f: Files, move all: Vec<bfiles.files.Entry>) {
     if !f.want.is_empty() { f.is_free = false }
@@ -207,7 +234,7 @@ pub fn Files.fill(mut f: Files, move all: Vec<bfiles.files.Entry>) {
     f.refresh(name)
 }
 
-priv fn Files.move_by(mut f: Files, by: i64) {
+fn Files.move_by(mut f: Files, by: i64) {
     if f.shown.is_empty() { return }
     let to = std.num.max(f.at.to_i64() + by, 0).to_u64()
     f.pick(std.num.min(to, f.shown.len() - 1))
@@ -232,8 +259,20 @@ pub struct App {
     pub active: u64 = 0
     pub marked: Vec<str> = []
     pub dialog: Dialog = .Nothing
-    /// The new name in the dialog.
+    /// The text in the dialog.
     pub line: Line = Line {}
+    /// The list and the preview in a dialog.
+    pub side: Pane = Pane { files: Files.new("/", "") }
+    /// The list has the keys, not the text.
+    pub side_selected: bool = false
+    pub picker: Picker = Picker {}
+    picker_free: bool = false
+    pub help_scroll: f32 = 0.0
+    help_to: f32 = 0.0
+    /// The last used paths, the newest first.
+    pub recent: Vec<str> = []
+    /// The history or the selected entries have to be saved.
+    pub is_dirty: bool = false
     pub leader: Leader = .Off
     pub note: str = ""
     pub is_error: bool = false
@@ -250,13 +289,13 @@ pub struct App {
     pub w: f32 = 1400.0
     pub h: f32 = 860.0
     pub now: u64 = 0
-    priv held: Vec<str> = []
-    priv drag: Drag = .Nothing
-    priv wheel_at: u64 = 0
+    held: Vec<str> = []
+    drag: Drag = .Nothing
+    wheel_at: u64 = 0
     /// A key was pressed, so the rest of the swing of the trackpad does not count.
-    priv mutes_wheel: bool = false
-    priv from_x: f32 = 0.0
-    priv from_y: f32 = 0.0
+    mutes_wheel: bool = false
+    from_x: f32 = 0.0
+    from_y: f32 = 0.0
 }
 
 @derive(Eq)
@@ -305,7 +344,7 @@ pub fn App.areas(s: App, i: u64) -> (ui.Rect, ui.Rect) {
 /// The part of the preview for a picture, below its name.
 pub fn picture_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 1.0, area.y + 48.0, area.w - 2.0, std.f32.max(area.h - 49.0, 1.0)) }
 
-priv fn Files.per_row(f: Files) -> u64 { if f.thumbs == .Grid { f.columns } else { 1 } }
+fn Files.per_row(f: Files) -> u64 { if f.thumbs == .Grid { f.columns } else { 1 } }
 
 /// The top of the row, counted from the first one. In the grid a row has several entries.
 pub fn Files.top(f: Files, row: u64) -> f32 {
@@ -330,7 +369,7 @@ pub fn Files.row_at(f: Files, y: f32) -> u64 {
 pub fn text_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 12.0, area.y + 50.0, area.w - 26.0, std.f32.max(area.h - 60.0, 1.0)) }
 
 /// The height of all rows.
-priv fn Files.whole(f: Files) -> f32 {
+fn Files.whole(f: Files) -> f32 {
     f.top((f.shown.len() + f.per_row() - 1) / f.per_row())
 }
 
@@ -338,7 +377,7 @@ priv fn Files.whole(f: Files) -> f32 {
 @derive(Copy)
 pub struct Bar { pub track: ui.Rect, pub thumb: ui.Rect, pub most: f32 }
 
-priv fn bar(track: ui.Rect, whole: f32, at: f32) -> Option<Bar> {
+fn bar(track: ui.Rect, whole: f32, at: f32) -> Option<Bar> {
     let most = whole - track.h
     if most < 1.0 { return .None }
     let h = std.f32.min(std.f32.max(track.h * track.h / whole, 32.0), track.h)
@@ -360,8 +399,13 @@ pub fn text_bar(p: Pane, area: ui.Rect) -> Option<Bar> {
 
 // Changes of the place.
 
-priv fn App.go(mut s: App, dir: str, want: str) {
+/// Used now, so it is the first one in the history.
+pub fn App.use_path(mut s: App, path: str) { if bfiles.store.remember(mut s.recent, path) { s.is_dirty = true } }
+
+fn App.go(mut s: App, dir: str, want: str) {
     let i = s.active
+    s.use_path(dir)
+    s.is_dirty = true
     let old = s.panes[i].files.dir.clone()
     let name = s.panes[i].files.name()
     if !name.is_empty() { s.remembered.insert(old, name) }
@@ -396,14 +440,14 @@ pub fn App.switch_to(mut s: App, to: Program) {
 
 pub fn App.program(s: App) -> Program { s.panes[s.active].program }
 
-priv fn App.next_pane(mut s: App) {
+fn App.next_pane(mut s: App) {
     if s.panes.len() == 1 { s.say("There is only one pane", true) } else {
         s.held.clear()
         s.active = (s.active + 1) % s.panes.len()
     }
 }
 
-priv fn App.open_pane(mut s: App) {
+fn App.open_pane(mut s: App) {
     if s.panes.len() >= 4 { s.say("No room for another pane", true) } else {
         s.held.clear()
         s.panes.push(Pane { files: s.panes[s.active].files.twin() })
@@ -412,7 +456,7 @@ priv fn App.open_pane(mut s: App) {
     }
 }
 
-priv fn App.close_pane(mut s: App) {
+fn App.close_pane(mut s: App) {
     if s.panes.len() == 1 { s.say("Can not close the last pane", true) } else {
         s.held.clear()
         let _ = try s.panes.remove(s.active)
@@ -420,7 +464,7 @@ priv fn App.close_pane(mut s: App) {
     }
 }
 
-priv fn App.single_pane(mut s: App) {
+fn App.single_pane(mut s: App) {
     let i: u64 = 0
     while s.panes.len() > 1 {
         if i == s.active { i += 1 } else {
@@ -436,7 +480,7 @@ pub fn App.leader_text(s: App) -> str {
     match s.leader { .Off => "", .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
 }
 
-priv fn App.leader_key(mut s: App, first: str, key: str) {
+fn App.leader_key(mut s: App, first: str, key: str) {
     s.leader = .Off
     let keys = if first.is_empty() { key.clone() } else { "$first $key" }
     match keys {
@@ -451,12 +495,13 @@ priv fn App.leader_key(mut s: App, first: str, key: str) {
         "b" => s.to_edge(true)
         "-" => s.dialog = .Sound
         "w w" => s.note_until = 0
-        "y" | "p" | "k" | "f" | "c" | "r" | "u" | "t c" | "t k" | "t e" | "t d" | "t f" | "t j" | "t v" | "t ." | "t w" | "t o" | "t m" => s.say("SPC $keys is only in Kotlin Explorer")
+        "u" => s.wishes.push(.Recent { use: .Open })
+        "y" | "p" | "k" | "f" | "c" | "r" | "t c" | "t k" | "t e" | "t d" | "t f" | "t j" | "t v" | "t ." | "t w" | "t o" | "t m" => s.say("SPC $keys is only in Kotlin Explorer")
         _ => s.say("SPC $keys is not bound", true)
     }
 }
 
-priv fn App.to_edge(mut s: App, end: bool) {
+fn App.to_edge(mut s: App, end: bool) {
     let i = s.active
     if s.panes[i].files.in_preview { s.panes[i].files.line = if end { 1.0e9 } else { 0.0 } } else {
         let n = s.panes[i].files.shown.len()
@@ -466,7 +511,7 @@ priv fn App.to_edge(mut s: App, end: bool) {
 
 // Dialogs.
 
-priv fn App.ask_trash(mut s: App) {
+fn App.ask_trash(mut s: App) {
     let f = s.panes[s.active].files
     let paths: Vec<str> = []
     for p in s.marked { if (bfiles.files.parent(p) ?? "") == f.dir { paths.push(p.clone()) } }
@@ -474,7 +519,7 @@ priv fn App.ask_trash(mut s: App) {
     if paths.is_empty() { s.say("No file selected to trash", true) } else { s.dialog = .Trash { paths } }
 }
 
-priv fn App.ask_copy(mut s: App) {
+fn App.ask_copy(mut s: App) {
     let f = s.panes[s.active].files
     let path = f.path()
     if path.is_empty() {
@@ -504,7 +549,7 @@ pub const MENU: [(str, str); 5] = [
     ("m", "Browse to the trash"),
 ]
 
-priv fn App.menu_key(mut s: App, key: str) {
+fn App.menu_key(mut s: App, key: str) {
     let i = s.active
     match key {
         "s" => {
@@ -541,16 +586,16 @@ priv fn App.menu_key(mut s: App, key: str) {
 // The player.
 
 /// Enter on a sound.
-priv fn App.play(mut s: App, path: str) {
+fn App.play(mut s: App, path: str) {
     if s.sound.path != path { s.wishes.push(.Play { path: path.clone(), permille: 0 }) } else if s.sound.state == .Paused {
         s.wishes.push(.TogglePlay)
         s.say("Resumed")
     } else { s.say("Already playing") }
 }
 
-priv fn App.toggle_play(mut s: App) { if !s.sound.path.is_empty() { s.wishes.push(.TogglePlay) } }
+fn App.toggle_play(mut s: App) { if !s.sound.path.is_empty() { s.wishes.push(.TogglePlay) } }
 
-priv fn App.seek_by(mut s: App, ms: i64) {
+fn App.seek_by(mut s: App, ms: i64) {
     if s.sound.path.is_empty() { return }
     // The next press counts from here, the player answers later.
     s.sound.at = std.num.min(std.num.max(s.sound.at.to_i64() + ms, 0).to_u64(), s.sound.all)
@@ -558,7 +603,7 @@ priv fn App.seek_by(mut s: App, ms: i64) {
 }
 
 /// The directory of the track, with the track selected.
-priv fn App.show_track(mut s: App) {
+fn App.show_track(mut s: App) {
     s.dialog = .Nothing
     if s.sound.path.is_empty() { return }
     let path = s.sound.path.clone()
@@ -570,7 +615,7 @@ pub fn App.forget_track(mut s: App) {
 }
 
 /// The keys of Space -, as in Kotlin Explorer.
-priv fn App.sound_key(mut s: App, key: str) {
+fn App.sound_key(mut s: App, key: str) {
     let has_track = !s.sound.path.is_empty()
     match key {
         "-" | "=" | "0" | "9" if !has_track => s.say("No track is playing", true)
@@ -623,7 +668,7 @@ pub fn App.sound_box(s: App) -> (ui.Rect, ui.Rect) {
 
 // Keys of the files.
 
-priv fn App.mark(mut s: App) {
+fn App.mark(mut s: App) {
     let path = s.panes[s.active].files.path()
     if path.is_empty() { return }
     let kept: Vec<str> = []
@@ -633,7 +678,7 @@ priv fn App.mark(mut s: App) {
     s.panes[s.active].files.move_by(1)
 }
 
-priv fn App.mark_all(mut s: App) {
+fn App.mark_all(mut s: App) {
     let i = s.active
     let dir = s.panes[i].files.dir.clone()
     let kept: Vec<str> = []
@@ -645,23 +690,24 @@ priv fn App.mark_all(mut s: App) {
     s.marked = kept
 }
 
-priv fn App.enter_dir(mut s: App) {
+fn App.enter_dir(mut s: App) {
     let path = s.panes[s.active].files.path()
     if s.panes[s.active].files.kind() == .Directory && !path.is_empty() { s.go(path, "") }
 }
 
-priv fn App.dir_back(mut s: App) {
+fn App.dir_back(mut s: App) {
     let dir = s.panes[s.active].files.dir.clone()
     if bfiles.files.parent(dir) is .Some(up) { s.go(up, bfiles.files.last(dir)) } else { s.say("No parent directory to go back", true) }
 }
 
-priv fn App.enter(mut s: App) {
+fn App.enter(mut s: App) {
     let i = s.active
     let path = s.panes[i].files.path()
     if path.is_empty() {
         s.say("No selected file to open", true)
         return
     }
+    if s.panes[i].files.kind() != .Directory { s.use_path(path) }
     match s.panes[i].files.kind() {
         .Directory => s.enter_dir()
         .Other => s.wishes.push(.Open { path })
@@ -678,7 +724,7 @@ priv fn App.enter(mut s: App) {
 /// These act as long as they are held while the preview has the keys.
 priv fn is_held_key(ch: str) -> bool { match ch { "c" | "t" | "v" | "m" | "h" | "n" => true, _ => false } }
 
-priv fn App.files_letter(mut s: App, ch: str) {
+fn App.files_letter(mut s: App, ch: str) {
     let i = s.active
     let is_grid = s.panes[i].files.thumbs == .Grid
     let columns = s.panes[i].files.columns.to_i64()
@@ -716,6 +762,10 @@ priv fn App.files_letter(mut s: App, ch: str) {
             }
         }
         "d" => s.ask_trash()
+        "r" => s.ask_transfer(false, true)
+        "R" => s.ask_transfer(false, false)
+        "s" => s.ask_transfer(true, true)
+        "S" => s.ask_transfer(true, false)
         "j" => s.ask_copy()
         "u" => {
             let from = s.panes[i].files.path()
@@ -735,12 +785,12 @@ priv fn App.files_letter(mut s: App, ch: str) {
             s.panes[i].files.measure()
         }
         "z" => s.dialog = .Menu
-        "r" | "R" | "s" | "S" | "o" | "i" | "k" | "e" | "g" | "a" => s.say("$ch is not in this prototype")
+        "o" | "i" | "k" | "e" | "g" | "a" => s.say("$ch is not in this prototype")
         _ => {}
     }
 }
 
-priv fn App.hold(mut s: App, ch: str, dt: f32) {
+fn App.hold(mut s: App, ch: str, dt: f32) {
     let i = s.active
     if s.panes[i].files.kind().has_picture() {
         let zoom = s.panes[i].files.zoom
@@ -761,7 +811,7 @@ priv fn App.hold(mut s: App, ch: str, dt: f32) {
 pub fn App.is_moving(s: App) -> bool { s.held.len() > 0 }
 
 /// The list glides to the selected entry, and nothing leaves its range.
-priv fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, dt: f32) -> bool {
+fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, dt: f32) -> bool {
     let last = std.f32.max((preview_h - text_box(preview).h) / LINE, 0.0)
     f.line = std.f32.max(std.f32.min(f.line, last), 0.0)
     f.columns = std.num.max((list.w / (THUMB + 14.0)).to_u64(), 1)
@@ -811,18 +861,22 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
         any = s.panes[i].files.settle(list, preview, preview_h, dt) || any
         s.panes[i].inner.scroll = s.panes[i].files.line * LINE
     }
+    if s.has_side() { any = s.settle_side(dt) || any }
+    if s.dialog is .Help { any = s.settle_help(dt) || any }
     any
 }
 
 // The input.
 
-priv fn App.dialog_letter(mut s: App, ch: str) {
+fn App.dialog_letter(mut s: App, ch: str) {
     let copied: Option<(str, str)> = .None
     match s.dialog {
         .Rename { .. } => s.line.type_in(ch)
         .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
         .Menu => { let key = ch.clone(); s.menu_key(key); return }
-        .Help => s.dialog = .Nothing
+        .Help => { s.line.type_in(ch); s.help_to = 0.0 }
+        .Transfer { .. } => { s.line.type_in(ch); s.target_changed() }
+        .Pick { .. } => { s.line.type_in(ch); s.picker_free = false; s.search_picker() }
         .Sound => { let key = ch.clone(); s.sound_key(key); return }
         _ => {}
     }
@@ -835,7 +889,19 @@ priv fn App.dialog_letter(mut s: App, ch: str) {
     }
 }
 
-priv fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    s.picker_free = false
+    if s.dialog is .Transfer { .. } { s.transfer_key(key, mods); return }
+    if s.dialog is .Pick { .. } { s.picker_key(key, mods); return }
+    if s.dialog is .Help { s.help_key(key, mods); return }
+    if s.dialog is .Overwrite { sources, target, is_copy, .. } {
+        let (from, to, copies) = (sources.clone(), target.clone(), is_copy)
+        if key is .Enter {
+            s.dialog = .Nothing
+            s.wishes.push(.Transfer { sources: from, target: to, is_copy: copies, overwrites: true })
+        } else if key is .Escape { s.open_transfer(from, copies, bfiles.files.parent(to) ?? "/") }
+        return
+    }
     if key is .Escape {
         s.dialog = .Nothing
         return
@@ -866,7 +932,7 @@ priv fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     if s.dialog is .Rename { .. } { s.line.key(key, mods) }
 }
 
-priv fn App.letter(mut s: App, ch: str) {
+fn App.letter(mut s: App, ch: str) {
     if s.leader is .Waits { first } {
         let before = first.clone()
         s.leader_key(before, ch)
@@ -887,14 +953,19 @@ priv fn App.letter(mut s: App, ch: str) {
         "2" => s.open_pane()
         "w" => s.next_pane()
         "=" => s.wishes.push(.Browser)
-        "?" => s.dialog = .Help
+        "?" => {
+            s.line = Line {}
+            s.help_to = 0.0
+            s.help_scroll = 0.0
+            s.dialog = .Help
+        }
         "+" => { for p in 0..s.panes.len() { s.wishes.push(.List { pane: p }) }; s.say("Reloaded") }
         "4" | "6" | "-" => s.say("$ch is only in Kotlin Explorer")
         _ => if s.panes[i].program == .Files { s.files_letter(ch) }
     }
 }
 
-priv fn App.searched(mut s: App) {
+fn App.searched(mut s: App) {
     let i = s.active
     let name = s.panes[i].files.name()
     s.panes[i].files.is_free = false
@@ -903,7 +974,7 @@ priv fn App.searched(mut s: App) {
 }
 
 /// Fast typing brings several characters at once.
-priv fn App.text(mut s: App, text: str) {
+fn App.text(mut s: App, text: str) {
     let from: u64 = 0
     while from < text.len() {
         let to = from + 1
@@ -919,7 +990,26 @@ priv fn letter_of(key: ui.KeyIn) -> str {
     name
 }
 
-priv fn App.command(mut s: App, ch: str) {
+fn App.command(mut s: App, ch: str) {
+    if s.dialog is .Transfer { sources, is_copy } {
+        let (from, copies) = (sources.clone(), is_copy)
+        match ch {
+            "d" => s.wishes.push(.Recent { use: .Target { sources: from, is_copy: copies } })
+            "v" => s.wishes.push(.PasteLine)
+            "q" => s.wishes.push(.Quit)
+            _ => {}
+        }
+        return
+    }
+    if s.dialog is .Pick { .. } || s.dialog is .Rename { .. } || s.dialog is .Help {
+        match ch {
+            "e" if s.dialog is .Pick { .. } => { let text = s.picker.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
+            "v" => s.wishes.push(.PasteLine)
+            "q" => s.wishes.push(.Quit)
+            _ => {}
+        }
+        return
+    }
     match ch {
         "t" => s.open_pane()
         "w" => s.close_pane()
@@ -931,7 +1021,7 @@ priv fn App.command(mut s: App, ch: str) {
     }
 }
 
-priv fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
+fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
     if mods.cmd && key is .Char { .. } {
         let ch = letter_of(key)
         s.command(ch)
@@ -986,21 +1076,21 @@ priv fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
 }
 
 /// The arrows never hold, their release has another name.
-priv fn App.files_arrow(mut s: App, ch: str, _repeat: bool) {
+fn App.files_arrow(mut s: App, ch: str, _repeat: bool) {
     if s.panes[s.active].files.in_preview { s.hold(ch, 0.04) } else { s.files_letter(ch) }
 }
 
-priv fn App.released(mut s: App, key: ui.KeyIn) {
+fn App.released(mut s: App, key: ui.KeyIn) {
     let ch = std.text.ascii_lower_str(letter_of(key))
     let kept: Vec<str> = []
     for h in s.held { if h != ch { kept.push(h.clone()) } }
     s.held = kept
 }
 
-priv fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
 
 /// Takes the scrollbar at this place. Beside its thumb, the thumb jumps there.
-priv fn App.take_bar(mut s: App, i: u64, x: f32, y: f32) -> bool {
+fn App.take_bar(mut s: App, i: u64, x: f32, y: f32) -> bool {
     let (list, preview) = s.areas(i)
     for is_text in [false, true] {
         let found = if is_text { text_bar(s.panes[i], preview) } else { list_bar(s.panes[i].files, list) }
@@ -1014,7 +1104,7 @@ priv fn App.take_bar(mut s: App, i: u64, x: f32, y: f32) -> bool {
     false
 }
 
-priv fn App.move_bar(mut s: App, i: u64, is_text: bool, top: f32) {
+fn App.move_bar(mut s: App, i: u64, is_text: bool, top: f32) {
     if i >= s.panes.len() { return }
     let (list, preview) = s.areas(i)
     let found = if is_text { text_bar(s.panes[i], preview) } else { list_bar(s.panes[i].files, list) }
@@ -1027,12 +1117,11 @@ priv fn App.move_bar(mut s: App, i: u64, is_text: bool, top: f32) {
     }
 }
 
-priv fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
-    if s.dialog is .Sound {
-        let (_, tile) = s.sound_box()
-        if s.sound.cover_w == 0.0 && inside(ui.Rect.new(tile.x, tile.y, tile.w + 10.0, tile.h + 10.0), x, y) { s.toggle_play() }
+fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
+    if !(s.dialog is .Nothing) {
+        s.dialog_down(x, y, clicks)
+        return
     }
-    if !(s.dialog is .Nothing) { return }
     for i in 0..s.panes.len() { if inside(s.pane_rect(i), x, y) { s.active = i } }
     let i = s.active
     if s.panes[i].program == .Terminal {
@@ -1065,7 +1154,9 @@ priv fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
     }
 }
 
-priv fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
+fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
+    if s.dialog is .Help { s.help_to += dy; s.help_scroll += dy; return }
+    if s.has_side() { s.side_wheel(x, y, dy); return }
     if !(s.dialog is .Nothing) { return }
     let still_swings = s.mutes_wheel && s.now.saturating_sub(s.wheel_at) < SWING_NS
     s.wheel_at = s.now

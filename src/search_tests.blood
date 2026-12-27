@@ -1,0 +1,21 @@
+namespace bfiles.search_tests
+
+priv fn cost(name: str, query: str) -> Option<u64> { bfiles.search.cost([name.clone()], bfiles.search.terms(query)) }
+
+test "all words are searched, a minus excludes and quotes are for whole words" {
+    assert bfiles.search.matches("My Song - Live.mp3", "live song")
+    assert !bfiles.search.matches("My Song - Live.mp3", "song -live")
+    assert bfiles.search.matches("ING Bank.pdf", "'ing")
+    assert !bfiles.search.matches("booking.pdf", "'ing")
+    assert !bfiles.search.matches("Ingo.pdf", "'ing'")
+    assert bfiles.search.matches("anything", "")
+    assert bfiles.search.matches("a - b", "-")
+}
+
+test "whole words are better than starts, and these better than parts" {
+    assert (cost("song.mp3", "song") ?? 99) == 0
+    assert (cost("songs.mp3", "song") ?? 99) == 1
+    assert (cost("PayPal.pdf", "pal") ?? 99) == 0
+    assert (cost("swansong", "song") ?? 99) == 100
+    assert cost("other", "song") is .None
+}

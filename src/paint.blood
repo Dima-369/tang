@@ -141,9 +141,7 @@ priv fn draw_bar(mut v: ui.View<bfiles.app.Msg>, bar: Option<bfiles.app.Bar>) {
 }
 
 /// The rows of a pane, or with `is_inner` of the directory in its preview.
-priv fn draw_list(mut v: ui.View<bfiles.app.Msg>, d: Desk, i: u64, list: ui.Rect, is_inner: bool) {
-    let f = if is_inner { d.app.panes[i].inner } else { d.app.panes[i].files }
-    let has_keys = !is_inner && i == d.app.active && !f.in_preview
+priv fn draw_list(mut v: ui.View<bfiles.app.Msg>, d: Desk, f: bfiles.app.Files, list: ui.Rect, has_keys: bool, is_inner: bool) {
     let (first, last) = in_sight(f, list)
     if f.shown.is_empty() && is_inner {
         fill(mut v, ui.Rect.new(0.0, 0.0, list.w, 50.0), MARKED, 6.0)
@@ -195,9 +193,7 @@ priv fn thumb(mut v: ui.View<bfiles.app.Msg>, id: str, list: ui.Rect, box: ui.Re
 }
 
 /// The pictures come after all painted rows.
-priv fn draw_thumbs(mut v: ui.View<bfiles.app.Msg>, d: Desk, i: u64, list: ui.Rect, is_inner: bool) {
-    let f = if is_inner { d.app.panes[i].inner } else { d.app.panes[i].files }
-    let id = if is_inner { "in$i" } else { "$i" }
+priv fn draw_thumbs(mut v: ui.View<bfiles.app.Msg>, d: Desk, f: bfiles.app.Files, id: str, list: ui.Rect, is_inner: bool) {
     let (first, last) = in_sight(f, list)
     for k in first..last {
         let e = f.all[f.shown[k]]
@@ -227,16 +223,15 @@ priv fn draw_thumbs(mut v: ui.View<bfiles.app.Msg>, d: Desk, i: u64, list: ui.Re
     }
 }
 
-priv fn draw_preview(mut v: ui.View<bfiles.app.Msg>, d: Desk, i: u64, area: ui.Rect) {
-    let f = d.app.panes[i].files
+priv fn draw_preview(mut v: ui.View<bfiles.app.Msg>, d: Desk, p: bfiles.app.Pane, area: ui.Rect, has_keys: bool) {
+    let f = p.files
     fill(mut v, area, DEEP, 6.0)
-    let has_keys = f.in_preview && i == d.app.active
     frame(mut v, area, if has_keys { BLUE } else { 0x333333 }, if has_keys { 2.0 } else { 1.0 })
     let .Some(e) = f.entry() else { return }
     let entry = f.all[e]
     let top = ui.Rect.new(area.x + 12.0, area.y + 8.0, area.w - 24.0, 17.0)
     write(mut v, entry.name, top, WHITE, ui.Font { size_pt: 13.0 })
-    let info = if entry.kind == .Directory { "${d.app.panes[i].inner.all.len()} entries" } else { bfiles.files.human(entry.size) }
+    let info = if entry.kind == .Directory { "${p.inner.all.len()} entries" } else { bfiles.files.human(entry.size) }
     if entry.kind.has_picture() {
         if d.photos.get(key_of(f, e)) is .Some(p) {
             if p.is_broken() { info = "$info   no picture" } else {
@@ -257,7 +252,7 @@ priv fn draw_preview(mut v: ui.View<bfiles.app.Msg>, d: Desk, i: u64, area: ui.R
         }
         return
     }
-    draw_bar(mut v, bfiles.app.text_bar(d.app.panes[i], area))
+    draw_bar(mut v, bfiles.app.text_bar(p, area))
 }
 
 /// The lines of a text.
@@ -286,7 +281,7 @@ priv fn draw_files(mut v: ui.View<bfiles.app.Msg>, d: Desk, i: u64) {
         write(mut v, if f.is_searching { with_cursor(f.search) } else { f.search.text.clone() }, ui.Rect.new(field.x + 9.0, field.y + 4.0, field.w - 18.0, 17.0), WHITE)
     }
     draw_bar(mut v, bfiles.app.list_bar(f, list))
-    draw_preview(mut v, d, i, preview)
+    draw_preview(mut v, d, d.app.panes[i], preview, f.in_preview && i == d.app.active)
 }
 
 priv fn with_cursor(l: bfiles.app.Line) -> str { "${l.text[0..l.at]}▏${l.text[l.at..l.text.len()]}" }
@@ -369,8 +364,7 @@ priv fn draw_sound(mut v: ui.View<bfiles.app.Msg>, d: Desk) {
     }
 }
 
-priv fn draw_picture(mut v: ui.View<bfiles.app.Msg>, d: Desk, i: u64, area: ui.Rect) {
-    let f = d.app.panes[i].files
+priv fn draw_picture(mut v: ui.View<bfiles.app.Msg>, d: Desk, f: bfiles.app.Files, i: str, area: ui.Rect) {
     let .Some(e) = f.entry() else { return }
     if f.all[e].kind == .Audio {
         if d.photos.get(key_of(f, e)) is .Some(p) {
@@ -385,15 +379,147 @@ priv fn draw_picture(mut v: ui.View<bfiles.app.Msg>, d: Desk, i: u64, area: ui.R
     }
 }
 
-/// A box over everything, `rows` are key and text.
-priv fn draw_box(mut v: ui.View<bfiles.app.Msg>, s: bfiles.app.App, title: str, sub: str, rows: Vec<(str, str)>, foot: str) {
-    let w = std.f32.min(620.0, s.w - 40.0)
-    let h = 88.0 + rows.len().to_f32() * 24.0 + (if sub.is_empty() { 0.0 } else { 24.0 })
+/// What is in the preview: a text, a directory or a picture.
+priv fn draw_inside(mut v: ui.View<bfiles.app.Msg>, d: Desk, p: bfiles.app.Pane, i: str, preview: ui.Rect) {
+    let f = p.files
+    if f.entry() is .Some(_) && !f.kind().is_read() {
+        let text = bfiles.app.text_box(preview)
+        cut(mut v, "text$i", text) { mut v => if f.kind() == .Directory { draw_list(mut v, d, p.inner, ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) } else { draw_text(mut v, f, text.w, text.h) } }
+        if f.kind() == .Directory { draw_thumbs(mut v, d, p.inner, "in$i", text, true) }
+    }
+    draw_picture(mut v, d, f, i, preview)
+}
+
+/// Darkens all behind the dialog and draws its box.
+priv fn over_all(mut v: ui.View<bfiles.app.Msg>, box: ui.Rect, body: (mut ui.View<bfiles.app.Msg>) -> ()) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
     v.stack("dialog", ui.Box { h: .Fill, style: over }) { mut v =>
-        let at = ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.5, 10.0), w, h)
-        fill(mut v, at, 0x18181B, 12.0)
-        frame(mut v, at, RIM, 1.0)
+        fill(mut v, box, BG, 8.0)
+        frame(mut v, box, RIM, 1.0)
+        v.stack("in", ui.Box { h: .Fill }, body)
+    }
+}
+
+/// The field of Kotlin Explorer: a small label, the text and a line below.
+priv fn draw_field(mut v: ui.View<bfiles.app.Msg>, at: ui.Rect, label: str, line: bfiles.app.Line, count: str, has_keys: bool) {
+    let blue: u32 = 0x51A2FF
+    write(mut v, label, ui.Rect.new(at.x, at.y, at.w, 17.0), if has_keys { blue } else { DIM }, ui.Font { size_pt: 12.0 })
+    write(mut v, if has_keys { with_cursor(line) } else { line.text.clone() }, ui.Rect.new(at.x, at.y + 20.0, at.w - 110.0, 20.0), INK, NAME)
+    write(mut v, count, ui.Rect.new(at.x + at.w - 104.0, at.y + 20.0, 104.0, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Right })
+    fill(mut v, ui.Rect.new(at.x, at.y + 44.0, at.w, 2.0), if has_keys { blue } else { RIM })
+}
+
+/// A key like on the keyboard. Returns where the next thing begins.
+priv fn draw_key(mut v: ui.View<bfiles.app.Msg>, x: f32, y: f32, key: str) -> f32 {
+    fill(mut v, ui.Rect.new(x, y, 20.0, 20.0), 0xE5E7EB, 5.0)
+    write(mut v, key, ui.Rect.new(x, y + 1.0, 20.0, 18.0), 0x000000, ui.Font { size_pt: 14.0, align: .Center })
+    x + 24.0
+}
+
+/// The keys at the bottom right of a dialog. The widths are guessed, so they go from left to right.
+priv fn draw_foot(mut v: ui.View<bfiles.app.Msg>, box: ui.Rect, keys: Vec<(str, str)>) {
+    let w: f32 = 0.0
+    for (key, text) in keys { w += key.split(" ").len().to_f32() * 24.0 + text.len().to_f32() * 7.4 + 16.0 }
+    let x = box.x + box.w - w - 4.0
+    let y = box.y + box.h - 31.0
+    for (key, text) in keys {
+        for k in key.split(" ") { x = draw_key(mut v, x, y, k) }
+        let room = text.len().to_f32() * 7.4 + 16.0
+        write(mut v, text, ui.Rect.new(x, y + 1.0, room, 18.0), INK)
+        x += room
+    }
+}
+
+priv fn draw_side(mut v: ui.View<bfiles.app.Msg>, d: Desk) {
+    let s = d.app
+    let at = s.side_areas()
+    over_all(mut v, at.box) { mut v =>
+        if s.dialog is .Transfer { sources, is_copy } {
+            let what = if sources.len() == 1 { bfiles.files.last(sources[0]) } else { "${sources.len()} items" }
+            let verb = if is_copy { "Copy" } else if sources.len() == 1 { "Rename" } else { "Move" }
+            draw_field(mut v, at.field, "$verb $what to:", s.line, if s.side.files.shown.is_empty() { "" } else { "${s.side.files.shown.len()}" }, !s.side_selected)
+            draw_foot(mut v, at.box, [("⌘ d", "Pick directory from history")])
+            // Paints have to come before all children.
+            draw_bar(mut v, bfiles.app.list_bar(s.side.files, ui.Rect.new(at.list.x + at.list.w + 12.0, at.list.y, 0.0, at.list.h)))
+            // With several files only a directory is a target, so only it is shown.
+            let shows = s.side.files.entry() is .Some(_) && !(sources.len() > 1 && s.side.files.kind() != .Directory)
+            if shows { draw_preview(mut v, d, s.side, at.preview, false) }
+            cut(mut v, "side", at.list) { mut v => if !s.side.files.shown.is_empty() { draw_list(mut v, d, s.side.files, ui.Rect.new(0.0, 0.0, at.list.w, at.list.h), s.side_selected, false) } }
+            draw_thumbs(mut v, d, s.side.files, "side", at.list, false)
+            if shows { draw_inside(mut v, d, s.side, "side", at.preview) }
+        } else {
+            draw_field(mut v, at.field, s.picker.title, s.line, "${s.picker.shown.len()}/${s.picker.items.len()}", true)
+            draw_foot(mut v, at.box, [("↓", "select next file"), ("↑", "select previous file"), ("⌘ e", "copy path")])
+            if s.picker.shown.is_empty() { write(mut v, "No files found", ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), 0xFF6467, ui.Font { size_pt: 14.0, align: .Center }) }
+            draw_bar(mut v, bfiles.app.picker_bar(s))
+            let shows = s.side.files.entry() is .Some(_)
+            if shows { draw_preview(mut v, d, s.side, at.preview, false) }
+            cut(mut v, "side", at.list) { mut v =>
+                let first = (s.picker.scroll / bfiles.app.SIDE_ROW).to_u64()
+                for k in first..std.num.min(first + (at.list.h / bfiles.app.SIDE_ROW).to_u64() + 2, s.picker.shown.len()) {
+                    let row = ui.Rect.new(0.0, k.to_f32() * bfiles.app.SIDE_ROW - s.picker.scroll, at.list.w - 8.0, bfiles.app.SIDE_ROW)
+                    if k == s.picker.at { fill(mut v, row, SELECTED) }
+                    write(mut v, s.short(s.picker.items[s.picker.shown[k]]), ui.Rect.new(12.0, row.y + 4.0, row.w - 20.0, 20.0), INK, NAME)
+                }
+            }
+            if shows { draw_inside(mut v, d, s.side, "side", at.preview) }
+        }
+    }
+}
+
+priv fn draw_help_rows(mut v: ui.View<bfiles.app.Msg>, x: f32, top: f32, w: f32, rows: Vec<bfiles.app.HelpRow>) -> f32 {
+    let y = top
+    for r in rows {
+        if r.keys.is_empty() {
+            write(mut v, r.text, ui.Rect.new(x, y + 8.0, w, 20.0), WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD })
+            y += 32.0
+            continue
+        }
+        let at = x + 4.0
+        for k in r.keys { at = draw_key(mut v, at, y + 4.0, k) }
+        write(mut v, r.text, ui.Rect.new(at + 6.0, y + 4.0, x + w - at - 6.0, 20.0), INK, NAME)
+        y += 28.0
+    }
+    y
+}
+
+priv fn draw_help(mut v: ui.View<bfiles.app.Msg>, s: bfiles.app.App) {
+    let box = s.help_box()
+    let view = s.help_view()
+    let h = s.help()
+    over_all(mut v, box) { mut v =>
+        draw_field(mut v, ui.Rect.new(box.x + box.w / 4.0, box.y + 12.0, box.w / 2.0, 48.0), "Query", s.line, "", true)
+        draw_foot(mut v, box, [("↓", "scroll down"), ("↑", "scroll up")])
+        let whole = bfiles.app.help_h(h)
+        if whole > view.h + 1.0 {
+            let part = view.h / whole
+            draw_bar(mut v, .Some(bfiles.app.Bar { track: ui.Rect.new(view.x + view.w - 2.0, view.y, 6.0, view.h), thumb: ui.Rect.new(view.x + view.w - 2.0, view.y + s.help_scroll * part, 6.0, view.h * part), most: whole - view.h }))
+        }
+        cut(mut v, "help", view) { mut v =>
+            let half = (view.w - 28.0) / 2.0
+            let _ = draw_help_rows(mut v, 0.0, -s.help_scroll, half, h.left)
+            let y = draw_help_rows(mut v, half + 16.0, -s.help_scroll, half, h.right)
+            if !h.unbound.is_empty() {
+                write(mut v, h.unbound_title, ui.Rect.new(half + 16.0, y + 8.0, half, 20.0), WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD })
+                let x = half + 16.0
+                y += 32.0
+                for k in h.unbound {
+                    if x + 24.0 > view.w - 12.0 {
+                        x = half + 16.0
+                        y += 24.0
+                    }
+                    x = draw_key(mut v, x, y, k)
+                }
+            }
+        }
+    }
+}
+
+/// A box over everything, `rows` are key and text.
+priv fn draw_box(mut v: ui.View<bfiles.app.Msg>, s: bfiles.app.App, title: str, sub: str, rows: Vec<(str, str)>, foot: str) {
+    let at = s.dialog_box()
+    let w = at.w
+    over_all(mut v, at) { mut v =>
         let x = at.x + 20.0
         let y = at.y + 16.0
         write(mut v, title, ui.Rect.new(x, y, w - 40.0, 21.0), WHITE, ui.Font { size_pt: 16.0 })
@@ -407,39 +533,22 @@ priv fn draw_box(mut v: ui.View<bfiles.app.Msg>, s: bfiles.app.App, title: str, 
             write(mut v, text, ui.Rect.new(x + 98.0, y, w - 138.0, 18.0), INK)
             y += 24.0
         }
-        write(mut v, foot, ui.Rect.new(x, y + 6.0, w - 40.0, 16.0), DIM, ui.Font { size_pt: 11.5 })
+        if s.buttons() is .Some((no, yes, text)) {
+            write(mut v, "Cancel", ui.Rect.new(no.x, no.y + 7.0, no.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
+            fill(mut v, yes, BLUE, 5.0)
+            write(mut v, text, ui.Rect.new(yes.x, yes.y + 7.0, yes.w, 20.0), WHITE, ui.Font { size_pt: 14.0, align: .Center })
+        } else { write(mut v, foot, ui.Rect.new(x, y + 6.0, w - 40.0, 16.0), DIM, ui.Font { size_pt: 11.5 }) }
     }
 }
 
-priv const HELP: [(str, str); 23] = [
-    ("c t  v m", "up and down, by one or by 6"),
-    ("h n", "directory back, enter directory; in the grid left and right"),
-    ("enter esc", "keys to the preview and back, enter again resets the zoom"),
-    ("v m", "in a picture: zoom out and in while held, c t h n move it"),
-    ("tab", "wide preview"),
-    ("p", "grid of thumbnails"),
-    ("b", "search, enter keeps it, esc clears it"),
-    (". ", "dotfiles"),
-    ("y x X", "mark, mark all here, unmark everywhere"),
-    ("d", "trash marked or selected"),
-    ("u", "rename"),
-    ("j", "copy name, path or contents"),
-    ("f", "open with the default app"),
-    ("z", "sort, thumbnails, Finder, trash"),
-    ("2 1 w", "new pane, single pane, next pane; also cmd t, cmd w"),
-    ("spc a", "terminal; esc leaves it, enter goes in, cmd esc sends esc"),
-    ("spc -", "player; enter on a sound plays it"),
-    ("spc e", "previous app, cmd f switches files and terminal"),
-    ("spc m", "home; spc t z Downloads, spc t s Desktop"),
-    ("spc t l  =", "browser"),
-    ("spc d b", "first and last"),
-    ("cmd v  +", "go to the copied path, reload"),
-    ("trackpad", "scrolls the list and texts, zooms a picture"),
-]
-
 priv fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, s: bfiles.app.App) {
     match s.dialog {
-        .Nothing | .Sound => {}
+        .Nothing | .Sound | .Transfer { .. } | .Pick { .. } => {}
+        .Overwrite { names, is_copy, .. } => {
+            let rows: Vec<(str, str)> = []
+            for k in 0..std.num.min(names.len(), 12) { rows.push(("•", names[k].clone())) }
+            draw_box(mut v, s, "Confirm overriding ${if is_copy { "copy" } else { "move" }}", "The following ${if names.len() == 1 { "file already exists" } else { "${names.len()} files already exist" }} and will go to the trash:", rows, "")
+        }
         .Trash { paths } => {
             let rows: Vec<(str, str)> = []
             if paths.len() > 1 { for k in 0..std.num.min(paths.len(), 12) { rows.push(("", bfiles.files.last(paths[k]))) } }
@@ -456,11 +565,7 @@ priv fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, s: bfiles.app.App) {
             draw_box(mut v, s, "Files", "", rows, "esc dismisses")
         }
         .Rename { .. } => draw_box(mut v, s, "Rename", with_cursor(s.line), [], "enter renames, esc dismisses")
-        .Help => {
-            let rows: Vec<(str, str)> = []
-            for (key, text) in HELP { rows.push((key.clone(), text.clone())) }
-            draw_box(mut v, s, "Keys", "", rows, "any key closes this")
-        }
+        .Help => draw_help(mut v, s)
     }
 }
 
@@ -501,14 +606,10 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
             if s.panes[i].program == .Files {
                 let (list, preview) = s.areas(i)
                 let f = s.panes[i].files
-                cut(mut v, "list$i", list) { mut v => draw_list(mut v, d, i, ui.Rect.new(0.0, 0.0, list.w, list.h), false) }
-                if f.entry() is .Some(_) && !f.kind().is_read() {
-                    let text = bfiles.app.text_box(preview)
-                    cut(mut v, "text$i", text) { mut v => if f.kind() == .Directory { draw_list(mut v, d, i, ui.Rect.new(0.0, 0.0, text.w, text.h), true) } else { draw_text(mut v, f, text.w, text.h) } }
-                }
-                draw_thumbs(mut v, d, i, list, false)
-                if f.kind() == .Directory { draw_thumbs(mut v, d, i, bfiles.app.text_box(preview), true) }
-                draw_picture(mut v, d, i, preview)
+                let has_keys = i == s.active && !f.in_preview
+                cut(mut v, "list$i", list) { mut v => draw_list(mut v, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
+                draw_thumbs(mut v, d, f, "$i", list, false)
+                draw_inside(mut v, d, s.panes[i], "$i", preview)
             } else {
                 let at = term_box(s, i)
                 v.col("term", ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
@@ -516,7 +617,7 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
                 }
             }
         }
-        if s.dialog is .Sound { draw_sound(mut v, d) } else { draw_dialog(mut v, s) }
+        if s.dialog is .Sound { draw_sound(mut v, d) } else if s.has_side() { draw_side(mut v, d) } else { draw_dialog(mut v, s) }
         draw_pill(mut v, s)
     }
     v.on_input() { move e =>

@@ -93,12 +93,7 @@ pub fn sorted(mut all: Vec<Entry>, sort: Sort) {
     all.sort_by({ (a: Entry, b: Entry) -> std.Ordering => order(a, b, sort) })
 }
 
-/// Every word of the search has to be in the name.
-pub fn matches(name: str, search: str) -> bool {
-    let low = std.text.lower(name)
-    for word in std.text.lower(search).split(" ") { if !low.contains(word) { return false } }
-    true
-}
+pub fn matches(name: str, search: str) -> bool { bfiles.search.matches(name, search) }
 
 /// Where to break a name of which `most` bytes fit: after a space or a hyphen, else in the word, never in a letter.
 pub fn break_at(name: str, most: u64) -> u64 {
@@ -114,6 +109,13 @@ pub fn break_at(name: str, most: u64) -> u64 {
     // Not before the rest of a letter, or an accent which is a letter of its own on macOS.
     while end > 1 && end < name.len() && ((name.byte(end) & 0xC0) == 0x80 || name.byte(end) == 0xCC || name.byte(end) == 0xCD) { end -= 1 }
     std.num.max(end, 1)
+}
+
+pub fn entry_of(path: str) -> Option<Entry> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return .None }
+    let name = last(path)
+    let kind = if st.kind is .Dir { Kind.Directory } else { kind_of(name) }
+    .Some(Entry { name, kind, size: st.len, modified: st.modified.ns })
 }
 
 pub fn list(dir: str, hidden: bool) -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.IoError } {

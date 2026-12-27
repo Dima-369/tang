@@ -1,0 +1,30 @@
+/// What is kept between two starts, in `~/.config/bfiles`. Plain lines, so every editor can read it.
+namespace bfiles.store
+
+pub fn dir(home: str) -> str { "$home/.config/bfiles" }
+
+pub fn lines(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { _ => return [] }
+    let out: Vec<str> = []
+    for l in std.text.from_utf8_lossy(data).split("\n") { if !l.is_empty() { out.push(l.clone()) } }
+    out
+}
+
+/// All or nothing: a crash while it writes keeps the old file.
+pub fn save(path: str, text: str) -> bool needs { std.sys.Fs, bfiles.mac.Mac } {
+    bfiles.mac.Mac.write_private(path[0..path.len()], text[0..text.len()]) == 1
+}
+
+/// The history: the last used path first, each only once.
+pub fn remember(mut all: Vec<str>, path: str) -> bool {
+    if !all.is_empty() && all[0] == path { return false }
+    let next: Vec<str> = [path.clone()]
+    for p in all { if p != path { next.push(p.clone()) } }
+    all = next
+    true
+}
+
+/// Where the path is after these moves, also when a directory above it was moved.
+pub fn moved(path: str, from: str, to: str) -> str {
+    if path == from { to.clone() } else if path.starts_with("$from/") { "$to${path[from.len()..path.len()]}" } else { path.clone() }
+}

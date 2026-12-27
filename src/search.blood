@@ -1,0 +1,66 @@
+/// The search of Kotlin Explorer: all words have to be there, -word excludes, 'word starts a word and 'word' is a whole one.
+namespace bfiles.search
+
+@derive(Eq, Show)
+pub struct Term { pub text: str, pub is_excluded: bool, pub starts: bool, pub ends: bool }
+
+const WITHIN: u64 = 100
+const FIELD: u64 = 10
+
+pub fn terms(query: str) -> Vec<Term> {
+    let out: Vec<Term> = []
+    for part in std.text.lower(query).split(" ") {
+        if part.is_empty() { continue }
+        let is_excluded = part.len() > 1 && part.starts_with("-")
+        let word = if is_excluded { part[1..part.len()].clone() } else { part.clone() }
+        let starts = word.starts_with("'")
+        if starts { word = word[1..word.len()].clone() }
+        let ends = starts && word.ends_with("'")
+        if ends { word = word[0..word.len() - 1].clone() }
+        if !word.is_empty() { out.push(Term { text: word, is_excluded, starts, ends }) }
+    }
+    out
+}
+
+priv fn is_word(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80 }
+
+/// The cost of the best place, 0 is a whole word. `low` is the text in lower case.
+priv fn place(text: str, low: str, t: Term) -> Option<u64> {
+    let best: Option<u64> = .None
+    let n = t.text.len()
+    let from: u64 = 0
+    while from + n <= low.len() {
+        let at = from + (std.text.find(low[from..low.len()], t.text) catch { _ => break })
+        let before = at == 0 || !is_word(low.byte(at - 1))
+        // Also the second word of PayPal.
+        if !before && text.len() == low.len() { before = text.byte(at) != low.byte(at) && text.byte(at - 1) == low.byte(at - 1) }
+        let after = at + n >= low.len() || !is_word(low.byte(at + n))
+        if (before || !t.starts) && (after || !t.ends) {
+            let cost: u64 = if !before { WITHIN } else if after { 0 } else { 1 }
+            let is_better = if best is .Some(b) { cost < b } else { true }
+            if is_better { best = .Some(cost) }
+            if cost == 0 { break }
+        }
+        from = at + 1
+        while from < low.len() && !std.text.is_char_boundary(low, from) { from += 1 }
+    }
+    best
+}
+
+/// None when it does not match, else the lower the better. The first field counts more than the next ones.
+pub fn cost(fields: Vec<str>, wanted: Vec<Term>) -> Option<u64> {
+    let sum: u64 = 0
+    for t in wanted {
+        let best: Option<u64> = .None
+        for k in 0..fields.len() {
+            if place(fields[k], std.text.lower(fields[k]), t) is .Some(c) {
+                let here = c + k * FIELD
+                best = .Some(if best is .Some(b) { std.num.min(b, here) } else { here })
+            }
+        }
+        if t.is_excluded { if best is .Some(_) { return .None } } else if best is .Some(b) { sum += b } else { return .None }
+    }
+    .Some(sum)
+}
+
+pub fn matches(text: str, query: str) -> bool { cost([text.clone()], terms(query)) is .Some(_) }

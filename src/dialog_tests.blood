@@ -1,0 +1,95 @@
+namespace bfiles.dialog_tests
+
+priv fn entry(name: str, kind: bfiles.files.Kind) -> bfiles.files.Entry { bfiles.files.Entry { name: name.clone(), kind } }
+
+priv fn app() -> bfiles.app.App {
+    let s = bfiles.app.App.new("/home", "/home/a", "")
+    s.wishes.clear()
+    s.panes[0].files.fill([entry("one.txt", .Text), entry("two.txt", .Text)])
+    s
+}
+
+priv fn text(mut s: bfiles.app.App, t: str) { s.input(ui.InputEvent { kind: .Text { text: t.clone() }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }) }
+priv fn key(mut s: bfiles.app.App, k: ui.KeyIn) { s.input(ui.InputEvent { kind: .Key { key: k, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }) }
+priv fn click(mut s: bfiles.app.App, x: f32, y: f32) { s.input(ui.InputEvent { kind: .Down { clicks: 1, button: .Left }, x, y, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }) }
+
+test "s asks where to copy, enter wishes it and nothing is done before" {
+    let s = app()
+    text(mut s, "s")
+    assert s.dialog is .Transfer { .. } && s.line.text == "~/a/"
+    text(mut s, "new")
+    s.wishes.clear()
+    key(mut s, .Enter)
+    assert s.wishes.len() == 1
+    assert s.wishes[0] == bfiles.app.Wish.Transfer { sources: ["/home/a/one.txt"], target: "/home/a/new", is_copy: true, overwrites: false }
+}
+
+test "the marked files move to the other pane, R stays in this directory" {
+    let s = app()
+    text(mut s, "yy2")
+    s.panes[1].files.dir = "/home/b"
+    s.panes[1].files.fill([entry("x", .Text)])
+    s.active = 0
+    text(mut s, "r")
+    assert s.line.text == "~/b/"
+    if s.dialog is .Transfer { sources, is_copy } { assert sources.len() == 2 && !is_copy } else { assert false }
+    key(mut s, .Escape)
+    text(mut s, "R")
+    assert s.line.text == "~/a/"
+}
+
+test "a click beside a dialog closes it, one in it does not" {
+    for keys in ["s", "?", "z", "d", "u", "j"] {
+        let s = app()
+        text(mut s, keys)
+        assert !(s.dialog is .Nothing)
+        let b = s.dialog_box()
+        click(mut s, b.x + 4.0, b.y + 4.0)
+        assert !(s.dialog is .Nothing)
+        click(mut s, b.x - 5.0, b.y - 5.0)
+        assert s.dialog is .Nothing
+        assert s.panes[0].files.at == 0
+    }
+}
+
+test "the buttons of the trash dialog" {
+    let s = app()
+    text(mut s, "d")
+    let .Some((no, yes, _)) = s.buttons() else { assert false; return }
+    click(mut s, no.x + 3.0, no.y + 3.0)
+    assert s.dialog is .Nothing && s.wishes.is_empty()
+    text(mut s, "d")
+    click(mut s, yes.x + 3.0, yes.y + 3.0)
+    assert s.wishes[0] == bfiles.app.Wish.Trash { paths: ["/home/a/one.txt"] }
+}
+
+test "the search of the help knows words, one key and the leader key" {
+    let s = app()
+    text(mut s, "?")
+    let all = s.help()
+    text(mut s, "pane")
+    let some = s.help()
+    assert some.left.len() < all.left.len() && some.left.len() > 3
+    s.line = bfiles.app.Line.of("r")
+    let one = s.help()
+    assert one.right.len() == 4
+    s.line = bfiles.app.Line.of(" t")
+    let leader = s.help()
+    assert leader.right.len() == 2 && leader.left.len() == 6
+    assert leader.unbound.contains("b") && !leader.unbound.contains("z")
+}
+
+test "the picker shows the best match first and gives the path back" {
+    let s = app()
+    s.open_picker("x", ["/q/swansong.mp3", "/q/song.mp3", "/song/other"], .Open)
+    text(mut s, "song")
+    assert s.picker.path() == "/q/song.mp3" && s.picker.shown.len() == 3
+    s.wishes.clear()
+    key(mut s, .Enter)
+    assert s.wishes[0] == bfiles.app.Wish.Show { path: "/q/song.mp3" }
+}
+
+test "a moved directory moves in the history too" {
+    assert bfiles.store.moved("/a/b/c", "/a/b", "/x") == "/x/c"
+    assert bfiles.store.moved("/a/bc", "/a/b", "/x") == "/a/bc"
+}

@@ -1,0 +1,501 @@
+/// The dialogs with a list and a preview: move, copy and the recent paths. And the help.
+namespace bfiles.app
+
+pub const SIDE_ROW: f32 = 28.0
+
+/// What happens with the path which is picked.
+@derive(Eq)
+pub enum PickUse {
+    Open
+    /// Back in the dialog to move or copy, with this directory.
+    Target { sources: Vec<str>, is_copy: bool }
+}
+
+/// The paths of a picker and what of them matches the search in `line`.
+pub struct Picker {
+    pub title: str = ""
+    pub items: Vec<str> = []
+    pub shown: Vec<u64> = []
+    pub at: u64 = 0
+    pub scroll: f32 = 0.0
+}
+
+pub fn Picker.path(p: Picker) -> str { if p.at < p.shown.len() { p.items[p.shown[p.at]].clone() } else { "" } }
+
+/// The box of a dialog with a list and a preview, and its parts.
+@derive(Copy)
+pub struct Side { pub box: ui.Rect, pub field: ui.Rect, pub list: ui.Rect, pub preview: ui.Rect }
+
+pub fn App.has_side(s: App) -> bool { s.dialog is .Transfer { .. } || s.dialog is .Pick { .. } }
+
+pub fn App.side_areas(s: App) -> Side {
+    let box = ui.Rect.new(30.0, 30.0, std.f32.max(s.w - 60.0, 100.0), std.f32.max(s.h - 60.0, 100.0))
+    let half = (box.w - 36.0) / 2.0
+    let end = box.y + box.h - 40.0
+    let x = box.x + 12.0
+    let right = x + half + 12.0
+    if s.dialog is .Pick { .. } {
+        let top = box.y + 76.0
+        return Side { box, field: ui.Rect.new(x, box.y + 12.0, half, 48.0), list: ui.Rect.new(x, top, half, end - top), preview: ui.Rect.new(right, box.y + 12.0, half, end - box.y - 12.0) }
+    }
+    let top = box.y + 80.0
+    Side { box, field: ui.Rect.new(x, box.y + 12.0, box.w - 24.0, 48.0), list: ui.Rect.new(x, top, half - 10.0, end - top), preview: ui.Rect.new(right, top, half, end - top) }
+}
+
+// Move and copy.
+
+/// R and S. With `smart` the target is the other pane, else this directory.
+fn App.ask_transfer(mut s: App, is_copy: bool, smart: bool) {
+    let dir = s.panes[s.active].files.dir.clone()
+    let sources: Vec<str> = []
+    for p in s.marked { if (bfiles.files.parent(p) ?? "") == dir { sources.push(p.clone()) } }
+    if sources.is_empty() && !s.panes[s.active].files.path().is_empty() { sources.push(s.panes[s.active].files.path()) }
+    if sources.is_empty() {
+        s.say("No file selected or marked to ${if is_copy { "copy" } else { "move" }}", true)
+        return
+    }
+    let others: Vec<str> = []
+    for i in 0..s.panes.len() {
+        let there = s.panes[i].files.dir.clone()
+        if smart && i != s.active && s.panes[i].program == .Files && there != dir && !others.contains(there) { others.push(there) }
+    }
+    if others.len() >= 2 {
+        s.open_picker("Select target directory to ${if is_copy { "copy" } else { "move" }} to", others, .Target { sources, is_copy })
+        return
+    }
+    s.open_transfer(sources, is_copy, if others.len() == 1 { others[0].clone() } else { dir })
+}
+
+fn App.open_transfer(mut s: App, sources: Vec<str>, is_copy: bool, dir: str) {
+    s.dialog = .Transfer { sources: sources.clone(), is_copy }
+    s.side = Pane { files: Files.new(dir, "") }
+    s.set_target(if dir == "/" { "/" } else { "$dir/" })
+}
+
+/// The path in the field, from now on its directory is shown.
+fn App.set_target(mut s: App, path: str) {
+    s.line = Line.of(s.short(path))
+    s.target_changed()
+}
+
+fn App.target_changed(mut s: App) {
+    s.side_selected = false
+    s.wishes.push(.SideList { path: s.full(s.line.text) })
+}
+
+/// The whole path of `~/Downloads`.
+pub fn App.full(s: App, typed: str) -> str {
+    let t = typed.trim()
+    if t == "~" { s.home.clone() } else if t.starts_with("~/") { "${s.home}${t[1..t.len()]}" } else { t.clone() }
+}
+
+/// The directory or the file of the list goes into the field.
+fn App.take_side(mut s: App) {
+    let path = s.side.files.path()
+    if path.is_empty() { return }
+    if s.side.files.kind() == .Directory { s.set_target("$path/") } else {
+        s.line = Line.of(s.short(path))
+        s.side_selected = false
+    }
+}
+
+fn App.confirm_transfer(mut s: App) {
+    let .Transfer { sources, is_copy } = s.dialog else { return }
+    let (from, copies) = (sources.clone(), is_copy)
+    let target = if s.side_selected && s.side.files.kind() == .Directory { "${s.side.files.path()}/" } else { s.full(s.line.text) }
+    if target.is_empty() || !target.starts_with("/") {
+        s.say(if target.is_empty() { "Target path cannot be empty" } else { "The target needs a full path" }, true)
+        return
+    }
+    s.wishes.push(.Transfer { sources: from, target, is_copy: copies, overwrites: false })
+}
+
+fn App.transfer_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Enter => s.confirm_transfer()
+        .Escape => if s.side_selected {
+            s.side_selected = false
+            s.side.files.pick(0)
+        } else { s.dialog = .Nothing }
+        .Up => if s.side_selected { if s.side.files.at > 0 { s.side.files.move_by(-1) } else { s.side_selected = false } }
+        .Down => if s.side_selected { s.side.files.move_by(1) } else if !s.side.files.shown.is_empty() { s.side_selected = true }
+        .Tab => s.take_side()
+        .Right => if s.line.at < s.line.text.len() { s.line.key(key, mods) } else { s.take_side() }
+        .Left | .Backspace => {
+            let at_slash = s.line.at > 0 && s.line.text.byte(s.line.at - 1) == '/' && s.line.at == s.line.text.len()
+            if (key is .Left && at_slash) || (key is .Backspace && s.line.at == 0) {
+                let dir = s.side.files.dir.clone()
+                if bfiles.files.parent(dir) is .Some(up) { s.set_target(if up == "/" { "/" } else { "$up/" }) }
+            } else {
+                s.line.key(key, mods)
+                if key is .Backspace { s.target_changed() }
+            }
+        }
+        _ => {
+            s.line.key(key, mods)
+            if key is .Space { s.target_changed() }
+        }
+    }
+}
+
+// The picker.
+
+pub fn App.open_picker(mut s: App, title: str, items: Vec<str>, use: PickUse) {
+    s.line = Line {}
+    s.picker = Picker { title: title.clone(), items: items.clone() }
+    s.dialog = .Pick { use: use.clone() }
+    s.side = Pane { files: Files.new("/", "") }
+    s.search_picker()
+}
+
+fn App.search_picker(mut s: App) {
+    let wanted = bfiles.search.terms(s.line.text)
+    let found: Vec<(u64, u64)> = []
+    for i in 0..s.picker.items.len() {
+        let path = s.picker.items[i].clone()
+        if bfiles.search.cost([bfiles.files.last(path), path.clone()], wanted) is .Some(c) { found.push((c, i)) }
+    }
+    if !wanted.is_empty() { found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }) }
+    let shown: Vec<u64> = []
+    for (_, i) in found { shown.push(i) }
+    s.picker.shown = shown
+    s.pick_row(0)
+}
+
+fn App.pick_row(mut s: App, at: u64) {
+    s.picker.at = std.num.min(at, s.picker.shown.len().saturating_sub(1))
+    s.wishes.push(.SideEntry { path: s.picker.path() })
+}
+
+/// Leaves the picker, back to where it was opened.
+fn App.leave_picker(mut s: App) {
+    let .Pick { use } = s.dialog else { return }
+    let was = use.clone()
+    s.dialog = .Nothing
+    if was is .Target { sources, is_copy } {
+        let (from, copies, dir) = (sources.clone(), is_copy, s.panes[s.active].files.dir.clone())
+        s.open_transfer(from, copies, dir)
+    }
+}
+
+fn App.confirm_picker(mut s: App) {
+    let path = s.picker.path()
+    let .Pick { use } = s.dialog else { return }
+    if path.is_empty() { return }
+    let was = use.clone()
+    s.dialog = .Nothing
+    match was {
+        .Open => s.wishes.push(.Show { path })
+        .Target { sources, is_copy } => s.open_transfer(sources, is_copy, path)
+    }
+}
+
+fn App.picker_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Enter => s.confirm_picker()
+        .Escape => s.leave_picker()
+        .Up => { let at = s.picker.at.saturating_sub(1); s.pick_row(at) }
+        .Down => { let at = s.picker.at + 1; s.pick_row(at) }
+        _ => {
+            let before = s.line.text.clone()
+            s.line.key(key, mods)
+            if before != s.line.text { s.search_picker() }
+        }
+    }
+}
+
+/// Glides to the selected row. True while it moves.
+fn App.settle_side(mut s: App, dt: f32) -> bool {
+    let at = s.side_areas()
+    let preview_h = s.side.preview_h()
+    if s.dialog is .Transfer { .. } {
+        let moved = s.side.files.settle(at.list, at.preview, preview_h, dt)
+        s.side.inner.scroll = s.side.files.line * LINE
+        return moved
+    }
+    let _ = s.side.files.settle(at.list, at.preview, preview_h, dt)
+    s.side.inner.scroll = s.side.files.line * LINE
+    let most = std.f32.max(s.picker.shown.len().to_f32() * SIDE_ROW - at.list.h, 0.0)
+    let to = std.f32.max(std.f32.min((s.picker.at.to_f32() + 0.5) * SIDE_ROW - at.list.h / 2.0, most), 0.0)
+    if s.picker_free { to = std.f32.max(std.f32.min(s.picker.scroll, most), 0.0) }
+    let gap = to - s.picker.scroll
+    if gap == 0.0 { return false }
+    s.picker.scroll = if gap.abs() < 0.5 { to } else { s.picker.scroll + gap * (1.0 - std.f32.exp(-18.0 * std.f32.min(dt, 0.02))) }
+    true
+}
+
+pub fn picker_bar(s: App) -> Option<Bar> {
+    let list = s.side_areas().list
+    bar(ui.Rect.new(list.x + list.w + 2.0, list.y, 6.0, list.h), s.picker.shown.len().to_f32() * SIDE_ROW, s.picker.scroll)
+}
+
+fn App.side_down(mut s: App, x: f32, y: f32, clicks: u32) {
+    let at = s.side_areas()
+    if !inside(at.list, x, y) { return }
+    if s.dialog is .Pick { .. } {
+        let row = ((y - at.list.y + s.picker.scroll) / SIDE_ROW).to_u64()
+        if row >= s.picker.shown.len() { return }
+        s.pick_row(row)
+        s.picker_free = true
+        if clicks == 2 { s.confirm_picker() }
+        return
+    }
+    let below = y - at.list.y + s.side.files.scroll
+    if below >= s.side.files.whole() { return }
+    let row = s.side.files.row_at(below)
+    s.side.files.pick(row)
+    s.side.files.is_free = true
+    s.side_selected = true
+    // A directory becomes the target, without going into it.
+    if s.side.files.kind() == .Directory { s.line = Line.of("${s.side.files.path()}/") }
+}
+
+fn App.side_wheel(mut s: App, x: f32, y: f32, dy: f32) {
+    let at = s.side_areas()
+    if inside(at.preview, x, y) { s.side.files.line += dy / LINE } else if s.dialog is .Pick { .. } {
+        s.picker_free = true
+        s.picker.scroll += dy
+    } else {
+        s.side.files.is_free = true
+        s.side.files.scroll += dy
+    }
+}
+
+// The help.
+
+/// A header has no keys.
+pub struct HelpRow { pub keys: Vec<str>, pub text: str }
+
+pub const GLOBAL_KEYS: [(str, str); 10] = [
+    ("=", "Open the browser app, like Space T L"),
+    ("+", "Reload entry"),
+    ("1", "Make single pane"),
+    ("2", "Open new pane"),
+    ("w", "Go to next pane"),
+    ("?", "Open help dialog or restore focus"),
+    ("⌘ t", "Open new pane with same app"),
+    ("⌘ w", "Close current pane"),
+    ("⌘ -", "Go to other pane, also from a dialog"),
+    ("⌘ q", "Quit"),
+]
+
+/// The first ones switch the app.
+pub const APP_KEYS: [(str, str); 2] = [
+    ("␣ a", "Switch to the terminal"),
+    ("␣ t l", "Switch to Browser App"),
+]
+
+pub const LEADER_KEYS: [(str, str); 9] = [
+    ("␣ -", "Open audio player dialog"),
+    ("␣ b", "Scroll to bottom"),
+    ("␣ d", "Scroll to top"),
+    ("␣ e", "Close current app and switch to previous"),
+    ("␣ m", "Open home directory in file explorer"),
+    ("␣ t s", "Open Desktop (screenshots) in file explorer"),
+    ("␣ t z", "Open Downloads in file explorer"),
+    ("␣ u", "Open recent file explorer file"),
+    ("␣ w w", "Dismiss all visible notifications"),
+]
+
+pub const FILE_KEYS: [(str, str); 32] = [
+    (".", "Toggle dotfile display"),
+    ("b", "Focus search"),
+    ("c", "Select above"),
+    ("d", "Trash marked or selected"),
+    ("f", "Open with default macOS app"),
+    ("⌘ f", "Switch between the files and the terminal"),
+    ("h", "Move selection left / Go directory back"),
+    ("j", "Copy file info"),
+    ("m", "Select 6 below"),
+    ("n", "Move selection right / Enter directory"),
+    ("p", "Toggle grid thumbnail mode"),
+    ("r", "Move (marked) paths"),
+    ("R", "Move (marked) paths in current directory"),
+    ("s", "Copy (marked) paths"),
+    ("S", "Copy (marked) paths in current directory"),
+    ("t", "Select below"),
+    ("u", "Quick rename current file/dir"),
+    ("v", "Select 6 above"),
+    ("⌘ v", "Open pasted path or link"),
+    ("x", "Mark/unmark all in current directory"),
+    ("X", "Unmark all across all directories"),
+    ("y", "Mark/unmark file"),
+    ("z", "Open transient"),
+    ("↑", "Select above (arrow up)"),
+    ("↓", "Select below (arrow down)"),
+    ("←", "Go directory back"),
+    ("→", "Enter directory or open file (like Enter)"),
+    ("⇥", "Toggle full width preview"),
+    ("↵", "Select file, preview keys, or play audio file"),
+    ("⎋", "Leave search or preview to focus entries on left side"),
+    ("m v", "In a picture: zoom in and out while held"),
+    ("c t h n", "In a picture: move it while held"),
+]
+
+priv fn split(keys: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in keys.split(" ") { out.push(k.clone()) }
+    out
+}
+
+/// The name of the key as someone types it, "tab" finds the Tab key.
+priv fn named(query: str) -> str { match query { "tab" => "⇥", "enter" => "↵", "escape" => "⎋", _ => "" } }
+
+priv fn found(all: [(str, str)], query: str, is_leader: bool) -> Vec<HelpRow> {
+    let out: Vec<HelpRow> = []
+    let q = std.text.lower(query.trim())
+    let from_leader = query.starts_with(" ")
+    for (keys, text) in all {
+        let parts = split(keys)
+        let last = std.text.lower(parts[parts.len() - 1])
+        let fits = if from_leader && query.len() <= 3 {
+            // A space and one or two keys filter the leader keys.
+            let low = std.text.lower(query)
+            is_leader && (query.len() < 2 || parts[1] == low[1..2]) && (query.len() < 3 || (parts.len() > 2 && parts[2] == low[2..3]))
+        } else if q.is_empty() { true } else if !named(q).is_empty() { parts.contains(named(q)) || bfiles.search.matches(text, q) } else if q.len() == 1 {
+            if is_leader { parts[1] == q } else { last == q }
+        } else { bfiles.search.matches(text, q) }
+        if fits { out.push(HelpRow { keys: parts, text: text.clone() }) }
+    }
+    out
+}
+
+pub struct Help { pub left: Vec<HelpRow>, pub right: Vec<HelpRow>, pub unbound_title: str, pub unbound: Vec<str> }
+
+pub fn App.help(s: App) -> Help {
+    let q = s.line.text.clone()
+    let left: Vec<HelpRow> = [HelpRow { keys: [], text: "Globals" }]
+    for r in found(GLOBAL_KEYS, q, false) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
+    left.push(HelpRow { keys: [], text: "Apps" })
+    for r in found(APP_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
+    left.push(HelpRow { keys: [], text: "Leader" })
+    for r in found(LEADER_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
+    let right: Vec<HelpRow> = [HelpRow { keys: [], text: "File Explorer" }]
+    for r in found(FILE_KEYS, q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
+    right.push(HelpRow { keys: [], text: "File Explorer Transient" })
+    for r in found(MENU, q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
+    let unbound: Vec<str> = []
+    let in_leader = q.starts_with(" ")
+    if !(in_leader && q.len() > 2) {
+        for c in 0..26u8 {
+            let key = std.text.from_utf8_lossy([c + 'a'])
+            if key == "w" { continue }
+            let is_used = false
+            if in_leader {
+                for (keys, _) in LEADER_KEYS { is_used = is_used || takes(keys, q, key) }
+                for (keys, _) in APP_KEYS { is_used = is_used || takes(keys, q, key) }
+            } else { for (keys, _) in FILE_KEYS { is_used = is_used || std.text.lower(keys) == key } }
+            if !is_used { unbound.push(key) }
+        }
+    }
+    let title = if q == " " { "Unbound keys for SPC" } else if in_leader { "Unbound keys for SPC-${q[1..q.len()]}" } else { "Unbound keys" }
+    Help { left, right, unbound_title: title, unbound }
+}
+
+/// Is `key` taken after Space, or after Space and the letter in `query`?
+priv fn takes(keys: str, query: str, key: str) -> bool {
+    let parts = split(keys)
+    if query.len() == 1 { parts[1] == key } else { parts[1] == query[1..2] && parts.len() > 2 && parts[2] == key }
+}
+
+pub fn App.help_box(s: App) -> ui.Rect {
+    let w = std.f32.max((s.w - 60.0) * 0.81, 200.0)
+    ui.Rect.new((s.w - w) / 2.0, 30.0, w, std.f32.max(s.h - 60.0, 100.0))
+}
+
+/// The part of the box which scrolls.
+pub fn App.help_view(s: App) -> ui.Rect {
+    let b = s.help_box()
+    ui.Rect.new(b.x + 12.0, b.y + 72.0, b.w - 24.0, b.h - 72.0 - 44.0)
+}
+
+pub fn rows_h(rows: Vec<HelpRow>) -> f32 {
+    let h: f32 = 0.0
+    for r in rows { h += if r.keys.is_empty() { 32.0 } else { 28.0 } }
+    h
+}
+
+pub fn help_h(h: Help) -> f32 { std.f32.max(rows_h(h.left), rows_h(h.right) + (if h.unbound.is_empty() { 0.0 } else { 90.0 })) }
+
+fn App.help_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Escape => s.dialog = .Nothing
+        .Up => s.help_to -= 56.0
+        .Down => s.help_to += 56.0
+        .Enter => if s.line.text.is_empty() { s.line = Line.of("enter") }
+        .Tab => s.line = Line.of("tab")
+        _ => s.line.key(key, mods)
+    }
+}
+
+fn App.settle_help(mut s: App, dt: f32) -> bool {
+    let most = std.f32.max(help_h(s.help()) - s.help_view().h, 0.0)
+    s.help_to = std.f32.max(std.f32.min(s.help_to, most), 0.0)
+    let gap = s.help_to - s.help_scroll
+    if gap == 0.0 { return false }
+    s.help_scroll = if gap.abs() < 0.5 { s.help_to } else { s.help_scroll + gap * (1.0 - std.f32.exp(-18.0 * std.f32.min(dt, 0.02))) }
+    true
+}
+
+// The small boxes.
+
+/// How many rows the box of this dialog has, and what its button says.
+fn App.box_parts(s: App) -> (u64, bool, str) {
+    match s.dialog {
+        .Trash { paths } => (if paths.len() > 1 { std.num.min(paths.len(), 12) } else { 0 }, true, "Trash")
+        .Overwrite { names, .. } => (std.num.min(names.len(), 12), true, "Overwrite")
+        .Copy { choices } => (choices.len(), false, "")
+        .Menu => (MENU.len(), false, "")
+        .Rename { .. } => (0, true, "Rename")
+        _ => (0, false, "")
+    }
+}
+
+/// The box of the open dialog, whatever it is.
+pub fn App.dialog_box(s: App) -> ui.Rect {
+    if s.dialog is .Sound { return s.sound_box().0 }
+    if s.dialog is .Help { return s.help_box() }
+    if s.has_side() { return s.side_areas().box }
+    let (rows, has_sub, button) = s.box_parts()
+    let w = std.f32.min(620.0, s.w - 40.0)
+    let h = 88.0 + rows.to_f32() * 24.0 + (if has_sub { 24.0 } else { 0.0 }) + (if button.is_empty() { 0.0 } else { 14.0 })
+    ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.5, 10.0), w, h)
+}
+
+/// Cancel and the blue button.
+pub fn App.buttons(s: App) -> Option<(ui.Rect, ui.Rect, str)> {
+    let (_, _, text) = s.box_parts()
+    if text.is_empty() { return .None }
+    let b = s.dialog_box()
+    let w = 30.0 + text.len().to_f32() * 8.0
+    let y = b.y + b.h - 48.0
+    .Some((ui.Rect.new(b.x + b.w - w - 104.0, y, 76.0, 34.0), ui.Rect.new(b.x + b.w - w - 16.0, y, w, 34.0), text))
+}
+
+/// The mouse in a dialog. Beside it, the dialog is closed like with Escape.
+fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
+    if !inside(s.dialog_box(), x, y) {
+        if s.dialog is .Transfer { .. } { s.dialog = .Nothing } else { s.dialog_key(.Escape, ui.Mods {}) }
+        return
+    }
+    if s.has_side() {
+        s.side_down(x, y, clicks)
+        return
+    }
+    if s.buttons() is .Some((no, yes, _)) {
+        if inside(no, x, y) { s.dialog_key(.Escape, ui.Mods {}) } else if inside(yes, x, y) { s.dialog_key(.Enter, ui.Mods {}) }
+        return
+    }
+    if s.dialog is .Copy { .. } || s.dialog is .Menu {
+        let row = (y - s.dialog_box().y - 46.0) / 24.0
+        if row < 0.0 { return }
+        let key = ""
+        if s.dialog is .Copy { choices } { if row.to_u64() < choices.len() { key = choices[row.to_u64()].key.clone() } } else if row.to_u64() < MENU.len() { key = MENU[row.to_u64()].0.clone() }
+        if !key.is_empty() { s.dialog_letter(key) }
+        return
+    }
+    if s.dialog is .Sound {
+        let (_, tile) = s.sound_box()
+        if s.sound.cover_w == 0.0 && inside(ui.Rect.new(tile.x, tile.y, tile.w + 10.0, tile.h + 10.0), x, y) { s.toggle_play() }
+    }
+}

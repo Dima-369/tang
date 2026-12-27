@@ -2,6 +2,12 @@
 #import <ImageIO/ImageIO.h>
 #import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #include "mac.h"
+#include <copyfile.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdatomic.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "sound.h"
 #include "sound_cover.h"
 
@@ -166,5 +172,99 @@ int32_t fx_launch(const uint8_t *path, uint64_t len) {
         if (![task launchAndReturnError:nil]) return 0;
         started[url] = task;
         return 1;
+    }
+}
+
+static dispatch_queue_t transfers(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("bfiles.transfer", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+static _Atomic uint64_t transfer_left, transfer_done, transfer_failed;
+
+static BOOL is_directory(NSString *path) {
+    struct stat st;
+    return lstat(path.fileSystemRepresentation, &st) == 0 && S_ISDIR(st.st_mode);
+}
+static BOOL is_there(NSString *path) {
+    struct stat st;
+    return lstat(path.fileSystemRepresentation, &st) == 0;
+}
+static BOOL is_same_file(NSString *a, NSString *b) {
+    struct stat x, y;
+    return lstat(a.fileSystemRepresentation, &x) == 0 && lstat(b.fileSystemRepresentation, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
+static BOOL to_trash(NSString *path) {
+    return [NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:path] resultingItemURL:nil error:nil];
+}
+
+static BOOL transfer_one(NSString *from, NSString *to, BOOL is_move) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (!is_there(from)) return NO;
+    // Only another case of the name.
+    if (is_same_file(from, to)) return is_move && ![from isEqualToString:to] && rename(from.fileSystemRepresentation, to.fileSystemRepresentation) == 0;
+    if (is_directory(from) && [to hasPrefix:[from stringByAppendingString:@"/"]]) return NO;
+    [files createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    if (is_there(to)) {
+        if (is_directory(from) && is_directory(to)) {
+            BOOL all = YES;
+            for (NSString *name in [files contentsOfDirectoryAtPath:from error:nil])
+                all = transfer_one([from stringByAppendingPathComponent:name], [to stringByAppendingPathComponent:name], is_move) && all;
+            // Empty now. rmdir never takes away what could not be moved.
+            if (is_move && all) rmdir(from.fileSystemRepresentation);
+            return all;
+        }
+        if (!to_trash(to)) return NO;
+    }
+    if (is_move && rename(from.fileSystemRepresentation, to.fileSystemRepresentation) == 0) return YES;
+    if (is_move && errno != EXDEV) return NO;
+    // On APFS a clone, which takes no time and no space.
+    if (copyfile(from.fileSystemRepresentation, to.fileSystemRepresentation, NULL, COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW | COPYFILE_CLONE) != 0) return NO;
+    return !is_move || [files removeItemAtPath:from error:nil];
+}
+
+void fx_transfer(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len, int32_t is_move) {
+    NSString *a = [[NSString alloc] initWithBytes:from length:from_len encoding:NSUTF8StringEncoding];
+    NSString *b = [[NSString alloc] initWithBytes:to length:to_len encoding:NSUTF8StringEncoding];
+    transfer_left++;
+    dispatch_async(transfers(), ^{
+        @autoreleasepool {
+            if (a && b && transfer_one(a, b, is_move != 0)) transfer_done++;
+            else transfer_failed++;
+        }
+        transfer_left--;
+    });
+}
+
+uint64_t fx_transfer_left(uint64_t *done, uint64_t *failed) {
+    uint64_t left = transfer_left;
+    *done = left ? transfer_done : atomic_exchange(&transfer_done, 0);
+    *failed = left ? transfer_failed : atomic_exchange(&transfer_failed, 0);
+    return left;
+}
+
+int32_t fx_write_private(const uint8_t *path, uint64_t len, const uint8_t *data, uint64_t data_len) {
+    @autoreleasepool {
+        NSString *to = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
+        if (!to) return 0;
+        [NSFileManager.defaultManager createDirectoryAtPath:to.stringByDeletingLastPathComponent
+                                withIntermediateDirectories:YES
+                                                 attributes:@{NSFilePosixPermissions : @0700}
+                                                      error:nil];
+        NSString *next = [to stringByAppendingFormat:@".%d.new", getpid()];
+        int fd = open(next.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0) return 0;
+        uint64_t at = 0;
+        while (at < data_len) {
+            ssize_t n = write(fd, data + at, data_len - at);
+            if (n <= 0) break;
+            at += (uint64_t)n;
+        }
+        BOOL ok = at == data_len && fsync(fd) == 0;
+        close(fd);
+        if (ok && rename(next.fileSystemRepresentation, to.fileSystemRepresentation) == 0) return 1;
+        unlink(next.fileSystemRepresentation);
+        return 0;
     }
 }

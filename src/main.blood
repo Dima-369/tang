@@ -7,6 +7,8 @@ const H: f32 = 860.0
 const FONT_PT: f32 = 13.0
 const TEXT_MAX: u64 = 262_144
 const LINES_MAX: u64 = 5_000
+/// The history is saved at most this often.
+const KEEP_NS: u64 = 5_000_000_000
 const LOOK_NS: u64 = 2_000_000_000
 const MAX_THUMB_JOBS: u64 = 6
 const BROWSER: str = "Developer/bbrowser/bbrowser"
@@ -105,24 +107,24 @@ priv fn fit_all(mut s: bfiles.app.App, sh: ui.Window) -> bool needs { ui.WindowH
 /// The preview has no room for a grid.
 priv fn inner_thumbs(t: bfiles.app.Thumbs) -> bfiles.app.Thumbs { if t == .Grid { .List } else { t } }
 
-/// The text or the entries of the selected file.
-priv fn peek(mut s: bfiles.app.App, i: u64) -> bool needs { std.sys.Fs } {
-    let .Some(e) = s.panes[i].files.entry() else { return false }
-    let shows = s.panes[i].files.shows_hidden
-    let key = "${bfiles.paint.key_of(s.panes[i].files, e)} $shows"
-    if s.panes[i].files.lines_of == key { return false }
-    s.panes[i].files.lines_of = key
-    let path = s.panes[i].files.path()
-    let next: Vec<str> = match s.panes[i].files.all[e].kind {
+/// The text or the entries of the selected file. `last` is what was selected in each directory.
+priv fn peek(mut p: bfiles.app.Pane, last: std.Map<str, str>) -> bool needs { std.sys.Fs } {
+    let .Some(e) = p.files.entry() else { return false }
+    let shows = p.files.shows_hidden
+    let key = "${bfiles.paint.key_of(p.files, e)} $shows"
+    if p.files.lines_of == key { return false }
+    p.files.lines_of = key
+    let path = p.files.path()
+    let next: Vec<str> = match p.files.all[e].kind {
         .Directory => {
             let all = bfiles.files.list(path, shows) catch { _ => [] }
-            let last = s.remembered.get(path) ?? ""
-            let inner = bfiles.app.Files.new(path, last)
-            inner.thumbs = inner_thumbs(s.panes[i].files.thumbs)
+            let name = last.get(path) ?? ""
+            let inner = bfiles.app.Files.new(path, name)
+            inner.thumbs = inner_thumbs(p.files.thumbs)
             inner.fill(move all)
             // Only what was selected there is marked.
-            if last.is_empty() || inner.name() != last { inner.at = inner.shown.len() }
-            s.panes[i].inner = move inner
+            if name.is_empty() || inner.name() != name { inner.at = inner.shown.len() }
+            p.inner = move inner
             []
         }
         .Text => {
@@ -131,7 +133,7 @@ priv fn peek(mut s: bfiles.app.App, i: u64) -> bool needs { std.sys.Fs } {
         }
         _ => []
     }
-    s.panes[i].files.lines = next
+    p.files.lines = next
     true
 }
 
@@ -212,53 +214,65 @@ priv fn job(f: bfiles.app.Files, i: u64, edge: u32, is_thumb: bool, keep: bool) 
     bfiles.photo.Job { key: bfiles.paint.key_of(f, i), path: bfiles.files.join(f.dir, name), edge, is_own: bfiles.files.is_own_photo(name), is_thumb, keep }
 }
 
+/// The threads which make the pictures.
+struct Makers { photos: std.sync.Channel<bfiles.photo.Job>, ahead: std.sync.Channel<bfiles.photo.Job>, thumbs: std.sync.Channel<bfiles.photo.Job> }
+
 /// Gives the threads what is seen first, then the neighbours. Never more than they can do, so nothing old waits in a queue.
-priv fn plan(mut d: bfiles.paint.Desk, mut b: Busy, photos: std.sync.Channel<bfiles.photo.Job>, ahead: std.sync.Channel<bfiles.photo.Job>, thumbs: std.sync.Channel<bfiles.photo.Job>, scale: f32) {
+priv fn plan(d: bfiles.paint.Desk, mut b: Busy, m: Makers) {
     let s = d.app
+    if s.has_side() {
+        let at = s.side_areas()
+        plan_pane(d, mut b, m, s.side, at.list, at.preview, true, s.dialog is .Transfer { .. })
+    }
     for step in 0..s.panes.len() {
         let i = (s.active + step) % s.panes.len()
         if s.panes[i].program != .Files { continue }
-        let f = s.panes[i].files
         let (list, preview) = s.areas(i)
-        // A cover is at most 300 wide.
-        let box = if f.kind() == .Audio { ui.Rect.new(0.0, 0.0, 300.0, 300.0) } else { bfiles.app.picture_box(preview) }
-        if f.entry() is .Some(e) {
-            if f.all[e].kind.is_read() && b.photo.is_empty() {
-                let key = bfiles.paint.key_of(f, e)
-                let known = d.photos.get(key)
-                let edge = wanted_edge(box, known, f, scale)
-                let has = if known is .Some(p) { p.edge } else { 0 }
-                if edge > has && b.ahead != key {
-                    let keep = i == s.active && f.in_preview
-                    b.photo = key
-                    b.keeps = b.keeps || keep
-                    let _ = photos.send(job(f, e, edge, false, keep))
-                }
+        plan_pane(d, mut b, m, s.panes[i], list, preview, step == 0 && !s.has_side(), true)
+    }
+}
+
+priv fn plan_pane(d: bfiles.paint.Desk, mut b: Busy, m: Makers, p: bfiles.app.Pane, list: ui.Rect, preview: ui.Rect, is_first: bool, has_list: bool) {
+    let scale: f32 = 2.0
+    let f = p.files
+    // A cover is at most 300 wide.
+    let box = if f.kind() == .Audio { ui.Rect.new(0.0, 0.0, 300.0, 300.0) } else { bfiles.app.picture_box(preview) }
+    if f.entry() is .Some(e) {
+        if f.all[e].kind.is_read() && b.photo.is_empty() {
+            let key = bfiles.paint.key_of(f, e)
+            let known = d.photos.get(key)
+            let edge = wanted_edge(box, known, f, scale)
+            let has = if known is .Some(x) { x.edge } else { 0 }
+            if edge > has && b.ahead != key {
+                let keep = is_first && f.in_preview
+                b.photo = key
+                b.keeps = b.keeps || keep
+                let _ = m.photos.send(job(f, e, edge, false, keep))
             }
         }
-        if step == 0 && b.photo.is_empty() && b.ahead.is_empty() {
-            for k in [f.at + 1, f.at.saturating_sub(1)] {
-                if k >= f.shown.len() || !b.ahead.is_empty() { continue }
-                let e = f.shown[k]
-                if f.all[e].kind.is_read() && d.photos.get(bfiles.paint.key_of(f, e)) is .None {
-                    b.ahead = bfiles.paint.key_of(f, e)
-                    let _ = ahead.send(job(f, e, wanted_edge(box, .None, f, scale), false, false))
-                }
+    }
+    if is_first && b.photo.is_empty() && b.ahead.is_empty() {
+        for k in [f.at + 1, f.at.saturating_sub(1)] {
+            if k >= f.shown.len() || !b.ahead.is_empty() { continue }
+            let e = f.shown[k]
+            if f.all[e].kind.is_read() && d.photos.get(bfiles.paint.key_of(f, e)) is .None {
+                b.ahead = bfiles.paint.key_of(f, e)
+                let _ = m.ahead.send(job(f, e, wanted_edge(box, .None, f, scale), false, false))
             }
         }
-        for is_inner in [false, true] {
-            if is_inner && f.kind() != .Directory { continue }
-            let f = if is_inner { s.panes[i].inner } else { s.panes[i].files }
-            if f.thumbs == .No { continue }
-            let (first, last) = bfiles.paint.in_sight(f, if is_inner { bfiles.app.text_box(preview) } else { list })
-            for k in first..last {
-                if b.thumbs.len() >= MAX_THUMB_JOBS { break }
-                let e = f.shown[k]
-                let key = bfiles.paint.key_of(f, e)
-                if f.all[e].kind.is_read() && d.thumbs.get(key) is .None && !b.thumbs.contains(key) {
-                    let _ = thumbs.send(job(f, e, (bfiles.app.THUMB * scale * 2.0).to_u32(), true, false))
-                    b.thumbs.push(key)
-                }
+    }
+    for is_inner in [false, true] {
+        if (is_inner && f.kind() != .Directory) || (!is_inner && !has_list) { continue }
+        let f = if is_inner { p.inner } else { p.files }
+        if f.thumbs == .No { continue }
+        let (first, last) = bfiles.paint.in_sight(f, if is_inner { bfiles.app.text_box(preview) } else { list })
+        for k in first..last {
+            if b.thumbs.len() >= MAX_THUMB_JOBS { break }
+            let e = f.shown[k]
+            let key = bfiles.paint.key_of(f, e)
+            if f.all[e].kind.is_read() && d.thumbs.get(key) is .None && !b.thumbs.contains(key) {
+                let _ = m.thumbs.send(job(f, e, (bfiles.app.THUMB * scale * 2.0).to_u32(), true, false))
+                b.thumbs.push(key)
             }
         }
     }
@@ -461,23 +475,177 @@ priv fn need_icon(mut d: bfiles.paint.Desk, mut sh: ui.Window, key: str) needs {
     d.icons.insert(key.clone(), id)
 }
 
+priv fn icons_of(mut keys: Vec<str>, p: bfiles.app.Pane, list: ui.Rect, preview: ui.Rect) {
+    for is_inner in [false, true] {
+        if is_inner && p.files.kind() != .Directory { continue }
+        let f = if is_inner { p.inner } else { p.files }
+        let (first, last) = bfiles.paint.in_sight(f, if is_inner { bfiles.app.text_box(preview) } else { list })
+        for k in first..last {
+            let key = bfiles.icons.key_of(f.all[f.shown[k]])
+            if keys.contains(key) { continue }
+            if f.thumbs != .No { keys.push("big $key") }
+            keys.push(key)
+        }
+    }
+}
+
 priv fn need_icons(mut d: bfiles.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, bfiles.mac.Pictures } {
     let keys: Vec<str> = [bfiles.icons.MARK.clone(), bfiles.icons.CORNER_DOC.clone(), bfiles.icons.CORNER_VIDEO.clone()]
     for i in 0..d.app.panes.len() {
         let (list, preview) = d.app.areas(i)
-        for is_inner in [false, true] {
-            if is_inner && d.app.panes[i].files.kind() != .Directory { continue }
-            let f = if is_inner { d.app.panes[i].inner } else { d.app.panes[i].files }
-            let (first, last) = bfiles.paint.in_sight(f, if is_inner { bfiles.app.text_box(preview) } else { list })
-            for k in first..last {
-                let key = bfiles.icons.key_of(f.all[f.shown[k]])
-                if keys.contains(key) { continue }
-                if f.thumbs != .No { keys.push("big $key") }
-                keys.push(key)
-            }
-        }
+        icons_of(mut keys, d.app.panes[i], list, preview)
+    }
+    if d.app.has_side() {
+        let at = d.app.side_areas()
+        icons_of(mut keys, d.app.side, at.list, at.preview)
     }
     for key in keys { need_icon(mut d, mut sh, key) }
+}
+
+// The dialogs.
+
+/// The path itself, or the first directory above it which exists, and the name below it.
+priv fn nearest(path: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    if !path.starts_with("/") { return .None }
+    let dir = path.clone()
+    let name = ""
+    loop {
+        while dir.len() > 1 && dir.ends_with("/") { dir = dir[0..dir.len() - 1].clone() }
+        if is_dir(dir) { return .Some((dir, name)) }
+        name = bfiles.files.last(dir)
+        dir = bfiles.files.parent(dir)?
+    }
+}
+
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return false }
+    st.kind is .Dir
+}
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// The list to move or copy to: what was used before comes first.
+priv fn list_side(mut s: bfiles.app.App, path: str) needs { std.sys.Fs } {
+    let .Transfer { sources, .. } = s.dialog else { return }
+    let only_dirs = sources.len() > 1
+    let .Some((dir, name)) = nearest(path) else {
+        s.side.files.show("/", [])
+        return
+    }
+    let all = bfiles.files.list(dir, s.panes[s.active].files.shows_hidden) catch { _ => [] }
+    bfiles.files.sorted(mut all, .Name)
+    let used: std.Map<str, u64> = std.Map.new<str, u64>()
+    for i in 0..s.recent.len() { if (bfiles.files.parent(s.recent[i]) ?? "") == dir { used.insert(bfiles.files.last(s.recent[i]), i) } }
+    let found: Vec<(u64, u64)> = []
+    for i in 0..all.len() {
+        if (only_dirs && all[i].kind != .Directory) || !bfiles.search.matches(all[i].name, name) { continue }
+        found.push((used.get(all[i].name) ?? (s.recent.len() + i), i))
+    }
+    found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => a.0.cmp(b.0) })
+    let next: Vec<bfiles.files.Entry> = []
+    for (_, i) in found { next.push(bfiles.files.Entry { name: all[i].name.clone(), kind: all[i].kind, size: all[i].size, modified: all[i].modified }) }
+    s.side.files.show(dir, move next)
+}
+
+/// The preview of the picked path.
+priv fn show_side(mut s: bfiles.app.App, path: str) needs { std.sys.Fs } {
+    let entry = if path.is_empty() { Option<bfiles.files.Entry>.None } else { bfiles.files.entry_of(path) }
+    let all: Vec<bfiles.files.Entry> = []
+    if entry is .Some(e) { all.push(bfiles.files.Entry { name: e.name.clone(), kind: e.kind, size: e.size, modified: e.modified }) }
+    s.side.files.show(bfiles.files.parent(path) ?? "/", move all)
+}
+
+priv fn open_recent(mut s: bfiles.app.App, use: bfiles.app.PickUse) needs { std.sys.Fs } {
+    let only_dirs = use is .Target { .. }
+    let here = s.panes[s.active].files.dir.clone()
+    let selected = s.panes[s.active].files.path()
+    let items: Vec<str> = []
+    for p in s.recent {
+        if (!only_dirs && (p == here || p == selected)) || !(if only_dirs { is_dir(p) } else { is_there(p) }) { continue }
+        items.push(p.clone())
+    }
+    s.open_picker(if only_dirs { "Select directory" } else { "Open recent path in file explorer" }, items, use)
+}
+
+/// What moves now, for the history when all is done.
+priv fn transfer(mut s: bfiles.app.App, sources: Vec<str>, typed: str, is_copy: bool, overwrites: bool, mut moving: Moving) needs { std.sys.Fs, bfiles.mac.Mac } {
+    let target = typed.clone()
+    while target.len() > 1 && target.ends_with("/") { target = target[0..target.len() - 1].clone() }
+    let into = sources.len() > 1 || typed.ends_with("/") || is_dir(target)
+    let pairs: Vec<(str, str)> = []
+    let names: Vec<str> = []
+    for from in sources {
+        let to = if into { bfiles.files.join(target, bfiles.files.last(from)) } else { target.clone() }
+        if from == to {
+            s.say("${bfiles.files.last(from)} is there already", true)
+            return
+        }
+        if to.starts_with("$from/") {
+            s.say("A directory can not go into itself", true)
+            return
+        }
+        // Another case of the same name is a rename.
+        if is_there(to) && !(!is_copy && std.text.eq_fold(from, to)) { names.push(bfiles.files.last(to)) }
+        pairs.push((from.clone(), to))
+    }
+    if into && is_there(target) && !is_dir(target) {
+        s.say("Target path is not a directory", true)
+        return
+    }
+    if !names.is_empty() && !overwrites {
+        s.dialog = .Overwrite { sources: sources.clone(), target: typed.clone(), is_copy, names }
+        return
+    }
+    s.dialog = .Nothing
+    for (from, to) in pairs {
+        bfiles.mac.Mac.transfer(from[0..from.len()], to[0..to.len()], if is_copy { 0 } else { 1 })
+        if !is_copy { moving.pairs.push((from.clone(), to.clone())) }
+    }
+    moving.text = "${if is_copy { "Copied" } else { "Moved" }} ${if sources.len() == 1 { bfiles.files.last(sources[0]) } else { "${sources.len()} items" }} to ${s.short(target)}"
+    moving.is_on = true
+}
+
+struct Moving { is_on: bool = false, pairs: Vec<(str, str)> = [], text: str = "" }
+
+/// True when all is moved and copied.
+priv fn finish(mut s: bfiles.app.App, mut m: Moving) -> bool needs { std.sys.Fs, bfiles.mac.Mac } {
+    if !m.is_on { return false }
+    let done: u64 = 0
+    let failed: u64 = 0
+    if bfiles.mac.Mac.transfer_left(mut done, mut failed) > 0 { return false }
+    m.is_on = false
+    if failed > 0 { s.say("Failed to move or copy $failed", true) } else { s.say(m.text) }
+    for (from, to) in m.pairs {
+        if is_there(from) || !is_there(to) { continue }
+        for i in 0..s.recent.len() { s.recent[i] = bfiles.store.moved(s.recent[i], from, to) }
+        let marked: Vec<str> = []
+        for p in s.marked { if p != from { marked.push(p.clone()) } }
+        s.marked = marked
+        s.is_dirty = true
+    }
+    m.pairs = []
+    // What was unmarked by copying stays marked, like in Kotlin Explorer.
+    list_all(mut s)
+    for i in 0..s.panes.len() { s.panes[i].files.lines_of = "" }
+    true
+}
+
+priv fn load(mut s: bfiles.app.App) needs { std.sys.Fs } {
+    let dir = bfiles.store.dir(s.home)
+    s.recent = bfiles.store.lines("$dir/recent")
+    for l in bfiles.store.lines("$dir/selected") {
+        let at = std.text.find(l, "\t") catch { _ => continue }
+        s.remembered.insert(l[0..at].clone(), l[at + 1..l.len()].clone())
+    }
+}
+
+priv fn keep(mut s: bfiles.app.App) needs { std.sys.Fs, bfiles.mac.Mac } {
+    if !s.is_dirty { return }
+    s.is_dirty = false
+    let dir = bfiles.store.dir(s.home)
+    let _ = bfiles.store.save("$dir/recent", std.text.join(s.recent, "\n"))
+    let lines: Vec<str> = []
+    for (k, v) in s.remembered.entries() { if !k.contains("\t") && !k.contains("\n") && !v.contains("\n") { lines.push("$k\t$v") } }
+    let _ = bfiles.store.save("$dir/selected", std.text.join(lines, "\n"))
 }
 
 priv fn drawn(mut sh: ui.Window, which: u32, w: u32, h: u32) -> ui.ImageId needs { ui.WindowHost, bfiles.mac.Pictures } {
@@ -485,7 +653,7 @@ priv fn drawn(mut sh: ui.Window, which: u32, w: u32, h: u32) -> ui.ImageId needs
     sh.upload_image(m.pixels.view_of(), w.to_u64(), h.to_u64())
 }
 
-priv fn fulfil(mut d: bfiles.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>, sh: ui.Window) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, bfiles.mac.Mac, pty.PtySys, std.os.Libc } {
+priv fn fulfil(mut d: bfiles.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>, sh: ui.Window, mut moving: Moving) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, bfiles.mac.Mac, pty.PtySys, std.os.Libc } {
     if d.app.wishes.is_empty() { return true }
     while d.app.wishes.len() > 0 {
         let now: Vec<bfiles.app.Wish> = std.mem.replace(mut d.app.wishes, [])
@@ -538,6 +706,15 @@ priv fn fulfil(mut d: bfiles.paint.Desk, mut shells: Vec<ui.terminal.LocalSessio
                 .SeekRandom => bfiles.mac.Mac.sound_seek(d.app.sound.all * chance(800) / 1000)
                 .StopPlay => bfiles.mac.Mac.sound_stop()
                 .Volume => bfiles.mac.Mac.sound_volume(d.app.sound.volume())
+                .SideList { path } => list_side(mut d.app, path)
+                .SideEntry { path } => show_side(mut d.app, path)
+                .Transfer { sources, target, is_copy, overwrites } => transfer(mut d.app, sources, target, is_copy, overwrites, mut moving)
+                .Recent { use } => open_recent(mut d.app, use)
+                .PasteLine => {
+                    let text = (sh.clipboard_read() ?? "").trim().replace("\n", " ")
+                    if !text.is_empty() { d.app.dialog_letter(text) }
+                }
+                .Show { path } => go_to(mut d.app, path)
                 .Quit => return false
             }
         }
@@ -617,6 +794,10 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     if spawn_worker(thumbs, done) is .Some(t) { threads.push(move t) }
     if spawn_worker(thumbs, done) is .Some(t) { threads.push(move t) }
 
+    let makers = Makers { photos: move photos, ahead: move ahead, thumbs: move thumbs }
+    let moving = Moving {}
+    let kept_at: u64 = 0
+    load(mut d.app)
     let shells: Vec<ui.terminal.LocalSession> = []
     let wake: Option<ui.FdWake> = .None
     let b = Busy {}
@@ -647,21 +828,28 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
         if times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
         was_moving = moves
         before = now
-        if !fulfil(mut d, mut shells, sh) { break }
+        if !fulfil(mut d, mut shells, sh, mut moving) { break }
         // Before the tick, so that the list goes to its place with the right heights.
         let changed = fit_all(mut d.app, sh) || resized
         changed = d.app.tick(now, dt) || changed
         changed = collect(mut d, mut b, mut sh, done) || changed
         changed = hear(mut d) || changed
-        plan_cover(mut d, mut b, photos)
-        for i in 0..d.app.panes.len() { if d.app.panes[i].program == .Files { changed = peek(mut d.app, i) || changed } }
+        changed = finish(mut d.app, mut moving) || changed
+        // Not after every key.
+        if d.app.is_dirty && now - kept_at > KEEP_NS {
+            kept_at = now
+            keep(mut d.app)
+        }
+        plan_cover(mut d, mut b, makers.photos)
+        for i in 0..d.app.panes.len() { if d.app.panes[i].program == .Files { changed = peek(mut d.app.panes[i], d.app.remembered) || changed } }
+        if d.app.has_side() { changed = peek(mut d.app.side, d.app.remembered) || changed }
         keep_in_sight(mut d)
         need_icons(mut d, mut sh)
-        plan(mut d, mut b, photos, ahead, thumbs, 2.0)
+        plan(d, mut b, makers)
         if b.keeps && !d.app.panes[d.app.active].files.in_preview && b.photo.is_empty() {
             // Nobody zooms any more, so the thread lets the pixels go.
             b.keeps = false
-            let _ = photos.send(bfiles.photo.Job { key: "", path: "", edge: 0, is_own: true })
+            let _ = makers.photos.send(bfiles.photo.Job { key: "", path: "", edge: 0, is_own: true })
         }
         if !shells.is_empty() {
             if wake is .None && shells[0].wait_handle().as_raw_fd() is .Some(fd) { wake = sh.watch_fd(fd) }
@@ -702,7 +890,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
         if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, bfiles.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
-        let wait: u64 = if d.app.is_moving() || lively > 0 || w.wants_frame() { 8 } else if b.any() { 12 } else if d.app.sound.state == .Loading { 12 } else if d.app.sound.state == .Playing { if d.app.dialog is .Sound { 50 } else { 250 } } else if !d.app.note.is_empty() { 200 } else { 2_000 }
+        let wait: u64 = if d.app.is_moving() || lively > 0 || w.wants_frame() { 8 } else if b.any() || moving.is_on { 12 } else if d.app.sound.state == .Loading { 12 } else if d.app.sound.state == .Playing { if d.app.dialog is .Sound { 50 } else { 250 } } else if !d.app.note.is_empty() { 200 } else { 2_000 }
         if script.is_on() { wait = std.num.min(wait, script.rest(now)) }
         rested = wait > 12
         let open = {
@@ -713,16 +901,21 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
         if script.is_on() && !follow(mut script, std.sys.Clock.now(), mut w, mut d, sh) { break }
     }
     if wake is .Some(x) { let last = x; last.close() }
+    let last_dir = d.app.panes[d.app.active].files.dir.clone()
+    let last_name = d.app.panes[d.app.active].files.name()
+    if !last_name.is_empty() { d.app.remembered.insert(last_dir, last_name); d.app.is_dirty = true }
+    keep(mut d.app)
     say_times(mut frames)
     for shell in move shells { let _ = shell.kill_and_close() }
-    std.sync.Channel.close(photos)
-    std.sync.Channel.close(ahead)
-    std.sync.Channel.close(thumbs)
+    std.sync.Channel.close(makers.photos)
+    std.sync.Channel.close(makers.ahead)
+    std.sync.Channel.close(makers.thumbs)
     std.sync.Channel.close(done)
     for t in move threads { let _ = std.sys.Thread.join(move t) }
-    std.sync.Channel.release(move photos)
-    std.sync.Channel.release(move ahead)
-    std.sync.Channel.release(move thumbs)
+    let Makers { photos: a, ahead: c, thumbs: e } = move makers
+    std.sync.Channel.release(move a)
+    std.sync.Channel.release(move c)
+    std.sync.Channel.release(move e)
     std.sync.Channel.release(move done)
     0
 }

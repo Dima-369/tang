@@ -11,6 +11,13 @@ uint64_t fx_picture(const uint8_t *path, uint64_t len, uint32_t edge, uint32_t *
                     uint32_t *full_h);
 int32_t fx_picture_take(uint64_t picture, uint8_t *out, uint64_t cap);
 
+// Copies or moves on a queue of its own, one after the other. What is replaced goes to the trash, directories are merged.
+void fx_transfer(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len, int32_t is_move);
+// How many are still to do. `done` and `failed` count since the last time all were done and asked for.
+uint64_t fx_transfer_left(uint64_t *done, uint64_t *failed);
+// The file is replaced at once, only this user can read it. Makes the directory.
+int32_t fx_write_private(const uint8_t *path, uint64_t len, const uint8_t *data, uint64_t data_len);
+
 int32_t fx_trash(const uint8_t *path, uint64_t len);
 int32_t fx_open(const uint8_t *path, uint64_t len);
 int32_t fx_reveal(const uint8_t *path, uint64_t len);
