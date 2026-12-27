@@ -268,3 +268,25 @@ int32_t fx_write_private(const uint8_t *path, uint64_t len, const uint8_t *data,
         return 0;
     }
 }
+
+uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap) {
+    @autoreleasepool {
+        NSString *key = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
+        if (!key.length) return 0;
+        NSTask *task = [NSTask new];
+        task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/security"];
+        task.arguments = @[ @"find-generic-password", @"-s", key, @"-w" ];
+        NSPipe *pipe = [NSPipe pipe];
+        task.standardOutput = pipe;
+        task.standardError = NSFileHandle.fileHandleWithNullDevice;
+        if (![task launchAndReturnError:nil]) return 0;
+        NSData *data = [pipe.fileHandleForReading readDataToEndOfFile];
+        [task waitUntilExit];
+        uint64_t n = data.length;
+        const uint8_t *bytes = data.bytes;
+        while (n > 0 && bytes[n - 1] == '\n') n--;
+        if (task.terminationStatus != 0 || n > cap) return 0;
+        memcpy(out, bytes, n);
+        return n;
+    }
+}

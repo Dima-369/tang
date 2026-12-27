@@ -1,0 +1,13 @@
+namespace bfiles.settings_tests
+
+test "the template can be read, and what is missing has a value" {
+    let s = bfiles.settings.parse(bfiles.settings.TEMPLATE, "/home")?
+    assert s.tab_width == 4 && s.agents.command == "claude" && s.email.password.is_empty()
+    let t = bfiles.settings.parse("[agents]\nprojects = ['~/a', '/b']\n[editor]\ntab_width = 2\n", "/home")?
+    assert t.agents.projects == ["/home/a", "/b"] && t.tab_width == 2
+}
+
+test "a wrong file says in which line" {
+    let r = try bfiles.settings.parse("a = 1\nb = \n", "/home")
+    if r is .Err(e) { assert e.line == 2 } else { assert false }
+}

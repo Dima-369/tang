@@ -266,12 +266,13 @@ fn App.side_wheel(mut s: App, x: f32, y: f32, dy: f32) {
 /// A header has no keys.
 pub struct HelpRow { pub keys: Vec<str>, pub text: str }
 
-pub const GLOBAL_KEYS: [(str, str); 10] = [
+pub const GLOBAL_KEYS: [(str, str); 11] = [
     ("=", "Open the browser app, like Space T L"),
     ("+", "Reload entry"),
     ("1", "Make single pane"),
     ("2", "Open new pane"),
     ("w", "Go to next pane"),
+    ("F3", "Terminal, and back to the files"),
     ("?", "Open help dialog or restore focus"),
     ("⌘ t", "Open new pane with same app"),
     ("⌘ w", "Close current pane"),
@@ -280,16 +281,20 @@ pub const GLOBAL_KEYS: [(str, str); 10] = [
 ]
 
 /// The first ones switch the app.
-pub const APP_KEYS: [(str, str); 2] = [
-    ("␣ a", "Switch to the terminal"),
+pub const APP_KEYS: [(str, str); 5] = [
+    ("␣ a", "Switch to Agents App, terminals of projects with their uncommitted changes"),
+    ("␣ k", "Switch to Chess App"),
+    ("␣ t e", "Switch to Email App"),
     ("␣ t l", "Switch to Browser App"),
+    ("␣ t n", "Switch to Text Editor"),
 ]
 
-pub const LEADER_KEYS: [(str, str); 9] = [
+pub const LEADER_KEYS: [(str, str); 10] = [
     ("␣ -", "Open audio player dialog"),
     ("␣ b", "Scroll to bottom"),
     ("␣ d", "Scroll to top"),
     ("␣ e", "Close current app and switch to previous"),
+    ("␣ h s", "Settings, passwords and API keys"),
     ("␣ m", "Open home directory in file explorer"),
     ("␣ t s", "Open Desktop (screenshots) in file explorer"),
     ("␣ t z", "Open Downloads in file explorer"),
@@ -370,10 +375,14 @@ pub fn App.help(s: App) -> Help {
     for r in found(APP_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
     left.push(HelpRow { keys: [], text: "Leader" })
     for r in found(LEADER_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    let right: Vec<HelpRow> = [HelpRow { keys: [], text: "File Explorer" }]
-    for r in found(FILE_KEYS, q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    right.push(HelpRow { keys: [], text: "File Explorer Transient" })
-    for r in found(MENU, q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
+    let right: Vec<HelpRow> = [HelpRow { keys: [], text: bfiles.frame.title(s.program()) }]
+    let own = bfiles.frame.keys(s.program())
+    if s.program() == .Files { for (k, t) in FILE_KEYS { own.push((k.clone(), t.clone())) } }
+    for r in found(own.view_of(), q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
+    if s.program() == .Files {
+        right.push(HelpRow { keys: [], text: "File Explorer Transient" })
+        for r in found(MENU, q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
+    }
     let unbound: Vec<str> = []
     let in_leader = q.starts_with(" ")
     if !(in_leader && q.len() > 2) {
@@ -384,7 +393,7 @@ pub fn App.help(s: App) -> Help {
             if in_leader {
                 for (keys, _) in LEADER_KEYS { is_used = is_used || takes(keys, q, key) }
                 for (keys, _) in APP_KEYS { is_used = is_used || takes(keys, q, key) }
-            } else { for (keys, _) in FILE_KEYS { is_used = is_used || std.text.lower(keys) == key } }
+            } else { for (keys, _) in own { is_used = is_used || std.text.lower(keys) == key } }
             if !is_used { unbound.push(key) }
         }
     }

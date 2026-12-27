@@ -21,7 +21,7 @@ const NOTE_NS: u64 = 1_500_000_000
 /// Events of one swing of the trackpad are closer together.
 const SWING_NS: u64 = 100_000_000
 
-@derive(Copy, Eq, Show) pub enum Program { Files, Terminal }
+@derive(Copy, Eq, Show) pub enum Program { Files, Terminal, Chess, Mail, Agents, Editor }
 @derive(Copy, Eq, Show) pub enum Thumbs { No, List, Grid }
 
 @derive(Eq)
@@ -284,6 +284,7 @@ pub struct App {
     pub wishes: Vec<Wish> = []
     pub to_terminal: Vec<ui.InputEvent> = []
     pub remembered: std.Map<str, str> = std.Map.new<str, str>()
+    pub apps: bfiles.frame.Apps
     pub sound: bfiles.sound.Player = bfiles.sound.Player {}
     pub home: str
     pub w: f32 = 1400.0
@@ -302,7 +303,7 @@ pub struct App {
 pub enum Msg { Input { ev: ui.InputEvent } }
 
 pub fn App.new(home: str, dir: str, want: str) -> App {
-    let s = App { home: home.clone(), panes: [Pane { files: Files.new(dir, want) }] }
+    let s = App { apps: bfiles.frame.Apps.new(home), home: home.clone(), panes: [Pane { files: Files.new(dir, want) }] }
     s.wishes.push(.List { pane: 0 })
     s
 }
@@ -438,6 +439,26 @@ pub fn App.switch_to(mut s: App, to: Program) {
     s.ring = ring
 }
 
+/// One of the apps of `bfiles.frame` is in the pane.
+pub fn App.has_app(s: App, i: u64) -> bool { s.panes[i].program != .Files && s.panes[i].program != .Terminal }
+
+/// Below the title of the pane.
+pub fn App.app_area(s: App, i: u64) -> ui.Rect {
+    let all = s.pane_rect(i)
+    ui.Rect.new(all.x, 32.0, all.w, std.f32.max(all.h - 32.0, 1.0))
+}
+
+pub fn App.do_ask(mut s: App, ask: bfiles.frame.Ask) {
+    match ask {
+        .Say { text, is_error } => s.say(text, is_error)
+        .Copy { text } => s.wishes.push(.Copy { text: text.clone() })
+        .Show { path } => s.wishes.push(.Show { path: path.clone() })
+        .Open { path } => s.wishes.push(.Open { path: path.clone() })
+        .Edit { path } => s.wishes.push(.Show { path: path.clone() })
+        .Switch { to } => s.switch_to(to)
+    }
+}
+
 pub fn App.program(s: App) -> Program { s.panes[s.active].program }
 
 fn App.next_pane(mut s: App) {
@@ -485,7 +506,11 @@ fn App.leader_key(mut s: App, first: str, key: str) {
     let keys = if first.is_empty() { key.clone() } else { "$first $key" }
     match keys {
         "n" | "t" | "w" | "h" => s.leader = .Waits { first: key.clone() }
-        "a" => s.switch_to(.Terminal)
+        "a" => s.switch_to(.Agents)
+        "k" => s.switch_to(.Chess)
+        "t e" => s.switch_to(.Mail)
+        "t n" => s.switch_to(.Editor)
+        "h s" => { let path = bfiles.settings.path(s.home); s.do_ask(.Show { path }) }
         "m" => { let home = s.home.clone(); s.show_dir(home, "") }
         "t z" => s.show_dir("${s.home}/Downloads", "")
         "t s" => s.show_dir("${s.home}/Desktop", "")
@@ -496,7 +521,7 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         "-" => s.dialog = .Sound
         "w w" => s.note_until = 0
         "u" => s.wishes.push(.Recent { use: .Open })
-        "y" | "p" | "k" | "f" | "c" | "r" | "t c" | "t k" | "t e" | "t d" | "t f" | "t j" | "t v" | "t ." | "t w" | "t o" | "t m" => s.say("SPC $keys is only in Kotlin Explorer")
+        "y" | "p" | "f" | "c" | "r" | "t c" | "t k" | "t d" | "t f" | "t j" | "t v" | "t ." | "t w" | "t o" | "t m" => s.say("SPC $keys is only in Kotlin Explorer")
         _ => s.say("SPC $keys is not bound", true)
     }
 }
@@ -855,6 +880,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
         any = true
     }
     for i in 0..s.panes.len() {
+        if s.has_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
         if s.panes[i].program != .Files { continue }
         let (list, preview) = s.areas(i)
         let preview_h = s.panes[i].preview_h()
@@ -1036,6 +1062,14 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
         return
     }
     let i = s.active
+    if key is .F { n: 3 } {
+        s.switch_to(if s.program() == .Terminal { .Files } else { .Terminal })
+        return
+    }
+    if s.has_app(i) {
+        if key is .Space { s.leader = .Waits { first: "" } }
+        return
+    }
     if s.panes[i].program == .Terminal {
         match key {
             .Enter => s.types_in_terminal = true
@@ -1128,6 +1162,7 @@ fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
         s.types_in_terminal = true
         return
     }
+    if s.has_app(i) { return }
     if s.take_bar(i, x, y) { return }
     let (list, preview) = s.areas(i)
     if inside(preview, x, y) && s.panes[i].files.kind().has_picture() {
@@ -1179,6 +1214,10 @@ fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
     }
 }
 
+fn is_window_text(ch: str) -> bool { match ch { "1" | "2" | "w" | "?" | "=" => true, _ => false } }
+/// With Cmd.
+fn window_keys(ch: str) -> bool { match ch { "t" | "w" | "q" | "-" | "f" => true, _ => false } }
+
 pub fn App.input(mut s: App, ev: ui.InputEvent) {
     let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.dialog is .Nothing && s.leader is .Off
     if in_terminal {
@@ -1197,6 +1236,20 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
             }
             .Text { .. } => { s.to_terminal.push(ev.clone()); return }
             _ => {}
+        }
+    }
+    let i = s.active
+    if s.has_app(i) && s.dialog is .Nothing && s.leader is .Off {
+        // The keys of the window stay, the app gets all others.
+        let is_mine = match ev.kind {
+            .Key { key, .. } => (ev.mods.cmd && window_keys(letter_of(key))) || key is .F { n: 3 } || (key is .Space && !s.apps.takes_text(s.program()))
+            .Text { text } => !s.apps.takes_text(s.program()) && is_window_text(text)
+            .Down { .. } => !inside(s.pane_rect(i), ev.x, ev.y)
+            _ => false
+        }
+        if !is_mine {
+            for ask in s.apps.input(s.program(), ev, s.app_area(i)) { s.do_ask(ask) }
+            return
         }
     }
     match ev.kind {
@@ -1228,6 +1281,9 @@ pub fn App.is_scrolling(s: App) -> bool { s.now.saturating_sub(s.wheel_at) < SWI
 pub fn App.terminal_ended(mut s: App) {
     s.types_in_terminal = false
     s.to_terminal.clear()
-    for i in 0..s.panes.len() { s.panes[i].program = .Files }
-    s.ring = [.Files]
+    for i in 0..s.panes.len() { if s.panes[i].program == .Terminal { s.panes[i].program = .Files } }
+    let ring: Vec<Program> = []
+    for p in s.ring { if p != .Terminal { ring.push(p) } }
+    if ring.is_empty() { ring.push(.Files) }
+    s.ring = ring
 }

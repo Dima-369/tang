@@ -89,8 +89,7 @@ test "space switches apps and goes to places" {
     assert s.leader_text() == "SPC t-"
     text(mut s, "z")
     assert s.panes[0].files.dir == "/home/Downloads" && s.leader_text() == ""
-    key(mut s, .Space)
-    text(mut s, "a")
+    key(mut s, .F { n: 3 })
     assert s.program() == .Terminal && s.types_in_terminal
     // Keys go to the shell, also Space.
     text(mut s, "w")
@@ -254,4 +253,16 @@ test "a row with a broken name is higher, and the next ones are below it" {
     s.panes[0].files.measure()
     assert s.panes[0].files.top(1) == 72.0 && s.panes[0].files.top(2) == 72.0 + bfiles.app.ROW
     assert s.panes[0].files.row_at(71.0) == 0 && s.panes[0].files.row_at(73.0) == 1
+}
+
+test "an app gets the keys, but Space, the panes and the terminal key stay with the window" {
+    let s = bfiles.app.App.new("/home", "/home", "")
+    s.switch_to(.Chess)
+    text(mut s, "t")
+    assert s.panes[0].files.at == 0 && s.program() == .Chess
+    text(mut s, "2")
+    assert s.panes.len() == 2
+    s.input(ui.InputEvent { kind: .Key { key: .Space, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+    text(mut s, "te")
+    assert s.program() == .Mail
 }

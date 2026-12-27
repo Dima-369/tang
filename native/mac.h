@@ -18,6 +18,9 @@ uint64_t fx_transfer_left(uint64_t *done, uint64_t *failed);
 // The file is replaced at once, only this user can read it. Makes the directory.
 int32_t fx_write_private(const uint8_t *path, uint64_t len, const uint8_t *data, uint64_t data_len);
 
+// What the keychain has under this name, with the `security` tool. Returns the length, 0 when there is nothing.
+uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap);
+
 int32_t fx_trash(const uint8_t *path, uint64_t len);
 int32_t fx_open(const uint8_t *path, uint64_t len);
 int32_t fx_reveal(const uint8_t *path, uint64_t len);

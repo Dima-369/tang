@@ -1,0 +1,79 @@
+/// Between the window and the apps beside the files. Each app is a namespace with a `State`, its keys and `draw`,
+/// pure like `bfiles.app`. What needs the system is done in `serve`, in every round of the main loop.
+namespace bfiles.frame
+
+/// What an app wants from the window.
+@derive(Eq)
+pub enum Ask {
+    Say { text: str, is_error: bool }
+    Copy { text: str }
+    /// A directory, or a file in its directory, in the file explorer.
+    Show { path: str }
+    Open { path: str }
+    /// The file in the text editor.
+    Edit { path: str }
+    Switch { to: bfiles.app.Program }
+}
+
+pub fn say(text: str) -> Ask { .Say { text: text.clone(), is_error: false } }
+pub fn fail(text: str) -> Ask { .Say { text: text.clone(), is_error: true } }
+
+pub struct Apps { pub chess: bfiles.chess.State, pub mail: bfiles.mail.State, pub agents: bfiles.agents.State, pub editor: bfiles.editor.State }
+
+pub fn Apps.new(home: str) -> Apps {
+    Apps { chess: bfiles.chess.State.new(home), mail: bfiles.mail.State.new(home), agents: bfiles.agents.State.new(home), editor: bfiles.editor.State.new(home) }
+}
+
+pub fn Apps.takes_text(a: Apps, p: bfiles.app.Program) -> bool {
+    match p { .Chess => a.chess.takes_text(), .Mail => a.mail.takes_text(), .Agents => a.agents.takes_text(), .Editor => a.editor.takes_text(), _ => false }
+}
+
+pub fn Apps.input(mut a: Apps, p: bfiles.app.Program, ev: ui.InputEvent, area: ui.Rect) -> Vec<Ask> {
+    match p {
+        .Chess => a.chess.input(ev, area)
+        .Mail => a.mail.input(ev, area)
+        .Agents => a.agents.input(ev, area)
+        .Editor => a.editor.input(ev, area)
+        _ => []
+    }
+}
+
+pub fn Apps.tick(mut a: Apps, p: bfiles.app.Program, now: u64, dt: f32, area: ui.Rect) -> bool {
+    match p {
+        .Chess => a.chess.tick(now, dt, area)
+        .Mail => a.mail.tick(now, dt, area)
+        .Agents => a.agents.tick(now, dt, area)
+        .Editor => a.editor.tick(now, dt, area)
+        _ => false
+    }
+}
+
+pub fn Apps.rest(a: Apps, p: bfiles.app.Program) -> u64 {
+    match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), _ => 2_000 }
+}
+
+pub fn keys(p: bfiles.app.Program) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    match p {
+        .Chess => for (k, t) in bfiles.chess.KEYS { out.push((k.clone(), t.clone())) }
+        .Mail => for (k, t) in bfiles.mail.KEYS { out.push((k.clone(), t.clone())) }
+        .Agents => for (k, t) in bfiles.agents.KEYS { out.push((k.clone(), t.clone())) }
+        .Editor => for (k, t) in bfiles.editor.KEYS { out.push((k.clone(), t.clone())) }
+        _ => {}
+    }
+    out
+}
+
+pub fn title(p: bfiles.app.Program) -> str {
+    match p { .Files => "File Explorer", .Terminal => "Terminal", .Chess => "Chess App", .Mail => "Email App", .Agents => "Agents App", .Editor => "Text Editor" }
+}
+
+pub fn draw(mut v: ui.View<bfiles.app.Msg>, a: Apps, p: bfiles.app.Program, area: ui.Rect, has_keys: bool, id: str) {
+    match p {
+        .Chess => bfiles.chess.draw(mut v, a.chess, area, has_keys, id)
+        .Mail => bfiles.mail.draw(mut v, a.mail, area, has_keys, id)
+        .Agents => bfiles.agents.draw(mut v, a.agents, area, has_keys, id)
+        .Editor => bfiles.editor.draw(mut v, a.editor, area, has_keys, id)
+        _ => {}
+    }
+}

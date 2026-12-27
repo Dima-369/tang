@@ -1,0 +1,47 @@
+# bfiles
+
+A port of Kotlin Explorer (`~/Developer/kotlin-emacs`) to Blood 0.0.25. Look, keys, texts and behavior are copied from there.
+Read the Kotlin code of a feature first. Never read or change its `CustomSettings.kt`, never restart that app.
+
+## Rules
+
+- Plain names, short sentences in comments, comments only for what the code does not say. No dead code, no unused options.
+- `src/app.blood` and all states are pure: no I/O. The system is reached in `src/main.blood`, `serve`, or on a thread.
+- The main loop must never wait: files over 1 MB, network, processes and anything over 4 ms belong on a thread or a native queue.
+- An idle app needs no CPU: `rest()` is long when nothing moves, and `tick` is only true when something changed.
+- Passwords and keys come from `bfiles.settings`, never into the repository, a log, a notification, a test or a picture.
+- The accounts are the real ones: tests never send, delete, mark as read or log in anywhere. Use a fake server or a file.
+- After each change: `blood check` (1 s), `blood lint` (1 s), `blood test`, then `blood build --release -o bfiles.new && mv bfiles.new bfiles`.
+- Try it in the real app without a window, see `src/script.blood`. Use another home, so the history of the user stays:
+  `HOME=/some/test/home ./bfiles --headless-daemon --script FILE DIR`, then look at the pictures.
+
+## An app beside the files
+
+`src/frame.blood` connects it: `State.new`, `takes_text`, `input` (returns `Ask`s), `tick`, `rest`, `KEYS` and `draw`.
+I/O is in `serve` of `src/main.blood`: keep there only one call to a function in the files of the app.
+
+## Blood
+
+`~/.blood/bin/blood guide` has topics (`std`, `style`, `ui`, `ffi`, `packages`). What costs time:
+
+- `let` can be changed. A `mut` parameter needs `mut x` in the call, a consumed one `move x`. Read parameters can not be moved, `.clone()` them.
+- No type aliases. A closure in `let` captures nothing, use a `fn`. A closure in parentheses needs its result: `{ (a: T, b: T) -> std.Ordering => ... }`.
+- The type of a closure parameter is `body: (mut ui.View<bfiles.app.Msg>) -> ()`.
+- `priv` is only this file, nothing is the package, `pub` is all. Fields too.
+- `x is .Some(y)` binds only in the `if`. `let .Some(y) = x else { return }`. No `&&` after a binding in `is`.
+- `try f()` gives a `Result`, `f()?` goes on, `f() catch { _ => other }` handles.
+- `.None` in an `if` needs its type: `Option<T>.None`. Floats in tuples need `f32`: `(0.0f32, 1.0f32)`.
+- Effects are in the signature: `needs { std.sys.Fs, bfiles.mac.Mac }`. The compiler names the missing ones.
+- `str` is bytes in UTF-8: `text[a..b]`, `.byte(i)`, `std.text.is_char_boundary`. `Vec<str>` is joined with `std.text.join`.
+- Only one definition at a time is refused with a clear message, so check often.
+
+## Drawing
+
+- Dark mode, Tailwind colors, consts in `src/paint.blood` with `fill`, `write`, `frame`, `cut`, `picture`, `draw_field`, `draw_key`, `draw_foot`, `draw_bar`, `over_all`.
+- In one group all paints come before all children (`cut`, `picture`), else they are not seen. Texts are above, pictures above rects.
+- `cut` clips and has its own 0, 0. Keys of children are unique in the window.
+- No gradients and no curves: draw them natively as a picture (`fx_drawing`, `fx_svg` in `native/`). Icons are Lucide shapes in `src/icons.blood`.
+- `ui.Font { size_pt, face, align }` with `ui.FACE_MONO`, `FACE_BOLD`, `FACE_SEMIBOLD`. Names are 14 pt, texts 13, code 11.5.
+- Text is measured in `main.blood` with `sh.measure_text`, not while drawing. Mono text needs only one width.
+- At most 256 pictures are on the GPU, 200 of them are thumbnails.
+- Movements glide: `x += (to - x) * (1 - exp(-18 * min(dt, 0.02)))`.
