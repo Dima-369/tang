@@ -36,7 +36,7 @@ its tests are beside it.
 - There are several file explorers, each an `Explorer` with an ID in `apps.files.all`. A pane or a tab of the agents (Cmd O) only shows one.
   Get it with `s.apps.files.all[s.shown(i)]`. Ask `has_files(i)` whether a pane shows files, `in_file_list()` whether they have the keys and `files_rect(i)`
   where they are, never `program == .Files`.
-- Each dialog has a question mark (`?` opens its keys) and `j` copies its text, both from `dialog_help.blood`. A small box is only its `message_box`.
+- In each dialog `?` opens its keys and `j` copies its text, both from `dialog_help.blood`. A small box is only its `message_box`.
   In a dialog with a field letters are typed: a new one has to be named in `has_field`, which has no default on purpose.
 - A program for the user (git, zip, ffmpeg) is a `Plan` for `App.start_flow` (`src/tools/flow.blood`): it is in the process list, and `After` says what comes next.
 - A new file (`o`) is `window/create.blood`: the name is a dialog, the text a page of the editor (`Purpose.NewFile`). What tang makes or changes goes to `has_changed`, for Space T R.
