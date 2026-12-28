@@ -1,0 +1,137 @@
+/// The rows on the screen: the lines of a text wrapped at the width. Only what is near a place is wrapped, so nothing
+/// depends on the size of the text. A very long line is wrapped in pieces, each begins a row.
+namespace bfiles.editor.rows
+
+const PIECE: u64 = 8_192
+
+@derive(Copy, Eq, Show)
+pub struct Row {
+    pub from: u64
+    /// Before the newline, or where the next row of the line begins.
+    pub to: u64
+    pub begins_line: bool
+    pub ends_line: bool
+}
+
+@derive(Copy)
+priv struct Piece { from: u64, to: u64, begins_line: bool, ends_line: bool }
+
+/// Not in the middle of a letter.
+priv fn at_letter(b: bfiles.editor.buffer.Buffer, at: u64) -> u64 {
+    let i = at
+    while i < b.len() && (b.byte(i) & 0xC0) == 0x80 { i += 1 }
+    i
+}
+
+priv fn piece_at(b: bfiles.editor.buffer.Buffer, at: u64) -> Piece {
+    let start = b.line_begin(at)
+    let end = b.line_end(at)
+    if end - start <= PIECE { return Piece { from: start, to: end, begins_line: true, ends_line: true } }
+    let k = (at - start) / PIECE
+    let from = if k == 0 { start } else { at_letter(b, start + k * PIECE) }
+    // The end of the line belongs to its last piece, also when it is as long as a whole number of them.
+    if from > at || (from == end && k > 0) {
+        k -= 1
+        from = if k == 0 { start } else { at_letter(b, start + k * PIECE) }
+    }
+    let next = start + (k + 1) * PIECE
+    let to = if next >= end { end } else { at_letter(b, next) }
+    Piece { from, to, begins_line: k == 0, ends_line: to == end }
+}
+
+priv fn wrap(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, w: f32, p: Piece) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let data = b.slice(p.from, p.to)
+    let start: u64 = 0
+    let x: f32 = 0.0
+    // Behind the last space, where a word begins.
+    let word: u64 = 0
+    let word_x: f32 = 0.0
+    let i: u64 = 0
+    while i < data.len() {
+        let g = bfiles.editor.face.glyph_at(data, i)
+        let own = face.width(g, x)
+        let is_space = g.code == ' ' || g.code == '\t'
+        // A space may hang over the edge.
+        if x + own > w && !is_space && i > start {
+            let cut = if word > start { word } else { i }
+            out.push(Row { from: p.from + start, to: p.from + cut, begins_line: p.begins_line && start == 0, ends_line: false })
+            x = if word > start { x - word_x } else { 0.0 }
+            start = cut
+            word = cut
+            word_x = 0.0
+        }
+        x += own
+        i += g.len
+        if is_space {
+            word = i
+            word_x = x
+        }
+    }
+    out.push(Row { from: p.from + start, to: p.to, begins_line: p.begins_line && start == 0, ends_line: p.ends_line })
+    out
+}
+
+/// Rows below each other, `at` is the one which was asked for.
+pub struct Near { pub rows: Vec<Row>, pub at: u64 }
+
+/// The row of `offset` with up to `above` before it and `below` behind it.
+pub fn near(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, w: f32, offset: u64, above: u64, below: u64) -> Near {
+    let rows = wrap(b, face, w, piece_at(b, offset))
+    let at: u64 = 0
+    for i in 0..rows.len() { if rows[i].from <= offset { at = i } }
+    if at > above {
+        rows = rows[at - above..rows.len()].to_vec()
+        at = above
+    }
+    let before: Vec<Vec<Row>> = []
+    let more = at
+    let first = rows[0].from
+    while more < above && first > 0 {
+        let up = wrap(b, face, w, piece_at(b, first - 1))
+        more += up.len()
+        first = up[0].from
+        before.push(move up)
+    }
+    if !before.is_empty() {
+        let all: Vec<Row> = Vec.with_capacity(more + rows.len())
+        for k in 0..before.len() { for r in before[before.len() - 1 - k] { all.push(r) } }
+        for r in rows { all.push(r) }
+        let extra = more.saturating_sub(above)
+        rows = all[extra..all.len()].to_vec()
+        at = more - extra
+    }
+    while rows.len() - 1 - at < below {
+        let last = rows[rows.len() - 1]
+        if last.ends_line && last.to >= b.len() { break }
+        for r in wrap(b, face, w, piece_at(b, if last.ends_line { last.to + 1 } else { last.to })) { rows.push(r) }
+    }
+    let end = std.num.min(at + below + 1, rows.len())
+    if end < rows.len() { rows = rows[0..end].to_vec() }
+    Near { rows, at }
+}
+
+/// Where the cursor can be the furthest to the right: not where the next row begins.
+pub fn last_place(b: bfiles.editor.buffer.Buffer, r: Row) -> u64 {
+    if r.ends_line || r.to == r.from { return r.to }
+    let data = b.slice(r.from, r.to)
+    let i: u64 = 0
+    let last: u64 = 0
+    while i < data.len() {
+        last = i
+        i += bfiles.editor.face.glyph_at(data, i).len
+    }
+    let end = data.len()
+    while end > 0 && (data[end - 1] == ' ' || data[end - 1] == '\t') { end -= 1 }
+    r.from + (if end < data.len() { end } else { last })
+}
+
+pub fn x_of(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, r: Row, offset: u64) -> f32 {
+    let data = b.slice(r.from, std.num.min(offset, r.to))
+    face.x_of(data, data.len())
+}
+
+/// The place in the row which is nearest to `x`.
+pub fn place_at(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, r: Row, x: f32) -> u64 {
+    std.num.min(r.from + face.byte_at(b.slice(r.from, r.to), x), last_place(b, r))
+}

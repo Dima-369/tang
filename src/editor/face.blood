@@ -1,0 +1,82 @@
+/// The widths of the characters of a font, measured once. It has no kerning and no ligatures, so they add up to the
+/// width of a text and the place of a character is known without asking the font again.
+namespace bfiles.editor.face
+
+const TAB_SPACES: f32 = 4.0
+/// Where the marks begin which belong to the letter before them, in UTF-8.
+const FIRST_MARK: u8 = 0xCC
+
+pub struct Face {
+    /// The slot of the font for `ui.Font`.
+    pub slot: u8
+    priv ascii: Vec<f32>
+    priv others: std.Map<u32, f32> = std.Map.new<u32, f32>()
+}
+
+/// Every character is as wide as `w` until `set` says something else.
+pub fn Face.fixed(slot: u8, w: f32) -> Face { Face { slot, ascii: Vec.filled(128, w) } }
+
+pub fn Face.set(mut f: Face, code: u32, w: f32) {
+    if code < 128 { f.ascii[code.to_u64()] = w } else { f.others.insert(code, w) }
+}
+pub fn Face.knows(f: Face, code: u32) -> bool { code < 128 || f.others.contains(code) }
+pub fn Face.space(f: Face) -> f32 { f.ascii[32] }
+
+/// What is one character on the screen: also an emoji of several or a letter with its accents.
+@derive(Copy, Eq, Show)
+pub struct Glyph { pub code: u32, pub len: u64 }
+
+pub fn glyph_at(d: [u8], i: u64) -> Glyph {
+    let c = d[i]
+    let is_plain = i + 1 >= d.len || d[i + 1] < FIRST_MARK
+    if c < 0x80 && is_plain { return Glyph { code: c.to_u32(), len: 1 } }
+    let end = std.text.next_grapheme_bytes(d, i)
+    // Tests of a cut text must also go on.
+    if end <= i { return Glyph { code: 0xFFFD, len: 1 } }
+    Glyph { code: code_at(d, i), len: end - i }
+}
+
+priv fn tail(d: [u8], i: u64) -> u32 { if i < d.len { (d[i] & 63).to_u32() } else { 0 } }
+
+priv fn code_at(d: [u8], i: u64) -> u32 {
+    let c = d[i].to_u32()
+    if c < 0x80 { return c }
+    if c < 0xE0 { return ((c & 31) << 6) | tail(d, i + 1) }
+    if c < 0xF0 { return ((c & 15) << 12) | (tail(d, i + 1) << 6) | tail(d, i + 2) }
+    ((c & 7) << 18) | (tail(d, i + 1) << 12) | (tail(d, i + 2) << 6) | tail(d, i + 3)
+}
+
+/// How wide it is at `x` of its row.
+pub fn Face.width(f: Face, g: Glyph, x: f32) -> f32 {
+    if g.code == '\t' {
+        let tab = f.ascii[32] * TAB_SPACES
+        return tab - (x - std.f32.floor(x / tab) * tab)
+    }
+    if g.code < 128 { return f.ascii[g.code.to_u64()] }
+    f.others.get(g.code) ?? f.ascii[110]
+}
+
+pub fn Face.x_of(f: Face, d: [u8], byte: u64) -> f32 {
+    let x: f32 = 0.0
+    let i: u64 = 0
+    while i < byte && i < d.len {
+        let g = glyph_at(d, i)
+        x += f.width(g, x)
+        i += g.len
+    }
+    x
+}
+
+/// The gap between two characters which is nearest to `x`.
+pub fn Face.byte_at(f: Face, d: [u8], x: f32) -> u64 {
+    let at: f32 = 0.0
+    let i: u64 = 0
+    while i < d.len {
+        let g = glyph_at(d, i)
+        let w = f.width(g, at)
+        if x < at + w / 2.0 { return i }
+        at += w
+        i += g.len
+    }
+    i
+}
