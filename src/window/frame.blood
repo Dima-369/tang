@@ -61,6 +61,10 @@ pub enum Ask {
     Dialog { dialog: tang.app.Dialog }
     /// Its rows are filled in in a dialog, see `src/form`.
     Form { form: tang.form.Form }
+    /// Puts a text into a row of the form on top.
+    Fill { id: str, value: str }
+    /// A new tab of the browser app.
+    Browse { url: str }
     /// Work on a thread, for the process list. It ends with the same `key`.
     Began { key: str, name: str }
     Ended { key: str, error: str }
@@ -69,14 +73,14 @@ pub enum Ask {
 pub fn say(text: str) -> Ask { .Say { text: text.clone(), is_error: false } }
 pub fn fail(text: str) -> Ask { .Say { text: text.clone(), is_error: true } }
 
-pub struct Apps { pub files: tang.explorer.State, pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State, pub processes: tang.processes.State, pub notices: tang.notices.State, pub residence: tang.residence.State, pub hackernews: tang.hackernews.State, pub feeds: tang.feeds.State, pub calendar: tang.calendar.State, pub finance: tang.finance.State, pub browser: tang.browser.State, pub sites: tang.browser.State }
+pub struct Apps { pub files: tang.explorer.State, pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State, pub processes: tang.processes.State, pub notices: tang.notices.State, pub residence: tang.residence.State, pub hackernews: tang.hackernews.State, pub feeds: tang.feeds.State, pub calendar: tang.calendar.State, pub finance: tang.finance.State, pub keepass: tang.keepass.State, pub browser: tang.browser.State, pub sites: tang.browser.State }
 
 pub fn Apps.new(home: str) -> Apps {
-    Apps { files: tang.explorer.State.new(home), chess: tang.chess.State.new(home), mail: tang.mail.State.new(home), agents: tang.agents.State.new(home), editor: tang.editor.State.new(home), processes: tang.processes.State.new(), notices: tang.notices.State.new(), residence: tang.residence.State.new(), hackernews: tang.hackernews.State.new(), feeds: tang.feeds.State.new(home), calendar: tang.calendar.State.new(), finance: tang.finance.State.new(), browser: tang.browser.State.new(), sites: tang.browser.State.of_sites() }
+    Apps { files: tang.explorer.State.new(home), chess: tang.chess.State.new(home), mail: tang.mail.State.new(home), agents: tang.agents.State.new(home), editor: tang.editor.State.new(home), processes: tang.processes.State.new(), notices: tang.notices.State.new(), residence: tang.residence.State.new(), hackernews: tang.hackernews.State.new(), feeds: tang.feeds.State.new(home), calendar: tang.calendar.State.new(), finance: tang.finance.State.new(), keepass: tang.keepass.State.new(), browser: tang.browser.State.new(), sites: tang.browser.State.of_sites() }
 }
 
 pub fn Apps.takes_text(a: Apps, p: tang.app.Program) -> bool {
-    match p { .Chess => a.chess.takes_text(), .Mail => a.mail.takes_text(), .Finance => a.finance.takes_text(), .Agents => a.agents.takes_text(), .Editor => a.editor.takes_text(), .Browser => a.browser.takes_text(), .Sites => a.sites.takes_text(), _ => false }
+    match p { .Chess => a.chess.takes_text(), .Mail => a.mail.takes_text(), .Finance => a.finance.takes_text(), .Agents => a.agents.takes_text(), .Editor => a.editor.takes_text(), .KeePass => a.keepass.takes_text(), .Browser => a.browser.takes_text(), .Sites => a.sites.takes_text(), _ => false }
 }
 
 /// Keys with Cmd and F3 which the window leaves to the app.
@@ -93,6 +97,7 @@ pub fn Apps.line(a: Apps, p: tang.app.Program) -> Option<tang.app.Line> {
         .Chess => if a.chess.dialog == .Save || a.chess.dialog == .Load { .Some(a.chess.line.clone()) } else { .None }
         .Mail => a.mail.field()
         .Finance => a.finance.field()
+        .KeePass => a.keepass.field()
         .Agents => if a.agents.dialog is .Nothing || a.agents.dialog is .Confirm { .. } { .None } else { .Some(a.agents.line.clone()) }
         .Browser => if a.browser.dialog is .Nothing { .None } else { .Some(a.browser.line.clone()) }
         .Sites => if a.sites.dialog is .Nothing { .None } else { .Some(a.sites.line.clone()) }
@@ -105,6 +110,7 @@ pub fn Apps.put_line(mut a: Apps, p: tang.app.Program, line: tang.app.Line, is_n
         .Chess => { a.chess.line = line.clone(); if is_new { a.chess.filter_saved() } }
         .Mail => a.mail.put_field(line, is_new)
         .Finance => a.finance.put_field(line)
+        .KeePass => a.keepass.put_field(line)
         .Agents => { a.agents.line = line.clone(); if is_new && a.agents.dialog is .Pick { .. } { a.agents.filter() } }
         .Browser => { a.browser.line = line.clone(); if is_new { a.browser.typed() } }
         .Sites => { a.sites.line = line.clone(); if is_new { a.sites.typed() } }
@@ -143,6 +149,7 @@ pub fn Apps.input(mut a: Apps, p: tang.app.Program, ev: ui.InputEvent, area: ui.
         .Feeds => a.feeds.input(ev, area)
         .Calendar => a.calendar.input(ev, area)
         .Finance => a.finance.input(ev, area)
+        .KeePass => a.keepass.input(ev, area)
         .Browser => a.browser.input(ev, area)
         .Sites => a.sites.input(ev, area)
         _ => []
@@ -153,6 +160,7 @@ pub fn Apps.input(mut a: Apps, p: tang.app.Program, ev: ui.InputEvent, area: ui.
 pub fn Apps.written(mut a: Apps, p: tang.app.Program, tag: str, text: str) -> Vec<Ask> {
     if p == .Mail { a.mail.written(text) }
     if p == .Browser { a.browser.written(tag, text) }
+    if p == .KeePass { a.keepass.written(tag, text) }
     []
 }
 
@@ -162,9 +170,14 @@ pub fn Apps.form_changed(mut a: Apps, mut form: tang.form.Form) {
         .Residence => a.residence.form_changed(mut form)
         .Calendar => a.calendar.form_changed(mut form)
         .Finance => a.finance.form_changed(mut form, a.editor.small)
+        // Someone types, so it does not lock itself.
+        .KeePass => a.keepass.touched = a.keepass.wall
         _ => {}
     }
 }
+
+/// One of the `commands` of a form. True when it closes the form.
+pub fn Apps.form_command(mut a: Apps, form: tang.form.Form, ch: str) -> (Vec<Ask>, bool) { if form.program == .KeePass { a.keepass.form_command(form, ch) } else { ([], false) } }
 
 /// A form is confirmed. The text is why it can not be taken, then it stays open.
 pub fn Apps.formed(mut a: Apps, form: tang.form.Form) -> (Vec<Ask>, str) {
@@ -174,6 +187,7 @@ pub fn Apps.formed(mut a: Apps, form: tang.form.Form) -> (Vec<Ask>, str) {
         .Feeds => (a.feeds.formed(form), "")
         .Calendar => a.calendar.formed(form)
         .Finance => a.finance.formed(form)
+        .KeePass => a.keepass.formed(form)
         _ => ([], "")
     }
 }
@@ -191,6 +205,7 @@ pub fn Apps.tick(mut a: Apps, p: tang.app.Program, now: u64, dt: f32, area: ui.R
         .Feeds => a.feeds.tick(dt, area)
         .Calendar => a.calendar.tick(dt, area)
         .Finance => a.finance.tick(dt, area, a.editor.small)
+        .KeePass => a.keepass.tick(dt, area, a.editor.small)
         .Browser => a.browser.tick(now, dt, area)
         .Sites => a.sites.tick(now, dt, area)
         _ => false
@@ -200,16 +215,16 @@ pub fn Apps.tick(mut a: Apps, p: tang.app.Program, now: u64, dt: f32, area: ui.R
 pub fn Apps.wrap_agents(mut a: Apps) -> bool { a.agents.wrap_lines(a.editor.small) }
 
 pub fn Apps.rest(a: Apps, p: tang.app.Program) -> u64 {
-    match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), .Files => a.files.rest(), .Processes => a.processes.rest(), .Notices => a.notices.rest(), .Residence => a.residence.rest(), .HackerNews => a.hackernews.rest(), .Feeds => a.feeds.rest(), .Calendar => a.calendar.rest(), .Finance => a.finance.rest(), .Browser => a.browser.rest(), .Sites => a.sites.rest(), .Terminal => tang.app.LONG }
+    match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), .Files => a.files.rest(), .Processes => a.processes.rest(), .Notices => a.notices.rest(), .Residence => a.residence.rest(), .HackerNews => a.hackernews.rest(), .Feeds => a.feeds.rest(), .Calendar => a.calendar.rest(), .Finance => a.finance.rest(), .KeePass => a.keepass.rest(), .Browser => a.browser.rest(), .Sites => a.sites.rest(), .Terminal => tang.app.LONG }
 }
 
 /// For the help. The files are of the window.
 pub fn keys(p: tang.app.Program) -> Vec<tang.keys.Group> {
-    match p { .Chess => tang.chess.keys(), .Mail => tang.mail.keys(), .Agents => tang.agents.keys(), .Editor => tang.editor.vim.keys(), .Files => tang.explorer.keys(), .Processes => tang.processes.keys(), .Notices => tang.notices.keys(), .Residence => tang.residence.keys(), .HackerNews => tang.hackernews.keys(), .Feeds => tang.feeds.keys(), .Calendar => tang.calendar.keys(), .Finance => tang.finance.keys(), .Browser => tang.browser.keys(), .Sites => tang.browser.site_keys(), .Terminal => [tang.keys.Group { title: "Terminal" }] }
+    match p { .Chess => tang.chess.keys(), .Mail => tang.mail.keys(), .Agents => tang.agents.keys(), .Editor => tang.editor.vim.keys(), .Files => tang.explorer.keys(), .Processes => tang.processes.keys(), .Notices => tang.notices.keys(), .Residence => tang.residence.keys(), .HackerNews => tang.hackernews.keys(), .Feeds => tang.feeds.keys(), .Calendar => tang.calendar.keys(), .Finance => tang.finance.keys(), .KeePass => tang.keepass.keys(), .Browser => tang.browser.keys(), .Sites => tang.browser.site_keys(), .Terminal => [tang.keys.Group { title: "Terminal" }] }
 }
 
 pub fn title(p: tang.app.Program) -> str {
-    match p { .Files => "File Explorer", .Terminal => "Terminal", .Chess => "Chess App", .Mail => "Email App", .Agents => "Agents App", .Editor => "Text Editor", .Processes => "Process List", .Notices => "Notifications", .Residence => "Residence Tracker", .HackerNews => "Hacker News", .Feeds => "Feeds", .Calendar => "Calendar", .Finance => "Finance App", .Browser => "Browser", .Sites => "Web Site" }
+    match p { .Files => "File Explorer", .Terminal => "Terminal", .Chess => "Chess App", .Mail => "Email App", .Agents => "Agents App", .Editor => "Text Editor", .Processes => "Process List", .Notices => "Notifications", .Residence => "Residence Tracker", .HackerNews => "Hacker News", .Feeds => "Feeds", .Calendar => "Calendar", .Finance => "Finance App", .KeePass => "KeePass", .Browser => "Browser", .Sites => "Web Site" }
 }
 
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, a: Apps, p: tang.app.Program, area: ui.Rect, has_keys: bool, id: str) {
@@ -225,6 +240,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, a: Apps, p: tang
         .Feeds => tang.feeds.draw(mut v, look, a.feeds, area, has_keys, id)
         .Calendar => tang.calendar.draw(mut v, look, a.calendar, area, has_keys, id)
         .Finance => tang.finance.draw(mut v, look, a.finance, area, has_keys, id)
+        .KeePass => tang.keepass.draw(mut v, look, a.keepass, area, has_keys, id)
         .Browser => tang.browser.draw(mut v, look, a.browser, area, has_keys, id)
         .Sites => tang.browser.draw(mut v, look, a.sites, area, has_keys, id)
         _ => {}

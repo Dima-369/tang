@@ -20,7 +20,7 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 
 ## Folders
 
-Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`, `browser`, `notices`, `residence`, `hackernews`, `feeds`, `calendar`, `finance`, and `form` for all of them. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
+Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`, `browser`, `notices`, `residence`, `hackernews`, `feeds`, `calendar`, `finance`, `keepass`, and `form` for all of them. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
 `frame`, `pictures` what is decoded and kept on the GPU, `settings` the file of the user, `system` all else from macOS (threads, shell, menu bar, saving).
 `core/src` has the same folders for what needs neither a window nor C. A file is named without its folder: `tang.mail.post` is `src/mail/post.blood`,
 its tests are beside it.
@@ -52,6 +52,10 @@ its tests are beside it.
   With one red `Button` it is a question, with `is_list` only a list with a search. Do not write another dialog for these.
 - The Residence Tracker (`residence`): `trips.blood` counts, `rules.blood` has the countries in the order of `native/flags.png`, `run.blood` shares the file with Kotlin Explorer and never writes over a change of it.
 - The finances (`finance`): `calc.blood` and `debts.blood` count in whole cents, `sync.blood` keeps what the server does not have yet, `run.blood` has the thread and the cache `~/.config/tang/finance.json`. The server is real money: test only with an own server on 127.0.0.1 and `TANG_NET`, with made-up data, also in pictures.
+- KeePass (`keepass`): `native/keepass.m` reads and writes KDBX 3.1 and 4 and keeps the open database, `native/argon2.c` is the key of version 4. A question and its answer are JSON (`answer_to`).
+  What it does not know in the XML stays as it is. A save checks that nobody else changed the file, reads the new one again before it counts, keeps the old one in `keepass-backups` (30) and renames it over the old.
+  Never show a password or a code in a notification (they stay in Space H E), never log one. Copy secrets only with `tang.keepass.copy_secret` or `Wish.CopySecret`: concealed for clipboard histories, cleared after 30 seconds. A `Row` of a form with a password is `is_secret`.
+  Tests use `test3.kdbx` and `test4.kdbx` (password "tang test"), the app without a window `TANG_KEEPASS_PASSWORD` and `TANG_PASTEBOARD`. Never open the file of the user or ask the keychain for its password. The app is only in one pane and never the previous one.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
 - Requests to servers go through `tang.net.fetch` (`src/system/net.blood`), on a thread. For tests `TANG_NET=http://127.0.0.1:PORT` sends all of them to a server of this computer.
 - Slow work is behind a `tang.worker.Lane` (`src/system/worker.blood`): a queue with its threads. Never start a thread in another way.

@@ -123,7 +123,7 @@ priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs
     why.is_empty()
 }
 
-priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder, tools: tang.tools.Runner) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, tang.editor.disk.Native, pty.PtySys, std.os.Libc } {
+priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder, tools: tang.tools.Runner) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, tang.editor.disk.Native, tang.keepass.Native, pty.PtySys, std.os.Libc } {
     if d.app.wishes.is_empty() { return true }
     while d.app.wishes.len() > 0 {
         let now: Vec<tang.app.Wish> = std.mem.replace(mut d.app.wishes, [])
@@ -144,6 +144,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .Open { path } => if tang.mac.Mac.open(path[0..path.len()]) == 0 { d.app.say("No app opens this", true) }
                 .Reveal { path } => { let _ = tang.mac.Mac.reveal(path[0..path.len()]) }
                 .Copy { text } => { let _ = sh.clipboard_write(text) }
+                .CopySecret { text } => tang.keepass.copy_secret(text)
                 .CopyContents { path } => {
                     let data = std.sys.Fs.read(path) catch { _ => [] }
                     let _ = sh.clipboard_write(std.text.from_utf8_lossy(data))
@@ -261,7 +262,7 @@ priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.ap
 /// How it was started.
 priv struct Start { root: str = "", is_again: bool = false, goes_on: bool = true, times_frames: bool = false, is_test: bool = false }
 
-priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.tray.Native, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "tang", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -303,6 +304,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let feeds = tang.feeds.Links.new()
     let dates = tang.calendar.Links.new()
     let bank = tang.finance.run.Bank.new()
+    let keeper = tang.keepass.Keeper.start()
     d.app.apps.chess.offset = d.offset
     let web = tang.browser.Pages.new()
     let kept_at: u64 = 0
@@ -372,7 +374,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if !start.is_test { changed = tray.serve(mut d.app, settings.has_menu_bar) || changed }
         if settings.has_menu_bar { d.app.apps.mail.is_open = true }
         changed = follow_sun(mut d, mut sh, settings) || changed
-        changed = serve(mut d, settings, mut sh, mut chess, mut links, mut trips, mut news, mut feeds, mut dates, mut bank) || changed
+        changed = serve(mut d, settings, mut sh, mut chess, mut links, mut trips, mut news, mut feeds, mut dates, mut bank, mut keeper) || changed
         changed = serve_browser(mut d.app, mut web, mut sh, now) || changed
         changed = tang.agents.serve(mut d.app.apps.agents, mut agents, settings.agents, sh, now) || changed
         // What has just come is not drawn unwrapped for a frame.
@@ -434,6 +436,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     feeds.stop()
     dates.stop()
     bank.stop()
+    keeper.stop()
     makers.stop()
     // What still runs goes on without the app, like a push.
     if !d.app.flows.is_empty() || pdfs.converts() { tools.leave(code) } else { tools.stop() }
@@ -456,7 +459,7 @@ priv fn follow_sun(mut d: tang.paint.Desk, mut sh: ui.Window, settings: tang.set
 }
 
 /// What the apps need from the system, in every round. It must never wait. True when something has to be drawn.
-priv fn serve(mut d: tang.paint.Desk, settings: tang.settings.Settings, mut sh: ui.Window, mut chess: tang.chess.serve.Chess, mut links: tang.mail.run.Links, mut trips: tang.residence.Files, mut news: tang.hackernews.Links, mut feeds: tang.feeds.Links, mut dates: tang.calendar.Links, mut bank: tang.finance.run.Bank) -> bool needs { std.sys.Host, std.sys.Threads, tang.mail.net.Post, tang.net.Net, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.editor.disk.Native, tang.chess.native.Chess } {
+priv fn serve(mut d: tang.paint.Desk, settings: tang.settings.Settings, mut sh: ui.Window, mut chess: tang.chess.serve.Chess, mut links: tang.mail.run.Links, mut trips: tang.residence.Files, mut news: tang.hackernews.Links, mut feeds: tang.feeds.Links, mut dates: tang.calendar.Links, mut bank: tang.finance.run.Bank, mut keeper: tang.keepass.Keeper) -> bool needs { std.sys.Host, std.sys.Threads, tang.mail.net.Post, tang.net.Net, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.editor.disk.Native, tang.chess.native.Chess, tang.keepass.Native } {
     let changed = chess.serve(mut d.app.apps.chess, mut sh, areas_of(d.app, .Chess), settings.engine, d.app.now)
     for ask in std.mem.replace(mut d.app.apps.chess.asks, []) { d.app.do_ask(ask) }
     let (has_mail, asks) = tang.mail.run.serve(mut links, mut d.app.apps.mail, settings.email, mut sh)
@@ -486,7 +489,11 @@ priv fn serve(mut d: tang.paint.Desk, settings: tang.settings.Settings, mut sh: 
     d.app.apps.feeds.set_channels(settings.feeds)
     let (has_news, words) = feeds.serve(mut d.app.apps.feeds, areas_of(d.app, .Feeds), d.app.home, d.app.wall, d.app.now, mut sh)
     for ask in words { d.app.do_ask(ask) }
-    changed || has_news
+    // Also while nobody sees it, to lock itself.
+    let is_seen = !areas_of(d.app, .KeePass).is_empty()
+    let (is_other, answers) = keeper.serve(mut d.app.apps.keepass, settings.keepass, settings.keepass_service, d.app.home, is_seen, d.app.wall)
+    for ask in answers { d.app.do_ask(ask) }
+    changed || has_news || is_other
 }
 
 /// A page is in the pane with the keys, else in the first one with its app.
@@ -517,7 +524,7 @@ priv fn areas_of(s: tang.app.App, p: tang.app.Program) -> Vec<ui.Rect> {
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.tray.Native } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()

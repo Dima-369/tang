@@ -29,6 +29,8 @@ pub enum Kind {
     pub details: Vec<str> = []
     /// Cmd Enter takes what was searched, like a new group.
     pub allows_new: bool = false
+    /// A password: copied, it does not stay in the clipboard.
+    pub is_secret: bool = false
 }
 
 /// What is open above the rows.
@@ -45,6 +47,10 @@ enum Above { Nothing, List, Days, Discard }
     pub tag: str
     /// Only the choices of the first row are shown, taking one confirms.
     pub is_list: bool = false
+    /// Letters with Cmd which the app does itself, with their help, see `Apps.form_command`.
+    pub commands: Vec<(str, str)> = []
+    /// Which of the choices was taken last or, for a command, is selected.
+    pub picked: u64 = 0
     /// Below the title, made by the app.
     pub sub: str = ""
     pub today: i64 = 0
@@ -82,7 +88,7 @@ pub fn Form.turn(mut f: Form, id: str, is_off: bool) { for i in 0..f.rows.len() 
 
 /// What the window does after an event.
 @derive(Eq)
-pub enum Did { Nothing, Changed, Confirm, Close, Help, Paste, Copy { text: str } }
+pub enum Did { Nothing, Changed, Confirm, Close, Help, Paste, Copy { text: str }, Secret { text: str }, Command { ch: str } }
 
 /// The text which was there when it was opened, so that Escape asks before something is lost.
 pub fn Form.begin(mut f: Form, today: i64) {
@@ -114,6 +120,9 @@ pub fn Form.put_field(mut f: Form, line: tang.app.Line) {
         f.problem = ""
     }
 }
+
+/// A password is typed.
+pub fn Form.hides(f: Form) -> bool { f.types && f.above == .Nothing && f.rows[f.at].is_secret }
 
 /// The texts below the one which is typed.
 pub fn Form.hints(f: Form) -> Vec<str> {
@@ -240,11 +249,14 @@ priv fn Form.day_key(mut f: Form, key: ui.KeyIn, ch: str) -> Did {
 
 pub fn keys(f: Form) -> (str, Vec<(str, str)>) {
     if f.above == .Days { return ("Date Picker Dialog", [("⇥", "Switch between the text and the calendar"), ("h n", "Previous or next day"), ("c t", "Previous or next week"), ("g r", "Previous or next month"), ("- +", "Previous or next year"), ("d", "Jump to today"), ("↵", "Confirm selection")]) }
-    ("Generic Dialog", [("c t", "Move up or down"), ("⇥", "Next field, ready for typing or picking, with ⇧ back"), ("⌫", "Clear current row"), ("↵", "Type, pick or toggle, in a text confirm dialog"), ("⌘ ↵", "Confirm dialog"), ("⌘ c", "Copy the value of the current row"), ("⌘ v", "Paste into text field"), ("F3", "Edit the text in a vim dialog"), ("⎋", "Dismiss dialog")])
+    let rows: Vec<(str, str)> = [("c t", "Move up or down"), ("⇥", "Next field, ready for typing or picking, with ⇧ back"), ("⌫", "Clear current row"), ("↵", "Type, pick or toggle, in a text confirm dialog"), ("⌘ ↵", "Confirm dialog"), ("⌘ c", "Copy the value of the current row"), ("⌘ v", "Paste into text field"), ("F3", "Edit the text in a vim dialog"), ("⎋", "Dismiss dialog")]
+    for (ch, help) in f.commands { rows.push(("⌘ $ch", help.clone())) }
+    ("Generic Dialog", rows)
 }
 
 priv fn Form.take_choice(mut f: Form) -> Did {
     let .Some(r) = f.list.row() else { return .Nothing }
+    f.picked = f.list.shown[f.list.at]
     f.above = .Nothing
     let did = f.set(r.text)
     if f.is_list { .Confirm } else { did }
@@ -267,6 +279,14 @@ pub fn Form.key(mut f: Form, key: ui.KeyIn, mods: ui.Mods) -> Did {
         return .Nothing
     }
     if f.above == .Days { return if mods.cmd { .Nothing } else { f.day_key(key, "") } }
+    if mods.cmd && (f.is_list || f.above == .Nothing) {
+        let ch = std.text.lower(tang.app.letter_of(key))
+        for (on, _) in f.commands {
+            if on != ch { continue }
+            if f.above == .List { if f.list.row() is .None { return .Nothing }; f.picked = f.list.shown[f.list.at] }
+            return .Command { ch }
+        }
+    }
     if f.above == .List {
         match key {
             .Enter => {
@@ -286,6 +306,7 @@ pub fn Form.key(mut f: Form, key: ui.KeyIn, mods: ui.Mods) -> Did {
     if mods.cmd {
         if key is .Char { ch } {
             let r = f.rows[f.at]
+            if ch == 'c' && !f.types && r.is_secret && !r.value.is_empty() { return .Secret { text: r.value.clone() } }
             if ch == 'c' && !f.types && r.kind != .Button && !r.value.is_empty() { return .Copy { text: if r.kind == .Day && f.day(r.id) is .Some(d) { tang.days.german(d) } else { r.value.clone() } } }
             if ch == 'v' && r.kind == .Text { if !f.types { f.enter() }; return .Paste }
         }

@@ -1,0 +1,94 @@
+/// Draws the KeePass App.
+namespace tang.keepass
+
+priv const RED_INK: u32 = 0xFF6467
+priv const BLUE_INK: u32 = 0x51A2FF
+
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, _has_keys: bool, id: str) {
+    if s.status != .Open && !(s.status == .Opening && !s.rows.is_empty()) { draw_locked(mut v, look, s, area); return }
+    let at = places(area)
+    let count = if s.shown.len() == s.rows.len() { "${s.rows.len()}" } else { "${s.shown.len()}/${s.rows.len()}" }
+    tang.paint.draw_field(mut v, look, field_box(area), "Search (B)", s.query, count, s.is_searching)
+    let head = ui.Rect.new(at.side.x, area.y + 5.0, at.side.w, 20.0)
+    tang.paint.write(mut v, look, s.file, head, tang.paint.INK, tang.paint.NAME)
+    let sub = ui.Rect.new(head.x, head.y + 20.0, head.w, 18.0)
+    if s.group.is_empty() { tang.paint.write(mut v, look, "Locks after 60 minutes without a key", sub, tang.paint.DIM) } else { tang.paint.write(mut v, look, "Only ${s.group}, G shows others", sub, BLUE_INK) }
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.list.x + at.list.w + 4.0, at.list.y, 6.0, at.list.h), s.shown.len().to_f32() * ROW + 12.0, s.list.y))
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.side.x + at.side.w + 3.0, at.side.y, 6.0, at.side.h), s.items_h(), s.side.y))
+    if s.shown.is_empty() {
+        let why = if s.rows.is_empty() { "No entries yet, A makes one" } else { "Nothing found" }
+        tang.paint.write(mut v, look, why, ui.Rect.new(at.list.x, at.list.y + 24.0, at.list.w, 20.0), if s.rows.is_empty() { tang.paint.DIM } else { RED_INK }, ui.Font { size_pt: 14.0, align: .Center })
+        return
+    }
+    let here = s.at()
+    tang.paint.cut(mut v, "${id}entries", at.list) { mut v =>
+        let from = (s.list.y / ROW).to_u64()
+        let y = from.to_f32() * ROW - s.list.y
+        for k in from..s.shown.len() {
+            if y >= at.list.h { break }
+            draw_entry(mut v, look, s, s.rows[s.shown[k]], ui.Rect.new(0.0, y, at.list.w, ROW), k == here)
+            y += ROW
+        }
+    }
+    tang.paint.cut(mut v, "${id}details", at.side) { mut v =>
+        let y = -s.side.y
+        for i in s.items {
+            if y < at.side.h && y + i.h() > 0.0 { draw_item(mut v, look, i, y, at.side.w) }
+            y += i.h()
+        }
+    }
+}
+
+priv fn draw_entry(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r: Row, at: ui.Rect, is_here: bool) {
+    if is_here { tang.paint.fill(mut v, look, ui.Rect.new(at.x, at.y, at.w, at.h - 2.0), tang.paint.SELECTED, 5.0) }
+    let x = at.x + 10.0
+    let w = at.w - 20.0
+    let font = ui.Font { size_pt: 13.0, face: tang.paint.TEXT, align: .Right }
+    let side = std.f32.min(v.measure_text(r.group, font) + 6.0, w * 0.45)
+    let code: f32 = if r.has_code { 44.0 } else { 0.0 }
+    tang.paint.write_found(mut v, look, if r.title.is_empty() { "Without a title" } else { r.title }, s.query.text, ui.Rect.new(x, at.y + 3.0, w - side - code - 8.0, 20.0))
+    tang.paint.write(mut v, look, r.group, ui.Rect.new(x + w - side, at.y + 4.0, side, 18.0), tang.paint.DIM, font)
+    if r.has_code { tang.paint.write(mut v, look, "TOTP", ui.Rect.new(x + w - side - code, at.y + 4.0, 38.0, 18.0), tang.paint.DIM, font) }
+    // Why it was found.
+    let why = hint(r, s.query.text)
+    let user = v.measure_text(r.user, tang.paint.NAME)
+    tang.paint.write(mut v, look, r.user, ui.Rect.new(x, at.y + 23.0, w, 18.0), tang.paint.DIM, tang.paint.NAME)
+    if !why.is_empty() {
+        let left = if r.user.is_empty() { 0.0 } else { user + 14.0 }
+        if left < w - 40.0 { tang.paint.write_found(mut v, look, why, s.query.text, ui.Rect.new(x + left, at.y + 23.0, w - left, 18.0)) }
+    }
+}
+
+priv fn draw_item(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, i: Item, top: f32, w: f32) {
+    let y = top
+    if i.is_title {
+        for l in i.lines { tang.paint.write(mut v, look, l, ui.Rect.new(0.0, y, w, 26.0), tang.paint.INK, ui.Font { size_pt: 20.0, face: ui.FACE_BOLD }); y += 27.0 }
+        return
+    }
+    if i.has_line { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y + 1.0, w - 10.0, 1.0), tang.paint.RIM); y += 10.0 }
+    tang.paint.write(mut v, look, i.label, ui.Rect.new(0.0, y, w, 17.0), tang.paint.DIM, ui.Font { size_pt: 12.0, face: tang.paint.TEXT })
+    y += 18.0
+    for l in i.lines { tang.processes.line(mut v, look, l, 0.0, y, w, tang.paint.INK); y += LINE }
+}
+
+/// Closed, being opened, or why it can not be.
+priv fn draw_locked(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect) {
+    let x = area.x + area.w / 2.0
+    let y = area.y + std.f32.max(area.h / 2.0 - 70.0, 10.0)
+    let is_wrong = s.status == .Failed
+    let color = if is_wrong { RED_INK } else { tang.paint.DIM }
+    // A lock of three boxes.
+    tang.paint.fill(mut v, look, ui.Rect.new(x - 12.0, y, 24.0, 30.0), color, 12.0)
+    tang.paint.fill(mut v, look, ui.Rect.new(x - 8.0, y + 4.0, 16.0, 26.0), tang.paint.BG, 8.0)
+    tang.paint.fill(mut v, look, ui.Rect.new(x - 18.0, y + 17.0, 36.0, 27.0), color, 5.0)
+    let text = match s.status {
+        .Failed => "${s.error}\n\nAny key tries again"
+        .Opening => "Opening ${s.file}"
+        _ => if s.file.is_empty() { "No file yet. Space H S opens the settings, there it is file below [keepass]" } else { "${s.file} is locked, any key opens it with the master password of the keychain" }
+    }
+    let line = y + 60.0
+    for l in text.split("\n") {
+        tang.paint.write(mut v, look, l, ui.Rect.new(area.x + 20.0, line, area.w - 40.0, 20.0), if is_wrong { RED_INK } else { tang.paint.INK }, ui.Font { size_pt: 14.0, face: tang.paint.TEXT, align: .Center })
+        line += 21.0
+    }
+}

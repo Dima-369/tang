@@ -1,0 +1,151 @@
+/// The KeePass App and its database, `native/keepass.m`. Opening and saving compute the key for up to a second, so a thread
+/// does them. It is only one, so a change waits until the file is open.
+namespace tang.keepass
+
+pub shareable extern service Native {
+    fn ask(job: [u8], mut size: u64) -> u64 = "fx_keepass_ask"
+    fn take(answer: u64, mut out: [u8]) = "fx_keepass_take"
+    fn copy(text: [u8]) = "fx_keepass_copy"
+}
+
+struct Work { job: Job, what: str }
+struct Done { op: str, what: str, answer: Answer }
+
+pub linear struct Keeper {
+    lane: tang.worker.Lane<Work>
+    done: std.sync.Channel<Done>
+    path: str
+    service: str
+    is_seen: bool
+    is_loaded: bool
+    /// For which entry and second the details were read.
+    read_for: (str, bool, i64)
+}
+
+/// Never shown, and cleared after 30 seconds.
+pub fn copy_secret(text: str) needs { Native } { Native.copy(text[0..text.len()]) }
+
+pub fn ask(job: Job) -> Answer needs { Native } {
+    let text = std.json.encode(job)
+    let size: u64 = 0
+    let handle = Native.ask(text[0..text.len()], mut size)
+    let data: Vec<u8> = Vec.filled(size, 0u8)
+    {
+        let out: [u8] = data.slice_mut(0, data.len())
+        Native.take(handle, mut out)
+    }
+    std.json.decode<Answer>(std.text.from_utf8_lossy(data)) catch { _ => Answer { error: "The answer of the database makes no sense" } }
+}
+
+priv fn worker(jobs: std.sync.Receiver<Work>, out: std.sync.Sink<Done>) needs { Native } {
+    loop {
+        let w = jobs.recv() catch { _ => return }
+        if out.send(Done { op: w.job.op.clone(), what: w.what.clone(), answer: ask(w.job) }) is .Err(_) { return }
+    }
+}
+
+pub fn Keeper.start() -> Keeper needs { std.sys.Threads, Native } {
+    let done = std.sync.Channel.unbounded<Done>()
+    let lane = tang.worker.Lane.new<Work>()
+    lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e => worker(e.jobs, e.done); e.close() }))
+    Keeper { lane: move lane, done: move done, path: "", service: "", is_seen: false, is_loaded: false, read_for: ("", false, 0) }
+}
+
+/// What is being saved is saved. A secret does not stay in the clipboard.
+pub fn Keeper.stop(move k: Keeper) needs { Native } {
+    let _ = ask(Job { op: "lock" })
+    let Keeper { lane, done, .. } = move k
+    lane.stop()
+    std.sync.Channel.release(move done)
+}
+
+priv fn full(path: str, home: str) -> str { if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() } }
+priv fn used_path(home: str) -> str { "${tang.store.dir(home)}/keepass-used" }
+
+/// In every round. True when something has to be drawn.
+pub fn Keeper.serve(mut k: Keeper, mut s: State, file: str, service: str, home: str, is_seen: bool, wall: i64) -> (bool, Vec<tang.frame.Ask>) needs { Native, std.sys.Fs, tang.mac.Mac } {
+    let asks: Vec<tang.frame.Ask> = []
+    let any = false
+    s.wall = wall
+    if !k.is_loaded {
+        k.is_loaded = true
+        for l in tang.store.lines(used_path(home)) {
+            let at = std.text.find(l, " ") catch { _ => continue }
+            let time = std.text.parse_i64(l[at + 1..l.len()]) catch { _ => continue }
+            let _ = s.used.insert(l[0..at].clone(), time)
+        }
+    }
+    let path = full(file, home)
+    if path != k.path || service != k.service {
+        k.path = path.clone()
+        k.service = service.clone()
+        s.file = tang.files.last(path)
+        // The next key opens the other one.
+        if s.status != .Locked { s.wants.push(.Lock) }
+        any = true
+    }
+    if is_seen != k.is_seen {
+        k.is_seen = is_seen
+        if is_seen { if !path.is_empty() { s.seen() } } else if s.shows { s.shows = false; s.entry = .None }
+    }
+    if s.status == .Open && wall - s.touched >= LOCK_S {
+        s.wants.push(.Lock)
+        asks.push(tang.frame.say("${s.file} is locked, after 60 minutes without use"))
+    }
+    for want in std.mem.take(mut s.wants) {
+        any = true
+        match want {
+            .Open => {
+                if path.is_empty() { s.lock(); continue }
+                s.status = .Opening
+                k.lane.ask(Work { job: Job { op: "open", file: path.clone(), service: service.clone() }, what: "" })
+            }
+            .Look => k.lane.ask(Work { job: Job { op: "look", file: path.clone(), service: service.clone() }, what: "" })
+            .Lock => { let _ = ask(Job { op: "lock" }); s.lock() }
+            .Change { job, what } => {
+                // It was locked while a dialog was open. What was typed there is not lost.
+                if s.status == .Locked || s.status == .Failed {
+                    s.status = .Opening
+                    k.lane.ask(Work { job: Job { op: "open", file: path.clone(), service: service.clone() }, what: "" })
+                }
+                let j = job.clone()
+                j.file = path.clone()
+                j.backups = "${tang.store.dir(home)}/keepass-backups"
+                k.lane.ask(Work { job: j, what: what.clone() })
+            }
+            .Copy { job, name } => {
+                let a = ask(job)
+                if a.state == "open" {
+                    s.has_used(job.id)
+                    asks.push(tang.frame.say("Copied the $name\nThe clipboard is cleared in 30 seconds"))
+                } else { asks.push(tang.frame.fail(if a.error == "empty" { "The $name is empty" } else { a.error })) }
+            }
+            .Edit { id } => {
+                let a = ask(Job { op: "entry", id: id.clone(), shows: true })
+                if a.state == "open" { asks.append_move(s.edit_form(a)) } else { asks.push(tang.frame.fail(a.error)) }
+            }
+            .Make { rules } => asks.push(.Fill { id: "password", value: ask(Job { op: "make", sets: rules.sets(), length: rules.length }).password.clone() })
+        }
+    }
+    loop {
+        let got = k.done.try_recv()
+        let .Ok(d) = move got else { break }
+        any = true
+        asks.append_move(if d.op == "change" { s.changed(d.answer, d.what) } else { s.opened(d.answer) })
+    }
+    if s.has_new_used {
+        s.has_new_used = false
+        let lines = ["$id $time" for (id, time) in s.used.entries()]
+        let _ = tang.store.save(used_path(home), std.text.join(lines, "\n"))
+    }
+    if is_seen && s.status == .Open && s.row() is .Some(r) {
+        // The code and its seconds go on.
+        let now = (r.id.clone(), s.shows, if r.has_code { wall } else { 0i64 })
+        if s.entry is .None || now != k.read_for {
+            k.read_for = now
+            let a = ask(Job { op: "entry", id: r.id.clone(), shows: s.shows })
+            if a.state == "open" { any = s.has_read(a) || any }
+        }
+    }
+    (any || !asks.is_empty(), asks)
+}

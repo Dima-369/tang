@@ -30,10 +30,10 @@ fn App.field_key(mut s: App, ev: ui.InputEvent) -> bool {
     let .Some(line) = s.line_with_keys() else { return false }
     match std.text.lower(letter_of(key)) {
         "a" => { line.select_all(); s.put_line(line, false) }
-        "c" => { let .Some(text) = line.copied(false) else { return false }; s.wishes.push(.Copy { text }) }
-        "x" => { let .Some(text) = line.copied(true) else { return false }; s.wishes.push(.Copy { text }); s.put_line(line, true) }
+        "c" => { let .Some(text) = line.copied(false) else { return false }; s.wishes.push(if s.hides_field() { Wish.CopySecret { text } } else { Wish.Copy { text } }) }
+        "x" => { let .Some(text) = line.copied(true) else { return false }; s.wishes.push(if s.hides_field() { Wish.CopySecret { text } } else { Wish.Copy { text } }); s.put_line(line, true) }
         // The others have their own.
-        "v" if s.top.dialog is .Nothing && (s.in_file_list() || s.program() == .Browser || s.program() == .Sites || s.program() == .Finance) => s.wishes.push(.PasteField)
+        "v" if s.top.dialog is .Nothing && (s.in_file_list() || s.program() == .Browser || s.program() == .Sites || s.program() == .Finance || s.program() == .KeePass) => s.wishes.push(.PasteField)
         _ => return false
     }
     true

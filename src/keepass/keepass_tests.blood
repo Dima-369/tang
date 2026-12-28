@@ -1,0 +1,338 @@
+namespace tang.keepass
+
+priv fn area() -> ui.Rect { ui.Rect.new(0.0, 32.0, 1400.0, 800.0) }
+priv fn event(kind: ui.InputKind, cmd: bool = false) -> ui.InputEvent { ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods { cmd }, time_ns: 0 } }
+priv fn typed(mut s: State, text: str) -> Vec<tang.frame.Ask> { s.input(event(.Text { text: text.clone() }), area()) }
+priv fn pressed(mut s: State, key: ui.KeyIn) -> Vec<tang.frame.Ask> { s.input(event(.Key { key, repeat: false }), area()) }
+
+priv fn rows() -> Vec<Row> {
+    [
+        Row { id: "a", title: "Bank ü", user: "ada", url: "bank.example", group: "Money" },
+        Row { id: "b", title: "forum 日本", user: "ada", notes: "first line\nthe old accöunt 😀 of the 日本 forum and so on\nlast", group: "Work / Web" },
+        Row { id: "c", title: "Mail", user: "ada@example.com", url: "mail.example.com", group: "Work", has_code: true },
+        Row { id: "d", title: "😀", user: "bob", group: "" },
+    ]
+}
+
+priv fn made() -> State {
+    let s = State.new()
+    s.file = "test.kdbx"
+    let _ = s.opened(Answer { state: "open", rows: rows(), groups: ["", "Money", "Work", "Work / Web"], bin: [Row { id: "z", title: "Old", user: "eve" }] })
+    s
+}
+
+priv fn form_of(asks: Vec<tang.frame.Ask>) -> tang.form.Form {
+    for a in asks { if a is .Form { form } { return form.clone() } }
+    tang.form.Form { title: "no form", rows: [], program: .KeePass, tag: "" }
+}
+
+test "each key has one meaning" { assert tang.keys.twice(KEYS).is_empty() }
+
+test "a key opens it, and none does anything before" {
+    let s = State.new()
+    let _ = typed(mut s, "d")
+    assert s.status == .Opening && s.wants == [Want.Open]
+    let _ = typed(mut s, "d")
+    assert s.wants.len() == 1
+    let _ = s.opened(Answer { state: "failed", error: "no" })
+    assert s.status == .Failed && s.error == "no"
+    let _ = typed(mut s, "t")
+    assert s.status == .Opening
+}
+
+test "the list moves, and another entry hides its password" {
+    let s = made()
+    assert s.id() == "a"
+    let _ = typed(mut s, "tt")
+    assert s.id() == "c"
+    let _ = typed(mut s, "s")
+    assert s.shows
+    let _ = typed(mut s, "c")
+    assert s.id() == "b" && !s.shows
+    let _ = typed(mut s, "m")
+    assert s.id() == "d"
+    let _ = pressed(mut s, .Home)
+    assert s.id() == "a"
+}
+
+test "a search selects its best match, and Escape goes back" {
+    let s = made()
+    let _ = typed(mut s, "bmail")
+    assert s.is_searching && s.query.text == "mail" && s.id() == "c"
+    let _ = pressed(mut s, .Escape)
+    // The match stays selected, like in Kotlin Explorer.
+    assert !s.is_searching && s.query.text.is_empty() && s.id() == "c" && s.shown.len() == 4
+    for (query, id) in [("ü", "a"), ("日本", "b"), ("😀", "d"), ("accö", "b")] {
+        let _ = typed(mut s, "b")
+        let _ = typed(mut s, query)
+        std.test.assert_eq(query, s.id(), id)
+        let _ = pressed(mut s, .Backspace)
+        let _ = pressed(mut s, .Escape)
+    }
+    let _ = typed(mut s, "bnothing")
+    assert s.shown.is_empty() && s.row() is .None
+    let _ = pressed(mut s, .Enter)
+    assert !s.is_searching
+    assert typed(mut s, "p") == [tang.frame.fail("No entry selected")]
+}
+
+test "of equal matches the one used last is first" {
+    let s = made()
+    s.wall = 1_000
+    s.has_used("b")
+    let _ = typed(mut s, "bada")
+    assert s.id() == "b"
+}
+
+test "the match which is not seen is below the entry" {
+    let r = rows()
+    assert hint(r[0], "bank") == "" && hint(r[0], "example") == "bank.example"
+    assert hint(r[1], "accöunt") == "the old accöunt 😀 of the 日本 forum and so on"
+    assert hint(r[1], "so on") == "…t 😀 of the 日本 forum and so on"
+    assert hint(r[1], "-old") == ""
+}
+
+test "a group lists those below it too" {
+    let s = made()
+    assert typed(mut s, "g")[0] is .Form { .. }
+    s.list_group("Work")
+    assert [s.rows[k].id.clone() for k in s.shown] == ["b", "c"]
+    // Gone after the file was read again.
+    let _ = s.opened(Answer { state: "open", rows: rows(), groups: ["", "Money"] })
+    assert s.group.is_empty() && s.shown.len() == 4
+    let _ = typed(mut s, "g")
+    assert s.group == "Money"
+    let _ = typed(mut s, "g")
+    assert s.group.is_empty()
+}
+
+test "what is copied is asked for by its name, never by its text" {
+    let s = made()
+    let _ = typed(mut s, "tt")
+    assert typed(mut s, "pk").is_empty()
+    assert s.wants.len() == 2 && s.wants[0] is .Copy { name, .. } && name == "password of Mail"
+    assert s.wants[1] is .Copy { name, .. } && name == "TOTP code of Mail"
+    let _ = typed(mut s, "c")
+    assert typed(mut s, "k") == [tang.frame.fail("forum 日本 has no TOTP")]
+    assert typed(mut s, "j") == [tang.frame.fail("forum 日本 has no address")]
+    let _ = typed(mut s, "c")
+    assert typed(mut s, "o") == [tang.frame.Ask.Browse { url: "https://bank.example" }]
+    assert typed(mut s, "e") == [tang.frame.Ask.Open { path: "https://bank.example" }]
+}
+
+test "an entry is edited, spaces belong to its password" {
+    let s = made()
+    let f = form_of(s.edit_form(Answer { state: "open", id: "c", password: " x " }))
+    assert f.value("password") == " x " && f.value("group") == "Work"
+    f.begin(0)
+    f.put("title", " Mail 2 ")
+    f.put("group", "New one")
+    let (_, why) = s.formed(f)
+    assert why.is_empty() && s.wants.len() == 1
+    assert s.wants[0] is .Change { job, what } && what == "Changed Mail 2" && job.op == "change" && job.kind == "edit" && job.id == "c" && job.title == "Mail 2" && job.password == " x " && job.group == "New one"
+}
+
+test "the user names are offered, those of most entries first" { assert made().users() == ["ada", "ada@example.com", "bob"] }
+
+test "a password is made by rules" {
+    let s = made()
+    let f = form_of(typed(mut s, "a"))
+    f.begin(0)
+    assert f.types && f.key(.Char { ch: 'g' }, ui.Mods { cmd: true }) == .Command { ch: "g" }
+    let (asks, closes) = s.form_command(f, "g")
+    assert !closes
+    let rules = form_of(asks)
+    // Enter right away takes them.
+    assert rules.at == rules.rows.len() - 1
+    for (value, is_fine) in [("3", false), ("4", true), ("256", true), ("257", false), ("x", false), ("", false)] {
+        rules.put("length", value)
+        let (_, why) = s.formed(rules)
+        std.test.assert_eq("length $value", why.is_empty(), is_fine)
+    }
+    rules.put("length", "8")
+    for id in ["low", "high", "digits"] { rules.put(id, "") }
+    rules.put("symbols", " ü ")
+    let (_, why) = s.formed(rules)
+    assert why == "Choose at least one kind of character"
+    assert Rules { has_high: false, has_low: false, symbols: "", no_alike: true }.sets() == ["23456789"]
+    assert Rules { has_high: false, has_low: false, has_digits: false, symbols: "a-a -" }.sets() == ["a-"]
+}
+
+test "a password is copied without staying in the clipboard" {
+    let s = made()
+    let f = form_of(s.edit_form(Answer { state: "open", id: "c", password: "one" }))
+    f.begin(0)
+    f.at = 2
+    assert f.key(.Char { ch: 'c' }, ui.Mods { cmd: true }) == .Secret { text: "one" }
+    let _ = f.key(.Enter, ui.Mods {})
+    assert f.types && f.hides()
+}
+
+test "deleting asks first" {
+    let s = made()
+    let f = form_of(typed(mut s, "d"))
+    assert s.wants.is_empty() && f.title == "Delete Bank ü?"
+    let _ = s.formed(f)
+    assert s.wants[0] is .Change { job, .. } && job.kind == "delete" && job.id == "a"
+}
+
+test "the recycle bin restores or deletes for good" {
+    let s = made()
+    let f = form_of(typed(mut s, "z"))
+    f.begin(0)
+    assert f.key(.Char { ch: 'd' }, ui.Mods { cmd: true }) == .Command { ch: "d" }
+    let (asks, closes) = s.form_command(f, "d")
+    assert closes && s.wants.is_empty()
+    let _ = s.formed(form_of(asks))
+    assert s.wants[0] is .Change { job, .. } && job.kind == "forever" && job.id == "z"
+    assert f.key(.Enter, ui.Mods {}) == .Confirm
+    let _ = s.formed(f)
+    assert s.wants[1] is .Change { job, .. } && job.kind == "restore" && job.id == "z"
+}
+
+test "an older version comes back after a question" {
+    let s = made()
+    let _ = s.has_read(Answer { state: "open", id: "a", old: [Version { index: 1, time: "02.01.2026 10:00", title: "Bank", changed: ["password"] }, Version { index: 0, time: "02.01.2026 10:00", title: "Bank", changed: ["password"] }] })
+    let f = form_of(typed(mut s, "h"))
+    f.begin(0)
+    // Both have the same text.
+    let _ = f.key(.Down, ui.Mods {})
+    assert f.key(.Char { ch: 'p' }, ui.Mods { cmd: true }) == .Command { ch: "p" }
+    let _ = s.form_command(f, "p")
+    assert s.wants[0] is .Copy { job, .. } && job.what == "version" && job.index == 0
+    assert f.key(.Enter, ui.Mods {}) == .Confirm
+    let (asks, _) = s.formed(f)
+    let _ = s.formed(form_of(asks))
+    assert s.wants[1] is .Change { job, .. } && job.kind == "version" && job.id == "a" && job.index == 0
+}
+
+test "another program has changed the file" {
+    let s = made()
+    let asks = s.changed(Answer { state: "changed" }, "Deleted Mail")
+    assert asks.len() == 1 && asks[0] is .Say { is_error, .. } && is_error && s.wants == [Want.Open]
+}
+
+test "nothing is left after the lock" {
+    let s = made()
+    let _ = typed(mut s, "bmail")
+    let _ = s.has_read(Answer { state: "open", id: "c", password: "one", code: "123456" })
+    s.lock()
+    assert s.status == .Locked && s.rows.is_empty() && s.entry is .None && s.query.text.is_empty() && s.items.is_empty() && s.bin.is_empty()
+}
+
+// In the window.
+
+priv fn letters(mut s: tang.app.App, text: str) { s.input(event(.Text { text: text.clone() })) }
+priv fn key(mut s: tang.app.App, k: ui.KeyIn, cmd: bool = false) {
+    s.input(event(.Key { key: k, repeat: false }, cmd))
+    s.input(event(.KeyUp { key: k }))
+}
+priv fn leader(mut s: tang.app.App, text: str) { key(mut s, .Space); for c in text.chars() { letters(mut s, tang.app.letter_of(.Char { ch: c })) } }
+
+test "it is only in one pane, and never the previous app" {
+    let s = tang.app.App.new("/home", "/home", "")
+    leader(mut s, "a")
+    leader(mut s, "t.")
+    assert s.program() == .KeePass && s.ring[0] == .KeePass
+    s.panes.push(tang.app.Pane { program: .Files, own: "x" })
+    s.active = 1
+    s.switch_to(.KeePass)
+    assert s.active == 0 && s.panes[1].program == .Files
+    leader(mut s, "k")
+    assert s.program() == .Chess && !s.ring.contains(.KeePass)
+    leader(mut s, "e")
+    assert s.program() == .Agents
+}
+
+test "in the window a password is only copied concealed" {
+    let s = tang.app.App.new("/home", "/home", "")
+    s.switch_to(.KeePass)
+    s.apps.keepass = made()
+    s.wishes.clear()
+    for ask in s.apps.keepass.edit_form(Answer { state: "open", id: "c", password: "one" }) { s.do_ask(ask) }
+    // Down to the password, copied from the row, then selected in its field.
+    for _ in 0..2 { letters(mut s, "t") }
+    key(mut s, .Char { ch: 'c' }, true)
+    key(mut s, .Enter)
+    key(mut s, .Char { ch: 'a' }, true)
+    key(mut s, .Char { ch: 'x' }, true)
+    assert s.wishes == [tang.app.Wish.CopySecret { text: "one" }, tang.app.Wish.CopySecret { text: "one" }]
+    for n in s.notes { assert !n.text.contains("one") }
+    // No vim dialog for it.
+    key(mut s, .F { n: 3 })
+    assert s.apps.editor.pages.is_empty()
+    // What the app makes lands in the field.
+    s.do_ask(.Fill { id: "password", value: "made" })
+    assert s.top.form is .Some(f) && f.value("password") == "made"
+}
+
+test "the rules are above the entry, which stays open" {
+    let s = tang.app.App.new("/home", "/home", "")
+    s.switch_to(.KeePass)
+    s.apps.keepass = made()
+    letters(mut s, "a")
+    assert s.top.form is .Some(a) && a.tag == "new"
+    key(mut s, .Char { ch: 'g' }, true)
+    assert s.top.form is .Some(b) && b.tag == "rules"
+    key(mut s, .Enter)
+    assert s.top.form is .Some(c) && c.tag == "new"
+    assert s.apps.keepass.wants == [Want.Make { rules: Rules {} }]
+}
+
+// With the database.
+
+/// The password "tang test" instead of the keychain, and a clipboard of its own.
+priv extern service ForTests { fn begin() = "fx_keepass_test" }
+
+test "both versions are opened, changed and opened again" {
+    provide { std.sys.Host, Native, ForTests } {
+        ForTests.begin()
+        for name in ["test3.kdbx", "test4.kdbx"] {
+            let original = std.sys.Fs.read("src/keepass/$name")?
+            let own = std.test.TempDir.with_prefix("tang-keepass")?
+            let dir = own.path().clone()
+            let _ = try std.sys.Fs.write("$dir/$name", original)
+            let base = Job { op: "change", file: "$dir/$name", backups: "$dir/backups" }
+            let a = ask(Job { op: "open", ..base.clone() })
+            std.test.assert_eq("$name ${a.error}", a.state, "open")
+            assert [r.title.clone() for r in a.rows] == ["Build server", "forum", "Mail"]
+            assert a.rows[2].has_code && a.rows[2].notes.contains("ü 😀")
+            // The secret of its code is not among them.
+            let mail = ask(Job { op: "entry", id: a.rows[2].id.clone(), shows: true })
+            assert mail.code.len() == 8 && [m.name.clone() for m in mail.more] == ["PIN", "Customer"]
+            let made = ask(Job { kind: "new", title: "日本 ü 😀", user: "u", password: " p ", group: "New", notes: "a\r\nb", ..base.clone() })
+            assert made.state == "open" && made.rows.len() == 4 && made.groups.contains("New")
+            let gone = ask(Job { kind: "delete", id: a.rows[0].id.clone(), ..base.clone() })
+            assert gone.rows.len() == 3 && gone.bin.len() == 1 && gone.bin[0].title == "Build server"
+            let _ = ask(Job { op: "lock" })
+            assert ask(Job { op: "entry", id: made.id.clone() }).state == "locked"
+            let b = ask(Job { op: "open", ..base.clone() })
+            assert b.rows.len() == 3 && b.bin.len() == 1
+            let e = ask(Job { op: "entry", id: made.id.clone(), shows: true })
+            assert e.password == " p " && e.has_password
+            assert ask(Job { op: "entry", id: made.id.clone() }).password.is_empty()
+            // Someone else writes it.
+            let _ = try std.sys.Fs.write("$dir/$name", original)
+            assert ask(Job { kind: "delete", id: made.id.clone(), ..base.clone() }).state == "changed"
+            let _ = ask(Job { op: "lock" })
+            own.close()?
+        }
+    }
+}
+
+test "a password has each kind of letter" {
+    provide { Native } {
+        for _ in 0..200 {
+            let p = ask(Job { op: "make", sets: ["ab", "12", "+"], length: 4 }).password
+            assert p.len() == 4 && (p.contains("a") || p.contains("b")) && (p.contains("1") || p.contains("2")) && p.contains("+")
+        }
+        assert ask(Job { op: "make", sets: Rules {}.sets(), length: 256 }).password.len() == 256
+    }
+}
+
+test "the help of a dialog has its own keys" {
+    let asks = [history_form(Row { title: "Mail" }, Answer {})]
+    let .Form { form } = asks[0] else { assert false; return }
+    let (_, rows) = tang.form.keys(form)
+    assert rows[rows.len() - 1] == ("⌘ p", "Copy the password of this version")
+}

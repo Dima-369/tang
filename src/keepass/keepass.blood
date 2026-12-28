@@ -1,0 +1,502 @@
+/// The KeePass App of Kotlin Explorer: the entries with a search on the left, the selected one on the right. Pure.
+/// The database stays in `native/keepass.m`. Here is only what is shown: a password only after `s` and in the dialog
+/// which edits it. What needs the database is asked for in `wants`, which `run.blood` fulfils.
+namespace tang.keepass
+
+/// Without a key it locks itself.
+pub const LOCK_S: i64 = 3_600
+const MANY: i64 = 6
+const HEAD: f32 = 60.0
+const ROW: f32 = 46.0
+const LINE: f32 = 19.0
+const SIDE_W: f32 = 480.0
+const LIST_W: f32 = 620.0
+/// The group of all, its real name says nothing.
+pub const TOP: str = "Top level"
+pub const HIDDEN: str = "••••••••••••"
+
+@derive(Eq, std.Json) pub struct Row { pub id: str = "", pub title: str = "", pub user: str = "", pub url: str = "", pub notes: str = "", pub group: str = "", pub has_code: bool = false }
+/// A field which only this entry has.
+@derive(Eq, std.Json) pub struct More { pub name: str = "", pub value: str = "", pub is_hidden: bool = false }
+@derive(Eq, std.Json) pub struct Version { pub index: u64 = 0, pub time: str = "", pub title: str = "", pub user: str = "", pub changed: Vec<str> = [] }
+
+/// What `native/keepass.m` answers. `state` is open, same, changed, locked or failed.
+@derive(Eq, std.Json)
+pub struct Answer {
+    pub state: str = "failed"
+    pub error: str = ""
+    pub rows: Vec<Row> = []
+    pub groups: Vec<str> = []
+    pub bin: Vec<Row> = []
+    pub id: str = ""
+    pub password: str = ""
+    pub has_password: bool = false
+    pub more: Vec<More> = []
+    pub old: Vec<Version> = []
+    pub time: str = ""
+    pub code: str = ""
+    pub left: i64 = 0
+}
+
+/// What it is asked, see `answer_to` there.
+@derive(Eq, std.Json)
+pub struct Job {
+    pub op: str
+    pub file: str = ""
+    pub service: str = ""
+    pub backups: str = ""
+    pub kind: str = ""
+    pub id: str = ""
+    pub title: str = ""
+    pub user: str = ""
+    pub password: str = ""
+    pub url: str = ""
+    pub group: str = ""
+    pub notes: str = ""
+    pub what: str = ""
+    pub index: u64 = 0
+    pub shows: bool = false
+    pub sets: Vec<str> = []
+    pub length: u64 = 0
+}
+
+@derive(Eq)
+pub enum Want {
+    Open
+    /// Only when the file is another one.
+    Look
+    Lock
+    /// `what` is said when it is saved.
+    Change { job: Job, what: str }
+    /// `name` is said, never the text.
+    Copy { job: Job, name: str }
+    /// The dialog of an entry needs its password.
+    Edit { id: str }
+    /// A password for the dialog of an entry.
+    Make { rules: Rules }
+}
+
+@derive(Copy, Eq) pub enum Status { Locked, Opening, Open, Failed }
+
+pub struct State {
+    pub status: Status = .Locked
+    pub error: str = ""
+    /// Its name, empty without one in the settings.
+    pub file: str = ""
+    pub rows: Vec<Row> = []
+    pub groups: Vec<str> = []
+    pub bin: Vec<Row> = []
+    /// Of `rows`, in the order of the list.
+    pub shown: Vec<u64> = []
+    /// The ID of the selected one. It stays while a search selects its best match, so it is selected again after it.
+    pub picked: str = ""
+    /// The best match, or the one selected since then.
+    searched: str = ""
+    pub query: tang.app.Line = tang.app.Line {}
+    pub is_searching: bool = false
+    /// Only this group and those in it.
+    pub group: str = ""
+    /// The password is seen, only of the selected one.
+    pub shows: bool = false
+    /// The selected one, as `run.blood` has read it.
+    pub entry: Option<Answer> = .None
+    /// When each was used, in seconds since 1970, and whether it has to be written.
+    pub used: std.Map<str, i64>
+    pub has_new_used: bool = false
+    /// The last key, in seconds since 1970.
+    pub touched: i64 = 0
+    pub wall: i64 = 0
+    pub rules: Rules = Rules {}
+    pub wants: Vec<Want> = []
+    /// Of the details: a label, its lines, and the color.
+    items: Vec<Item> = []
+    items_for: (f32, f32)
+    is_new: bool = true
+    list: tang.scroll.Scroll = tang.scroll.Scroll {}
+    side: tang.scroll.Scroll = tang.scroll.Scroll {}
+}
+
+pub fn State.new() -> State { State { used: std.Map.new<str, i64>(), items_for: (0.0, 0.0) } }
+
+/// In the group itself or below it.
+fn in_group(row: str, group: str) -> bool { group.is_empty() || row == group || row.starts_with("$group / ") }
+
+/// Which rows are listed: the best matches first, of equal ones those which were used last.
+fn State.filter(mut s: State) {
+    if !s.group.is_empty() && !s.groups.contains(s.group) { s.group = "" }
+    let wanted = tang.search.terms(s.query.text)
+    let found: Vec<(u64, i64, u64)> = []
+    for i in 0..s.rows.len() {
+        let r = s.rows[i]
+        if !in_group(r.group, s.group) { continue }
+        if wanted.is_empty() { found.push((0, 0, i)); continue }
+        if tang.search.cost([r.title.clone(), r.url.clone(), r.user.clone(), r.group.clone(), r.notes.clone()], wanted) is .Some(c) { found.push((c, s.used.get(r.id) ?? 0, i)) }
+    }
+    // Without a search it is the order of the titles.
+    if !wanted.is_empty() { found.sort_by({ (a: (u64, i64, u64), b: (u64, i64, u64)) -> std.Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { b.1.cmp(a.1) } else { a.2.cmp(b.2) } }) }
+    s.shown = [x.2 for x in found]
+}
+
+/// In the list, 0 when the selected one is hidden.
+pub fn State.at(s: State) -> u64 {
+    let id = if s.searched.is_empty() { s.picked.clone() } else { s.searched.clone() }
+    for k in 0..s.shown.len() { if s.rows[s.shown[k]].id == id { return k } }
+    0
+}
+
+pub fn State.row(s: State) -> Option<Row> { if s.shown.is_empty() { .None } else { .Some(s.rows[s.shown[s.at()]].clone()) } }
+
+/// The ID of the entry at the right.
+pub fn State.id(s: State) -> str { if s.row() is .Some(r) { r.id.clone() } else { "" } }
+
+fn State.named(s: State, id: str) -> str {
+    for r in s.rows { if r.id == id { return r.title.clone() } }
+    for r in s.bin { if r.id == id { return r.title.clone() } }
+    ""
+}
+
+/// Another one hides its password again.
+fn State.follow(mut s: State, before: str) { if s.id() != before { s.shows = false; s.entry = .None; s.is_new = true; s.side.jump(0.0) } }
+
+fn State.select(mut s: State, id: str) {
+    let before = s.id()
+    s.picked = id.clone()
+    if !s.query.text.trim().is_empty() { s.searched = id.clone() }
+    s.follow(before)
+}
+
+/// Another text to search for.
+fn State.search(mut s: State, line: tang.app.Line) {
+    let is_same = line.text == s.query.text
+    let before = s.id()
+    s.query = line.clone()
+    if is_same { return }
+    s.filter()
+    s.searched = if line.text.trim().is_empty() || s.shown.is_empty() { "" } else { s.rows[s.shown[0]].id.clone() }
+    s.follow(before)
+    s.list.jump(0.0)
+}
+
+/// The match stays selected.
+fn State.clear_search(mut s: State) {
+    let id = s.id()
+    if !id.is_empty() { s.picked = id }
+    s.searched = ""
+    s.query = tang.app.Line {}
+    s.filter()
+}
+
+/// The lists of an answer.
+fn State.load(mut s: State, a: Answer) {
+    let before = s.id()
+    s.rows = a.rows.clone()
+    s.groups = a.groups.clone()
+    s.bin = a.bin.clone()
+    s.status = .Open
+    s.error = ""
+    s.touched = s.wall
+    s.filter()
+    if !a.id.is_empty() { s.select(a.id) }
+    s.follow(before)
+    // It may be another one now.
+    s.entry = .None
+}
+
+/// Nothing of it stays here.
+pub fn State.lock(mut s: State) {
+    s.status = .Locked
+    s.error = ""
+    s.rows = []
+    s.groups = []
+    s.bin = []
+    s.shown = []
+    s.entry = .None
+    s.items = []
+    s.shows = false
+    s.is_searching = false
+    s.query = tang.app.Line {}
+    s.searched = ""
+    s.is_new = true
+}
+
+/// The answer to `Want.Open` and `Want.Look`.
+pub fn State.opened(mut s: State, a: Answer) -> Vec<tang.frame.Ask> {
+    match a.state {
+        "open" => {
+            let was_open = s.status == .Open
+            s.load(a)
+            if was_open { return [tang.frame.say("${s.file} was changed by another program\nIt is loaded again")] }
+        }
+        "failed" => { s.lock(); s.status = .Failed; s.error = a.error.clone() }
+        "locked" => s.lock()
+        _ => {}
+    }
+    []
+}
+
+/// The answer to a change.
+pub fn State.changed(mut s: State, a: Answer, what: str) -> Vec<tang.frame.Ask> {
+    match a.state {
+        "open" => { s.load(a); return [tang.frame.say("Saved ${s.file}\n$what")] }
+        "changed" => {
+            s.wants.push(.Open)
+            return [tang.frame.fail("${s.file} was changed by another program\nIt is loaded again, do the change once more: $what")]
+        }
+        "failed" => return [tang.frame.fail("${a.error}\n$what")]
+        "locked" => { s.lock(); return if a.id.is_empty() { [tang.frame.fail("${s.file} is locked, not saved\n$what")] } else { [tang.frame.say("Saved ${s.file}\n$what")] } }
+        _ => {}
+    }
+    []
+}
+
+pub fn State.has_used(mut s: State, id: str) { let _ = s.used.insert(id.clone(), s.wall); s.has_new_used = true }
+
+/// The app comes into sight.
+pub fn State.seen(mut s: State) { s.wants.push(if s.status == .Open { Want.Look } else { Want.Open }) }
+
+/// `text` around the first match which is not seen in the title, the user name and the group.
+fn hint(r: Row, query: str) -> str {
+    for t in tang.search.terms(query) {
+        if t.is_excluded { continue }
+        if std.text.lower("${r.title}\n${r.user}\n${r.group}").contains(t.text) { continue }
+        if std.text.lower(r.url).contains(t.text) { return r.url.clone() }
+        let low = std.text.lower(r.notes)
+        // A letter which has another length in lower case would move it.
+        if low.len() != r.notes.len() { continue }
+        let at = std.text.find(low, t.text) catch { _ => continue }
+        let from = at
+        for _ in 0..24 { if from > 0 && r.notes.byte(from - 1) != '\n' { from = std.text.floor_char_boundary(r.notes, from - 1) } }
+        let end = std.text.find_from(r.notes, "\n", at) catch { _ => r.notes.len() }
+        return "${if from > 0 && r.notes.byte(from - 1) != '\n' { "…" } else { "" }}${r.notes[from..end].trim()}"
+    }
+    ""
+}
+
+fn with_scheme(url: str) -> str { if url.contains("://") { url.trim().clone() } else { "https://${url.trim()}" } }
+
+// The places.
+
+@derive(Copy) struct Places { list: ui.Rect, side: ui.Rect }
+
+fn places(area: ui.Rect) -> Places {
+    let side = std.f32.min(SIDE_W, area.w * 0.5)
+    let list = std.f32.max(std.f32.min(area.w - side - 36.0, LIST_W), 60.0)
+    let h = std.f32.max(area.h - HEAD, 0.0)
+    let x = area.x + 12.0
+    Places { list: ui.Rect.new(x, area.y + HEAD, list, h), side: ui.Rect.new(x + list + 24.0, area.y + HEAD, std.f32.max(area.w - list - 48.0, 0.0), h) }
+}
+
+// The details.
+
+@derive(Eq) struct Item { label: str, lines: Vec<str>, is_title: bool = false, has_line: bool = false }
+
+fn Item.h(i: Item) -> f32 { if i.is_title { i.lines.len().to_f32() * 27.0 + 10.0 } else { 18.0 + i.lines.len().to_f32() * LINE + 10.0 + (if i.has_line { 10.0 } else { 0.0 }) } }
+
+fn State.make_items(s: State, face: tang.editor.face.Face, w: f32) -> Vec<Item> {
+    let .Some(r) = s.row() else { return [] }
+    let out: Vec<Item> = []
+    // The letters of the title are larger than those which were measured.
+    out.push(Item { label: "", lines: tang.processes.wrapped(if r.title.is_empty() { "Without a title" } else { r.title }, face, w * 0.6), is_title: true })
+    let put: Vec<(str, str)> = [("User name (U copies)", r.user.clone())]
+    if s.entry is .Some(e) {
+        if e.has_password { put.push(("Password (P copies, S ${if s.shows { "hides" } else { "shows" }})", if s.shows { e.password.clone() } else { HIDDEN })) }
+        if !e.code.is_empty() { put.push(("TOTP code (K copies), ${e.left} s left", e.code.clone())) }
+    }
+    put.push(("Address (J copies, E opens it outside, O here)", r.url.clone()))
+    if s.entry is .Some(e) { for m in e.more { put.push((m.name.clone(), if m.is_hidden { HIDDEN } else { m.value.clone() })) } }
+    put.push(("Notes (N edits)", r.notes.trim_end().clone()))
+    let first_low = put.len()
+    put.push(("Group (G switches the listed group)", if r.group.is_empty() { TOP } else { r.group.clone() }))
+    if s.entry is .Some(e) {
+        put.push(("Changed", e.time.clone()))
+        let n = e.old.len()
+        if n > 0 { put.push(("History (H)", if n == 1 { "1 older version" } else { "$n older versions" })) }
+    }
+    for k in 0..put.len() {
+        let (label, text) = put[k]
+        if text.trim().is_empty() { continue }
+        out.push(Item { label: label.clone(), lines: tang.processes.wrapped(text, face, w), has_line: k == first_low })
+    }
+    out
+}
+
+fn State.items_h(s: State) -> f32 { let h: f32 = 0.0; for i in s.items { h += i.h() }; h + 12.0 }
+
+/// Another entry was read, or its code is another one.
+pub fn State.has_read(mut s: State, a: Answer) -> bool {
+    if s.entry is .Some(old) && old == a { return false }
+    s.entry = .Some(a.clone())
+    s.is_new = true
+    true
+}
+
+pub fn State.tick(mut s: State, dt: f32, area: ui.Rect, face: tang.editor.face.Face) -> bool {
+    let at = places(area)
+    let wanted = (at.side.w, face.space())
+    let any = s.is_new || wanted != s.items_for
+    if any {
+        s.is_new = false
+        s.items_for = wanted
+        s.items = s.make_items(face, at.side.w - 12.0)
+    }
+    let whole = s.items_h()
+    let a = s.list.tick(dt, s.shown.len().to_f32() * ROW + 12.0 - at.list.h)
+    let b = s.side.tick(dt, whole - at.side.h)
+    any || a || b
+}
+
+pub fn State.rest(s: State) -> u64 {
+    if s.list.moves() || s.side.moves() { return 8 }
+    if s.status == .Opening { return 50 }
+    // The code counts down.
+    if s.row() is .Some(r) && r.has_code { 250 } else { tang.app.LONG }
+}
+
+// The input.
+
+@derive(Copy, Eq)
+enum Does { Down, Up, More, Less, Search, Clear, Password, Code, User, Address, Show, Edit, Notes, Add, Fresh, Delete, Outside, Here, Group, History, Bin, Reload, Lock, Top, Bottom }
+
+const KEYS: [tang.keys.Key<Does>; 25] = [
+    tang.keys.Key { on: "t", text: "Next entry", does: .Down },
+    tang.keys.Key { on: "c", text: "Previous entry", does: .Up },
+    tang.keys.Key { on: "m", text: "6 entries down", does: .More },
+    tang.keys.Key { on: "v", text: "6 entries up", does: .Less },
+    tang.keys.Key { on: "b", text: "Search, best matches first; 'ing only starts of words, 'ing' whole words, -ing without", does: .Search },
+    tang.keys.Key { on: "q", text: "Clear the search and keep the entry", does: .Clear },
+    tang.keys.Key { on: "p", text: "Copy the password, cleared after 30 seconds", does: .Password },
+    tang.keys.Key { on: "k", text: "Copy the TOTP code, cleared after 30 seconds", does: .Code },
+    tang.keys.Key { on: "u", text: "Copy the user name", does: .User },
+    tang.keys.Key { on: "j", text: "Copy the address", does: .Address },
+    tang.keys.Key { on: "s", text: "Show or hide the password", does: .Show },
+    tang.keys.Key { on: "↵", text: "Edit the entry", does: .Edit },
+    tang.keys.Key { on: "n", text: "Edit the notes in a vim dialog", does: .Notes },
+    tang.keys.Key { on: "a", text: "New entry in the group of the selected one, ⌘ G generates its password", does: .Add },
+    tang.keys.Key { on: "x", text: "New random password, the old one stays in the history", does: .Fresh },
+    tang.keys.Key { on: "d", text: "Delete the entry into the recycle bin", does: .Delete },
+    tang.keys.Key { on: "e", text: "Open the address in the browser of macOS", does: .Outside },
+    tang.keys.Key { on: "o", text: "Open the address in the browser app", does: .Here },
+    tang.keys.Key { on: "g", text: "Switch the listed group, with one group between all and it", does: .Group },
+    tang.keys.Key { on: "h", text: "Older versions, ↵ restores one, ⌘ P copies its password", does: .History },
+    tang.keys.Key { on: "z", text: "Recycle bin, ↵ restores an entry, ⌘ D deletes it for good", does: .Bin },
+    tang.keys.Key { on: "r", text: "Read the file again", does: .Reload },
+    tang.keys.Key { on: "l", text: "Lock", does: .Lock },
+    tang.keys.Key { on: "↖", text: "", does: .Top },
+    tang.keys.Key { on: "↘", text: "", does: .Bottom },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("KeePass", KEYS)] }
+
+pub fn State.takes_text(s: State) -> bool { s.is_searching }
+pub fn State.field(s: State) -> Option<tang.app.Line> { if s.is_searching { .Some(s.query.clone()) } else { .None } }
+pub fn State.put_field(mut s: State, line: tang.app.Line) { s.touched = s.wall; s.search(line) }
+
+fn State.move_by(mut s: State, by: i64, area: ui.Rect) {
+    if s.shown.is_empty() { return }
+    let k = std.num.max(std.num.min(s.at().to_i64() + by, s.shown.len().to_i64() - 1), 0).to_u64()
+    let id = s.rows[s.shown[k]].id.clone()
+    s.select(id)
+    s.show_picked(area)
+}
+
+fn State.show_picked(mut s: State, area: ui.Rect) { let top = s.at().to_f32() * ROW; let room = places(area).list.h; s.list.center(top, ROW, room) }
+
+fn State.run(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    match does {
+        .Down => { s.move_by(1, area); return [] }
+        .Up => { s.move_by(-1, area); return [] }
+        .More => { s.move_by(MANY, area); return [] }
+        .Less => { s.move_by(-MANY, area); return [] }
+        .Top => { s.move_by(-(s.shown.len().to_i64()), area); return [] }
+        .Bottom => { s.move_by(s.shown.len().to_i64(), area); return [] }
+        .Search => { s.is_searching = true; s.query.at = s.query.text.len(); return [] }
+        .Clear => { s.clear_search(); s.show_picked(area); return [] }
+        .Add => return [s.new_form()]
+        .Group => return s.pick_group()
+        .Bin => return if s.bin.is_empty() { [tang.frame.say("The recycle bin is empty")] } else { [s.bin_form()] }
+        .Reload => { s.wants.push(.Open); s.status = .Opening; return [] }
+        .Lock => { s.wants.push(.Lock); return [] }
+        _ => {}
+    }
+    let .Some(r) = s.row() else { return [tang.frame.fail("No entry selected")] }
+    match does {
+        .Password => s.wants.push(.Copy { job: Job { op: "copy", id: r.id.clone(), what: "password" }, name: "password of ${r.title}" })
+        .Code => {
+            if !r.has_code { return [tang.frame.fail("${r.title} has no TOTP")] }
+            s.wants.push(.Copy { job: Job { op: "copy", id: r.id.clone(), what: "code" }, name: "TOTP code of ${r.title}" })
+        }
+        .User => {
+            if r.user.is_empty() { return [tang.frame.fail("The user name is empty")] }
+            s.has_used(r.id)
+            return [.Copy { text: r.user.clone() }, tang.frame.say("Copied the user name of ${r.title}")]
+        }
+        .Address | .Outside | .Here => {
+            if r.url.trim().is_empty() { return [tang.frame.fail("${r.title} has no address")] }
+            s.has_used(r.id)
+            if does == .Address { return [.Copy { text: r.url.clone() }, tang.frame.say("Copied the address of ${r.title}")] }
+            return if does == .Here { [.Browse { url: with_scheme(r.url) }] } else { [.Open { path: with_scheme(r.url) }] }
+        }
+        .Show => { s.shows = !s.shows; s.entry = .None; s.is_new = true }
+        .Edit => s.wants.push(.Edit { id: r.id.clone() })
+        .Notes => return [.Write { title: "Notes of ${r.title}", text: r.notes.clone(), tag: r.id.clone() }]
+        .Fresh => return [question("New random password for ${r.title}?", "The old one stays in the history of the entry, the new one is copied", "password ${r.id}", "New password", false)]
+        .Delete => return [question("Delete ${r.title}?", "It goes into the recycle bin of the database", "delete ${r.id}", "Delete", true)]
+        .History => {
+            let .Some(e) = s.entry else { return [] }
+            return if e.old.is_empty() { [tang.frame.say("${r.title} has no older versions")] } else { [history_form(r, e)] }
+        }
+        _ => {}
+    }
+    []
+}
+
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let is_key = ev.kind is .Text { .. } || ev.kind is .Key { .. } || ev.kind is .Down { .. }
+    if is_key { s.touched = s.wall }
+    if s.status != .Open {
+        // Cmd C or a held key is no wish to open it.
+        if is_key && s.status != .Opening && !ev.mods.cmd { s.status = .Opening; s.wants.push(.Open) }
+        return []
+    }
+    let at = places(area)
+    match ev.kind {
+        .Text { text } => {
+            if s.is_searching { let l = s.query.clone(); l.type_in(text); s.search(l); return [] }
+            let out: Vec<tang.frame.Ask> = []
+            for c in text.chars() {
+                // After B the rest of fast typing is searched for.
+                if s.is_searching { let l = s.query.clone(); l.type_in(tang.app.letter_of(.Char { ch: c })); s.search(l); continue }
+                if tang.keys.find(KEYS, tang.app.letter_of(.Char { ch: c })) is .Some(does) { out.append_move(s.run(does, area)) }
+            }
+            return out
+        }
+        .Key { key, repeat } => {
+            if s.is_searching {
+                match key {
+                    .Enter => s.is_searching = false
+                    .Escape => { s.is_searching = false; s.clear_search(); s.show_picked(area) }
+                    .Up => s.move_by(-1, area)
+                    .Down => s.move_by(1, area)
+                    _ => { let l = s.query.clone(); l.key(key, ev.mods); s.search(l) }
+                }
+                return []
+            }
+            if ev.mods.cmd { return [] }
+            let does: Option<Does> = match key { .Enter if !repeat => .Some(.Edit), .Up => .Some(.Up), .Down => .Some(.Down), .Home => .Some(.Top), .End => .Some(.Bottom), _ => .None }
+            if does is .Some(x) { return s.run(x, area) }
+        }
+        .Wheel { dy, .. } => if ev.x < at.side.x { s.list.by(dy) } else { s.side.by(dy) }
+        .Down { clicks, .. } => {
+            // The field is above the list.
+            s.is_searching = ev.y < at.list.y && ev.x >= field_box(area).x && ev.x < field_box(area).x + field_box(area).w
+            if !tang.app.inside(at.list, ev.x, ev.y) { return [] }
+            let k = ((ev.y - at.list.y + s.list.y) / ROW).to_u64()
+            if k < s.shown.len() { let id = s.rows[s.shown[k]].id.clone(); s.select(id); if clicks == 2 { return s.run(.Edit, area) } }
+        }
+        _ => {}
+    }
+    []
+}
+
+/// The search, above the list.
+fn field_box(area: ui.Rect) -> ui.Rect { let at = places(area).list; ui.Rect.new(at.x + 10.0, area.y + 4.0, at.w - 20.0, 46.0) }

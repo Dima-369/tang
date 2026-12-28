@@ -100,6 +100,7 @@ in the keychain.
 | `Space Y` | Hacker News with its comments, `B` searches |
 | `Space T J` | What you earn, spend, invest and owe, in six buckets. Needs an own server, see `[finance]` in the settings |
 | `Space T Y` | Your trips and the days which are left in each country, for the 183 day rule |
+| `Space T .` | Your passwords in a KeePass file, with TOTP codes, a password generator and older versions |
 | `Space H T` | Wrap long lines or not, in the editor and the changes of the agents |
 | `Space W N` | Light or dark |
 | `Space H R` | Build tang and restart it when that worked |

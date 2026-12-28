@@ -118,7 +118,7 @@ priv fn Host.need_fonts(mut h: Host, mut s: tang.editor.State, mut sh: ui.Window
 }
 
 /// The texts in the previews, after they were read. True when one looks different.
-pub fn Host.show_glances(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+pub fn Host.show_glances(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax, tang.keepass.Native } {
     let s = std.mem.replace(mut app.apps.editor, tang.editor.State.new(""))
     let changed = false
     let now: Vec<u64> = []
@@ -152,7 +152,7 @@ pub fn Host.show_glances(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
 }
 
 /// The preview of a dialog, at the line which was found.
-priv fn Host.show_layer(mut h: Host, mut l: tang.app.Layer, mut s: tang.editor.State, preview: ui.Rect, mut now: Vec<u64>, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+priv fn Host.show_layer(mut h: Host, mut l: tang.app.Layer, mut s: tang.editor.State, preview: ui.Rect, mut now: Vec<u64>, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax, tang.keepass.Native } {
     let line = l.side.files.line
     let aim = (l.side_line, l.words())
     let to: Option<f32> = .None
@@ -161,7 +161,7 @@ priv fn Host.show_layer(mut h: Host, mut l: tang.app.Layer, mut s: tang.editor.S
     changed
 }
 
-priv fn Host.show_glance(mut h: Host, mut glance: Option<tang.editor.glance.Glance>, mut s: tang.editor.State, preview: ui.Rect, line: f32, aim: (u64, Vec<str>), mut goes_to: Option<f32>, mut now: Vec<u64>, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+priv fn Host.show_glance(mut h: Host, mut glance: Option<tang.editor.glance.Glance>, mut s: tang.editor.State, preview: ui.Rect, line: f32, aim: (u64, Vec<str>), mut goes_to: Option<f32>, mut now: Vec<u64>, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax, tang.keepass.Native } {
     let had = std.mem.replace(mut glance, .None)
     let .Some(g) = move had else { return false }
     h.need_fonts(mut s, mut sh)
@@ -182,7 +182,7 @@ priv fn Host.show_glance(mut h: Host, mut glance: Option<tang.editor.glance.Glan
 }
 
 /// Once per frame. True when something has to be drawn. `key` is the one of DeepL.
-pub fn Host.serve(mut h: Host, mut app: tang.app.App, key: str, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+pub fn Host.serve(mut h: Host, mut app: tang.app.App, key: str, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax, tang.keepass.Native } {
     if h.key != key { h.key = key.clone() }
     h.searches = std.mem.take(mut app.searches)
     h.emojis = std.mem.take(mut app.emojis)
@@ -194,11 +194,11 @@ pub fn Host.serve(mut h: Host, mut app: tang.app.App, key: str, mut sh: ui.Windo
     changed
 }
 
-priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax, tang.keepass.Native } {
     let s = std.mem.replace(mut app.apps.editor, tang.editor.State.new(""))
     let changed = false
     let wants_small = false
-    for p in app.panes { wants_small = wants_small || p.program == .Agents || p.program == .Processes || p.program == .Notices || p.program == .Residence || p.program == .Finance }
+    for p in app.panes { wants_small = wants_small || p.program == .Agents || p.program == .Processes || p.program == .Notices || p.program == .Residence || p.program == .Finance || p.program == .KeePass }
     if wants_small && !h.has_small { h.has_small = true; s.small = small_face(mut sh); changed = true }
     if !(s.docs.is_empty() && s.pages.is_empty()) { h.need_fonts(mut s, mut sh) }
     let waits = false
@@ -237,7 +237,9 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
             s.pages[i].vim.has_numbers = has_numbers
             changed = true
         }
-        changed = h.care(mut s.pages[i].vim, mut s.faces, sh) || changed
+        // The notes of KeePass often have recovery codes.
+        let hides = if s.pages[i].purpose is .App { program, .. } { program == .KeePass } else { false }
+        changed = h.care(mut s.pages[i].vim, mut s.faces, sh, hides) || changed
     }
     for i in 0..s.docs.len() { if !s.docs[i].is_loading { changed = h.care(mut s.docs[i].vim, mut s.faces, sh) || changed } }
     for id in asked..h.asked { s.asks.push(.Began { key: "translate ${id + 1}", name: "Translate a text with DeepL" }) }
@@ -249,12 +251,12 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
 }
 
 /// Everything for one text, before it is drawn. True when it looks different.
-pub fn Host.care(mut h: Host, mut v: tang.editor.vim.Vim, mut faces: tang.editor.vim.Faces, sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+pub fn Host.care(mut h: Host, mut v: tang.editor.vim.Vim, mut faces: tang.editor.vim.Faces, sh: ui.Window, hides: bool = false) -> bool needs { ui.WindowHost, Syntax, tang.keepass.Native } {
     let changed = false
     for want in std.mem.take(mut v.wants) {
         changed = true
         match want {
-            .Copy { text, .. } => { let _ = sh.clipboard_write(text) }
+            .Copy { text, .. } => if hides { tang.keepass.copy_secret(text) } else { let _ = sh.clipboard_write(text) }
             .Paste => {
                 let text = sh.clipboard_read() ?? ""
                 if v.search.is_open || v.replace.is_open || !(v.menu is .None) { v.paste_field(faces, text) } else { v.paste(faces, text) }

@@ -32,11 +32,30 @@ fn App.form_input(mut s: App, ev: ui.InputEvent) -> bool {
         .Changed => s.apps.form_changed(mut f)
         .Help => { let (title, rows) = tang.form.keys(f); s.top.form = .Some(move f); rows.push(("?", "Open this help")); s.open(.MiniHelp { title, rows }); return true }
         .Paste => s.wishes.push(.PasteField)
+        .Secret { text } => { s.wishes.push(.CopySecret { text: text.clone() }); s.say("Copied\nThe clipboard is cleared in 30 seconds") }
+        .Command { ch } => {
+            let (asks, closes) = s.apps.form_command(f, ch)
+            s.top.form = .Some(move f)
+            if closes { s.close() }
+            s.do_asks(asks)
+            return true
+        }
         .Copy { text } => { s.wishes.push(.Copy { text: text.clone() }); s.say("Copied") }
         .Nothing => {}
     }
     s.top.form = .Some(move f)
     true
+}
+
+/// The field with the cursor has a password.
+fn App.hides_field(s: App) -> bool { if s.top.dialog is .Form && s.top.form is .Some(f) { f.hides() } else { false } }
+
+/// Fills in a row of the dialog on top, from the app.
+fn App.fill_form(mut s: App, id: str, value: str) {
+    let .Some(f) = std.mem.replace(mut s.top.form, .None) else { return }
+    f.put(id, value)
+    s.apps.form_changed(mut f)
+    s.top.form = .Some(move f)
 }
 
 fn App.form_field(s: App) -> Option<Line> { if s.top.form is .Some(f) { f.field() } else { .None } }

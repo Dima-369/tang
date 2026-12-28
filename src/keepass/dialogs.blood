@@ -1,0 +1,198 @@
+/// The dialogs of the KeePass App, all of them are `tang.form`. The tag says what a confirmed one does, then comes the ID
+/// of the entry.
+namespace tang.keepass
+
+pub const SHORTEST: u64 = 4
+pub const LONGEST: u64 = 256
+const SYMBOLS: str = "-_.!?@#%+=*&$~:;,/()[]{}<>"
+const ALIKE: str = "lIO01"
+
+/// How a password is made.
+@derive(Eq)
+pub struct Rules { pub length: u64 = 24, pub has_low: bool = true, pub has_high: bool = true, pub has_digits: bool = true, pub symbols: str = SYMBOLS, pub no_alike: bool = false }
+
+/// The letters of each kind which is wanted.
+pub fn Rules.sets(r: Rules) -> Vec<str> {
+    let out: Vec<str> = []
+    for (is_on, all) in [(r.has_low, "abcdefghijklmnopqrstuvwxyz"), (r.has_high, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"), (r.has_digits, "0123456789"), (true, r.symbols.clone())] {
+        if !is_on { continue }
+        let set = ""
+        // Each once, else it would come more often. Spaces are hard to see.
+        for c in std.bytes.of_str(all) {
+            let one = std.text.from_utf8_lossy([c])
+            if c > ' ' && c < 127 && !set.contains(one) && !(r.no_alike && ALIKE.contains(one)) { set = "$set$one" }
+        }
+        if !set.is_empty() { out.push(set) }
+    }
+    out
+}
+
+fn form(title: str, sub: str, tag: str, move rows: Vec<tang.form.Row>) -> tang.form.Form { tang.form.Form { title: title.clone(), sub: sub.clone(), tag: tag.clone(), program: .KeePass, rows: move rows } }
+
+fn question(title: str, sub: str, tag: str, button: str, is_red: bool) -> tang.frame.Ask {
+    .Form { form: form(title, sub, tag, [tang.form.Row { id: "yes", title: button.clone(), kind: .Button, value: if is_red { "red" } else { "" } }]) }
+}
+
+/// Those which are used most come first.
+fn State.users(s: State) -> Vec<str> {
+    let all: Vec<(str, u64)> = []
+    for r in s.rows {
+        if r.user.trim().is_empty() { continue }
+        let is_there = false
+        for i in 0..all.len() { if all[i].0 == r.user { all[i].1 += 1; is_there = true } }
+        if !is_there { all.push((r.user.clone(), 1)) }
+    }
+    all.sort_by({ (a: (str, u64), b: (str, u64)) -> std.Ordering => if a.1 != b.1 { b.1.cmp(a.1) } else { a.0.cmp(b.0) } })
+    [x.0.clone() for x in all]
+}
+
+fn group_name(path: str) -> str { if path.is_empty() { TOP } else { path.clone() } }
+
+fn State.entry_rows(s: State, r: Row, password: str) -> Vec<tang.form.Row> {
+    [
+        tang.form.Row { id: "title", title: "Title", value: r.title.clone(), is_needed: true },
+        tang.form.Row { id: "user", title: "User name", value: r.user.clone(), choices: s.users() },
+        tang.form.Row { id: "password", title: "Password", value: password.clone(), is_secret: true },
+        tang.form.Row { id: "url", title: "Address", value: r.url.clone() },
+        tang.form.Row { id: "group", title: "Group", kind: .Pick, value: group_name(r.group), choices: [group_name(g) for g in s.groups], allows_new: true, is_needed: true },
+    ]
+}
+
+priv fn generates() -> Vec<(str, str)> { [("g", "Generate a new password with rules like the length")] }
+
+fn State.new_form(s: State) -> tang.frame.Ask {
+    let group = if s.row() is .Some(r) { r.group.clone() } else { s.group.clone() }
+    let rows = s.entry_rows(Row { group }, "")
+    rows.push(tang.form.Row { id: "notes", title: "Notes" })
+    let f = form("New entry", "⌘ G generates a password", "new", move rows)
+    f.commands = generates()
+    f.types = true
+    .Form { form: move f }
+}
+
+/// `a` has the password.
+pub fn State.edit_form(s: State, a: Answer) -> Vec<tang.frame.Ask> {
+    for r in s.rows {
+        if r.id != a.id { continue }
+        let f = form("Edit ${r.title}", "The entry before the change stays in its history", "edit ${r.id}", s.entry_rows(r, a.password))
+        f.commands = generates()
+        return [.Form { form: move f }]
+    }
+    []
+}
+
+priv fn on(is_on: bool) -> str { if is_on { "1" } else { "" } }
+
+fn State.rules_form(s: State) -> tang.frame.Ask {
+    let r = s.rules
+    let f = form("Generate a password", "Each chosen kind of character is in it at least once", "rules", [
+        tang.form.Row { id: "length", title: "Length", value: "${r.length}", is_needed: true },
+        tang.form.Row { id: "low", title: "Lowercase a-z", kind: .Check, value: on(r.has_low) },
+        tang.form.Row { id: "high", title: "Uppercase A-Z", kind: .Check, value: on(r.has_high) },
+        tang.form.Row { id: "digits", title: "Digits 0-9", kind: .Check, value: on(r.has_digits) },
+        tang.form.Row { id: "symbols", title: "Symbols", value: r.symbols.clone() },
+        tang.form.Row { id: "alike", title: "Without look-alikes like l, I, O, 0 and 1", kind: .Check, value: on(r.no_alike) },
+        tang.form.Row { id: "make", title: "Change password", kind: .Button },
+    ])
+    // Enter right away takes the rules of the last time.
+    f.at = f.rows.len() - 1
+    .Form { form: move f }
+}
+
+fn rules_of(f: tang.form.Form) -> std.Result<Rules, str> {
+    let wrong = "A number from $SHORTEST to $LONGEST"
+    let length = std.text.parse_u64(f.value("length").trim()) catch { _ => return .Err(wrong) }
+    if length < SHORTEST || length > LONGEST { return .Err(wrong) }
+    let r = Rules { length, has_low: f.is_on("low"), has_high: f.is_on("high"), has_digits: f.is_on("digits"), symbols: f.value("symbols"), no_alike: f.is_on("alike") }
+    if r.sets().is_empty() { return .Err("Choose at least one kind of character") }
+    .Ok(r)
+}
+
+priv fn list(title: str, tag: str, move commands: Vec<(str, str)>, move choices: Vec<str>, move details: Vec<str>) -> tang.frame.Ask {
+    let f = form(title, "", tag, [tang.form.Row { id: "x", title: title.clone(), kind: .Pick, choices: move choices, details: move details }])
+    f.is_list = true
+    f.commands = move commands
+    .Form { form: move f }
+}
+
+fn State.pick_group(mut s: State) -> Vec<tang.frame.Ask> {
+    // The top level is all of them.
+    let others = [g.clone() for g in s.groups if !g.is_empty()]
+    if others.is_empty() { return [tang.frame.say("There are no groups")] }
+    if others.len() == 1 { let to = if s.group.is_empty() { others[0].clone() } else { "" }; s.list_group(to); return [] }
+    let choices: Vec<str> = ["All"]
+    for g in others { choices.push(g.clone()) }
+    [list("List only this group", "group", [], move choices, [])]
+}
+
+fn State.list_group(mut s: State, group: str) {
+    let before = s.id()
+    s.group = group.clone()
+    s.filter()
+    s.follow(before)
+    s.list.jump(0.0)
+}
+
+fn Version.text(v: Version) -> str {
+    let parts: Vec<str> = []
+    for p in [v.time.clone(), v.title.clone(), v.user.clone(), if v.changed.is_empty() { "no change" } else { "then changed: ${std.text.join(v.changed, ", ")}" }] { if !p.trim().is_empty() { parts.push(p.clone()) } }
+    std.text.join(parts, "  ·  ")
+}
+
+fn history_form(r: Row, e: Answer) -> tang.frame.Ask { list("Older versions of ${r.title}, ↵ restores one, ⌘ P copies its password", "history ${r.id}", [("p", "Copy the password of this version")], [v.text() for v in e.old], []) }
+fn State.bin_form(s: State) -> tang.frame.Ask { list("Recycle bin, ↵ restores an entry, ⌘ D deletes it for good", "bin", [("d", "Delete it for good")], [r.title.clone() for r in s.bin], [r.user.clone() for r in s.bin]) }
+
+/// A letter with Cmd in one of them. True when it closes.
+pub fn State.form_command(mut s: State, f: tang.form.Form, ch: str) -> (Vec<tang.frame.Ask>, bool) {
+    s.touched = s.wall
+    if ch == "g" { return ([s.rules_form()], false) }
+    if ch == "p" && s.entry is .Some(e) && f.picked < e.old.len() && f.tag == "history ${e.id}" {
+        s.wants.push(.Copy { job: Job { op: "copy", id: e.id.clone(), what: "version", index: e.old[f.picked].index }, name: "old password of ${s.named(e.id)}" })
+    }
+    if ch == "d" && f.tag == "bin" && f.picked < s.bin.len() {
+        let r = s.bin[f.picked]
+        return ([question("Delete ${r.title} for good?", "Only the backups have it then", "forever ${r.id}", "Delete for good", true)], true)
+    }
+    ([], false)
+}
+
+fn State.change(mut s: State, move job: Job, what: str) { job.op = "change"; s.wants.push(.Change { job: move job, what: what.clone() }) }
+
+pub fn State.formed(mut s: State, f: tang.form.Form) -> (Vec<tang.frame.Ask>, str) {
+    s.touched = s.wall
+    let parts = [p.clone() for p in f.tag.split(" ")]
+    let id = if parts.len() > 1 { parts[1].clone() } else { "" }
+    let name = s.named(id)
+    match parts[0] {
+        "new" | "edit" => {
+            // Spaces can belong to a password.
+            let title = f.value("title").trim().clone()
+            let job = Job { op: "", kind: parts[0].clone(), id, title: title.clone(), user: f.value("user").trim().clone(), password: f.value("password"), url: f.value("url").trim().clone(), group: f.value("group").trim().clone(), notes: f.value("notes").trim().clone() }
+            s.change(move job, if parts[0] == "new" { "New entry $title" } else { "Changed $title" })
+        }
+        "rules" => match rules_of(f) {
+            .Ok(r) => { s.rules = r.clone(); s.wants.push(.Make { rules: r.clone() }) }
+            .Err(why) => return ([], why.clone())
+        }
+        "password" => { let r = Rules {}; s.change(Job { op: "", kind: "password", id, sets: r.sets(), length: r.length }, "New password for $name, it is copied") }
+        "delete" => s.change(Job { op: "", kind: "delete", id }, "Deleted $name")
+        "forever" => s.change(Job { op: "", kind: "forever", id }, "Deleted $name for good")
+        "version" => { let at = std.text.parse_u64(parts[2]) catch { _ => return ([], "") }; s.change(Job { op: "", kind: "version", id, index: at }, "Restored $name") }
+        "history" => {
+            let .Some(e) = s.entry else { return ([], "") }
+            if e.id != id || f.picked >= e.old.len() { return ([], "") }
+            let v = e.old[f.picked]
+            return ([question("Restore $name as of ${v.time}?", "The current version goes into the history as well", "version $id ${v.index}", "Restore", false)], "")
+        }
+        "bin" => if f.picked < s.bin.len() { let r = s.bin[f.picked]; s.change(Job { op: "", kind: "restore", id: r.id.clone() }, "Restored ${r.title}") }
+        "group" => { let to = f.value("x"); s.list_group(if f.picked == 0 { "" } else { to }) }
+        _ => {}
+    }
+    ([], "")
+}
+
+/// The notes from the vim dialog.
+pub fn State.written(mut s: State, id: str, text: str) {
+    s.touched = s.wall
+    s.change(Job { op: "", kind: "notes", id: id.clone(), notes: text.clone() }, "Changed the notes of ${s.named(id)}")
+}
