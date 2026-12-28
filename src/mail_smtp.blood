@@ -155,7 +155,10 @@ priv fn talk(mut w: bfiles.mail_wire.Wire, user: str, password: str, d: Draft, m
     let _ = ask(mut w, "MAIL FROM:<${d.from.email}>", '2', "Sender")?
     for list in [d.to.clone(), d.cc.clone(), d.bcc.clone()] { for a in list { let _ = ask(mut w, "RCPT TO:<${a.email}>", '2', a.email)? } }
     let _ = ask(mut w, "DATA", '3', "Mail")?
-    let _ = ask(mut w, "${stuffed(mail)}.", '2', "Mail")?
+    let _ = ask(mut w, "${stuffed(mail)}.", '2', "Mail") catch {
+        // It is never sent a second time without asking.
+        e => fail bfiles.mail_wire.Fail { msg: if e.is_lost { "The server did not confirm it, it may be sent already" } else { e.msg.clone() }, is_lost: e.is_lost }
+    }
     // The mail is taken, how the server says goodbye does not matter.
     let _ = try ask(mut w, "QUIT", '2', "Server")
 }
