@@ -341,12 +341,12 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             }
         }
         // In a group of its own, so that it is above the panes. Two of them need only a bar.
-        if s.panes.len() > 1 {
-            cut(mut v, "active", s.pane_mark()) { mut v =>
-                let at = s.pane_mark()
-                if s.panes.len() == 2 { fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } else { frame(mut v, look, ui.Rect.new(1.0, 1.0, at.w - 2.0, at.h - 2.0), MARK, 3.0) }
-            }
+        let half = s.half_mark()
+        if s.panes.len() > 2 {
+            cut(mut v, "active", s.pane_mark()) { mut v => let at = s.pane_mark(); frame(mut v, look, ui.Rect.new(1.0, 1.0, at.w - 2.0, at.h - 2.0), MARK, 3.0) }
         }
+        let bar: Option<ui.Rect> = if half is .Some(_) { half } else if s.panes.len() == 2 { .Some(s.pane_mark()) } else { .None }
+        if bar is .Some(at) { cut(mut v, "half", at) { mut v => fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } }
         let is_page_below = !s.page_on_top()
         // A page in a dialog is drawn after it.
         let is_inside = s.top.dialog is .Names { .. } || (s.sees_below() && s.below[s.below.len() - 1].dialog is .Names { .. })
