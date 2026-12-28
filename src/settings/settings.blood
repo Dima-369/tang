@@ -166,12 +166,12 @@ priv fn ends_open(line: str) -> bool { line.trim().ends_with("'''") || line.trim
 /// The file with another line in the sites. None when they are written in a way which can not be changed here.
 pub fn with_site(source: str, added: str) -> Option<str> {
     let head = "sites = '''\n"
-    let n = line_of(source, "browser", "sites", 1)
+    let n = line_of(source, "quicklinks", "sites", 1)
     let line = line_at(source, n)
     if !line.trim().starts_with("sites") {
-        let (whole, at) = with_key(source, "browser", "sites")
+        let (whole, at) = with_key(source, "quicklinks", "sites")
         // The value there is only an example.
-        let end = at + example_of("browser", "sites").len()
+        let end = at + example_of("quicklinks", "sites").len()
         return .Some("${whole[0..at]}'''\n$added\n'''${whole[end..whole.len()]}")
     }
     if !ends_open(line) || line.trim().len() < head.len() - 3 { return .None }
@@ -235,10 +235,10 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     s.tab_width = r.whole("tab_width").to_u64()
     s.cursor_trail = r.text("cursor_trail")
     r.close()
-    r.open("browser")
+    r.open("quicklinks")
     let (sites, wrong) = tang.browser.sites.read(r.text("sites"))
     s.sites = sites
-    s.sites_line = line_of(source, "browser", "sites", 1)
+    s.sites_line = line_of(source, "quicklinks", "sites", 1)
     let first = s.sites_line
     // The first line break behind the quotes does not count.
     if ends_open(line_at(source, first)) { first += 1 }
