@@ -26,27 +26,27 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
     let side_keys = has_keys && s.focus == .Sidebar && s.dialog is .Nothing
     let term_keys = has_keys && s.focus == .Terminal && s.dialog is .Nothing
     let tab_keys = has_keys && s.focus == .Tabs && s.dialog is .Nothing
-    if at.term.w > 0.0 { tang.paint.fill(mut v, DARK, at.term, if term_keys { 0x020617 } else { 0x2B1A1E }) }
-    if at.tabs.w > 0.0 {
-        let is_term = s.tab_term() is .Some(_)
-        tang.paint.fill(mut v, DARK, at.tabs, if is_term { if tab_keys { 0x020617 } else { 0x2B1A1E } } else if tab_keys { 0x1E1F22 } else { 0x33262A })
-    }
+    let term_back: u32 = if term_keys { 0x020617 } else { 0x2B1A1E }
+    let tab_back: u32 = if s.tab_term() is .Some(_) { if tab_keys { 0x020617 } else { 0x2B1A1E } } else if tab_keys { 0x1E1F22 } else { 0x33262A }
+    if at.term.w > 0.0 { tang.paint.fill(mut v, DARK, at.term, term_back) }
+    if at.tabs.w > 0.0 { tang.paint.fill(mut v, DARK, at.tabs, tab_back) }
     if look.is_light { tang.paint.fill(mut v, DARK, at.side, if side_keys { 0xFFF7ED } else { 0xE5E7EB }) }
     tang.paint.cut(mut v, "$id-side", at.side) { mut v => draw_side(mut v, look, s, side_keys) }
     for (name, box) in s.seen_terms() {
         let .Some(i) = s.term_at(name) else { continue }
+        let back = if box.x >= at.tabs.x && at.tabs.w > 0.0 { tab_back } else { term_back }
         if !s.terms[i].note.is_empty() {
-            tang.paint.cut(mut v, "$id-note-$name", box) { mut v => tang.paint.write(mut v, DARK, s.terms[i].note, ui.Rect.new(8.0, 8.0, box.w - 16.0, 20.0), tang.paint.INK) }
+            tang.paint.cut_on(mut v, "$id-note-$name", box, .Some(back)) { mut v => tang.paint.write(mut v, DARK, s.terms[i].note, ui.Rect.new(8.0, 8.0, box.w - 16.0, 20.0), tang.paint.INK) }
             continue
         }
-        tang.paint.cut(mut v, "$id-term-$name", box) { mut v => ui.terminal.view_pane(s.terms[i].pane, mut v) }
+        tang.paint.cut_on(mut v, "$id-term-$name", box, .Some(back)) { mut v => ui.terminal.view_pane(s.terms[i].pane, mut v) }
     }
     if at.tabs.w > 0.0 && s.desk() is .Some(d) {
         let bar = ui.Rect.new(at.tabs.x, at.tabs.y, at.tabs.w, BAR)
-        tang.paint.cut(mut v, "$id-bar", bar) { mut v => draw_bar(mut v, DARK, s, d, ui.Rect.new(0.0, 0.0, bar.w, bar.h), tab_keys) }
+        tang.paint.cut_on(mut v, "$id-bar", bar, .Some(tab_back)) { mut v => draw_bar(mut v, DARK, s, d, ui.Rect.new(0.0, 0.0, bar.w, bar.h), tab_keys) }
         if s.tab_term() is .None && s.shown_files().is_empty() {
             let body = body_of(at.tabs)
-            tang.paint.cut(mut v, "$id-page", body) { mut v => draw_page(mut v, DARK, s, d, body.w, body.h, tab_keys) }
+            tang.paint.cut_on(mut v, "$id-page", body, .Some(tab_back)) { mut v => draw_page(mut v, DARK, s, d, body.w, body.h, tab_keys) }
         }
     }
     // The files come between.

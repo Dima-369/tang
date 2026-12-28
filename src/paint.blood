@@ -145,8 +145,13 @@ fn info_width(f: tang.app.Files) -> f32 { match f.sort { .Name => 0.0, .Size => 
 pub fn name_left(f: tang.app.Files, e: tang.files.Entry) -> f32 { info_left(f, e) + info_width(f) }
 
 /// Paints which are cut at the edges of `at`. Inside, 0, 0 is its corner.
-fn cut(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, body: (mut ui.View<tang.app.Msg>) -> ()) {
-    let style = v.style(ui.Style { clip_children: true })
+fn cut(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, body: (mut ui.View<tang.app.Msg>) -> ()) { cut_on(mut v, key, at, .None, body) }
+
+/// The same on a ground of another brightness than the window, like a terminal in the light mode: the letters are drawn
+/// for the ground which Blood knows, see `shaded`. The color is the same in both modes.
+fn cut_on(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, ground: Option<u32>, body: (mut ui.View<tang.app.Msg>) -> ()) {
+    let bg: Option<ui.Color> = if ground is .Some(c) { .Some(ui.Color.from_rgb(c, 1.0)) } else { .None }
+    let style = v.style(ui.Style { clip_children: true, bg })
     v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
         v.stack("clip", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h }, style }) { mut v =>
             v.stack("all", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h } }, body)
@@ -315,8 +320,7 @@ fn draw_sound(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
     let s = d.app
     let p = s.sound
     let (at, pic) = s.sound_box()
-    let over = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
-    v.stack("dialog", ui.Box { h: .Fill, style: over }) { mut v =>
+    shaded(mut v, look, "dialog") { mut v =>
         fill(mut v, look, at, 0x18181B, 12.0)
         frame(mut v, look, at, RIM, 1.0)
         let y = at.y + 18.0
@@ -462,18 +466,28 @@ fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: t
 
 /// Darkens all behind the dialog and draws its box.
 fn over_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, body: (mut ui.View<tang.app.Msg>) -> ()) {
-    let over = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
-    v.stack("dialog", ui.Box { h: .Fill, style: over }) { mut v =>
+    shaded(mut v, look, "dialog") { mut v =>
         fill(mut v, look, box, BG, 8.0)
         frame(mut v, look, box, RIM, 1.0)
         v.stack("in", ui.Box { h: .Fill }, body)
     }
 }
 
+/// Darkens what is below. Blood draws letters by the brightness of the box around them: were the shade that box, all
+/// texts of a light dialog would be drawn for a dark ground, which makes them thin. So it is an own box behind them.
+fn shaded(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, key: str, body: (mut ui.View<tang.app.Msg>) -> ()) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let shade = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
+    v.stack(key, ui.Box { h: .Fill, style: over }) { mut v =>
+        v.stack("shade", ui.Box { h: .Fill, style: shade }) { _ => }
+        v.stack("over", ui.Box { h: .Fill, style: over }, body)
+    }
+}
+
 /// The field of Kotlin Explorer: a small label, the text and a line below.
 fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, label: str, line: tang.app.Line, count: str, has_keys: bool) {
     let blue: u32 = 0x51A2FF
-    write(mut v, look, label, ui.Rect.new(at.x, at.y, at.w, 17.0), if has_keys { blue } else { DIM }, ui.Font { size_pt: 12.0 })
+    write(mut v, look, label, ui.Rect.new(at.x, at.y - 1.0, at.w, 18.0), if has_keys { blue } else { DIM })
     write(mut v, look, if has_keys { with_cursor(line) } else { line.text.clone() }, ui.Rect.new(at.x, at.y + 20.0, at.w - 110.0, 20.0), INK, NAME)
     write(mut v, look, count, ui.Rect.new(at.x + at.w - 104.0, at.y + 20.0, 104.0, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Right })
     fill(mut v, look, ui.Rect.new(at.x, at.y + 44.0, at.w, 2.0), if has_keys { blue } else { RIM })
@@ -755,7 +769,7 @@ fn task_h(t: tang.app.Task) -> f32 { 42.0 + t.lines.len().to_f32() * 18.0 + (if 
 fn draw_task(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: tang.app.Task, now: u64, w: f32) {
     let dark = tang.look.Look { is_light: false, ..look }
     let h = task_h(t)
-    cut(mut v, "task", ui.Rect.new(w - TASK_W - 12.0, 12.0, TASK_W, h)) { mut v =>
+    cut_on(mut v, "task", ui.Rect.new(w - TASK_W - 12.0, 12.0, TASK_W, h), .Some(0x18181B)) { mut v =>
         fill(mut v, dark, ui.Rect.new(0.0, 0.0, TASK_W, h), 0x18181B, 6.0)
         write(mut v, dark, t.title, ui.Rect.new(14.0, 10.0, TASK_W - 100.0, 19.0), WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD })
         write(mut v, dark, t.time(now), ui.Rect.new(TASK_W - 94.0, 10.0, 80.0, 19.0), DIM, ui.Font { size_pt: 13.0, align: .Right })
