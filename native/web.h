@@ -7,7 +7,8 @@ enum { FX_WEB_URL = 1, FX_WEB_TITLE, FX_WEB_LOADING, FX_WEB_LOADED, FX_WEB_FAILE
 
 // 1 when tabs can be opened. Without a window, like in a test, they are in one which nobody sees.
 int32_t fx_web_attach(void);
-uint32_t fx_web_open(void);
+// Each login has its own cookies, the empty one is shared by all others.
+uint32_t fx_web_open(const uint8_t *login, uint64_t len);
 void fx_web_close(uint32_t tab);
 int32_t fx_web_load(uint32_t tab, const uint8_t *url, uint64_t len);
 // -1 back, 1 forward, 0 again.

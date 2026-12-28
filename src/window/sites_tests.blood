@@ -16,3 +16,17 @@ test "space f opens a site in a tab of its own, the next time that tab is shown"
     }
     assert s.apps.browser.tabs.len() == 2 && s.apps.browser.tabs[s.apps.browser.at].name == "News"
 }
+
+test "a site with a login of its own has it in all tabs which come from it, also after a restart" {
+    let s = App.new("/home", "/tmp", "")
+    s.apps.browser.open_site("Boats", "https://a.example", "")
+    s.sites = [tang.settings.Site { key: "b", name: "Boats", url: "https://a.example", login: "crew" }]
+    for _ in 0..2 { s.leader_key("", "f"); s.dialog_letter("b") }
+    // The old one with the shared login is gone.
+    assert s.apps.browser.tabs.len() == 1 && s.apps.browser.tabs[0].login == "crew"
+    let next = tang.browser.State.new()
+    next.resume(s.apps.browser.memory())
+    assert next.tabs.len() == 1 && next.tabs[0].login == "crew" && next.tabs[0].name == "Boats"
+    next.open("https://b.example")
+    assert next.tabs[1].login.is_empty()
+}

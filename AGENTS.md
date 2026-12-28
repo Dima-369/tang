@@ -59,6 +59,8 @@ its tests are beside it.
   `just spotify`, also after a change. For tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
 - Every field is a `tang.app.Line`. Cmd A, C, X and V are in `window/field.blood` for all of them: a new field of an app has to be named in `Apps.line` and `Apps.put_line`. Draw it with `write_line`.
 - The browser: `browser/browser.blood` is pure (tabs, keys, history), `run.blood` has the pages, `native/web.m` the views of WebKit and `native/web/page.js`
+- A site of Space F with a `login` has cookies of its own (`store_of` in `native/web.m`). The store follows from the name, so another way to make it would log everybody out. Tabs opened from such a page keep its login.
+- The size of the window is `w.vp()`. `w.draft.vp()` is that of the last drawing and stays wrong after the start.
   what runs in every page in its own world (hints, scrolling). A page is a view between the picture of the window and Blood's own view for overlays: only
   what is drawn with `overlay: true` (`over_all`, `above`, the notifications) is above it, all else is behind it. `App.is_covered` says when the mouse is
   not for the page. Only the insert mode gives a page the keyboard. The tabs and the history are in `~/.config/tang/browser.json`. Never log in, send or buy anything there for a test.

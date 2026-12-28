@@ -1,3 +1,4 @@
+#import <CommonCrypto/CommonDigest.h>
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -191,10 +192,32 @@ int32_t fx_web_attach(void) {
     }
 }
 
-uint32_t fx_web_open(void) {
+// The name of a login always leads to the same store on the disk.
+static WKWebsiteDataStore *store_of(NSString *login) {
+    static NSMutableDictionary<NSString *, WKWebsiteDataStore *> *stores;
+    if (!login.length) return config.websiteDataStore;
+    if (!stores) stores = [NSMutableDictionary new];
+    WKWebsiteDataStore *store = stores[login];
+    if (store) return store;
+    if (hidden_window) store = WKWebsiteDataStore.nonPersistentDataStore;
+    else if (@available(macOS 14.0, *)) {
+        NSData *name = [[@"tang login " stringByAppendingString:login] dataUsingEncoding:NSUTF8StringEncoding];
+        uint8_t sum[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256(name.bytes, (CC_LONG)name.length, sum);
+        // The marks of a UUID which is made of a hash.
+        sum[6] = (sum[6] & 0x0f) | 0x80;
+        sum[8] = (sum[8] & 0x3f) | 0x80;
+        store = [WKWebsiteDataStore dataStoreForIdentifier:[[NSUUID alloc] initWithUUIDBytes:sum]];
+    } else store = WKWebsiteDataStore.nonPersistentDataStore;
+    return stores[login] = store;
+}
+
+uint32_t fx_web_open(const uint8_t *login, uint64_t len) {
     static uint32_t last;
     @autoreleasepool {
-        FxWeb *w = [[FxWeb alloc] initWithFrame:NSMakeRect(0, 0, 1000, 700) configuration:config];
+        WKWebViewConfiguration *own_config = [config copy];
+        own_config.websiteDataStore = store_of(text_of(login, len));
+        FxWeb *w = [[FxWeb alloc] initWithFrame:NSMakeRect(0, 0, 1000, 700) configuration:own_config];
         w.tab = ++last;
         w.navigationDelegate = guide;
         w.UIDelegate = guide;

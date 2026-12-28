@@ -18,7 +18,7 @@ pub struct Email {
 pub struct Agents { pub projects: Vec<str> = [], pub command: str = "claude" }
 /// A site for Space F.
 @derive(Eq)
-pub struct Site { pub key: str, pub name: str, pub url: str, pub group: str = "" }
+pub struct Site { pub key: str, pub name: str, pub url: str, pub group: str = "", pub login: str = "" }
 pub struct Settings {
     pub sites: Vec<Site> = []
     pub email: Email = Email {}
@@ -215,7 +215,7 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
         let nth = s.sites.len() + 1
         let one = Reader { source: source.clone(), nth, doc: .Table { entries: [toml.Entry { key: "browser.site", value: t.clone() }] } }
         one.open("browser.site")
-        let site = Site { key: one.text("key"), name: one.text("name"), url: one.text("url"), group: one.text("group") }
+        let site = Site { key: one.text("key"), name: one.text("name"), url: one.text("url"), group: one.text("group"), login: one.text("login") }
         if std.text.char_count(site.key) != 1 || site.key == "?" { one.fault("key", "key must be one letter or digit") }
         for x in s.sites { if x.key == site.key { one.fault("key", "This key has another site already") } }
         if !site.url.starts_with("https://") && !site.url.starts_with("http://") { one.fault("url", "url must begin with https:// or http://") }

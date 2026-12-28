@@ -3,7 +3,7 @@ namespace tang.browser
 
 pub extern service Web {
     fn attach() -> i32 = "fx_web_attach"
-    fn open() -> u32 = "fx_web_open"
+    fn open(login: [u8]) -> u32 = "fx_web_open"
     fn close(tab: u32) = "fx_web_close"
     fn load(tab: u32, url: [u8]) -> i32 = "fx_web_load"
     fn go(tab: u32, to: i32) = "fx_web_go"
@@ -72,7 +72,8 @@ priv fn dress(p: Pages, s: State, t: Tab) needs { Web } {
 /// A tab gets its page when it is shown the first time, so many tabs do not make the start slow.
 priv fn begin(p: Pages, mut s: State) needs { Web } {
     if s.at >= s.tabs.len() || s.tabs[s.at].view != 0 { return }
-    s.tabs[s.at].view = Web.open()
+    let login = s.tabs[s.at].login.clone()
+    s.tabs[s.at].view = Web.open(login[0..login.len()])
     dress(p, s, s.tabs[s.at])
     let url = s.tabs[s.at].url.clone()
     load(mut s, s.at, url)
@@ -154,7 +155,7 @@ priv fn hear(mut p: Pages, mut s: State, mut sh: ui.Window, home: str, mut asks:
                 p.eval(view, "tang.icon()", .Icon)
             }
             .Failed => { s.tabs[k].is_loading = false; s.tabs[k].error = text }
-            .NewTab => s.open(text, true)
+            .NewTab => { let login = s.tabs[k].login.clone(); s.open(text, true, login) }
             .Answer => {
                 let what: What = .Nothing
                 for i in 0..p.asked.len() { if p.asked[i].0 == request { what = p.asked[i].1; let _ = try p.asked.remove(i); break } }
