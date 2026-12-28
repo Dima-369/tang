@@ -111,7 +111,9 @@ pub fn link_at(b: bfiles.editor.buffer.Buffer, at: u64) -> Option<(u64, u64)> {
     let to = i
     while to < w.data.len() && !ends_link(w.data[to]) { to += 1 }
     let part = std.text.ascii_lower_str(std.text.from_utf8_lossy(w.data.view_of()[from..to]))
-    let start = std.text.find(part, "http://") catch { _ => std.text.find(part, "https://") catch { _ => return .None } }
+    let bytes = std.bytes.of_str(part)
+    let start = std.num.min(std.bytes.find(bytes, 0, bytes.len(), "http://"), std.bytes.find(bytes, 0, bytes.len(), "https://"))
+    if start >= bytes.len() { return .None }
     from += start
     while to > from {
         let c = w.data[to - 1]

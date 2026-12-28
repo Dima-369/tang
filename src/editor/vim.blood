@@ -13,7 +13,7 @@ const MAX_PLACES: u64 = 100
 const HINT_GAP: f32 = 48.0
 const HINTS: str = "cdeghjkmnopqrtuvx"
 /// So much is searched per frame.
-const SEARCH_BYTES: u64 = 1_000_000
+const SEARCH_BYTES: u64 = 500_000
 const MAX_HITS: u64 = 100_000
 
 @derive(Copy, Eq, Show) pub enum Mode { Normal, Insert, Visual, VisualLine }
@@ -1002,7 +1002,11 @@ priv fn Vim.search_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
     let n = v.search.hits.len()
     match key {
         .Escape => { to = .Some(v.search.cursor); ends = true }
-        .Enter => if v.search.replaces { replaces = .Some(mods.shift) } else { ends = true }
+        .Enter => if v.search.replaces { replaces = .Some(mods.shift) } else {
+            // The next hit behind the cursor may still be in the rest of a large text.
+            while !v.search.is_chosen && (v.search.hits.is_empty() || v.search.hits[v.search.at].to <= v.search.cursor) && v.search_on(faces) {}
+            ends = true
+        }
         .Up | .Down => if n > 0 {
             v.search.at = if key is .Up { v.search.at.saturating_sub(1) } else { std.num.min(v.search.at + 1, n - 1) }
             v.search.is_chosen = true

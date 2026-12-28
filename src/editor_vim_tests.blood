@@ -351,3 +351,17 @@ test "a reload keeps the cursor and can be undone" {
     keys(mut v, "f")
     assert text(v) == "one\ntwo\nthree"
 }
+
+test "Enter finds the hit in a large text which is not searched to its end yet" {
+    let v = of("here\n")
+    let line = b"nothing in this line\n"
+    let all: Vec<u8> = []
+    for _ in 0..100_000 { all.push_bytes(line) }
+    v.text.append(all)
+    v.text.append(b"here again")
+    let last = v.text.len() - 10
+    keys(mut v, "tbhere")
+    assert v.search.done < v.text.len()
+    keys(mut v, "<n>")
+    assert v.cursor == last
+}

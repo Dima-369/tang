@@ -39,7 +39,7 @@ pub enum Done {
 }
 
 priv fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat(path) catch { _ => return .None }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
     .Some(Stamp { modified: st.modified.ns, len: st.len, inode: st.inode })
 }
 
@@ -153,7 +153,7 @@ pub fn work(job: Job, temp: str) -> Done needs { std.sys.Fs, std.sys.Process, Na
 /// Runs until the jobs are closed. `temp` is a directory for private files.
 pub fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, temp: str) needs { std.sys.Fs, std.sys.Process, Native } {
     loop {
-        let job = jobs.recv() catch { _ => return }
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         if out.send(work(job, temp)) is .Err(_) { return }
     }
 }
