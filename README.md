@@ -18,7 +18,7 @@ a start by `dekit` or `tools/run.sh`. Panes, places, searches, marks, cursors, t
 `?` shows all keys. `--times` prints at the end how long the frames took while a key was held.
 
 Up to four panes: `2` opens the next one, right, bottom right, bottom left. The window has no frame, `4` puts it over
-the left half of the screen and back. Above the panes is a line with the sound which plays, chess, the help and the moon.
+the left half of the screen and back. Below the panes is a line with the sound which plays, chess, the help and the moon.
 
 It is light by day and dark from sunset to sunrise in Madrid (`[look]` in the settings), `Space W N` switches until the sun does.
 

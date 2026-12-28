@@ -1,4 +1,4 @@
-/// The modeline of Kotlin Explorer, but at the top, right below the menu bar of macOS.
+/// The modeline of Kotlin Explorer, at the bottom of the window.
 namespace tang.bar
 
 pub const H: f32 = 30.0
@@ -13,21 +13,22 @@ pub const KNIGHT: str = "knight D1D5DC"
 pub enum Item { Sound, Agents, Chess, Help, Moon }
 
 /// From the right to the left, as wide as their icons. The sound is at the left.
-pub fn place(item: Item, w: f32) -> ui.Rect {
+pub fn place(item: Item, w: f32, h: f32) -> ui.Rect {
+    let y = h - H
     match item {
-        .Moon => ui.Rect.new(w - 28.0, 0.0, 20.0, H)
-        .Help => ui.Rect.new(w - 28.0 - GAP - ICON, 0.0, ICON, H)
-        .Chess => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0, 0.0, ICON, H)
-        .Agents => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0 - GAP - 72.0, 0.0, 72.0, H)
-        .Sound => ui.Rect.new(8.0, 0.0, std.f32.max(w * 0.6, 1.0), H)
+        .Moon => ui.Rect.new(w - 28.0, y, 20.0, H)
+        .Help => ui.Rect.new(w - 28.0 - GAP - ICON, y, ICON, H)
+        .Chess => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0, y, ICON, H)
+        .Agents => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0 - GAP - 72.0, y, 72.0, H)
+        .Sound => ui.Rect.new(8.0, y, std.f32.max(w * 0.6, 1.0), H)
     }
 }
 
 /// The icons take clicks a bit beside them too.
-pub fn hit(x: f32, y: f32, w: f32) -> Option<Item> {
-    if y < 0.0 || y >= H { return .None }
+pub fn hit(x: f32, y: f32, w: f32, h: f32) -> Option<Item> {
+    if y < h - H || y >= h { return .None }
     for item in [Item.Moon, Item.Help, Item.Chess, Item.Agents, Item.Sound] {
-        let at = place(item, w)
+        let at = place(item, w, h)
         if x >= at.x - 8.0 && x < at.x + at.w + 8.0 { return .Some(item) }
     }
     .None
@@ -69,18 +70,19 @@ pub fn keys(p: tang.sound.Player) -> Vec<str> {
 
 /// The part below the icons.
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
-    tang.paint.fill(mut v, look, ui.Rect.new(0.0, H - 1.0, s.w, 1.0), tang.paint.RIM)
+    tang.paint.fill(mut v, look, ui.Rect.new(0.0, s.h - H, s.w, 1.0), tang.paint.RIM)
     let x: f32 = 8.0
+    let y = s.h - H
     for (_, side) in sound_icons(s.sound) { x += side + 6.0 }
     if !s.sound.path.is_empty() {
         let name = tang.files.last(s.sound.path)
         let end = std.text.rfind(name, ".") catch { _ => name.len() }
         let text = "${short(name[0..end].clone(), 45)}   ${tang.sound.clock(s.sound.at)} / ${tang.sound.clock(s.sound.all)}"
-        tang.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, std.f32.max(s.w * 0.6 - x, 1.0), 18.0), if s.sound.state == .Playing { FUCHSIA } else { tang.paint.DIM })
+        tang.paint.write(mut v, look, text, ui.Rect.new(x, y + 6.0, std.f32.max(s.w * 0.6 - x, 1.0), 18.0), if s.sound.state == .Playing { FUCHSIA } else { tang.paint.DIM })
     }
-    draw_agents(mut v, look, s.apps.agents, place(.Agents, s.w))
-    let at = place(.Moon, s.w)
-    tang.paint.write(mut v, look, moon(s.today), ui.Rect.new(at.x, 6.0, at.w + 6.0, 18.0), tang.paint.WHITE)
+    draw_agents(mut v, look, s.apps.agents, place(.Agents, s.w, s.h))
+    let at = place(.Moon, s.w, s.h)
+    tang.paint.write(mut v, look, moon(s.today), ui.Rect.new(at.x, at.y + 6.0, at.w + 6.0, 18.0), tang.paint.WHITE)
 }
 
 /// A dot with the unread threads and a star with the working ones. The star is gray when all are done.
@@ -95,25 +97,25 @@ fn draw_agents(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.agent
     if works > 0 || (has_any && unread == 0) {
         let text = if works > 0 { "✶ $works" } else { "✶" }
         x -= if works > 0 { 28.0 + (if works > 9 { 8.0f32 } else { 0.0f32 }) } else { 16.0 }
-        tang.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, at.x + at.w - x + 4.0, 18.0), if works > 0 { tang.paint.AMBER } else { tang.paint.DIM })
+        tang.paint.write(mut v, look, text, ui.Rect.new(x, at.y + 6.0, at.x + at.w - x + 4.0, 18.0), if works > 0 { tang.paint.AMBER } else { tang.paint.DIM })
         x -= 10.0
     }
     if unread > 0 {
         x -= if unread > 9 { 30.0 } else { 22.0 }
-        tang.paint.fill(mut v, look, ui.Rect.new(x, H / 2.0 - 4.5, 9.0, 9.0), tang.paint.AMBER, 4.5)
-        tang.paint.write(mut v, look, "$unread", ui.Rect.new(x + 13.0, 6.0, 24.0, 18.0), tang.paint.AMBER)
+        tang.paint.fill(mut v, look, ui.Rect.new(x, at.y + H / 2.0 - 4.5, 9.0, 9.0), tang.paint.AMBER, 4.5)
+        tang.paint.write(mut v, look, "$unread", ui.Rect.new(x + 13.0, at.y + 6.0, 24.0, 18.0), tang.paint.AMBER)
     }
 }
 
 pub fn draw_icons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: tang.paint.Desk) {
-    let clip = ui.Rect.new(0.0, 0.0, d.app.w, H)
+    let clip = ui.Rect.new(0.0, d.app.h - H, d.app.w, H)
     let x: f32 = 8.0
     for (key, side) in sound_icons(d.app.sound) {
-        tang.paint.icon(mut v, d, "bar-$key", clip, ui.Rect.new(x, (H - side) / 2.0, side, side), key)
+        tang.paint.icon(mut v, d, "bar-$key", clip, ui.Rect.new(x, clip.y + (H - side) / 2.0, side, side), key)
         x += side + 6.0
     }
     for item in [Item.Chess, Item.Help] {
-        let at = place(item, d.app.w)
-        tang.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, (H - ICON) / 2.0, ICON, ICON), if item == .Help { HELP } else { KNIGHT })
+        let at = place(item, d.app.w, d.app.h)
+        tang.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, clip.y + (H - ICON) / 2.0, ICON, ICON), if item == .Help { HELP } else { KNIGHT })
     }
 }

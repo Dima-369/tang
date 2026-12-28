@@ -352,15 +352,14 @@ pub fn App.is_marked(s: App, path: str) -> bool { s.marked.contains(path) }
 
 /// Two are side by side, the third is at the bottom right, the fourth at the bottom left.
 pub fn App.pane_rect(s: App, i: u64) -> ui.Rect {
-    let top = tang.bar.H
-    let whole = std.f32.max(s.h - top, 1.0)
+    let whole = std.f32.max(s.h - tang.bar.H, 1.0)
     let (w, h, n) = (s.w / 2.0, whole / 2.0, s.panes.len())
-    if n <= 1 { return ui.Rect.new(0.0, top, s.w, whole) }
+    if n <= 1 { return ui.Rect.new(0.0, 0.0, s.w, whole) }
     match i {
-        0 => ui.Rect.new(0.0, top, w, if n > 3 { h } else { whole })
-        1 => ui.Rect.new(w, top, w, if n > 2 { h } else { whole })
-        2 => ui.Rect.new(w, top + h, w, h)
-        _ => ui.Rect.new(0.0, top + h, w, h)
+        0 => ui.Rect.new(0.0, 0.0, w, if n > 3 { h } else { whole })
+        1 => ui.Rect.new(w, 0.0, w, if n > 2 { h } else { whole })
+        2 => ui.Rect.new(w, h, w, h)
+        _ => ui.Rect.new(0.0, h, w, h)
     }
 }
 
@@ -1236,11 +1235,11 @@ fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
         s.dialog_down(x, y, clicks)
         return
     }
-    if tang.bar.hit(x, y, s.w) is .Some(item) {
+    if tang.bar.hit(x, y, s.w, s.h) is .Some(item) {
         match item { .Sound => s.dialog = .Sound, .Agents => s.switch_to(.Agents), .Chess => s.switch_to(.Chess), .Help => s.open_help(), .Moon => {} }
         return
     }
-    if y < tang.bar.H { return }
+    if y >= s.h - tang.bar.H { return }
     for i in 0..s.panes.len() { if inside(s.pane_rect(i), x, y) { s.active = i } }
     let i = s.active
     if s.panes[i].program == .Terminal {
