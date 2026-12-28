@@ -1,0 +1,419 @@
+/// Draws the agents app, with the colors of Kotlin Explorer.
+namespace bfiles.agents
+
+const ORANGE: u32 = 0xFF6900
+const PICKED: u32 = 0xCA3500
+const WEAK_ORANGE: u32 = 0xFFB86A
+const PROJECTS: [u32; 6] = [0xE7000B, 0x5EA500, 0x155DFC, 0xD08700, 0x9810FA, 0x0092B8]
+const ADDED: u32 = 0x73BD79
+const REMOVED: u32 = 0xA855F7
+const GRAY: u32 = 0x99A1AF
+
+priv fn mix(a: u32, b: u32, by: f32) -> u32 {
+    let out: u32 = 0
+    for shift: u32 in [16u32, 8, 0] {
+        let x = ((a >> shift) & 0xFF).to_f32()
+        let y = ((b >> shift) & 0xFF).to_f32()
+        out |= (x + (y - x) * by + 0.5).to_u32() << shift
+    }
+    out
+}
+
+fn draw_all(mut v: ui.View<bfiles.app.Msg>, s: State, area: ui.Rect, has_keys: bool, id: str) {
+    if area.w != s.area.w || area.x != s.area.x {
+        bfiles.paint.write(mut v, if s.area.w == 0.0 { "" } else { "The Agents App is in the other pane" }, ui.Rect.new(area.x + 12.0, area.y + 12.0, area.w - 24.0, 20.0), bfiles.paint.DIM)
+        return
+    }
+    let at = s.places()
+    let side_keys = has_keys && s.focus == .Sidebar && s.dialog is .Nothing
+    let term_keys = has_keys && s.focus == .Terminal && s.dialog is .Nothing
+    let tab_keys = has_keys && s.focus == .Tabs && s.dialog is .Nothing
+    if at.term.w > 0.0 { bfiles.paint.fill(mut v, at.term, if term_keys { 0x020617 } else { 0x2B1A1E }) }
+    if at.tabs.w > 0.0 {
+        let is_term = s.tab_term() is .Some(_)
+        bfiles.paint.fill(mut v, at.tabs, if is_term { if tab_keys { 0x020617 } else { 0x2B1A1E } } else if tab_keys { 0x1E1F22 } else { 0x33262A })
+    }
+    bfiles.paint.cut(mut v, "$id-side", at.side) { mut v => draw_side(mut v, s, side_keys) }
+    for (name, box) in s.seen_terms() {
+        let .Some(i) = s.term_at(name) else { continue }
+        if !s.terms[i].note.is_empty() {
+            bfiles.paint.cut(mut v, "$id-note-$name", box) { mut v => bfiles.paint.write(mut v, s.terms[i].note, ui.Rect.new(8.0, 8.0, box.w - 16.0, 20.0), bfiles.paint.INK) }
+            continue
+        }
+        bfiles.paint.cut(mut v, "$id-term-$name", box) { mut v => ui.terminal.view_pane(s.terms[i].pane, mut v) }
+    }
+    if at.tabs.w > 0.0 && s.desk() is .Some(d) {
+        let bar = ui.Rect.new(at.tabs.x, at.tabs.y, at.tabs.w, BAR)
+        bfiles.paint.cut(mut v, "$id-bar", bar) { mut v => draw_bar(mut v, s, d, ui.Rect.new(0.0, 0.0, bar.w, bar.h), tab_keys) }
+        if s.tab_term() is .None {
+            let body = body_of(at.tabs)
+            bfiles.paint.cut(mut v, "$id-page", body) { mut v => draw_page(mut v, s, d, body.w, body.h, tab_keys) }
+        }
+    }
+    if has_keys { draw_dialog(mut v, s) }
+}
+
+// The sidebar.
+
+fn draw_side(mut v: ui.View<bfiles.app.Msg>, s: State, has_keys: bool) {
+    let (cells, _) = s.cells()
+    let w = s.side_w()
+    let is_narrow = w < 100.0
+    if cells.is_empty() { bfiles.paint.write(mut v, "A adds a project", ui.Rect.new(12.0, 10.0, w - 20.0, 20.0), GRAY) }
+    let targets = if s.hints { s.targets() } else { [] }
+    let picked = if s.thread_at(s.pick) is .Some(_) { s.pick.clone() } else { s.dir() }
+    let marks: Vec<(ui.Rect, bfiles.agents_threads.Mark, u32)> = []
+    for k in 0..cells.len() {
+        let c = cells[k]
+        let p = s.projects[c.project]
+        let color = PROJECTS[c.project % 6]
+        let at = ui.Rect.new(c.at.x, c.at.y - s.side_scroll, c.at.w, c.at.h)
+        let key = s.key_of(c)
+        let is_picked = key == picked
+        if c.thread is .None {
+            // One card around the project and its threads.
+            let last = k
+            while last + 1 < cells.len() && cells[last + 1].project == c.project { last += 1 }
+            let end = cells[last].at.y + cells[last].at.h - s.side_scroll
+            bfiles.paint.fill(mut v, ui.Rect.new(at.x, at.y - 2.0, at.w, end - at.y + 4.0), mix(0x232323, color, 0.3), 8.0)
+        }
+        let x = at.x + (if is_narrow { 3.0f32 } else { 8.0f32 })
+        let ink = if is_picked && has_keys { 0xFFFFFF } else if is_picked { WEAK_ORANGE } else { mix(0xFFFFFF, color, 0.55) }
+        if is_picked {
+            let box = ui.Rect.new(at.x + 2.0, at.y + 1.0, at.w - 4.0, at.h - 2.0)
+            if has_keys { bfiles.paint.fill(mut v, box, PICKED, 5.0) } else { let _ = v.paint_rect(ui.PaintRect { at: box, fill: ui.Color.clear(), radius: 5.0, border_w: 2.0, border_color: bfiles.paint.rgb(ORANGE) }) }
+        }
+        let hint = ""
+        for (letter, to) in targets { if to == key { hint = std.text.ascii_upper_str(letter) } }
+        let right = at.x + at.w - 6.0
+        let y = at.y + (at.h - 17.0) / 2.0
+        if c.thread is .Some(i) {
+            let t = s.threads[i]
+            let face = if s.is_strong(i) { ui.FACE_BOLD } else { 0u8 }
+            if t.mark == .Other { bfiles.paint.write(mut v, t.glyph, ui.Rect.new(x - 1.0, y, 24.0, 17.0), mix(0xCCCCCC, color, 0.65), ui.Font { size_pt: 12.0 }) } else {
+                marks.push((ui.Rect.new(x, at.y + at.h / 2.0 - 8.0, 16.0, 16.0), t.mark, if is_picked && has_keys { 0xFFFFFF } else { mix(0xCCCCCC, color, 0.65) }))
+            }
+            if t.unread {
+                bfiles.paint.fill(mut v, ui.Rect.new(right - 9.0, at.y + at.h / 2.0 - 4.5, 9.0, 9.0), 0x51A2FF, 4.5)
+                right -= 13.0
+            }
+            let left = x + (if is_narrow { 17.0f32 } else { 22.0f32 })
+            bfiles.paint.write(mut v, s.title(i), ui.Rect.new(left, y, right - left, 17.0), ink, ui.Font { size_pt: 12.0, face })
+        } else {
+            let all = s.threads_of(p.dir)
+            if p.folded {
+                let works = false
+                let news = false
+                for i in all { works = works || s.threads[i].mark == .Works; news = news || s.threads[i].unread }
+                if news {
+                    bfiles.paint.fill(mut v, ui.Rect.new(right - 9.0, at.y + at.h / 2.0 - 4.5, 9.0, 9.0), 0x51A2FF, 4.5)
+                    right -= 13.0
+                }
+                let info = "${if works { "✶ " } else { "" }}${if all.is_empty() { "" } else { "${all.len()}" }}"
+                if !info.is_empty() {
+                    let room = info.len().to_f32() * 7.0 + 4.0
+                    bfiles.paint.write(mut v, info, ui.Rect.new(right - room, y, room, 17.0), ink, ui.Font { size_pt: 12.0, align: .Right })
+                    right -= room
+                }
+            }
+            bfiles.paint.write(mut v, name_of(p.dir), ui.Rect.new(x, y, right - x, 17.0), ink, ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD })
+            // How much of the changes is new and how much is gone.
+            let sum = p.added + p.removed
+            let line = ui.Rect.new(x, at.y + at.h - 3.0, at.w - 16.0, 2.0)
+            if sum > 0 {
+                let green = line.w * p.added.to_f32() / sum.to_f32()
+                bfiles.paint.fill(mut v, ui.Rect.new(line.x, line.y, green, 2.0), 0x00C950, 1.0)
+                bfiles.paint.fill(mut v, ui.Rect.new(line.x + green, line.y, line.w - green, 2.0), 0xFB2C36, 1.0)
+            } else if p.has_binary { bfiles.paint.fill(mut v, line, GRAY, 1.0) }
+        }
+        if !hint.is_empty() {
+            let box = ui.Rect.new(at.x + at.w - 24.0, at.y + (at.h - 20.0) / 2.0, 20.0, 20.0)
+            let _ = bfiles.paint.draw_key(mut v, box.x, box.y, hint)
+        }
+    }
+    if has_keys { bfiles.paint.fill(mut v, ui.Rect.new(w - 3.0, 0.0, 3.0, s.area.h), ORANGE) }
+    for k in 0..marks.len() {
+        let (at, mark, color) = marks[k]
+        draw_mark(mut v, "mark$k", at, mark, color)
+    }
+}
+
+fn draw_mark(mut v: ui.View<bfiles.app.Msg>, key: str, at: ui.Rect, mark: bfiles.agents_threads.Mark, color: u32) {
+    v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
+        v.canvas_static("mark", ui.Size { w: at.w, h: at.h }) { mut c =>
+            let ink = bfiles.paint.rgb(color)
+            let mid = ui.canvas.Pt.new(8.0, 8.0)
+            match mark {
+                // ✳ has eight arms and ✶ is a full star with six.
+                .Waits | .Works => {
+                    let n: u64 = if mark == .Waits { 4 } else { 3 }
+                    let width: f32 = if mark == .Waits { 1.3 } else { 2.4 }
+                    for k in 0..n {
+                        let turn = 3.14159265 * k.to_f32() / n.to_f32() + (if mark == .Works { 1.5707963f32 } else { 0.0f32 })
+                        let (x, y) = (std.f32.cos(turn) * 6.0, std.f32.sin(turn) * 6.0)
+                        c.line(ui.canvas.Pt.new(8.0 - x, 8.0 - y), ui.canvas.Pt.new(8.0 + x, 8.0 + y), ui.canvas.StrokeStyle { width, ink })
+                    }
+                }
+                .Shell => c.arc(mid, 4.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.5, ink })
+                .Runs => c.tri_solid(ui.canvas.Pt.new(4.5, 3.0), ui.canvas.Pt.new(4.5, 13.0), ui.canvas.Pt.new(13.0, 8.0), ink, 0)
+                .Gone => for x in [5.5f32, 10.5] { c.line(ui.canvas.Pt.new(x, 3.5), ui.canvas.Pt.new(x, 12.5), ui.canvas.StrokeStyle { width: 2.6, ink }) }
+                .Other => {}
+            }
+        }
+    }
+}
+
+// The tabs.
+
+fn draw_bar(mut v: ui.View<bfiles.app.Msg>, s: State, d: u64, bar: ui.Rect, has_keys: bool) {
+    bfiles.paint.fill(mut v, bar, 0x1E1F22)
+    let places = s.tab_places(bar)
+    let k = s.desks[d]
+    for i in 0..places.len() {
+        let at = places[i]
+        if i == k.tab { bfiles.paint.fill(mut v, at, if has_keys { 0x7A2E0E } else { 0x2B2D30 }) }
+        bfiles.paint.write(mut v, s.tab_title(k.dir, k.tabs[i]), ui.Rect.new(at.x + 10.0, 10.0, at.w - 14.0, 18.0), if i == k.tab { 0xF1F1F1 } else { GRAY }, ui.Font { size_pt: 14.0 })
+        bfiles.paint.fill(mut v, ui.Rect.new(at.x + at.w - 1.0, 0.0, 1.0, bar.h), 0x3A3C40)
+    }
+    bfiles.paint.fill(mut v, ui.Rect.new(0.0, bar.h - 1.0, bar.w, 1.0), 0x3A3C40)
+    if has_keys { bfiles.paint.fill(mut v, ui.Rect.new(0.0, 0.0, bar.w, 2.0), ORANGE) }
+}
+
+/// How many cells the text takes, one for each letter.
+fn count(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() { let b = text.byte(i); if b < 0x80 || b >= 0xC0 { n += 1 } }
+    n
+}
+
+/// A line of code. `x` is where its first cell would be.
+fn draw_code(mut v: ui.View<bfiles.app.Msg>, text: str, inks: Vec<bfiles.agents_diff.Ink>, x: f32, y: f32, left: u64, w: f32, cell: f32) {
+    let font = ui.Font { size_pt: CODE_PT, face: ui.FACE_MONO }
+    let most = (w / cell).to_u64() + 1
+    let col: u64 = 0
+    let put = 0u64
+    while put < inks.len() || (inks.is_empty() && put == 0) {
+        let (a, b, color) = if inks.is_empty() { (0u64, text.len(), 0xBCBEC3u32) } else { (inks[put].start.to_u64(), inks[put].end.to_u64(), inks[put].color) }
+        put += 1
+        let n = count(text[a..b])
+        let begin = col
+        col += n
+        if col <= left { continue }
+        if begin >= left + most { break }
+        // Only the seen part, a line can be very long.
+        let from = a
+        let skip = left.saturating_sub(begin)
+        for _ in 0..skip { from += 1; while from < b && !std.text.is_char_boundary(text, from) { from += 1 } }
+        let to = b
+        if n - skip > most { to = from; for _ in 0..most { to += 1; while to < b && !std.text.is_char_boundary(text, to) { to += 1 } } }
+        let at = x + (begin + skip - left).to_f32() * cell
+        if at < x + w { bfiles.paint.write(mut v, text[from..to], ui.Rect.new(at, y + 2.0, x + w - at + 400.0, ROW), color, font) }
+    }
+}
+
+/// The part of a line which differs from its other one.
+fn draw_word(mut v: ui.View<bfiles.app.Msg>, r: bfiles.agents_diff.Row, x: f32, y: f32, left: u64, cell: f32) {
+    if r.to <= r.from { return }
+    let from = count(r.text[0..r.from.to_u64()])
+    let to = from + count(r.text[r.from.to_u64()..r.to.to_u64()])
+    if to <= left { return }
+    let a = std.num.max(from, left) - left
+    bfiles.paint.fill(mut v, ui.Rect.new(x + a.to_f32() * cell, y + 2.0, (to - left - a).to_f32() * cell, ROW - 4.0), if r.kind == .Added { 0x2A5836 } else { 0x59168B }, 3.0)
+}
+
+fn draw_page(mut v: ui.View<bfiles.app.Msg>, s: State, d: u64, w: f32, full: f32, has_keys: bool) {
+    let k = s.desks[d]
+    let t = k.tabs[k.tab]
+    let h = full - STRIP
+    let n = k.len()
+    if t.kind is .File { path } {
+        bfiles.paint.write(mut v, s.short(path), ui.Rect.new(14.0, 6.0, w - 90.0, 18.0), GRAY)
+        if n > 0 { bfiles.paint.write(mut v, "${t.at + 1}/$n", ui.Rect.new(w - 90.0, 6.0, 80.0, 18.0), GRAY, ui.Font { size_pt: 13.0, align: .Right }) }
+        if t.page is .Some(p) {
+            if !p.error.is_empty() { bfiles.paint.write(mut v, p.error, ui.Rect.new(14.0, STRIP + 10.0, w - 28.0, 20.0), 0xFFD230, bfiles.paint.NAME); return }
+        }
+        bfiles.paint.cut(mut v, "lines", ui.Rect.new(0.0, STRIP, w, h)) { mut v => draw_file(mut v, s, k, w, h, has_keys) }
+        return
+    }
+    let .Some(l) = k.look else { bfiles.paint.write(mut v, "Reading ...", ui.Rect.new(14.0, 14.0, w - 28.0, 20.0), GRAY); return }
+    if l.root.is_empty() { bfiles.paint.write(mut v, "Not a git repository", ui.Rect.new(14.0, 14.0, w - 28.0, 20.0), GRAY, bfiles.paint.NAME); return }
+    if n == 0 { draw_commit(mut v, l, w); return }
+    // The head of the file stays while its lines go by.
+    let first = std.num.min((t.scroll / ROW).to_u64(), n - 1)
+    let top = k.spots[first]
+    if top.row >= 0 { draw_head(mut v, l.files[top.file], false, 3.0, w, false) } else {
+        let (added, removed) = (0u64, 0u64)
+        for f in l.files { added += f.added; removed += f.removed }
+        bfiles.paint.write(mut v, "${if l.branch.is_empty() { "no branch" } else { l.branch }}  ·  +$added −$removed", ui.Rect.new(14.0, 5.0, w - 28.0, 20.0), GRAY, ui.Font { size_pt: 15.0 })
+    }
+    bfiles.paint.cut(mut v, "lines", ui.Rect.new(0.0, STRIP, w, h)) { mut v => draw_changes(mut v, s, k, l, w, h, has_keys) }
+}
+
+fn is_selected(t: Tab, i: u64) -> bool { if t.from is .Some(f) { i >= std.num.min(f, t.at) && i <= std.num.max(f, t.at) } else { false } }
+
+fn draw_line_back(mut v: ui.View<bfiles.app.Msg>, t: Tab, i: u64, y: f32, w: f32, has_keys: bool, back: Option<u32>) {
+    if back is .Some(c) { bfiles.paint.fill(mut v, ui.Rect.new(0.0, y, w, ROW), c) }
+    if is_selected(t, i) { bfiles.paint.fill(mut v, ui.Rect.new(0.0, y, w, ROW), 0x28407D) } else if i == t.at {
+        if back is .None { bfiles.paint.fill(mut v, ui.Rect.new(0.0, y, w, ROW), if has_keys { 0x2F3238 } else { 0x3A2D31 }) }
+    }
+    if i == t.at { bfiles.paint.fill(mut v, ui.Rect.new(0.0, y, 4.0, ROW), if has_keys { ORANGE } else { GRAY }) }
+}
+
+fn draw_changes(mut v: ui.View<bfiles.app.Msg>, s: State, k: Desk, l: bfiles.agents_work.Look, w: f32, h: f32, has_keys: bool) {
+    let t = k.tabs[0]
+    let first = (t.scroll / ROW).to_u64()
+    let digits: f32 = 5.0
+    let x = 10.0 + digits * s.cell_w + 14.0
+    for i in first..std.num.min(first + (h / ROW).to_u64() + 2, k.spots.len()) {
+        let y = i.to_f32() * ROW - t.scroll
+        let p = k.spots[i]
+        let f = l.files[p.file]
+        if p.row == -2 { continue }
+        if p.row == -1 {
+            draw_head(mut v, f, k.is_folded(f), y, w, i == t.at)
+            if i == t.at { bfiles.paint.fill(mut v, ui.Rect.new(0.0, y, 4.0, ROW), if has_keys { ORANGE } else { GRAY }) }
+            continue
+        }
+        let r = f.rows[p.row.to_u64()]
+        let back = match r.kind { .Added => Option<u32>.Some(0x28322C), .Removed => Option<u32>.Some(0x2F263C), _ => Option<u32>.None }
+        draw_line_back(mut v, t, i, y, w, has_keys, back)
+        if r.kind == .Gap { bfiles.paint.fill(mut v, ui.Rect.new(12.0, y + ROW / 2.0, w - 24.0, 1.0), 0x4A5565); continue }
+        if r.kind == .Note { bfiles.paint.write(mut v, r.text, ui.Rect.new(x, y + 2.0, w - x, ROW), 0xFFD230, ui.Font { size_pt: CODE_PT }); continue }
+        let number = if r.kind == .Removed { r.old } else { r.new }
+        let color = match r.kind { .Added => ADDED, .Removed => REMOVED, _ => 0x6A7282u32 }
+        bfiles.paint.write(mut v, "$number", ui.Rect.new(6.0, y + 3.0, digits * s.cell_w, ROW), color, ui.Font { size_pt: 12.0, face: ui.FACE_MONO, align: .Right })
+        if color != 0x6A7282u32 { bfiles.paint.write(mut v, if r.kind == .Added { "+" } else { "−" }, ui.Rect.new(8.0 + digits * s.cell_w, y + 2.0, 14.0, ROW), color, ui.Font { size_pt: CODE_PT, face: ui.FACE_MONO }) }
+        draw_word(mut v, r, x, y, t.left, s.cell_w)
+        draw_code(mut v, r.text, r.inks, x, y, t.left, w - x, s.cell_w)
+    }
+}
+
+/// The card with the name of a file.
+fn draw_head(mut v: ui.View<bfiles.app.Msg>, f: bfiles.agents_diff.File, folded: bool, y: f32, w: f32, is_at: bool) {
+    let at = ui.Rect.new(6.0, y, w - 12.0, ROW)
+    let _ = v.paint_rect(ui.PaintRect { at, fill: bfiles.paint.rgb(if is_at { 0x5A3515 } else { 0x3D2410 }), radius: 5.0, border_w: 1.0, border_color: bfiles.paint.rgb(0x8A4A1A) })
+    let name = "${if folded { "▸ " } else { "" }}${bfiles.files.last(f.path)}"
+    let status = match f.status { .Modified => "", .New => "new", .Deleted => "deleted", .Renamed => "renamed from ${f.old_path}" }
+    let info = "+${f.added} −${f.removed}"
+    let room = info.len().to_f32() * 7.6 + 8.0
+    bfiles.paint.write(mut v, info, ui.Rect.new(at.x + at.w - room - 8.0, y + 2.0, room, 18.0), GRAY, ui.Font { size_pt: 13.0, align: .Right })
+    let name_w = std.f32.min(count(name).to_f32() * 8.6 + 10.0, at.w - room - 20.0)
+    bfiles.paint.write(mut v, name, ui.Rect.new(at.x + 8.0, y + 2.0, name_w, 18.0), 0x00BCFF, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD })
+    let x = at.x + 8.0 + name_w
+    let left = at.x + at.w - room - 12.0 - x
+    let status_w = if status.is_empty() { 0.0f32 } else { std.f32.min(count(status).to_f32() * 7.6 + 10.0, left) }
+    bfiles.paint.write(mut v, status, ui.Rect.new(x, y + 2.0, status_w, 18.0), 0xFFD230)
+    bfiles.paint.write(mut v, bfiles.files.parent(f.path) ?? "", ui.Rect.new(x + status_w, y + 2.0, left - status_w, 18.0), GRAY)
+}
+
+fn draw_file(mut v: ui.View<bfiles.app.Msg>, s: State, k: Desk, w: f32, h: f32, has_keys: bool) {
+    let t = k.tabs[k.tab]
+    let .Some(p) = t.page else { return }
+    let first = (t.scroll / ROW).to_u64()
+    let end = std.num.min(first + (h / ROW).to_u64() + 2, p.lines.len())
+    let x = 10.0 + 5.0 * s.cell_w + 14.0
+    let marks = k.marks()
+    for i in first..end {
+        let y = i.to_f32() * ROW - t.scroll
+        draw_line_back(mut v, t, i, y, w, has_keys, .None)
+        bfiles.paint.write(mut v, "${i + 1}", ui.Rect.new(6.0, y + 3.0, 5.0 * s.cell_w, ROW), 0x6A7282, ui.Font { size_pt: 12.0, face: ui.FACE_MONO, align: .Right })
+        draw_code(mut v, p.lines[i], p.inks[i], x, y, t.left, w - x, s.cell_w)
+    }
+    for (line, is_new) in marks {
+        if line < first || line >= end { continue }
+        let y = line.to_f32() * ROW - t.scroll
+        if is_new { bfiles.paint.fill(mut v, ui.Rect.new(x - 9.0, y, 3.0, ROW), ADDED) } else { bfiles.paint.fill(mut v, ui.Rect.new(x - 9.0, y - 1.5, 7.0, 3.0), REMOVED) }
+    }
+}
+
+/// The last commit, while nothing is uncommitted.
+fn draw_commit(mut v: ui.View<bfiles.app.Msg>, l: bfiles.agents_work.Look, full: f32) {
+    let w = std.f32.min(full - 28.0, 660.0)
+    if l.commits.is_empty() { bfiles.paint.write(mut v, "No commits yet", ui.Rect.new(14.0, 14.0, w, 20.0), GRAY, bfiles.paint.NAME); return }
+    let c = l.commits[0]
+    let shown = std.num.min(l.committed.len(), 12)
+    let most: u64 = 1
+    let (added, removed) = (0u64, 0u64)
+    for f in l.committed { most = std.num.max(most, f.added + f.removed); added += f.added; removed += f.removed }
+    let y: f32 = 14.0
+    bfiles.paint.write(mut v, "Everything committed", ui.Rect.new(14.0, y, w, 20.0), GRAY, ui.Font { size_pt: 15.0 })
+    y += 32.0
+    let extra: f32 = if l.committed.len() > shown { 25.0 } else { 0.0 }
+    let card = ui.Rect.new(14.0, y, w, 98.0 + shown.to_f32() * 25.0 + extra)
+    let _ = v.paint_rect(ui.PaintRect { at: card, fill: bfiles.paint.rgb(0x26282C), radius: 8.0, border_w: 1.0, border_color: bfiles.paint.rgb(0x3A3C40) })
+    let x = card.x + 14.0
+    let state = if l.ahead > 0 { "${l.ahead} unpushed" } else { "committed" }
+    bfiles.paint.write(mut v, state, ui.Rect.new(x, y + 12.0, 110.0, 18.0), if l.ahead > 0 { 0xFFD230 } else { 0x00C950 })
+    bfiles.paint.write(mut v, l.branch, ui.Rect.new(x + 110.0, y + 12.0, w - 220.0, 18.0), 0xC4B4FF)
+    bfiles.paint.write(mut v, c.short, ui.Rect.new(card.x + w - 114.0, y + 12.0, 100.0, 18.0), GRAY, ui.Font { size_pt: 13.0, face: ui.FACE_MONO, align: .Right })
+    bfiles.paint.write(mut v, c.subject, ui.Rect.new(x, y + 38.0, w - 28.0, 22.0), 0xE5E7EB, ui.Font { size_pt: 16.0 })
+    bfiles.paint.write(mut v, "${c.age}  ·  ${l.committed.len()} ${if l.committed.len() == 1 { "file" } else { "files" }}  ·  +$added −$removed", ui.Rect.new(x, y + 62.0, w - 28.0, 18.0), GRAY)
+    y += 88.0
+    for i in 0..shown {
+        let f = l.committed[i]
+        bfiles.paint.write(mut v, f.path, ui.Rect.new(x, y + 3.0, w - 210.0, 18.0), 0xBCBEC3)
+        bfiles.paint.write(mut v, if f.is_binary { "binary" } else { "+${f.added} −${f.removed}" }, ui.Rect.new(card.x + w - 184.0, y + 3.0, 88.0, 18.0), GRAY, ui.Font { size_pt: 12.0, align: .Right })
+        let bar: f32 = 72.0 * (f.added + f.removed).to_f32() / most.to_f32()
+        let green = if f.added + f.removed == 0 { 0.0f32 } else { bar * f.added.to_f32() / (f.added + f.removed).to_f32() }
+        bfiles.paint.fill(mut v, ui.Rect.new(card.x + w - 88.0, y + 10.0, green, 4.0), 0x00C950, 1.0)
+        bfiles.paint.fill(mut v, ui.Rect.new(card.x + w - 88.0 + green, y + 10.0, bar - green, 4.0), 0xFB2C36, 1.0)
+        y += 25.0
+    }
+    if extra > 0.0 { bfiles.paint.write(mut v, "and ${l.committed.len() - shown} more", ui.Rect.new(x, y + 3.0, w - 28.0, 18.0), GRAY); y += 25.0 }
+    y += 26.0
+    for i in 1..l.commits.len() {
+        let p = l.commits[i]
+        bfiles.paint.fill(mut v, ui.Rect.new(x + 1.0, y + 6.0, 7.0, 7.0), 0xA684FF, 3.5)
+        if i + 1 < l.commits.len() { bfiles.paint.fill(mut v, ui.Rect.new(x + 4.0, y + 15.0, 1.0, 14.0), 0xA684FF) }
+        bfiles.paint.write(mut v, p.subject, ui.Rect.new(x + 20.0, y, w - 160.0, 18.0), 0xBCBEC3)
+        bfiles.paint.write(mut v, p.age, ui.Rect.new(card.x + w - 124.0, y, 110.0, 18.0), GRAY, ui.Font { size_pt: 13.0, align: .Right })
+        y += 25.0
+    }
+    bfiles.paint.write(mut v, "+ opens a new terminal tab,  SPC T G finds a file", ui.Rect.new(x, y + 12.0, w, 18.0), GRAY)
+}
+
+// The dialogs.
+
+fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, s: State) {
+    let a = s.area
+    let w = std.f32.min(a.w - 40.0, 640.0)
+    let x = a.x + (a.w - w) / 2.0
+    match s.dialog {
+        .Nothing => {}
+        .Rename { .. } | .Find => {
+            let is_find = s.dialog is .Find
+            let box = ui.Rect.new(x, a.y + 90.0, w, 130.0)
+            bfiles.paint.over_all(mut v, box) { mut v =>
+                bfiles.paint.draw_field(mut v, ui.Rect.new(box.x + 18.0, box.y + 18.0, box.w - 36.0, 50.0), if is_find { "Search in this tab" } else { "Rename the thread" }, s.line, "", true)
+                if !is_find { bfiles.paint.write(mut v, "Empty shows the title of the terminal again", ui.Rect.new(box.x + 18.0, box.y + 70.0, box.w - 36.0, 18.0), GRAY, ui.Font { size_pt: 12.0 }) }
+                bfiles.paint.draw_foot(mut v, box, [("⏎", if is_find { "Next" } else { "Rename" })])
+            }
+        }
+        .Confirm { title, text, button, .. } => {
+            let box = ui.Rect.new(x, a.y + 90.0, w, 130.0)
+            bfiles.paint.over_all(mut v, box) { mut v =>
+                bfiles.paint.write(mut v, title, ui.Rect.new(box.x + 18.0, box.y + 18.0, box.w - 36.0, 22.0), 0xFFFFFF, ui.Font { size_pt: 16.0 })
+                bfiles.paint.write(mut v, text, ui.Rect.new(box.x + 18.0, box.y + 48.0, box.w - 36.0, 20.0), GRAY)
+                bfiles.paint.draw_foot(mut v, box, [("⏎", button.clone()), ("N", "Cancel")])
+            }
+        }
+        .Pick { title, .. } => {
+            let h = std.f32.min(a.h - 60.0, 620.0)
+            let box = ui.Rect.new(x, a.y + 30.0, w, h)
+            let list = ui.Rect.new(box.x + 8.0, box.y + 72.0, box.w - 16.0, h - 80.0)
+            let fits = std.num.max((list.h / ITEM).to_u64(), 1)
+            let first = std.num.min(s.item.saturating_sub(fits / 2), s.found.len().saturating_sub(fits))
+            bfiles.paint.over_all(mut v, box) { mut v =>
+                bfiles.paint.draw_field(mut v, ui.Rect.new(box.x + 18.0, box.y + 14.0, box.w - 36.0, 50.0), title, s.line, "${if s.found.is_empty() { 0 } else { s.item + 1 }}/${s.found.len()}", true)
+                for i in first..std.num.min(first + fits, s.found.len()) {
+                    let it = s.items[s.found[i]]
+                    let at = ui.Rect.new(list.x, list.y + (i - first).to_f32() * ITEM, list.w, ITEM)
+                    if i == s.item { bfiles.paint.fill(mut v, at, bfiles.paint.SELECTED, 6.0) }
+                    let room = if it.detail.is_empty() { 0.0f32 } else { std.f32.min(count(it.detail).to_f32() * 7.4 + 14.0, at.w * 0.55) }
+                    bfiles.paint.write(mut v, it.text, ui.Rect.new(at.x + 10.0, at.y + 4.0, at.w - room - 20.0, 18.0), bfiles.paint.INK, bfiles.paint.NAME)
+                    bfiles.paint.write(mut v, it.detail, ui.Rect.new(at.x + at.w - room - 8.0, at.y + 4.0, room, 18.0), GRAY, ui.Font { size_pt: 13.0, align: .Right })
+                }
+            }
+        }
+    }
+}

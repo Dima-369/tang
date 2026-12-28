@@ -338,7 +338,7 @@ priv fn term_key(key: ui.KeyIn) -> Option<vt.Key> {
     }
 }
 
-priv fn term_input(ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> {
+fn term_input(ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> {
     let c: u32 = 'c'
     let l: u32 = 'l'
     match ev.kind {
@@ -770,7 +770,7 @@ priv fn follow(mut script: bfiles.script.Script, now: u64, mut w: ui.Scene<bfile
     true
 }
 
-priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfiles.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfiles.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, bfiles.agents_work.Native, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "bfiles", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -801,6 +801,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     let read_at: u64 = 0
     let kept_at: u64 = 0
     load(mut d.app)
+    let agents = bfiles.agents.Engine.open(home)
     let shells: Vec<ui.terminal.LocalSession> = []
     let wake: Option<ui.FdWake> = .None
     let b = Busy {}
@@ -845,6 +846,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
                 source.error = ""
             }
         }
+        changed = bfiles.agents.serve(mut d.app.apps.agents, mut agents, settings.agents, sh, now) || changed
         changed = serve(mut d, settings) || changed
         // Not after every key.
         if d.app.is_dirty && now - kept_at > KEEP_NS {
@@ -917,6 +919,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     let last_name = d.app.panes[d.app.active].files.name()
     if !last_name.is_empty() { d.app.remembered.insert(last_dir, last_name); d.app.is_dirty = true }
     keep(mut d.app)
+    agents.close(mut d.app.apps.agents)
     say_times(mut frames)
     for shell in move shells { let _ = shell.kill_and_close() }
     std.sync.Channel.close(makers.photos)
@@ -938,7 +941,7 @@ priv fn serve(mut _d: bfiles.paint.Desk, _settings: bfiles.settings.Settings) ->
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, bfiles.agents_work.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()

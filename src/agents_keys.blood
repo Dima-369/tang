@@ -1,0 +1,894 @@
+/// The keys and the mouse of the agents app.
+namespace bfiles.agents
+
+/// The keys of the jump hints, the threads come first.
+pub const HINTS: str = "dhtnsfgcrbmwv"
+const FOUND_MAX: u64 = 200
+pub const ITEM: f32 = 26.0
+
+/// It gets every key, also Space, the digits and `w`, like while someone types.
+pub fn State.takes_text(s: State) -> bool { !(s.dialog is .Nothing) || s.hints || s.typed_term() is .Some(_) }
+
+priv fn letter(key: ui.KeyIn) -> str {
+    let name = ""
+    if key is .Char { ch } { std.text.push_char(mut name, std.text.Char.check(ch) ?? '?') }
+    std.text.lower(name)
+}
+
+/// Keys with Cmd which the window has too, but not while this app is shown.
+pub fn State.takes_key(_s: State, ev: ui.InputEvent) -> bool {
+    let .Key { key, .. } = ev.kind else { return false }
+    if key is .F { n: 3 } { return true }
+    if !ev.mods.cmd { return false }
+    match letter(key) { "t" | "w" | "f" => true, _ => false }
+}
+
+/// The keys after Space, like "t i". False when the window has to do it.
+pub fn State.leader(mut s: State, keys: str) -> bool {
+    match keys {
+        "t i" => s.pick_changed()
+        "t g" => { let dir = s.dir(); if !dir.is_empty() { s.open_pick("Find a file of ${name_of(dir)}", .File); s.ask_work(.Files { dir }) } }
+        "t q" => s.close_tab()
+        "l" => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(bfiles.frame.say("Copied ${s.short(p)}")) }
+        "m" => if s.path() is .Some(p) { s.asks.push(.Show { path: p }) }
+        "w u" => s.ask_revert()
+        "d" => s.to_edge(false)
+        "b" => s.to_edge(true)
+        _ => return false
+    }
+    true
+}
+
+fn State.to_edge(mut s: State, end: bool) {
+    if s.focus == .Tabs {
+        s.move_to(if end { 1_000_000_000 } else { 0 })
+        return
+    }
+    let rows = s.rows()
+    if !rows.is_empty() { s.select(rows[if end { rows.len() - 1 } else { 0 }]) }
+}
+
+/// `area` is below the title of the pane.
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<bfiles.frame.Ask> {
+    s.area = area
+    match ev.kind {
+        .Blur => s.has_keys = false
+        .Text { .. } | .Key { .. } | .Down { .. } | .Focus => s.has_keys = true
+        _ => {}
+    }
+    if !(s.dialog is .Nothing) { s.dialog_input(ev) } else {
+        match ev.kind {
+            .Down { button, clicks } => s.down(ev, button, clicks)
+            .Move => s.moved(ev)
+            .Up { button } => s.released(ev, button)
+            .Wheel { dy, precise, .. } => s.wheel(ev, dy, precise)
+            .Text { text } => s.text(ev, text)
+            .Key { key, repeat } => s.key(ev, key, repeat)
+            _ => {}
+        }
+    }
+    std.mem.replace(mut s.asks, [])
+}
+
+fn State.text(mut s: State, ev: ui.InputEvent, text: str) {
+    if s.hints {
+        s.hints = false
+        let targets = s.targets()
+        for (key, to) in targets { if key == text { s.select(to); return } }
+        return
+    }
+    if s.typed_term() is .Some(id) {
+        if s.term_at(id) is .Some(i) { if bfiles.term_input(ev) is .Some(input) { s.give(i, input) } }
+        return
+    }
+    for ch in letters(text) { if s.focus == .Tabs { s.tab_key(ch) } else { s.side_key(ch) } }
+}
+
+/// More than one only in a slow frame and in scripts.
+priv fn letters(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 1..text.len() + 1 { if i == text.len() || std.text.is_char_boundary(text, i) { out.push(text[from..i].clone()); from = i } }
+    out
+}
+
+/// The hint keys: first the threads in their order, then the projects which show none.
+pub fn State.targets(s: State) -> Vec<(str, str)> {
+    let rows = s.rows()
+    let all: Vec<str> = [r.clone() for r in rows if !r.starts_with("/")]
+    for r in rows { if r.starts_with("/") { all.push(r.clone()) } }
+    [(HINTS[i..i + 1].clone(), all[i].clone()) for i in 0..std.num.min(all.len(), HINTS.len())]
+}
+
+fn State.key(mut s: State, ev: ui.InputEvent, key: ui.KeyIn, repeat: bool) {
+    s.hints = false
+    let ch = letter(key)
+    let m = ev.mods
+    // Everywhere.
+    if m.cmd && m.shift && ch == "t" { s.recent_thread(); return }
+    if m.cmd && m.shift && ch == "g" { s.new_thread(); return }
+    if m.cmd && m.opt && (key is .Left || key is .Right) {
+        let right = key is .Right
+        if s.focus == .Sidebar { s.reorder(!right) } else { s.next_tab(right) }
+        return
+    }
+    if m.cmd && !m.shift && !m.opt {
+        match ch {
+            "s" => { s.toggle_zoom(); return }
+            "e" => { s.to_changes(); return }
+            "g" => { if s.focus == .Tabs { s.go_terminal() } else { s.go(.Tabs) }; return }
+            "f" => { let dir = s.dir(); if !dir.is_empty() { s.asks.push(.Show { path: dir }) }; return }
+            _ => {}
+        }
+    }
+    if m.shift && key is .Escape { s.toggle_zoom(); return }
+    let typed = s.typed_term()
+    if typed is .Some(id) { s.term_key(id, ev, key, ch, repeat); return }
+    if s.focus == .Sidebar { s.side_command(ev, key, ch) } else { s.tab_command(ev, key, ch) }
+}
+
+// The terminal.
+
+fn State.term_key(mut s: State, id: str, ev: ui.InputEvent, key: ui.KeyIn, ch: str, repeat: bool) {
+    let m = ev.mods
+    if key is .Escape && !m.cmd { s.go(.Sidebar); return }
+    let i = s.term_at(id)
+    if m.cmd && ch == "w" {
+        // A held key, or the one which has just left the changes, must not end a thread.
+        if repeat { return }
+        if s.focus == .Tabs { s.close_tab() } else if s.now.saturating_sub(s.left_changes) > SECOND || s.left_changes == 0 { s.close_threads([id.clone()]) }
+        return
+    }
+    let .Some(at) = i else { return }
+    if !s.terms[at].note.is_empty() { if key is .Enter { s.terms[at].note = "" }; return }
+    if key is .F { n: 3 } || (m.cmd && (key is .Escape || ch == "l")) { s.give(at, .Key(vt.KeyEvent { key: .Escape })); return }
+    if m.cmd {
+        match ch {
+            "c" => s.give(at, .Key(vt.KeyEvent { key: .PageUp }))
+            "t" => s.give(at, .Key(vt.KeyEvent { key: .PageDown }))
+            "v" => s.wishes.push(.Paste { term: id.clone() })
+            _ => {}
+        }
+        return
+    }
+    if bfiles.term_input(ev) is .Some(input) { s.give(at, input) }
+}
+
+fn State.go_terminal(mut s: State) {
+    if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else { s.go(.Sidebar) }
+}
+
+fn State.toggle_zoom(mut s: State) {
+    let .Some(i) = s.thread_at(s.pick) else { return }
+    let is_tabs = s.focus == .Tabs
+    s.threads[i].zoom = if s.threads[i].zoom != .Both { .Both } else if is_tabs { .Tabs } else { .Terminal }
+}
+
+// The sidebar.
+
+fn State.side_key(mut s: State, ch: str) {
+    match ch {
+        "t" => s.step(1)
+        "c" => s.step(-1)
+        "m" => s.to_strong(1)
+        "v" => s.to_strong(-1)
+        "l" => s.hints = !s.targets().is_empty()
+        "o" => s.new_thread()
+        "b" => s.pick_thread()
+        "s" => s.pick_text()
+        "h" => s.fold(true)
+        "n" => s.fold(false)
+        "d" => s.ask_close()
+        "x" => s.ask_close_project()
+        "a" => { s.open_pick("Add a project, a directory of zoxide or a typed path", .Project); s.ask_work(.Dirs) }
+        "g" => s.go(.Tabs)
+        "r" => if s.thread_at(s.pick) is .Some(i) {
+            s.line = bfiles.app.Line.of(s.threads[i].name)
+            let id = s.pick.clone()
+            s.dialog = .Rename { id }
+        }
+        "u" => { let dir = s.dir(); s.look_again(dir) }
+        "f" => { let dir = s.dir(); if !dir.is_empty() { s.asks.push(.Show { path: dir }) } }
+        _ => {}
+    }
+}
+
+fn State.side_command(mut s: State, ev: ui.InputEvent, key: ui.KeyIn, ch: str) {
+    let term = s.term_at(s.pick)
+    match key {
+        .Down => s.step(1)
+        .Up => s.step(-1)
+        .Enter => if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else if s.dir().is_empty() { s.side_key("a") } else { s.go(.Tabs) }
+        .F { n: 3 } => if s.thread_at(s.pick) is .Some(i) { s.threads[i].zoom = .Terminal; s.go(.Terminal) } else { s.new_thread() }
+        .Escape if ev.mods.cmd => if term is .Some(i) { s.give(i, .Key(vt.KeyEvent { key: .Escape })); s.go(.Terminal) }
+        _ => if ev.mods.cmd {
+            if term is .Some(i) {
+                match ch {
+                    "c" => s.give(i, .Key(vt.KeyEvent { key: .PageUp }))
+                    "t" => s.give(i, .Key(vt.KeyEvent { key: .PageDown }))
+                    "v" => { let id = s.pick.clone(); s.wishes.push(.Paste { term: id }) }
+                    "l" => { s.give(i, .Key(vt.KeyEvent { key: .Escape })); s.go(.Terminal) }
+                    "w" => s.ask_close()
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// The threads which work or have something new. Without one it is the thread used before.
+fn State.to_strong(mut s: State, by: i64) {
+    let rows = s.rows()
+    let n = rows.len().to_i64()
+    let at = (rows.index_of(s.pick) catch { _ => 0 }).to_i64()
+    for k in 1..n {
+        let row = rows[((at + by * k + n * 2) % n).to_u64()].clone()
+        if s.thread_at(row) is .Some(i) { if s.is_strong(i) { s.select(row); return } }
+    }
+    s.recent_thread()
+}
+
+/// The threads, the last used ones first.
+fn State.by_use(s: State) -> Vec<u64> {
+    let out: Vec<u64> = [i for i in 0..s.threads.len()]
+    let uses: Vec<u64> = [t.used for t in s.threads]
+    let done = false
+    while !done {
+        done = true
+        for k in 1..out.len() { if uses[out[k]] > uses[out[k - 1]] { out.swap(k, k - 1); done = false } }
+    }
+    out
+}
+
+fn State.recent_thread(mut s: State) {
+    for i in s.by_use() {
+        if s.threads[i].id == s.pick { continue }
+        let id = s.threads[i].id.clone()
+        s.unfold_of(id)
+        s.select(id)
+        return
+    }
+    s.asks.push(bfiles.frame.say("No other thread"))
+}
+
+fn State.unfold_of(mut s: State, id: str) {
+    if s.thread_at(id) is .Some(i) { if s.project_at(s.threads[i].dir) is .Some(p) { s.projects[p].folded = false } }
+}
+
+fn State.fold(mut s: State, does: bool) {
+    let dir = s.dir()
+    let .Some(p) = s.project_at(dir) else { return }
+    if s.projects[p].folded == does { return }
+    s.projects[p].folded = does
+    s.is_dirty = true
+    if does { s.select(dir) } else if s.pick == dir {
+        let all = s.threads_of(dir)
+        if !all.is_empty() { let id = s.threads[all[0]].id.clone(); s.select(id) }
+    }
+}
+
+/// Moves the thread in its project, or the project.
+fn State.reorder(mut s: State, down: bool) {
+    if s.thread_at(s.pick) is .Some(i) {
+        let all = s.threads_of(s.threads[i].dir)
+        let k = all.index_of(i) catch { _ => 0 }
+        if down && k + 1 < all.len() { s.threads.swap(i, all[k + 1]) } else if !down && k > 0 { s.threads.swap(i, all[k - 1]) }
+    } else if s.project_at(s.pick) is .Some(p) {
+        if down && p + 1 < s.projects.len() { s.projects.swap(p, p + 1) } else if !down && p > 0 { s.projects.swap(p, p - 1) }
+    }
+    s.is_dirty = true
+}
+
+fn State.ask_close(mut s: State) {
+    let act: Act = .CloseThreads { ids: [s.pick.clone()] }
+    if s.thread_at(s.pick) is .Some(i) {
+        s.dialog = .Confirm { title: "Close the thread ${s.title(i)}?", text: "Its terminal stops, its content is gone", button: "Close", act }
+        return
+    }
+    let dir = s.dir()
+    let ids: Vec<str> = [s.threads[i].id.clone() for i in s.threads_of(dir)]
+    if ids.is_empty() { s.ask_close_project(); return }
+    let what = if ids.len() == 1 { "its agent terminal" } else { "all its ${ids.len()} agent terminals" }
+    s.dialog = .Confirm { title: "Close $what in ${name_of(dir)}?", text: "Everything running in them stops, their content is gone", button: "Close", act: .CloseThreads { ids } }
+}
+
+fn State.ask_close_project(mut s: State) {
+    let dir = s.dir()
+    if dir.is_empty() { return }
+    let n = s.threads_of(dir).len()
+    let title = "Close the project ${name_of(dir)}${if n == 0 { "" } else if n == 1 { " and STOP its 1 thread" } else { " and STOP all its $n threads" }}?"
+    let text = if n == 0 { "It leaves the sidebar, no files are deleted" } else { "What runs in the terminals is gone, they leave the sidebar with it, no files are deleted" }
+    s.dialog = .Confirm { title, text, button: "Close", act: .CloseProject { dir } }
+}
+
+// The tabs.
+
+fn State.next_tab(mut s: State, right: bool) {
+    let .Some(d) = s.desk() else { return }
+    let n = s.desks[d].tabs.len()
+    s.desks[d].tab = (s.desks[d].tab + (if right { 1 } else { n - 1 })) % n
+}
+
+fn State.to_changes(mut s: State) {
+    if s.desk() is .Some(d) { s.desks[d].tab = 0; s.go(.Tabs) }
+}
+
+fn State.close_tab(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    let t = s.desks[d].tab
+    if t == 0 {
+        if s.focus == .Tabs && s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else { s.asks.push(bfiles.frame.say("The uncommitted changes stay, only the other tabs close")) }
+        return
+    }
+    let id = s.tab_term()
+    s.drop_tab(d, t)
+    if id is .Some(x) { s.drop_terms([x.clone()]); s.ask_work(.Kill { names: [x.clone()] }) }
+}
+
+fn State.new_terminal_tab(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    let id = "tab-${s.fresh()}"
+    s.desks[d].tabs.push(Tab { kind: .Term { id } })
+    s.desks[d].tab = s.desks[d].tabs.len() - 1
+    s.is_dirty = true
+    s.go(.Tabs)
+}
+
+/// `line` begins at 1, 0 stays where the cursor was.
+fn State.open_file(mut s: State, path: str, line: u64) {
+    let .Some(d) = s.desk() else { return }
+    s.go(.Tabs)
+    for t in 0..s.desks[d].tabs.len() {
+        if s.desks[d].tabs[t].kind is .File { path: own } && own == path {
+            s.desks[d].tab = t
+            s.desks[d].tabs[t].line = line
+            s.desks[d].tabs[t].page = .None
+            return
+        }
+    }
+    s.desks[d].tabs.push(Tab { kind: .File { path: path.clone() }, line })
+    s.desks[d].tab = s.desks[d].tabs.len() - 1
+    s.is_dirty = true
+}
+
+/// The file of the open tab, in the changes the one at the cursor.
+fn State.path(s: State) -> Option<str> {
+    let k = s.desks[s.desk()?]
+    match k.tabs[k.tab].kind {
+        .File { path } => .Some(path.clone())
+        .Term { .. } => .Some(k.dir.clone())
+        .Changes => {
+            let .Some(l) = k.look else { return .Some(k.dir.clone()) }
+            let at = k.tabs[0].at
+            if at >= k.spots.len() { return .Some(k.dir.clone()) }
+            .Some(bfiles.files.join(l.root, l.files[k.spots[at].file].path))
+        }
+    }
+}
+
+fn State.move_to(mut s: State, to: u64) {
+    let .Some(d) = s.desk() else { return }
+    let last = s.desks[d].len().saturating_sub(1)
+    let k = s.desks[d].tab
+    s.desks[d].tabs[k].at = std.num.min(to, last)
+    s.desks[d].tabs[k].follows = true
+    // The gap below a file is no line.
+    if k == 0 && !s.desks[d].spots.is_empty() && s.desks[d].spots[s.desks[d].tabs[0].at].row == -2 { s.desks[d].tabs[0].at = std.num.min(s.desks[d].tabs[0].at + 1, last) }
+}
+
+fn State.move_by(mut s: State, by: i64) {
+    let .Some(d) = s.desk() else { return }
+    let at = s.desks[d].tabs[s.desks[d].tab].at.to_i64() + by
+    let on_gap = s.desks[d].tab == 0 && at > 0 && at.to_u64() < s.desks[d].spots.len() && s.desks[d].spots[at.to_u64()].row == -2
+    s.move_to(std.num.max(if on_gap && by < 0 { at - 1 } else { at }, 0).to_u64())
+}
+
+/// The next or previous group of changed lines. In a file they are those of the uncommitted changes.
+fn State.jump_change(mut s: State, down: bool) {
+    let .Some(d) = s.desk() else { return }
+    let starts = s.desks[d].starts()
+    let at = s.desks[d].tabs[s.desks[d].tab].at
+    if down { for x in starts { if x > at { s.move_to(x); return } } } else {
+        let best: Option<u64> = .None
+        for x in starts { if x < at { best = .Some(x) } }
+        if best is .Some(x) { s.move_to(x); return }
+    }
+    s.asks.push(bfiles.frame.say(if down { "No next change" } else { "No previous change" }))
+}
+
+/// Where groups of changed lines begin in the open tab.
+pub fn Desk.starts(d: Desk) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let .Some(l) = d.look else { return out }
+    if d.tab == 0 {
+        for i in 0..d.spots.len() {
+            let p = d.spots[i]
+            if p.row == -1 && d.is_folded(l.files[p.file]) { out.push(i) }
+            if p.row < 0 || !is_change(l.files[p.file], p.row) { continue }
+            if p.row == 0 || !is_change(l.files[p.file], p.row - 1) { out.push(i) }
+        }
+        return out
+    }
+    let last: u64 = 0
+    for (line, _) in d.marks() {
+        if out.is_empty() || line > last + 1 { out.push(line) }
+        last = line
+    }
+    out
+}
+priv fn is_change(f: bfiles.agents_diff.File, row: i64) -> bool { let k = f.rows[row.to_u64()].kind; k == .Added || k == .Removed }
+
+/// The changed lines of the open file, from 0. The second is false where lines were only removed.
+pub fn Desk.marks(d: Desk) -> Vec<(u64, bool)> {
+    let out: Vec<(u64, bool)> = []
+    let .Some(l) = d.look else { return out }
+    let .File { path } = d.tabs[d.tab].kind else { return out }
+    for f in l.files {
+        if bfiles.files.join(l.root, f.path) != path { continue }
+        let next: u32 = 1
+        for r in f.rows {
+            if r.new > 0 { next = r.new + 1 }
+            if r.kind == .Added { out.push((r.new.to_u64() - 1, true)) } else if r.kind == .Removed {
+                let at = next.to_u64() - 1
+                let is_there = if out.is_empty() { false } else { out[out.len() - 1].0 == at }
+                if !is_there { out.push((at, false)) }
+            }
+        }
+    }
+    out
+}
+
+fn State.tab_key(mut s: State, ch: str) {
+    let .Some(d) = s.desk() else { return }
+    let k = s.desks[d].tab
+    match ch {
+        "t" => s.move_by(1)
+        "c" => s.move_by(-1)
+        "m" => s.move_by(6)
+        "v" => s.move_by(-6)
+        "n" => s.desks[d].tabs[k].left += 8
+        "h" => s.desks[d].tabs[k].left = s.desks[d].tabs[k].left.saturating_sub(8)
+        "d" => s.desks[d].tabs[k].left = 0
+        "z" => s.toggle_fold()
+        "y" => { let at = s.desks[d].tabs[k].at; s.desks[d].tabs[k].from = if s.desks[d].tabs[k].from is .Some(_) { Option<u64>.None } else { .Some(at) } }
+        "j" => s.copy_lines()
+        "b" => { s.line = bfiles.app.Line.of(s.query); s.dialog = .Find }
+        "+" => s.new_terminal_tab()
+        _ => {}
+    }
+}
+
+fn State.tab_command(mut s: State, ev: ui.InputEvent, key: ui.KeyIn, ch: str) {
+    let .Some(d) = s.desk() else { if key is .Escape { s.go(.Sidebar) }; return }
+    let k = s.desks[d].tab
+    let page = (page_of(s.places().tabs).h / ROW).to_i64()
+    match key {
+        .Escape => if s.desks[d].tabs[k].from is .Some(_) { s.desks[d].tabs[k].from = .None } else { s.go(.Sidebar) }
+        .Down => s.move_by(1)
+        .Up => s.move_by(-1)
+        .PageDown => s.move_by(page - 2)
+        .PageUp => s.move_by(2 - page)
+        .Enter => s.enter_line()
+        .F { n: 3 } => s.go_terminal()
+        _ => {
+            if ev.mods.ctrl && ch == "t" { s.jump_change(true) }
+            if ev.mods.ctrl && ch == "c" { s.jump_change(false) }
+            if ev.mods.cmd {
+                match ch {
+                    "c" => s.copy_lines()
+                    "t" => s.move_by(page / 2)
+                    "w" => s.close_tab()
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// The file of the line in a tab, or a file in the text editor.
+fn State.enter_line(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    let .Some(path) = s.path() else { return }
+    if s.desks[d].tabs[s.desks[d].tab].kind is .File { .. } { s.asks.push(.Edit { path }); return }
+    let .Some(l) = s.desks[d].look else { return }
+    let at = s.desks[d].tabs[0].at
+    if at >= s.desks[d].spots.len() { return }
+    let p = s.desks[d].spots[at]
+    let f = l.files[p.file]
+    if f.status == .Deleted { s.asks.push(bfiles.frame.say("The file is deleted")); return }
+    let line: u64 = 0
+    if p.row >= 0 {
+        // A removed line has no place in the file, so it is the next one.
+        for r in p.row.to_u64()..f.rows.len() { if f.rows[r].new > 0 { line = f.rows[r].new.to_u64(); break } }
+    }
+    s.open_file(path, line)
+}
+
+fn State.toggle_fold(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    if s.desks[d].tab != 0 { return }
+    let (path, _) = s.desks[d].place()
+    let .Some(l) = s.desks[d].look else { return }
+    for f in l.files {
+        if f.path != path { continue }
+        let next = !s.desks[d].is_folded(f)
+        s.desks[d].folds.insert(path.clone(), next)
+        s.desks[d].lay_out()
+        s.desks[d].go_to(path, -1)
+        return
+    }
+}
+
+/// The text of a row, as it is copied and searched.
+pub fn Desk.text(d: Desk, i: u64) -> str {
+    if d.tab == 0 {
+        let .Some(l) = d.look else { return "" }
+        let p = d.spots[i]
+        return if p.row == -1 { l.files[p.file].path.clone() } else if p.row < 0 { "" } else { l.files[p.file].rows[p.row.to_u64()].text.clone() }
+    }
+    if d.tabs[d.tab].page is .Some(p) { p.lines[i].clone() } else { "" }
+}
+
+/// The selected lines, or the one of the cursor.
+fn State.copy_lines(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    let k = s.desks[d]
+    if k.len() == 0 { return }
+    let t = k.tabs[k.tab]
+    let from = t.from ?? t.at
+    let (a, b) = (std.num.min(from, t.at), std.num.max(from, t.at))
+    let lines: Vec<str> = [k.text(i) for i in a..b + 1]
+    s.asks.push(.Copy { text: std.text.join(lines, "\n") })
+    s.asks.push(bfiles.frame.say(if a == b { "Copied the line" } else { "Copied ${b - a + 1} lines" }))
+    s.desks[d].tabs[s.desks[d].tab].from = .None
+}
+
+fn State.ask_revert(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    let k = s.desks[d]
+    let .Some(l) = k.look else { return }
+    let hit: Option<(u64, u64)> = .None
+    if k.tab == 0 {
+        if k.tabs[0].at < k.spots.len() { let p = k.spots[k.tabs[0].at]; if p.row >= 0 { hit = .Some((p.file, p.row.to_u64())) } }
+    } else if k.tabs[k.tab].kind is .File { path } {
+        let line = k.tabs[k.tab].at.to_u32() + 1
+        for f in 0..l.files.len() {
+            if bfiles.files.join(l.root, l.files[f].path) != path { continue }
+            for r in 0..l.files[f].rows.len() { if l.files[f].rows[r].new == line { hit = .Some((f, r)) } }
+        }
+    }
+    let .Some((f, r)) = hit else { s.asks.push(bfiles.frame.say("There is no change at the cursor")); return }
+    let .Some(patch) = bfiles.agents_diff.patch_of(l.files[f], r) else { s.asks.push(bfiles.frame.fail("Only changed lines of a file which git knows can be taken back")); return }
+    let name = l.files[f].path.clone()
+    let dir = l.root.clone()
+    s.dialog = .Confirm { title: "Take back this change in ${bfiles.files.last(name)}?", text: "The lines around the cursor are like in the last commit again", button: "Take back", act: .Revert { dir, patch } }
+}
+
+// The mouse.
+
+priv fn is_in(r: ui.Rect, x: f32, y: f32) -> bool { r.w > 0.0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+/// The titles of the tabs and their places.
+pub fn State.tab_places(s: State, bar: ui.Rect) -> Vec<ui.Rect> {
+    let .Some(d) = s.desk() else { return [] }
+    let out: Vec<ui.Rect> = []
+    let x = bar.x
+    for t in s.desks[d].tabs {
+        let title = s.tab_title(s.desks[d].dir, t)
+        let w = std.f32.min(title.len().to_f32() * 7.6 + 24.0, 260.0)
+        out.push(ui.Rect.new(x, bar.y, w, BAR))
+        x += w
+    }
+    // The last ones are only seen when they fit, so the open one moves into sight.
+    let open = out[s.desks[d].tab]
+    let over = std.f32.max(open.x + open.w - bar.x - bar.w, 0.0)
+    [ui.Rect.new(r.x - over, r.y, r.w, r.h) for r in out]
+}
+
+fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
+    let at = s.places()
+    if is_in(at.side, ev.x, ev.y) {
+        s.go(.Sidebar)
+        let (cells, _) = s.cells()
+        for c in cells {
+            let place = ui.Rect.new(at.side.x + c.at.x, at.side.y + c.at.y - s.side_scroll, c.at.w, c.at.h)
+            if !is_in(place, ev.x, ev.y) { continue }
+            let key = s.key_of(c)
+            if c.thread is .None {
+                let folded = s.projects[c.project].folded
+                if s.rows().contains(key) && s.pick != key && !folded { s.select(key) } else { s.select(key); s.fold(!folded) }
+            } else {
+                s.select(key)
+                if clicks > 1 { s.go(.Terminal) }
+            }
+            return
+        }
+        return
+    }
+    if is_in(at.tabs, ev.x, ev.y) && ev.y < at.tabs.y + BAR {
+        let places = s.tab_places(at.tabs)
+        for i in 0..places.len() { if is_in(places[i], ev.x, ev.y) { if s.desk() is .Some(d) { s.desks[d].tab = i } } }
+        s.go(.Tabs)
+        return
+    }
+    if is_in(at.term, ev.x, ev.y) { s.go(.Terminal) } else if is_in(at.tabs, ev.x, ev.y) { s.go(.Tabs) } else { return }
+    if s.typed_term() is .Some(id) {
+        s.drags = id.clone()
+        s.pointer(ev, id) { col, row, x, y => .PointerDown { button: mouse(button), col, row, x_pt: x, y_pt: y, clicks: if clicks >= 3 { .Triple } else if clicks == 2 { .Double } else { .Single }, mods: mods(ev.mods) } }
+        return
+    }
+    let page = page_of(at.tabs)
+    let .Some(d) = s.desk() else { return }
+    if s.focus == .Tabs && is_in(page, ev.x, ev.y) && s.desks[d].len() > 0 {
+        let k = s.desks[d].tab
+        s.move_to(((ev.y - page.y + s.desks[d].tabs[k].scroll) / ROW).to_u64())
+        s.desks[d].tabs[k].follows = false
+        s.desks[d].tabs[k].from = .None
+        if k == 0 && s.desks[d].spots[s.desks[d].tabs[0].at].row == -1 { s.toggle_fold() }
+        if clicks > 1 { s.enter_line() }
+    }
+}
+
+priv fn mouse(b: ui.Button) -> vt.MouseButton { match b { .Left => .Left, .Right => .Right, .Middle => .Middle } }
+priv fn mods(m: ui.Mods) -> vt.KeyMods { vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.ctrl } }
+
+/// Gives the terminal an input of the mouse, with the cell and the place in it.
+fn State.pointer(mut s: State, ev: ui.InputEvent, id: str, make: (u64, u64, f32, f32) -> ui.terminal.PaneInput) {
+    let (.Some(i), .Some(m)) = (s.term_at(id), s.metrics) else { return }
+    let .Some(size) = s.terms[i].size else { return }
+    for (own, at) in s.seen_terms() {
+        if own != id { continue }
+        let (x, y) = (ev.x - at.x, ev.y - at.y)
+        let (col, row) = m.hit_cell(x, y, size)
+        s.give(i, make(col, row, x, y))
+    }
+}
+
+fn State.moved(mut s: State, ev: ui.InputEvent) {
+    let id = s.drags.clone()
+    if id.is_empty() { return }
+    s.pointer(ev, id) { col, row, x, y => .PointerMove { col, row, x_pt: x, y_pt: y, mods: mods(ev.mods) } }
+}
+
+fn State.released(mut s: State, ev: ui.InputEvent, button: ui.Button) {
+    let id = std.mem.replace(mut s.drags, "")
+    if id.is_empty() { return }
+    s.pointer(ev, id) { col, row, x, y => .PointerUp { button: mouse(button), col, row, x_pt: x, y_pt: y, mods: mods(ev.mods) } }
+}
+
+fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, precise: bool) {
+    let at = s.places()
+    let by = if precise { dy } else { dy * ROW * 3.0 }
+    if is_in(at.side, ev.x, ev.y) {
+        let (_, end) = s.cells()
+        s.side_scroll = std.f32.max(std.f32.min(s.side_scroll + by, end - s.area.h), 0.0)
+        return
+    }
+    for (id, box) in s.seen_terms() {
+        if !is_in(box, ev.x, ev.y) { continue }
+        let .Some(i) = s.term_at(id) else { return }
+        s.wheel_rest += by
+        let lines = (s.wheel_rest / 16.0).to_i64()
+        if lines == 0 { return }
+        s.wheel_rest -= lines.to_f32() * 16.0
+        if lines < 0 { s.terms[i].is_scrolled = true }
+        s.pointer(ev, id) { col, row, x, y => .Scroll { delta_lines: lines, mods: mods(ev.mods), col, row, x_pt: x, y_pt: y } }
+        return
+    }
+    if is_in(page_of(at.tabs), ev.x, ev.y) && s.desk() is .Some(d) {
+        let k = s.desks[d].tab
+        s.desks[d].tabs[k].follows = false
+        s.desks[d].tabs[k].to += by
+        s.desks[d].tabs[k].scroll = std.f32.max(s.desks[d].tabs[k].scroll + by, 0.0)
+    }
+}
+
+// The dialogs.
+
+fn State.open_pick(mut s: State, title: str, use: Use) {
+    s.dialog = .Pick { title: title.clone(), use }
+    s.line = bfiles.app.Line {}
+    s.items = []
+    s.found = []
+    s.item = 0
+}
+
+pub fn State.offer(mut s: State, move items: Vec<Item>) {
+    s.items = move items
+    s.filter()
+}
+
+fn State.filter(mut s: State) {
+    let words = bfiles.search.terms(s.line.text)
+    let all: Vec<(u64, u64)> = []
+    for i in 0..s.items.len() { if bfiles.search.cost([s.items[i].text.clone(), s.items[i].detail.clone()], words) is .Some(c) { all.push((c, i)) } }
+    // Those which match the same stay in their order.
+    if !words.is_empty() { all.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }) }
+    all.truncate(FOUND_MAX)
+    s.found = [x.1 for x in all]
+    s.item = 0
+}
+
+fn State.pick_thread(mut s: State) {
+    if s.threads.is_empty() && s.projects.is_empty() { s.asks.push(bfiles.frame.say("No thread")); return }
+    s.open_pick("Jump to a thread or project", .Jump)
+    let items: Vec<Item> = []
+    let own: Option<Item> = .None
+    for i in s.by_use() {
+        let x = Item { text: s.title(i), detail: name_of(s.threads[i].dir), value: s.threads[i].id.clone() }
+        // Nobody jumps to where he is.
+        if s.threads[i].id == s.pick { own = .Some(x) } else { items.push(x) }
+    }
+    for p in s.projects { items.push(Item { text: name_of(p.dir), detail: s.short(p.dir), value: p.dir.clone() }) }
+    if own is .Some(x) { items.push(x.clone()) }
+    s.offer(move items)
+}
+
+fn State.pick_changed(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    let .Some(l) = s.desks[d].look else { return }
+    if l.files.is_empty() { s.asks.push(bfiles.frame.say("No uncommitted changes")); return }
+    let items: Vec<Item> = [Item { text: bfiles.files.last(f.path), detail: "+${f.added} −${f.removed}   ${bfiles.files.parent(f.path) ?? ""}", value: f.path.clone() } for f in l.files]
+    s.open_pick("Jump to a file of the uncommitted changes", .Changed)
+    s.offer(move items)
+}
+
+/// All lines of the changes and the open files of this project.
+fn State.pick_text(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    let items: Vec<Item> = []
+    if s.desks[d].look is .Some(l) {
+        for f in l.files {
+            items.push(Item { text: f.path.clone(), detail: "changed", value: bfiles.files.join(l.root, f.path) })
+            for r in f.rows { if r.new > 0 && !r.text.trim().is_empty() { items.push(Item { text: r.text.trim().clone(), detail: "${bfiles.files.last(f.path)}:${r.new}", value: bfiles.files.join(l.root, f.path), line: r.new.to_u64() }) } }
+        }
+    }
+    for t in s.desks[d].tabs {
+        let .File { path } = t.kind else { continue }
+        items.push(Item { text: bfiles.files.last(path), detail: "tab", value: path.clone() })
+        if t.page is .Some(p) { for i in 0..p.lines.len() { if !p.lines[i].trim().is_empty() { items.push(Item { text: p.lines[i].trim().clone(), detail: "${bfiles.files.last(path)}:${i + 1}", value: path.clone(), line: i + 1 }) } } }
+    }
+    s.open_pick("Search the open tabs and their texts", .Search)
+    s.offer(move items)
+}
+
+fn State.dialog_input(mut s: State, ev: ui.InputEvent) {
+    match ev.kind {
+        .Text { text } => if s.dialog is .Confirm { .. } { if text == "y" { s.confirm() } else if text == "n" { s.dialog = .Nothing } } else {
+            s.line.type_in(text)
+            if s.dialog is .Pick { .. } { s.filter() }
+        }
+        .Key { key, .. } => {
+            let ch = letter(key)
+            if key is .Escape { s.dialog = .Nothing; return }
+            if key is .Enter { s.confirm(); return }
+            if s.dialog is .Confirm { .. } { return }
+            if ev.mods.cmd && ch == "v" { s.wishes.push(.PasteLine); return }
+            let is_pick = s.dialog is .Pick { .. }
+            let down = key is .Down || (ev.mods.cmd && ch == "t")
+            let up = key is .Up || (ev.mods.cmd && ch == "c")
+            if is_pick && down { s.item = std.num.min(s.item + 1, s.found.len().saturating_sub(1)); return }
+            if is_pick && up { s.item = s.item.saturating_sub(1); return }
+            let was = s.line.text.clone()
+            s.line.key(key, ev.mods)
+            if is_pick && s.line.text != was { s.filter() }
+        }
+        _ => {}
+    }
+}
+
+/// The clipboard, in one line.
+pub fn State.paste_line(mut s: State, text: str) {
+    if s.dialog is .Nothing || s.dialog is .Confirm { .. } { return }
+    s.line.type_in(text.trim().replace("\n", " "))
+    if s.dialog is .Pick { .. } { s.filter() }
+}
+
+fn State.confirm(mut s: State) {
+    let was = std.mem.replace(mut s.dialog, .Nothing)
+    match was {
+        .Nothing => {}
+        .Rename { id } => if s.thread_at(id) is .Some(i) {
+            s.threads[i].name = s.line.text.trim().clone()
+            s.is_dirty = true
+        }
+        .Confirm { act, .. } => match act {
+            .CloseThreads { ids } => s.close_threads(ids)
+            .CloseProject { dir } => s.close_project(dir)
+            .Revert { dir, patch } => s.ask_work(.Revert { dir: dir.clone(), patch: patch.clone() })
+        }
+        .Find => {
+            s.query = s.line.text.clone()
+            s.find()
+        }
+        .Pick { use, .. } => s.picked(use)
+    }
+}
+
+fn State.picked(mut s: State, use: Use) {
+    if s.item >= s.found.len() {
+        let typed = s.line.text.trim().clone()
+        // Also a directory which zoxide does not know.
+        if use == .Project && (typed.starts_with("/") || typed.starts_with("~/")) { s.add_and_select(if typed.starts_with("~/") { "${s.home}${typed[1..typed.len()]}" } else { typed }) }
+        return
+    }
+    let it = s.items[s.found[s.item]].clone()
+    match use {
+        .Jump => { s.unfold_of(it.value); s.select(it.value); if s.thread_at(it.value) is .Some(_) { s.go(.Terminal) } }
+        .Changed => if s.desk() is .Some(d) {
+            s.to_changes()
+            s.desks[d].go_to(it.value, -1)
+        }
+        .File => if s.desk() is .Some(d) { let path = bfiles.files.join(s.desks[d].dir, it.value); s.open_file(path, 0) }
+        .Project => s.add_and_select(it.value)
+        .Search => { s.query = s.line.text.clone(); s.open_file(it.value, it.line) }
+    }
+}
+
+fn State.add_and_select(mut s: State, dir: str) {
+    s.add_project(dir)
+    s.select(s.projects[s.projects.len() - 1].dir)
+}
+
+/// The next line with the text, after the last one it starts at the first again.
+fn State.find(mut s: State) {
+    let q = std.text.lower(s.query)
+    let .Some(d) = s.desk() else { return }
+    let n = s.desks[d].len()
+    if q.is_empty() || n == 0 { return }
+    let at = s.desks[d].tabs[s.desks[d].tab].at
+    for k in 1..n + 1 {
+        let i = (at + k) % n
+        if std.text.lower(s.desks[d].text(i)).contains(q) { s.move_to(i); return }
+    }
+    s.asks.push(bfiles.frame.say("Nothing found"))
+}
+
+/// For the help dialog.
+pub const KEYS: [(str, str); 45] = [
+    ("T", "Next thread (sidebar)"),
+    ("C", "Previous thread (sidebar)"),
+    ("M", "Next thread which works or has something new"),
+    ("V", "Previous thread which works or has something new"),
+    ("Enter", "Go into the terminal, or the tabs of a project"),
+    ("Escape", "Back to the sidebar"),
+    ("L", "Jump to a thread with hints"),
+    ("O", "New thread"),
+    ("B", "Jump to a thread or project, the last used first"),
+    ("S", "Search the open tabs and their texts"),
+    ("H", "Fold the project"),
+    ("N", "Unfold the project"),
+    ("R", "Rename the thread"),
+    ("D", "Close the thread"),
+    ("X", "Close the project"),
+    ("A", "Add a project"),
+    ("G", "Go into the tabs"),
+    ("U", "Read the changes again"),
+    ("F", "Show the project in the file explorer"),
+    ("F3", "Go into the terminal; there it is Escape for the program"),
+    ("Cmd Escape", "Escape for the program"),
+    ("Cmd L", "Escape for the program"),
+    ("Cmd C", "Page up in the terminal"),
+    ("Cmd T", "Page down in the terminal"),
+    ("Cmd V", "Paste into the terminal"),
+    ("Cmd W", "Close the thread or tab"),
+    ("Cmd G", "Between the terminal and the tabs"),
+    ("Cmd E", "Uncommitted changes"),
+    ("Cmd S", "Only the terminal or the tabs, or both"),
+    ("Cmd F", "Show the project in the file explorer"),
+    ("Cmd Shift T", "Previous thread"),
+    ("Cmd Shift G", "New thread"),
+    ("Cmd Alt Right", "Next tab, in the sidebar move up"),
+    ("Cmd Alt Left", "Previous tab, in the sidebar move down"),
+    ("Ctrl T", "Next change (tabs)"),
+    ("Ctrl C", "Previous change (tabs)"),
+    ("Z", "Fold or unfold the file (tabs)"),
+    ("Y", "Select lines (tabs)"),
+    ("J", "Copy the lines (tabs)"),
+    ("+", "New terminal tab (tabs)"),
+    ("Space T I", "Jump to a changed file"),
+    ("Space T G", "Find a file of the project"),
+    ("Space T Q", "Close the tab"),
+    ("Space L", "Copy the path of the file"),
+    ("Space W U", "Take back the change at the cursor"),
+]

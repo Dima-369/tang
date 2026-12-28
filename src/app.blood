@@ -504,6 +504,10 @@ pub fn App.leader_text(s: App) -> str {
 fn App.leader_key(mut s: App, first: str, key: str) {
     s.leader = .Off
     let keys = if first.is_empty() { key.clone() } else { "$first $key" }
+    if s.apps.leader(s.program(), keys) is .Some(asks) {
+        for ask in asks { s.do_ask(ask) }
+        return
+    }
     match keys {
         "n" | "t" | "w" | "h" => s.leader = .Waits { first: key.clone() }
         "a" => s.switch_to(.Agents)
@@ -1247,7 +1251,7 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
             .Down { .. } => !inside(s.pane_rect(i), ev.x, ev.y)
             _ => false
         }
-        if !is_mine {
+        if !is_mine || s.apps.takes_key(s.program(), ev) {
             for ask in s.apps.input(s.program(), ev, s.app_area(i)) { s.do_ask(ask) }
             return
         }

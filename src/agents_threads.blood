@@ -1,0 +1,160 @@
+/// The threads and projects of the agents app, what is saved of them and which mark they have. Pure.
+namespace bfiles.agents_threads
+
+@derive(Copy, Eq, Show)
+pub enum Mark {
+    /// Its terminal ended, like after a restart of the Mac.
+    Gone
+    Shell
+    Runs
+    Waits
+    Works
+    /// The program shows its own sign, `glyph`.
+    Other
+}
+
+@derive(Copy, Eq, Show)
+pub enum Zoom { Both, Terminal, Tabs }
+
+pub struct Thread {
+    pub id: str
+    pub dir: str
+    /// Given by the user, else empty.
+    pub name: str = ""
+    pub title: str = ""
+    pub glyph: str = ""
+    pub mark: Mark = .Gone
+    pub session: str = ""
+    pub cwd: str = ""
+    /// The higher, the later it was shown.
+    pub used: u64 = 0
+    pub unread: bool = false
+    pub zoom: Zoom = .Both
+    /// Started by the app and not yet seen in tmux.
+    pub is_new: bool = false
+}
+
+pub struct Project {
+    pub dir: str
+    pub folded: bool = false
+    pub added: u64 = 0
+    pub removed: u64 = 0
+    pub has_binary: bool = false
+}
+
+/// What was open in the tabs: "file" or "term" and its path or id.
+pub struct Kept { pub dir: str, pub kind: str, pub value: str }
+
+pub struct Saved { pub projects: Vec<Project> = [], pub closed: Vec<str> = [], pub threads: Vec<Thread> = [], pub tabs: Vec<Kept> = [], pub pick: str = "" }
+
+/// The sign at the beginning of a title and the rest: "✳ Fix it". None without a sign.
+pub fn split_glyph(title: str) -> Option<(str, str)> {
+    if title.is_empty() || title.byte(0) < 0x80 { return .None }
+    let end: u64 = 1
+    while end < title.len() && !std.text.is_char_boundary(title, end) { end += 1 }
+    let glyph = title[0..end].clone()
+    // Letters with accents and those of other alphabets are below, signs begin at U+2000.
+    if glyph.byte(0) < 0xE2 || is_letter(glyph) { return .None }
+    // The selector for the form of an emoji belongs to the sign.
+    while title[end..title.len()].starts_with("\u{FE0F}") || title[end..title.len()].starts_with("\u{FE0E}") { end += 3 }
+    let digits = end
+    if glyph == "⏳" { while end < title.len() && title.byte(end) >= '0' && title.byte(end) <= '9' { end += 1 } }
+    if end >= title.len() || title.byte(end) != ' ' { return .None }
+    let rest = title[end..title.len()].trim().clone()
+    if rest.is_empty() { return .None }
+    .Some(("$glyph${title[digits..end]}", rest))
+}
+
+/// The letters of Asia, which have three bytes too.
+priv fn is_letter(ch: str) -> bool { ch.len() == 3 && ch.byte(0) >= 0xE3 && ch.byte(0) <= 0xED }
+
+fn is_shell(command: str) -> bool { match command { "fish" | "zsh" | "bash" | "sh" | "-fish" | "-zsh" | "-bash" | "-sh" | "login" | "" => true, _ => false } }
+
+/// The state which Claude writes counts more than the sign in the title.
+pub fn mark_of(glyph: str, s: bfiles.agents_work.Seen) -> Mark {
+    if glyph.starts_with("⏳") || glyph == "⏸" { return .Other }
+    if s.is_claude { return if s.is_busy { .Works } else { .Waits } }
+    if glyph == "✳" { return .Waits }
+    if glyph == "✓" || glyph == "?" { return .Other }
+    if !glyph.is_empty() {
+        // An emoji is a decoration, no state.
+        return if glyph.byte(0) >= 0xF0 { .Other } else { .Works }
+    }
+    if is_shell(s.command) { .Shell } else { .Runs }
+}
+
+/// True when something has changed which is seen or saved.
+pub fn Thread.take(mut t: Thread, s: bfiles.agents_work.Seen) -> bool {
+    let glyph = ""
+    let title = s.title.clone()
+    if split_glyph(s.title) is .Some(p) {
+        glyph = p.0.clone()
+        title = p.1.clone()
+    }
+    let mark = mark_of(glyph, s)
+    // The frames of a spinner are one sign, else each of them is a change.
+    if mark != .Other { glyph = "" }
+    let any = t.mark != mark || t.glyph != glyph || t.title != title || (s.is_claude && t.session != s.session) || t.is_new
+    t.mark = mark
+    t.glyph = glyph
+    t.title = title
+    t.is_new = false
+    if s.is_claude {
+        t.session = s.session.clone()
+        t.cwd = s.cwd.clone()
+    }
+    any
+}
+
+priv fn flat(text: str) -> str { text.replace("\t", " ").replace("\n", " ") }
+
+pub fn to_lines(s: Saved) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in s.projects { out.push("project\t${flat(p.dir)}\t${if p.folded { "1" } else { "0" }}") }
+    for c in s.closed { out.push("closed\t${flat(c)}") }
+    for t in s.threads { out.push("thread\t${t.id}\t${flat(t.dir)}\t${t.used}\t${t.session}\t${flat(t.cwd)}\t${flat(t.name)}\t${flat(t.title)}") }
+    for t in s.tabs { out.push("tab\t${flat(t.dir)}\t${t.kind}\t${flat(t.value)}") }
+    if !s.pick.is_empty() { out.push("pick\t${flat(s.pick)}") }
+    out
+}
+
+/// Only names which this app has made, they become arguments of tmux.
+pub fn is_id(id: str) -> bool { (id.starts_with("agent-") || id.starts_with("tab-")) && bfiles.agents_work.is_session(id) }
+
+pub fn of_lines(lines: Vec<str>) -> Saved {
+    let out = Saved {}
+    for line in lines {
+        let f: Vec<str> = []
+        for x in line.split("\t") { f.push(x.clone()) }
+        match f[0] {
+            "project" => if f.len() >= 3 { out.projects.push(Project { dir: f[1].clone(), folded: f[2] == "1" }) }
+            "closed" => if f.len() >= 2 { out.closed.push(f[1].clone()) }
+            "thread" => if f.len() >= 8 && is_id(f[1]) {
+                out.threads.push(Thread { id: f[1].clone(), dir: f[2].clone(), used: std.text.parse_u64(f[3]) catch { _ => 0 }, session: f[4].clone(), cwd: f[5].clone(), name: f[6].clone(), title: f[7].clone() })
+            }
+            "tab" => if f.len() >= 4 { out.tabs.push(Kept { dir: f[1].clone(), kind: f[2].clone(), value: f[3].clone() }) }
+            "pick" => if f.len() >= 2 { out.pick = f[1].clone() }
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// What runs in a new terminal. The shell stays when the command ends.
+pub fn command_of(shell: str, command: str) -> Vec<str> {
+    if command.trim().is_empty() { [shell.clone(), "-l"] } else { [shell.clone(), "-l", "-i", "-c", "$command; exec ${quoted(shell)} -l"] }
+}
+
+/// Waits for Enter, so that no old conversation goes on by itself after a restart of the Mac.
+pub fn paused(shell: str, command: str, t: Thread) -> Vec<str> {
+    let resumes = bfiles.agents_work.is_session(t.session) && !command.trim().is_empty()
+    let full = if resumes { "$command --resume ${t.session}" } else { command.clone() }
+    let what = if resumes { "Enter resumes the conversation." } else { "Enter starts it again." }
+    let script = "printf '\\033]0;⏸ %s\\007\\n  %s\\n\\n  Its terminal ended, like after a restart of the Mac.\\n  $what\\n' \"$1\" \"$1\"; read -r _; shift; exec \"$@\""
+    let title = if !t.name.is_empty() { t.name.clone() } else if !t.title.is_empty() { t.title.clone() } else { "Terminal" }
+    let out: Vec<str> = ["/bin/sh", "-c", script, "sh", title]
+    for a in command_of(shell, full) { out.push(a.clone()) }
+    out
+}
