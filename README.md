@@ -16,7 +16,7 @@ the left half of the screen and back. Above the panes is a line with the sound w
 It is light by day and dark from sunset to sunrise in Madrid (`[look]` in the settings), `Space W N` switches until the sun does.
 
 `R` and `S` move and copy to the directory of the other pane, `Space U` has the last used paths. Replaced files go to the trash.
-Settings are in `~/.config/bfiles/settings.toml` (`Space H S`), never in this repository. The history is beside it.
+Settings are in `~/.config/bfiles/settings.toml` (`Space H S`), never in this repository. It can be a link, like into private dotfiles. The history is beside it.
 
 Enter plays a sound (MP3, M4A, WAV, FLAC, OGG, Opus), Space - opens the player.
 

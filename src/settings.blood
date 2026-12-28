@@ -3,7 +3,7 @@
 /// Each version which could be read is kept in `backups` beside it. A value like "keychain:NAME" is read from the keychain.
 namespace bfiles.settings
 
-pub const TEMPLATE: str = r#"# Settings of bfiles. This file is only on this Mac, never in git, and only you can read it.
+pub const TEMPLATE: str = r#"# Settings of bfiles, with passwords and API keys: keep it out of public repositories.
 # It is read again as soon as it is saved, and every version is kept in ~/.config/bfiles/backups.
 #
 # Instead of a password you can write "keychain:NAME", after storing it once with:
@@ -191,7 +191,7 @@ pub fn secret(value: str) -> str needs { bfiles.mac.Mac } {
     std.text.from_utf8_lossy(out.view_of()[0..n])
 }
 
-/// Read again only after a change.
+/// Read again only after a change, also when the file is a link into the dotfiles.
 pub struct Source { changed: i64 = -1, pub error: str = "" }
 
 /// None when nothing has changed or the file is wrong, `error` then says why. Makes the file when there is none.
@@ -199,7 +199,7 @@ pub fn Source.look(mut s: Source, home: str) -> Option<Settings> needs { std.sys
     let file = path(home)
     let there = std.sys.Fs.exists(file) catch { _ => true }
     if !there { let _ = bfiles.store.save(file, TEMPLATE) }
-    let st = std.sys.Fs.stat(file) catch { _ => return .None }
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(file)) catch { _ => return .None }
     if st.modified.ns == s.changed { return .None }
     s.changed = st.modified.ns
     s.error = ""
