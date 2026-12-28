@@ -1,0 +1,298 @@
+/// The Residence Tracker of Kotlin Explorer: the trips on the left, on the right how many days are left in each country.
+/// Pure, `run.blood` reads and writes the file.
+namespace tang.residence
+
+const LINE: f32 = 19.0
+const PAD: f32 = 8.0
+const GAP: f32 = 2.0
+const FLAG_W: f32 = 48.0
+const HEAD: f32 = 44.0
+
+pub struct State {
+    pub trips: Vec<Trip> = []
+    pub picked: u64 = 0
+    /// Counts from the end of the last trip.
+    pub is_projected: bool = false
+    checked: Option<(i64, i64)> = .None
+    pub today: i64 = 0
+    /// Why the file can not be read, then nothing is written.
+    pub error: str = ""
+    pub is_loaded: bool = false
+    /// The file has to be written.
+    pub is_changed: bool = false
+    pub flags: Option<ui.ImageId> = .None
+    stays: Vec<Stay> = []
+    /// What is written below the trips and the countries, wrapped.
+    notes: Vec<Vec<str>> = []
+    warns: Vec<Vec<str>> = []
+    abouts: Vec<Vec<str>> = []
+    fitted: (f32, f32)
+    is_new: bool = true
+    list: tang.scroll.Scroll = tang.scroll.Scroll {}
+    side: tang.scroll.Scroll = tang.scroll.Scroll {}
+}
+
+pub fn State.new() -> State { State { fitted: (0.0, 0.0) } }
+
+fn State.day(s: State) -> i64 { if s.is_projected && !s.trips.is_empty() { s.trips[s.trips.len() - 1].to() } else { s.today } }
+
+/// What the file has. The first time the trip of today is selected.
+pub fn State.load(mut s: State, move all: Vec<Trip>) {
+    let id = if s.picked < s.trips.len() { s.trips[s.picked].id.clone() } else { "" }
+    s.trips = move all
+    if !s.is_loaded {
+        s.picked = 0
+        for i in 0..s.trips.len() { if s.trips[i].from() <= s.today { s.picked = i } }
+    } else { s.pick_id(id) }
+    s.is_loaded = true
+    s.error = ""
+    s.refresh()
+}
+
+priv fn State.pick_id(mut s: State, id: str) {
+    for i in 0..s.trips.len() { if s.trips[i].id == id { s.picked = i } }
+    if s.picked >= s.trips.len() { s.picked = s.trips.len().saturating_sub(1) }
+}
+
+fn State.refresh(mut s: State) { s.stays = stays(s.trips, s.day()); s.is_new = true }
+
+pub fn State.set_day(mut s: State, today: i64) { if s.today != today { s.today = today; s.refresh() } }
+
+// The places.
+
+struct Places { list: ui.Rect, side: ui.Rect, rows: ui.Rect, cards: ui.Rect }
+
+fn State.heads(s: State) -> Vec<(str, bool)> {
+    let day = s.day()
+    let n = left_of_year(day)
+    let out = [("${if s.is_projected { "Projektion ab ${tang.days.german(day)}: " } else { "" }}Noch $n ${if n == 1 { "Tag" } else { "Tage" }} bis 31.12. (Startdatum ausgeschlossen)", s.is_projected)]
+    if s.checked is .Some((a, b)) {
+        let all: Vec<str> = []
+        for t in s.trips {
+            let n = count(s.trips, t.country, a, b)
+            let text = "${t.country} $n"
+            if n > 0 && !all.contains(text) { all.push(text) }
+        }
+        out.push(("Geprüfter Bereich ${tang.days.german(a)} → ${tang.days.german(b)}: ${if all.is_empty() { "keine Reise" } else { std.text.join(all, ", ") }}", false))
+    }
+    out.push(("183-Tage-Regel: 182 Tage okay, ab 183 problematisch.", false))
+    out
+}
+
+fn State.places(s: State, area: ui.Rect) -> Places {
+    let left = std.f32.min((area.w - 36.0) * 0.45, 640.0)
+    let list = ui.Rect.new(area.x + 12.0, area.y, left, area.h)
+    let side = ui.Rect.new(list.x + left + 12.0, area.y, area.w - left - 36.0, area.h)
+    let top = HEAD + s.heads().len().to_f32() * 21.0 + 6.0
+    Places { list, side, rows: ui.Rect.new(list.x, area.y + HEAD, list.w, std.f32.max(area.h - HEAD - 8.0, 0.0)), cards: ui.Rect.new(side.x, area.y + top, side.w, std.f32.max(area.h - top - 8.0, 0.0)) }
+}
+
+fn State.row_h(s: State, i: u64) -> f32 { (2 + (if i < s.notes.len() { s.notes[i].len() + s.warns[i].len() } else { 0 })).to_f32() * LINE + PAD * 2.0 }
+
+fn State.tops(s: State) -> (Vec<f32>, f32) {
+    let out: Vec<f32> = []
+    let y: f32 = 0.0
+    for i in 0..s.trips.len() { out.push(y); y += s.row_h(i) + GAP }
+    (out, y)
+}
+
+const CARD: f32 = 62.0
+
+fn State.card_h(s: State, i: u64) -> f32 {
+    let .Some(r) = s.stays[i].rule else { return CARD + 8.0 }
+    CARD + 14.0 + ((if i < s.abouts.len() { s.abouts[i].len() } else { 0 }) + 1 + (if r.window == .Year { 1 } else { 0 })).to_f32() * LINE + 18.0
+}
+
+fn State.cards_h(s: State) -> f32 { let h: f32 = 0.0; for i in 0..s.stays.len() { h += s.card_h(i) }; h }
+
+/// Wraps the texts for the width.
+fn State.fit(mut s: State, face: tang.editor.face.Face, area: ui.Rect) -> bool {
+    let wanted = (area.w, face.space())
+    if !s.is_new && wanted == s.fitted { return false }
+    s.fitted = wanted
+    s.is_new = false
+    let at = s.places(area)
+    let day = s.day()
+    s.notes = [if t.notes is .Some(n) { if n.trim().is_empty() { Vec<str>.new() } else { tang.processes.wrapped(n, face, at.rows.w - FLAG_W - PAD * 2.0) } } else { Vec<str>.new() } for t in s.trips]
+    s.warns = [overlap_text(overlaps(s.trips, i, day)) for i in 0..s.trips.len()]
+    s.abouts = [if x.rule is .Some(r) { if r.is_quiet { Vec<str>.new() } else { tang.processes.wrapped(r.about, face, std.f32.min(at.cards.w, 680.0) - 24.0) } } else { Vec<str>.new() } for x in s.stays]
+    s.show_picked(area, true)
+    true
+}
+
+priv fn overlap_text(days: Vec<i64>) -> Vec<str> {
+    if days.is_empty() { return [] }
+    if days.len() == 1 { return ["↳ Reisetag: ${tang.days.german(days[0])}"] }
+    // Days one after the other are one part.
+    let parts: Vec<str> = []
+    let from = days[0]
+    for k in 0..days.len() {
+        if k + 1 < days.len() && days[k + 1] == days[k] + 1 { continue }
+        parts.push(if from == days[k] { tang.days.german(from) } else { "${tang.days.german(from)} – ${tang.days.german(days[k])}" })
+        if k + 1 < days.len() { from = days[k + 1] }
+    }
+    ["↳ Reisetage: ${std.text.join(parts, ", ")}"]
+}
+
+fn State.show_picked(mut s: State, area: ui.Rect, at_once: bool = false) {
+    if s.picked >= s.trips.len() { return }
+    let (tops, _) = s.tops()
+    let room = s.places(area).rows.h
+    let (top, h) = (tops[s.picked], s.row_h(s.picked))
+    s.list.center(top, h, room)
+    if at_once { let y = s.list.goal; s.list.jump(y) }
+}
+
+pub fn State.tick(mut s: State, dt: f32, area: ui.Rect, face: tang.editor.face.Face) -> bool {
+    let any = s.fit(face, area)
+    let at = s.places(area)
+    let (_, whole) = s.tops()
+    let cards = s.cards_h()
+    let a = s.list.tick(dt, whole - at.rows.h)
+    let b = s.side.tick(dt, cards - at.cards.h)
+    any || a || b
+}
+
+pub fn State.rest(s: State) -> u64 { if s.list.moves() || s.side.moves() { 8 } else { tang.app.LONG } }
+
+// The input.
+
+@derive(Copy, Eq)
+enum Does { Add, Edit, Delete, Project, Rule, Range, Down, Up, Top, Bottom }
+
+const KEYS: [tang.keys.Key<Does>; 10] = [
+    tang.keys.Key { on: "j", text: "Add new trip", does: .Add },
+    tang.keys.Key { on: "↵", text: "Edit selected trip", does: .Edit },
+    tang.keys.Key { on: "d", text: "Delete selected trip", does: .Delete },
+    tang.keys.Key { on: "p", text: "Toggle projected date, the end of the last trip", does: .Project },
+    tang.keys.Key { on: "f", text: "Copy country rule to clipboard", does: .Rule },
+    tang.keys.Key { on: "r", text: "Check date range", does: .Range },
+    tang.keys.Key { on: "t", text: "Go one trip down", does: .Down },
+    tang.keys.Key { on: "c", text: "Go one trip up", does: .Up },
+    tang.keys.Key { on: "↖", text: "", does: .Top },
+    tang.keys.Key { on: "↘", text: "", does: .Bottom },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Residence Tracker", KEYS)] }
+
+priv fn form(title: str, tag: str, move rows: Vec<tang.form.Row>) -> tang.frame.Ask { .Form { form: tang.form.Form { title: title.clone(), tag: tag.clone(), program: .Residence, rows: move rows } } }
+
+priv fn day_row(id: str, title: str, value: str) -> tang.form.Row { tang.form.Row { id: id.clone(), title: title.clone(), kind: .Day, value: value.clone(), is_needed: true } }
+
+/// With the ID of the trip as the tag, a new one has none.
+priv fn trip_form(title: str, t: Trip) -> tang.frame.Ask {
+    let travels = ["${x.1} ${x.2}" for x in TRAVELS]
+    form(title, "trip ${t.id}", [
+        tang.form.Row { id: "country", title: "Land", kind: .Pick, choices: [r.full() for r in RULES], allows_new: true, is_needed: true, value: if rule_of(t.country) is .Some((_, r)) { r.full() } else { t.country.clone() } },
+        tang.form.Row { id: "label", title: "Bezeichnung (optional)", value: t.label.clone() ?? "" },
+        tang.form.Row { id: "start", title: "Anreise (optional)", kind: .Pick, choices: travels.clone(), value: choice_of(t.startTravelType) },
+        tang.form.Row { id: "end", title: "Abreise (optional)", kind: .Pick, choices: travels, value: choice_of(t.endTravelType) },
+        day_row("startDate", "Startdatum", t.startDate),
+        day_row("endDate", "Enddatum", t.endDate),
+        tang.form.Row { id: "notes", title: "Notizen (optional)", value: t.notes.clone() ?? "" },
+    ])
+}
+
+fn State.run(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let trip: Option<Trip> = if s.picked < s.trips.len() { .Some(s.trips[s.picked].clone()) } else { .None }
+    match does {
+        .Add | .Edit | .Delete if !s.error.is_empty() => return [tang.frame.fail("The trips can not be read: ${s.error}")]
+        .Add => return [trip_form("Neuen Trip hinzufügen", Trip {})]
+        .Edit => return if trip is .Some(t) { [trip_form("Trip bearbeiten", t)] } else { [tang.frame.fail("No trip selected to edit")] }
+        .Delete => {
+            let .Some(t) = trip else { return [tang.frame.fail("No trip selected to delete")] }
+            let ask = tang.form.Form { title: "Trip löschen?", sub: "${t.country}: ${tang.days.german(t.from())} → ${tang.days.german(t.to())}", tag: "delete ${t.id}", program: .Residence, rows: [tang.form.Row { id: "yes", title: "Löschen", kind: .Button, value: "red" }] }
+            return [.Form { form: ask }]
+        }
+        .Project => { s.is_projected = !s.is_projected && !s.trips.is_empty(); s.refresh() }
+        .Rule => {
+            let row = tang.form.Row { id: "rule", title: "Copy country rule", kind: .Pick, choices: [r.full() for r in RULES], details: ["${r.most} Tage, ${r.window.title()}" for r in RULES] }
+            return [.Form { form: tang.form.Form { title: "Copy country rule", tag: "rule", program: .Residence, is_list: true, rows: [row] } }]
+        }
+        .Range => {
+            let (a, b) = s.checked ?? (s.today, s.today)
+            return [form("Datumsbereich prüfen", "range", [day_row("startDate", "Startdatum", tang.days.iso(a)), day_row("endDate", "Enddatum", tang.days.iso(b))])]
+        }
+        .Down => if s.picked + 1 < s.trips.len() { s.picked += 1; s.show_picked(area) }
+        .Up => if s.picked > 0 { s.picked -= 1; s.show_picked(area) }
+        .Top => { s.picked = 0; s.show_picked(area) }
+        .Bottom => { s.picked = s.trips.len().saturating_sub(1); s.show_picked(area) }
+    }
+    []
+}
+
+/// The line below the title while it is filled in.
+pub fn State.form_changed(s: State, mut form: tang.form.Form) {
+    if form.tag != "range" && form.tag != "trip " { return }
+    form.sub = ""
+    let .Some(a) = form.day("startDate") else { return }
+    let .Some(b) = form.day("endDate") else { return }
+    if b < a { form.sub = "Enddatum liegt vor Startdatum"; return }
+    if form.tag == "range" { form.sub = "${b - a + 1} ${if a == b { "Tag" } else { "Tage" }}, Enddatum inklusive"; return }
+    let .Some((_, r)) = rule_of(form.value("country")) else { return }
+    let (from, to) = span(.Some(r.clone()), s.today)
+    let new = Trip { country: r.name.clone(), startDate: form.value("startDate"), endDate: form.value("endDate") }
+    let all = s.trips.clone()
+    all.push(new.clone())
+    sort(mut all)
+    let left = std.num.max(r.most - count(all, r.name, from, to), 0)
+    form.sub = "${r.name}: +${count([new], r.name, from, to)} Tage, dann noch $left von ${r.most}"
+}
+
+/// None for an empty field.
+priv fn set(text: str) -> Option<str> { if text.trim().is_empty() { .None } else { .Some(text.trim().clone()) } }
+
+/// The text is why it can not be taken. A new trip gets its ID when it is written.
+pub fn State.formed(mut s: State, form: tang.form.Form) -> (Vec<tang.frame.Ask>, str) {
+    if form.tag == "rule" { return (if rule_of(form.value("rule")) is .Some((_, r)) { [tang.frame.Ask.Copy { text: r.text() }, tang.frame.say("Copied country rule")] } else { [] }, "") }
+    if form.tag.starts_with("delete ") {
+        let gone = form.tag[7..form.tag.len()].clone()
+        for i in 0..s.trips.len() { if s.trips[i].id == gone { let _ = s.trips.try_remove(i); break } }
+        s.pick_id("")
+        s.is_changed = true
+        s.refresh()
+        return ([tang.frame.say("Deleted trip\n${form.sub}")], "")
+    }
+    let (a, b) = (form.day("startDate") ?? 0, form.day("endDate") ?? 0)
+    if b < a { return ([], "Enddatum liegt vor Startdatum") }
+    if form.tag == "range" { s.checked = .Some((a, b)); return ([], "") }
+    let old = form.tag[5..form.tag.len()].clone()
+    let country = form.value("country")
+    let trip = Trip {
+        id: old.clone()
+        country: if rule_of(country) is .Some((_, r)) { r.name.clone() } else { country.trim().clone() }
+        startDate: form.value("startDate"), endDate: form.value("endDate"), label: set(form.value("label")), notes: set(form.value("notes"))
+        startTravelType: kind_of(form.value("start")), endTravelType: kind_of(form.value("end"))
+    }
+    let is_there = false
+    for i in 0..s.trips.len() { if !old.is_empty() && s.trips[i].id == old { s.trips[i] = trip.clone(); is_there = true } }
+    if !is_there { s.trips.push(trip.clone()) }
+    sort(mut s.trips)
+    s.pick_id(trip.id)
+    s.is_changed = true
+    s.refresh()
+    ([], "")
+}
+
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let at = s.places(area)
+    match ev.kind {
+        .Text { text } => {
+            let out: Vec<tang.frame.Ask> = []
+            for c in text.chars() { if tang.keys.find(KEYS, tang.app.letter_of(.Char { ch: c })) is .Some(does) { out.append_move(s.run(does, area)) } }
+            return out
+        }
+        .Key { key, repeat } => {
+            let does: Option<Does> = match key { .Enter if !repeat => .Some(.Edit), .Up => .Some(.Up), .Down => .Some(.Down), .Home => .Some(.Top), .End => .Some(.Bottom), _ => .None }
+            if does is .Some(x) { return s.run(x, area) }
+        }
+        .Wheel { dy, .. } => if tang.app.inside(at.list, ev.x, ev.y) { s.list.by(dy) } else { s.side.by(dy) }
+        .Down { clicks, .. } if tang.app.inside(at.rows, ev.x, ev.y) => {
+            let y = ev.y - at.rows.y + s.list.y
+            let (tops, _) = s.tops()
+            for i in 0..s.trips.len() { if y >= tops[i] && y < tops[i] + s.row_h(i) { s.picked = i; if clicks == 2 { return s.run(.Edit, area) } } }
+        }
+        _ => {}
+    }
+    []
+}

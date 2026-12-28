@@ -1,0 +1,115 @@
+/// Days as numbers since 1970, how they are typed and how they are written in German. Pure.
+namespace tang.days
+
+@derive(Copy, Eq)
+pub struct Day { pub year: i64, pub month: u64, pub day: u64 }
+
+pub const MONTHS: [str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+/// Monday is the first.
+pub const WEEKDAYS: [str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+/// Counts like `std.time.days_from_civil`, but any day of any year is allowed.
+priv fn count(year: i64, month: u64, day: u64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let of_era = y - era * 400
+    let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1
+    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year.to_i64() - 719_468
+}
+
+pub fn is_leap(year: i64) -> bool { year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) }
+
+pub fn days_in(year: i64, month: u64) -> u64 { match month { 2 => if is_leap(year) { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 } }
+
+/// None when there is no such day.
+pub fn of(year: i64, month: u64, day: u64) -> Option<i64> { if month < 1 || month > 12 || day < 1 || day > days_in(year, month) { .None } else { .Some(count(year, month, day)) } }
+
+pub fn parts(n: i64) -> Day {
+    let z = n + 719_468
+    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }).to_u64()
+    Day { year: yoe + era * 400 + (if month <= 2 { 1 } else { 0 }), month, day: (doy - (153 * mp + 2) / 5 + 1).to_u64() }
+}
+
+/// 0 is Monday.
+pub fn weekday(n: i64) -> u64 { (((n + 3) % 7 + 7) % 7).to_u64() }
+
+/// The same day `by` months later, the last one of a shorter month.
+pub fn add_months(n: i64, by: i64) -> i64 {
+    let d = parts(n)
+    let all = d.year * 12 + d.month.to_i64() - 1 + by
+    let year = (if all >= 0 { all } else { all - 11 }) / 12
+    let month = (all - year * 12 + 1).to_u64()
+    count(year, month, std.num.min(d.day, days_in(year, month)))
+}
+pub fn add_years(n: i64, by: i64) -> i64 { add_months(n, by * 12) }
+
+/// The first day of its month and of its year.
+pub fn month_begin(n: i64) -> i64 { n - parts(n).day.to_i64() + 1 }
+pub fn year_begin(n: i64) -> i64 { count(parts(n).year, 1, 1) }
+
+/// The week of ISO 8601, where the one with the first Thursday is the first.
+pub fn week(n: i64) -> u64 {
+    let thursday = n - weekday(n).to_i64() + 3
+    ((thursday - year_begin(thursday)) / 7 + 1).to_u64()
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+priv fn four(n: i64) -> str { if n < 10 { "000$n" } else if n < 100 { "00$n" } else if n < 1000 { "0$n" } else { "$n" } }
+
+/// "2026-12-28"
+pub fn iso(n: i64) -> str { let d = parts(n); "${four(d.year)}-${two(d.month)}-${two(d.day)}" }
+/// "28.12.2026"
+pub fn german(n: i64) -> str { let d = parts(n); "${two(d.day)}.${two(d.month)}.${four(d.year)}" }
+/// "Mo., 28.12.2026"
+pub fn with_weekday(n: i64) -> str { "${WEEKDAYS[weekday(n)][0..2]}., ${german(n)}" }
+
+priv fn number(text: str) -> Option<u64> {
+    let t = text.trim()
+    if t.is_empty() || t.len() > 4 { return .None }
+    for i in 0..t.len() { if t.byte(i) < '0' || t.byte(i) > '9' { return .None } }
+    let n: u64 = 0
+    for i in 0..t.len() { n = n * 10 + (t.byte(i) - '0').to_u64() }
+    .Some(n)
+}
+
+/// "2026-12-28", what follows it does not count, like a time.
+pub fn from_iso(text: str) -> Option<i64> {
+    if text.len() < 10 || text.byte(4) != '-' || text.byte(7) != '-' { return .None }
+    let (Some(y), Some(m), Some(d)) = (number(text[0..4]), number(text[5..7]), number(text[8..10])) else { return .None }
+    of(y.to_i64(), m, d)
+}
+
+priv fn split(text: str, sep: str) -> Vec<str> { [p.trim().clone() for p in text.split(sep) if sep != " " || !p.trim().is_empty()] }
+
+/// What someone types: 28.12.2026, 28.12.26, 28.12, 28/12, 28 12, 2026-12-28 and 20261228. Without a year it is this one.
+pub fn parse(text: str, today: i64) -> Option<i64> {
+    let t = text.trim()
+    if t.is_empty() { return .None }
+    let iso = split(t, "-")
+    if iso.len() == 3 && iso[0].len() == 4 {
+        let (Some(y), Some(m), Some(d)) = (number(iso[0]), number(iso[1]), number(iso[2])) else { return .None }
+        return of(y.to_i64(), m, d)
+    }
+    if t.len() == 8 && number(t[0..4]) is .Some(y) {
+        let (Some(m), Some(d)) = (number(t[4..6]), number(t[6..8])) else { return .None }
+        return of(y.to_i64(), m, d)
+    }
+    let end = t.len()
+    while end > 0 && (t.byte(end - 1) == '.' || t.byte(end - 1) == '/' || t.byte(end - 1) == '-') { end -= 1 }
+    let s = t[0..end]
+    for sep in [".", "/", "-", " "] {
+        let p = split(s, sep)
+        if p.len() != 2 && p.len() != 3 { continue }
+        let (Some(d), Some(m)) = (number(p[0]), number(p[1])) else { continue }
+        if p.len() == 2 { return of(parts(today).year, m, d) }
+        let Some(y) = number(p[2]) else { continue }
+        let year: i64 = if y < 70 { 2000 + y.to_i64() } else if y < 100 { 1900 + y.to_i64() } else { y.to_i64() }
+        return of(year, m, d)
+    }
+    .None
+}

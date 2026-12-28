@@ -75,7 +75,11 @@ test "the search of the help knows words, one key and the leader key" {
     assert one.right.len() == 6
     s.top.line = tang.app.Line.of(" t")
     let leader = s.help()
-    assert leader.right.len() == 1 && leader.left.len() == 13
+    // Each row of the tables which begins with it, but not those which only Kotlin Explorer has.
+    let many: u64 = 0
+    for k in tang.app.APPS { if k.on.starts_with("␣ t ") && k.does != .Missing { many += 1 } }
+    for k in tang.app.LEADER { if k.on.starts_with("␣ t ") && k.does != .Missing { many += 1 } }
+    assert leader.right.len() == 1 && [r.text.clone() for r in leader.left if !r.keys.is_empty()].len() == many
     assert leader.unbound.contains("b") && !leader.unbound.contains("z")
 }
 

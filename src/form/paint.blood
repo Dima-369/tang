@@ -1,0 +1,104 @@
+/// Draws the generic dialog with what is open above its rows.
+namespace tang.form
+
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32, h: f32) {
+    if f.is_list { tang.pick_view.draw(mut v, look, f.title, f.line, f.list, f.list_place(w, h)); return }
+    let p = f.places(w, h)
+    tang.paint.over_all(mut v, look, p.box) { mut v =>
+        let x = p.box.x + 14.0
+        tang.paint.write(mut v, look, f.title, ui.Rect.new(x, p.box.y + 9.0, p.box.w - 28.0, 21.0), tang.paint.WHITE, tang.paint.TITLE)
+        let y = p.box.y + 33.0
+        if !f.sub.is_empty() { for l in std.text.lines(f.sub) { tang.paint.write(mut v, look, l, ui.Rect.new(x, y, p.box.w - 28.0, 19.0), tang.paint.INK, tang.paint.NAME); y += 19.0 } }
+        if f.problem.is_empty() { tang.paint.draw_foot(mut v, look, p.box, [("⌘ ↵", "confirm"), ("⎋", "dismiss")]) } else {
+            tang.paint.write(mut v, look, f.problem, ui.Rect.new(x, p.box.y + p.box.h - 30.0, p.box.w - 28.0, 20.0), 0xFF6467, tang.paint.NAME)
+        }
+        tang.paint.cut(mut v, "form rows", p.list) { mut v =>
+            for i in 0..f.rows.len() {
+                let at = ui.Rect.new(p.rows[i].x - p.list.x, p.rows[i].y - p.list.y, p.rows[i].w, p.rows[i].h)
+                if at.y + at.h > 0.0 && at.y < p.list.h { draw_row(mut v, look, f, i, at) }
+            }
+        }
+    }
+    let hints = f.hints()
+    if !hints.is_empty() {
+        let row = p.rows[f.at]
+        let at = ui.Rect.new(row.x + 6.0, row.y + row.h, row.w - 12.0, hints.len().to_f32() * 26.0 + 8.0)
+        tang.paint.above(mut v, "form hints") { mut v => tang.paint.shaded(mut v, look, "form hints box") { mut v =>
+            tang.paint.fill(mut v, look, ui.Rect.new(at.x - 1.0, at.y - 1.0, at.w + 2.0, at.h + 2.0), tang.paint.RIM, 6.0)
+            tang.paint.fill(mut v, look, at, tang.paint.DEEP, 5.0)
+            for k in 0..hints.len() {
+                let line = ui.Rect.new(at.x + 4.0, at.y + 4.0 + k.to_f32() * 26.0, at.w - 8.0, 26.0)
+                if f.hint == .Some(k) { tang.paint.fill(mut v, look, line, tang.paint.SELECTED, 4.0) }
+                tang.paint.write(mut v, look, hints[k], ui.Rect.new(line.x + 8.0, line.y + 3.0, line.w - 16.0, 20.0), tang.paint.INK, tang.paint.NAME)
+            }
+        } }
+    }
+    match f.above {
+        .Nothing => {}
+        .List => tang.pick_view.draw(mut v, look, f.rows[f.at].title, f.line, f.list, f.list_place(w, h), if f.rows[f.at].allows_new { [("↵", "take"), ("⌘ ↵", "take the typed text"), ("⎋", "back")] } else { [("↵", "take"), ("⎋", "back")] })
+        .Days => draw_days(mut v, look, f, w, h)
+        .Discard => tang.pick_view.draw_confirm(mut v, look, ui.Rect.new(0.0, 0.0, w, h), "Discard the changes?", [], "Discard")
+    }
+}
+
+priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, i: u64, at: ui.Rect) {
+    let r = f.rows[i]
+    let is_here = i == f.at
+    let types = is_here && f.types
+    if is_here && !types && r.kind != .Button { tang.paint.fill(mut v, look, at, tang.paint.SELECTED, 5.0) }
+    let ink = if r.is_off { tang.paint.WEAK } else { tang.paint.INK }
+    let x = at.x + 6.0
+    let w = at.w - 12.0
+    let title = if r.is_needed { "${r.title} *" } else { r.title.clone() }
+    match r.kind {
+        .Check => {
+            let box = ui.Rect.new(x + 1.0, at.y + 7.0, 16.0, 16.0)
+            let is_on = r.value == "1"
+            tang.paint.fill(mut v, look, box, if is_on { tang.paint.BLUE } else { tang.paint.DIM }, 4.0)
+            if !is_on { tang.paint.fill(mut v, look, ui.Rect.new(box.x + 1.5, box.y + 1.5, 13.0, 13.0), if is_here { tang.paint.SELECTED } else { tang.paint.DEEP }, 3.0) }
+            if is_on { tang.paint.write(mut v, look, "✓", ui.Rect.new(box.x, box.y, 16.0, 16.0), tang.look.ON, ui.Font { size_pt: 12.0, face: ui.FACE_BOLD, align: .Center }) }
+            tang.paint.write(mut v, look, title, ui.Rect.new(x + 26.0, at.y + 5.0, w - 26.0, 20.0), ink, tang.paint.NAME)
+        }
+        .Button => {
+            let wide = v.measure_text(r.title, tang.paint.NAME) + 24.0
+            let box = ui.Rect.new(x, at.y + 1.0, wide, 28.0)
+            if is_here { tang.paint.fill(mut v, look, ui.Rect.new(box.x - 2.0, box.y - 1.0, box.w + 4.0, 30.0), 0x51A2FF, 7.0) }
+            tang.paint.fill(mut v, look, box, if r.is_off { tang.paint.RIM } else if r.value == "red" { tang.paint.RED } else { tang.paint.BLUE }, 6.0)
+            tang.paint.write(mut v, look, r.title, ui.Rect.new(box.x, box.y + 4.0, box.w, 20.0), tang.look.ON, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD, align: .Center })
+        }
+        _ => {
+            tang.paint.write(mut v, look, title, ui.Rect.new(x, at.y + 3.0, w, 18.0), if types { 0x51A2FF } else if is_here { tang.paint.INK } else { tang.paint.DIM })
+            let place = ui.Rect.new(x, at.y + 21.0, w - 20.0, 20.0)
+            if types { tang.paint.write_line(mut v, look, f.line, place, true, ink, tang.paint.NAME) } else {
+                let text = if r.kind == .Day && tang.days.from_iso(r.value) is .Some(d) { tang.days.with_weekday(d) } else { r.value.clone() }
+                tang.paint.write(mut v, look, text, place, ink, tang.paint.NAME)
+            }
+            if r.kind == .Pick { tang.paint.write(mut v, look, "▾", ui.Rect.new(x + w - 18.0, at.y + 20.0, 16.0, 20.0), tang.paint.DIM, ui.Font { size_pt: 13.0, align: .Center }) }
+            tang.paint.fill(mut v, look, ui.Rect.new(x, at.y + 43.0, w, if types { 2.0 } else { 1.0 }), if types { 0x51A2FF } else { tang.paint.RIM })
+        }
+    }
+}
+
+priv fn draw_days(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32, h: f32) {
+    let box = f.above_box(w, h)
+    let (first, at) = f.grid(w, h)
+    let m = tang.days.parts(f.month.shown)
+    tang.paint.over_all(mut v, look, box) { mut v =>
+        tang.paint.draw_field(mut v, look, ui.Rect.new(box.x + 14.0, box.y + 9.0, box.w - 28.0, 46.0), f.rows[f.at].title, f.month.line, "", !f.month.in_grid)
+        tang.paint.write(mut v, look, "${tang.days.MONTHS[m.month - 1]} ${m.year}", ui.Rect.new(box.x, box.y + 63.0, box.w, 20.0), tang.paint.WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD, align: .Center })
+        let small = ui.Font { size_pt: 12.0, align: .Center }
+        for k in 0u64..7 { tang.paint.write(mut v, look, tang.days.WEEKDAYS[k][0..2], ui.Rect.new(at.x + k.to_f32() * DAY, at.y - 20.0, DAY, 16.0), tang.paint.DIM, small) }
+        if f.month.in_grid { tang.paint.frame(mut v, look, ui.Rect.new(at.x - 3.0, at.y - 3.0, at.w + 6.0, at.h + 6.0), 0x51A2FF, 1.5) }
+        for k in 0i64..42 {
+            let day = first + k
+            let d = tang.days.parts(day)
+            let cell = ui.Rect.new(at.x + (k % 7).to_f32() * DAY, at.y + (k / 7).to_f32() * DAY, DAY, DAY)
+            let is_picked = f.month.day == .Some(day)
+            if k % 7 == 0 { tang.paint.write(mut v, look, "${tang.days.week(day)}", ui.Rect.new(cell.x - DAY, cell.y + 8.0, DAY - 6.0, 16.0), tang.paint.WEAK, small) }
+            if is_picked { tang.paint.fill(mut v, look, ui.Rect.new(cell.x + 2.0, cell.y + 2.0, DAY - 4.0, DAY - 4.0), tang.paint.BLUE, 6.0) } else if day == f.today {
+                tang.paint.fill(mut v, look, ui.Rect.new(cell.x + 2.0, cell.y + 2.0, DAY - 4.0, DAY - 4.0), tang.paint.UNFOCUSED, 6.0)
+            }
+            tang.paint.write(mut v, look, "${d.day}", ui.Rect.new(cell.x, cell.y + 6.0, DAY, 20.0), if is_picked { tang.look.ON } else if d.month == m.month { tang.paint.INK } else { tang.paint.WEAK }, ui.Font { size_pt: 14.0, align: .Center })
+        }
+    }
+}

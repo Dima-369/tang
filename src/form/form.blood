@@ -1,0 +1,425 @@
+/// The generic dialog of Kotlin Explorer: rows with texts, choices, days and checkboxes. An app opens one with
+/// `Ask.Form` and gets it back with its `tag`: `Apps.form_changed` after each change, for the line below the title and
+/// the rows which are off, and `Apps.formed` when it is confirmed. Pure.
+namespace tang.form
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Text
+    /// `value` is "1" or empty.
+    Check
+    /// One of the `choices`.
+    Pick
+    /// `value` is like 2026-12-28.
+    Day
+    /// Enter on it confirms, `value` "red" is for something which deletes.
+    Button
+}
+
+@derive(Eq) pub struct Row {
+    pub id: str
+    pub title: str
+    pub kind: Kind = .Text
+    pub value: str = ""
+    pub is_needed: bool = false
+    pub is_off: bool = false
+    /// For `Pick`, and what is offered below a text while it is typed.
+    pub choices: Vec<str> = []
+    /// Beside the choices, weaker. Empty or one for each.
+    pub details: Vec<str> = []
+    /// Cmd Enter takes what was searched, like a new group.
+    pub allows_new: bool = false
+}
+
+/// What is open above the rows.
+@derive(Copy, Eq)
+enum Above { Nothing, List, Days, Discard }
+
+/// The calendar.
+@derive(Eq) struct Month { line: tang.app.Line = tang.app.Line {}, day: Option<i64> = .None, shown: i64 = 0, in_grid: bool = false }
+
+@derive(Eq) pub struct Form {
+    pub title: str
+    pub rows: Vec<Row>
+    pub program: tang.app.Program
+    pub tag: str
+    /// Only the choices of the first row are shown, taking one confirms.
+    pub is_list: bool = false
+    /// Below the title, made by the app.
+    pub sub: str = ""
+    pub today: i64 = 0
+    pub at: u64 = 0
+    /// The letters go into the text.
+    pub types: bool = false
+    /// Why it can not be confirmed.
+    pub problem: str = ""
+    /// The text of the row, or the search in the choices.
+    line: tang.app.Line = tang.app.Line {}
+    above: Above = .Nothing
+    list: tang.pick.List = tang.pick.List {}
+    month: Month = Month {}
+    /// Which of the offered texts is taken by Enter, and the text for which they were closed.
+    hint: Option<u64> = .None
+    hushed: Option<str> = .None
+    first: Vec<str> = []
+    is_begun: bool = false
+}
+
+pub fn Form.value(f: Form, id: str) -> str {
+    for r in f.rows { if r.id == id { return r.value.clone() } }
+    ""
+}
+pub fn Form.is_on(f: Form, id: str) -> bool { f.value(id) == "1" }
+pub fn Form.day(f: Form, id: str) -> Option<i64> { tang.days.from_iso(f.value(id)) }
+pub fn Form.put(mut f: Form, id: str, value: str) {
+    for i in 0..f.rows.len() {
+        if f.rows[i].id != id || f.rows[i].value == value { continue }
+        f.rows[i].value = value.clone()
+        if i == f.at && f.types { f.line = tang.app.Line.of(value) }
+    }
+}
+pub fn Form.turn(mut f: Form, id: str, is_off: bool) { for i in 0..f.rows.len() { if f.rows[i].id == id { f.rows[i].is_off = is_off } } }
+
+/// What the window does after an event.
+@derive(Eq)
+pub enum Did { Nothing, Changed, Confirm, Close, Help, Paste, Copy { text: str } }
+
+/// The text which was there when it was opened, so that Escape asks before something is lost.
+pub fn Form.begin(mut f: Form, today: i64) {
+    if f.is_begun { return }
+    f.is_begun = true
+    f.today = today
+    f.first = [r.value.clone() for r in f.rows]
+    if f.types || f.is_list { f.types = false; f.enter() }
+}
+
+priv fn Form.is_changed(f: Form) -> bool {
+    for i in 0..f.rows.len() { if i < f.first.len() && f.rows[i].value != f.first[i] { return true } }
+    false
+}
+
+/// A text is typed, so letters are no keys.
+pub fn Form.has_field(f: Form) -> bool { f.above == .List || f.above == .Days && !f.month.in_grid || f.above == .Nothing && f.types }
+
+pub fn Form.field(f: Form) -> Option<tang.app.Line> {
+    if !f.has_field() { .None } else if f.above == .Days { .Some(f.month.line.clone()) } else { .Some(f.line.clone()) }
+}
+
+pub fn Form.put_field(mut f: Form, line: tang.app.Line) {
+    if f.above == .Days { f.month.line = line.clone(); f.day_typed(); return }
+    f.line = line.clone()
+    if f.above == .List { let text = f.line.text.clone(); f.list.search(text) } else if f.types {
+        f.rows[f.at].value = f.line.text.clone()
+        f.hint = .None
+        f.problem = ""
+    }
+}
+
+/// The texts below the one which is typed.
+pub fn Form.hints(f: Form) -> Vec<str> {
+    if !f.types || f.above != .Nothing || f.rows[f.at].kind != .Text { return [] }
+    let typed = std.text.lower(f.line.text.trim())
+    if typed.is_empty() || f.hushed == .Some(f.line.text.clone()) { return [] }
+    let out: Vec<str> = []
+    for c in f.rows[f.at].choices { if out.len() < 6 && c != f.line.text && std.text.lower(c).contains(typed) { out.push(c.clone()) } }
+    out
+}
+
+/// Begins to type in the row, or opens what it is chosen with.
+priv fn Form.enter(mut f: Form) {
+    let r = f.rows[f.at]
+    f.types = false
+    if r.is_off { return }
+    match r.kind {
+        .Text => { f.types = true; f.line = tang.app.Line.of(r.value); f.hint = .None; f.hushed = .Some(r.value.clone()) }
+        .Pick => {
+            f.above = .List
+            f.line = tang.app.Line {}
+            f.list = tang.pick.List.of([tang.pick.Row { text: r.choices[k].clone(), detail: if k < r.details.len() { r.details[k].clone() } else { "" } } for k in 0..r.choices.len()])
+            for k in 0..r.choices.len() { if r.choices[k] == r.value { f.list.at = k } }
+        }
+        .Day => {
+            let day = tang.days.from_iso(r.value)
+            f.above = .Days
+            f.month = Month { line: tang.app.Line.of(if day is .Some(d) { tang.days.german(d) } else { "" }), day, shown: tang.days.month_begin(day ?? f.today) }
+            f.month.line.select_all()
+        }
+        _ => {}
+    }
+}
+
+priv fn Form.move_by(mut f: Form, by: i64) {
+    let to = f.at.to_i64() + by
+    if to < 0 || to.to_u64() >= f.rows.len() { return }
+    f.at = to.to_u64()
+}
+
+/// The next row which is not off, ready for typing.
+priv fn Form.tab(mut f: Form, back: bool) {
+    let i = f.at.to_i64()
+    loop {
+        i += if back { -1 } else { 1 }
+        if i < 0 || i.to_u64() >= f.rows.len() { return }
+        if !f.rows[i.to_u64()].is_off { break }
+    }
+    f.at = i.to_u64()
+    f.types = false
+    if f.rows[f.at].kind == .Text || f.rows[f.at].kind == .Pick { f.enter() }
+}
+
+priv fn Form.set(mut f: Form, value: str) -> Did {
+    f.problem = ""
+    if f.rows[f.at].value == value { return .Nothing }
+    f.rows[f.at].value = value.clone()
+    .Changed
+}
+
+/// Goes to what is missing.
+priv fn Form.confirm(mut f: Form) -> Did {
+    for i in 0..f.rows.len() {
+        let r = f.rows[i]
+        if r.is_needed && !r.is_off && r.value.trim().is_empty() {
+            f.at = i
+            f.types = false
+            f.problem = "${r.title} is missing"
+            return .Nothing
+        }
+    }
+    .Confirm
+}
+
+priv fn Form.leave(mut f: Form) -> Did {
+    if !f.is_changed() { return .Close }
+    f.types = false
+    f.above = .Discard
+    .Nothing
+}
+
+// The calendar.
+
+priv fn Form.day_typed(mut f: Form) {
+    f.month.day = tang.days.parse(f.month.line.text, f.today)
+    if f.month.day is .Some(d) { f.month.shown = tang.days.month_begin(d) }
+}
+
+priv fn Form.pick_day(mut f: Form, day: i64) {
+    f.month.day = .Some(day)
+    f.month.shown = tang.days.month_begin(day)
+    f.month.line = tang.app.Line.of(tang.days.german(day))
+}
+
+priv fn Form.day_key(mut f: Form, key: ui.KeyIn, ch: str) -> Did {
+    let day = f.month.day ?? f.today
+    match key {
+        .Enter => { let .Some(d) = f.month.day else { return .Nothing }; f.above = .Nothing; return f.set(tang.days.iso(d)) }
+        .Escape => { f.above = .Nothing; return .Nothing }
+        .Tab => { f.month.in_grid = !f.month.in_grid; return .Nothing }
+        .Up | .Down if !f.month.in_grid => { f.month.in_grid = true; return .Nothing }
+        .PageUp => { f.month.shown = tang.days.add_months(f.month.shown, -1); return .Nothing }
+        .PageDown => { f.month.shown = tang.days.add_months(f.month.shown, 1); return .Nothing }
+        _ => {}
+    }
+    if !f.month.in_grid {
+        let before = f.month.line.text.clone()
+        f.month.line.key(key, ui.Mods {})
+        if before != f.month.line.text { f.day_typed() }
+        return .Nothing
+    }
+    let to = match key { .Left => day - 1, .Right => day + 1, .Up => day - 7, .Down => day + 7, _ => match ch {
+        "h" => day - 1, "n" => day + 1, "c" => day - 7, "t" => day + 7
+        "g" => tang.days.add_months(day, -1), "r" => tang.days.add_months(day, 1), "d" => f.today
+        "-" => tang.days.add_years(day, -1), "+" => tang.days.add_years(day, 1)
+        "?" => return .Help
+        _ => return .Nothing
+    } }
+    f.pick_day(to)
+    .Nothing
+}
+
+// The input.
+
+pub fn keys(f: Form) -> (str, Vec<(str, str)>) {
+    if f.above == .Days { return ("Date Picker Dialog", [("⇥", "Switch between the text and the calendar"), ("h n", "Previous or next day"), ("c t", "Previous or next week"), ("g r", "Previous or next month"), ("- +", "Previous or next year"), ("d", "Jump to today"), ("↵", "Confirm selection")]) }
+    ("Generic Dialog", [("c t", "Move up or down"), ("⇥", "Next field, ready for typing or picking, with ⇧ back"), ("⌫", "Clear current row"), ("↵", "Type, pick or toggle, in a text confirm dialog"), ("⌘ ↵", "Confirm dialog"), ("⌘ c", "Copy the value of the current row"), ("⌘ v", "Paste into text field"), ("F3", "Edit the text in a vim dialog"), ("⎋", "Dismiss dialog")])
+}
+
+priv fn Form.take_choice(mut f: Form) -> Did {
+    let .Some(r) = f.list.row() else { return .Nothing }
+    f.above = .Nothing
+    let did = f.set(r.text)
+    if f.is_list { .Confirm } else { did }
+}
+
+priv fn Form.take_hint(mut f: Form) -> Did {
+    let all = f.hints()
+    let k = f.hint ?? 0
+    if k >= all.len() { return .Nothing }
+    let text = all[k].clone()
+    f.line = tang.app.Line.of(text)
+    f.hushed = .Some(text.clone())
+    f.set(text)
+}
+
+pub fn Form.key(mut f: Form, key: ui.KeyIn, mods: ui.Mods) -> Did {
+    if f.above == .Discard {
+        if key is .Enter { return .Close }
+        if key is .Escape { f.above = .Nothing }
+        return .Nothing
+    }
+    if f.above == .Days { return if mods.cmd { .Nothing } else { f.day_key(key, "") } }
+    if f.above == .List {
+        match key {
+            .Enter => {
+                let typed = f.line.text.trim().clone()
+                if mods.cmd && f.rows[f.at].allows_new && !typed.is_empty() { f.above = .Nothing; return f.set(typed) }
+                return f.take_choice()
+            }
+            .Escape => { f.above = .Nothing; if f.is_list { return .Close } }
+            .Up => f.list.move_by(-1)
+            .Down => f.list.move_by(1)
+            .Tab => {}
+            _ => { let l = f.line.clone(); l.key(key, mods); if l.text != f.line.text { f.put_field(l) } else { f.line = l } }
+        }
+        return .Nothing
+    }
+    if key is .Enter && mods.cmd { return f.confirm() }
+    if mods.cmd {
+        if key is .Char { ch } {
+            let r = f.rows[f.at]
+            if ch == 'c' && !f.types && r.kind != .Button && !r.value.is_empty() { return .Copy { text: if r.kind == .Day && f.day(r.id) is .Some(d) { tang.days.german(d) } else { r.value.clone() } } }
+            if ch == 'v' && r.kind == .Text { if !f.types { f.enter() }; return .Paste }
+        }
+        return .Nothing
+    }
+    if key is .Tab && !(f.types && !f.hints().is_empty() && !mods.shift) { f.tab(mods.shift); return .Nothing }
+    if f.types {
+        let offered = f.hints().len()
+        match key {
+            .Tab => return f.take_hint()
+            .Up if offered > 0 => f.hint = .Some(if (f.hint ?? 0) == 0 { offered - 1 } else { (f.hint ?? 0) - 1 })
+            .Down if offered > 0 => f.hint = .Some(if f.hint is .Some(k) { (k + 1) % offered } else { 0 })
+            // Only when one was chosen, else what is typed counts.
+            .Enter => return if offered > 0 && !(f.hint is .None) { f.take_hint() } else { f.confirm() }
+            .Escape => if offered > 0 { f.hushed = .Some(f.line.text.clone()); f.hint = .None } else { f.types = false }
+            _ => {
+                let l = f.line.clone()
+                l.key(key, mods)
+                if l.text != f.line.text { f.put_field(l); return .Changed }
+                f.line = l
+            }
+        }
+        return .Nothing
+    }
+    match key {
+        .Up => f.move_by(-1)
+        .Down => f.move_by(1)
+        .Escape => return f.leave()
+        .Backspace => { let r = f.rows[f.at]; if !r.is_off && r.kind != .Button { return f.set("") } }
+        .Enter | .Space => {
+            let r = f.rows[f.at]
+            if r.is_off { return .Nothing }
+            if r.kind == .Check { return f.set(if r.value == "1" { "" } else { "1" }) }
+            if r.kind == .Button { return if key is .Enter { f.confirm() } else { .Nothing } }
+            f.enter()
+        }
+        _ => {}
+    }
+    .Nothing
+}
+
+pub fn Form.letters(mut f: Form, text: str) -> Did {
+    if f.above == .Discard { return .Nothing }
+    if f.above == .Days && f.month.in_grid { return f.day_key(.F { n: 24 }, text) }
+    if f.field() is .Some(l) {
+        l.type_in(text)
+        f.put_field(l)
+        return if f.above == .Nothing { .Changed } else { .Nothing }
+    }
+    match text {
+        "c" => f.move_by(-1)
+        "t" => f.move_by(1)
+        "?" => return .Help
+        _ => {}
+    }
+    .Nothing
+}
+
+// The places.
+
+pub const TEXT_H: f32 = 48.0
+pub const LOW_H: f32 = 30.0
+const DAY: f32 = 32.0
+const HEAD: f32 = 36.0
+
+pub fn Row.h(r: Row) -> f32 { if r.kind == .Check || r.kind == .Button { LOW_H } else { TEXT_H } }
+
+/// The dialog, the place for the rows in it, and each row, as far as they are scrolled.
+pub struct Places { pub box: ui.Rect, pub list: ui.Rect, pub rows: Vec<ui.Rect> }
+
+pub fn Form.places(f: Form, w: f32, h: f32) -> Places {
+    let wide = std.f32.min(w - 40.0, 560.0)
+    let top = HEAD + (if f.sub.is_empty() { 0.0 } else { std.text.lines(f.sub).len().to_f32() * 19.0 + 3.0 })
+    let all: f32 = 0.0
+    let tops: Vec<f32> = []
+    for r in f.rows { tops.push(all); all += r.h() }
+    let room = std.f32.min(all, h - 60.0 - top - 40.0)
+    let whole = top + room + 40.0
+    let box = ui.Rect.new((w - wide) / 2.0, std.f32.max((h - whole) / 2.5, 10.0), wide, whole)
+    let list = ui.Rect.new(box.x + 8.0, box.y + top, wide - 16.0, room)
+    // The row with the keys is in the middle when not all have room.
+    let by = std.f32.max(std.f32.min(tops[f.at] + f.rows[f.at].h() / 2.0 - room / 2.0, all - room), 0.0)
+    Places { box, list, rows: [ui.Rect.new(list.x, list.y + tops[i] - by, list.w, f.rows[i].h()) for i in 0..f.rows.len()] }
+}
+
+/// The box of the choices or of the calendar over the rows, below the one it belongs to when there is room.
+pub fn Form.above_box(f: Form, w: f32, h: f32) -> ui.Rect {
+    let p = f.places(w, h)
+    let row = p.rows[f.at]
+    let (wide, high) = if f.above == .Days { (DAY * 8.0 + 24.0, DAY * 6.0 + 118.0) } else { (p.box.w - 28.0, std.f32.min(62.0 + 40.0 + std.num.max(f.list.rows.len(), 3).to_f32() * tang.pick.ROW, 420.0)) }
+    let y = row.y + row.h
+    if y + high > h - 10.0 { y = std.f32.max(h - 10.0 - high, 10.0) }
+    ui.Rect.new(p.box.x + 14.0, y, wide, high)
+}
+
+pub fn Form.list_place(f: Form, w: f32, h: f32) -> tang.pick_view.Place {
+    if f.is_list { return tang.pick_view.place(ui.Rect.new(0.0, 0.0, w, h)) }
+    let b = f.above_box(w, h)
+    tang.pick_view.Place { box: b, field: ui.Rect.new(b.x + 14.0, b.y + 9.0, b.w - 28.0, 46.0), list: ui.Rect.new(b.x + 8.0, b.y + 62.0, b.w - 24.0, b.h - 102.0) }
+}
+
+/// The days of the calendar: the first one and where they are, 6 weeks of 7. Before them is the number of the week.
+pub fn Form.grid(f: Form, w: f32, h: f32) -> (i64, ui.Rect) {
+    let b = f.above_box(w, h)
+    (f.month.shown - tang.days.weekday(f.month.shown).to_i64(), ui.Rect.new(b.x + 12.0 + DAY, b.y + 108.0, DAY * 7.0, DAY * 6.0))
+}
+
+pub fn Form.mouse(mut f: Form, ev: ui.InputEvent, w: f32, h: f32) -> Did {
+    if f.above == .Discard {
+        return match tang.pick_view.confirm_mouse(ev, ui.Rect.new(0.0, 0.0, w, h), 0, "Discard") { .Take => .Close, .Close => { f.above = .Nothing; .Nothing }, .Nothing => .Nothing }
+    }
+    if f.above == .List {
+        return match tang.pick_view.mouse(mut f.list, ev, f.list_place(w, h)) { .Take => f.take_choice(), .Close => { f.above = .Nothing; if f.is_list { .Close } else { .Nothing } }, .Nothing => .Nothing }
+    }
+    let .Down { .. } = ev.kind else { return .Nothing }
+    if f.above == .Days {
+        let (first, at) = f.grid(w, h)
+        if tang.app.inside(at, ev.x, ev.y) {
+            let day = first + ((ev.y - at.y) / DAY).to_i64() * 7 + ((ev.x - at.x) / DAY).to_i64()
+            f.above = .Nothing
+            return f.set(tang.days.iso(day))
+        }
+        if !tang.app.inside(f.above_box(w, h), ev.x, ev.y) { f.above = .Nothing }
+        return .Nothing
+    }
+    let p = f.places(w, h)
+    if !tang.app.inside(p.box, ev.x, ev.y) { return f.leave() }
+    for i in 0..p.rows.len() {
+        if !tang.app.inside(p.rows[i], ev.x, ev.y) || !tang.app.inside(p.list, ev.x, ev.y) { continue }
+        f.at = i
+        f.types = false
+        return f.key(.Enter, ui.Mods {})
+    }
+    .Nothing
+}
+
+pub fn Form.tick(mut f: Form, dt: f32, w: f32, h: f32) -> bool { if f.above == .List { let high = f.list_place(w, h).list.h; f.list.settle(high, dt) } else { false } }

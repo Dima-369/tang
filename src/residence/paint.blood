@@ -1,0 +1,124 @@
+/// Draws the Residence Tracker.
+namespace tang.residence
+
+/// The flag in a box of 4:3, the picture has all of them below each other.
+priv fn flag(mut v: ui.View<tang.app.Msg>, s: State, key: str, k: Option<u64>, x: f32, y: f32, h: f32, room: ui.Rect) {
+    let .Some(image) = s.flags else { return }
+    let .Some(n) = k else { return }
+    let top = std.f32.max(y, 0.0)
+    let bottom = std.f32.min(y + h, room.h)
+    if bottom <= top { return }
+    tang.paint.picture(mut v, key, ui.Rect.new(x, top, h * 4.0 / 3.0, bottom - top), ui.Rect.new(x, y - n.to_f32() * h, h * 4.0 / 3.0, h * RULES.len().to_f32()), image)
+}
+
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, _has_keys: bool, id: str) {
+    let at = s.places(area)
+    let head = ui.Font { size_pt: 17.0, face: ui.FACE_SEMIBOLD, align: .Center }
+    let gray = ui.Font { size_pt: 14.0, face: tang.paint.TEXT, align: .Center }
+    tang.paint.write(mut v, look, "Reisen (${s.trips.len()})", ui.Rect.new(at.list.x, area.y + 11.0, at.list.w, 24.0), tang.paint.INK, head)
+    tang.paint.write(mut v, look, "Aufenthaltsübersicht", ui.Rect.new(at.side.x, area.y + 11.0, at.side.w, 24.0), tang.paint.INK, head)
+    let y = area.y + HEAD
+    for (text, is_red) in s.heads() { tang.paint.write(mut v, look, text, ui.Rect.new(at.side.x, y, at.side.w, 20.0), if is_red { 0xFF6467 } else { tang.paint.DIM }, gray); y += 21.0 }
+    if !s.error.is_empty() { tang.paint.write(mut v, look, "The trips can not be read: ${s.error}", ui.Rect.new(at.rows.x, at.rows.y + 40.0, at.rows.w, 20.0), 0xFF6467, gray); return }
+    if s.trips.is_empty() {
+        if s.is_loaded { tang.paint.write(mut v, look, "Noch keine Reisen. Drücke J, um eine Reise hinzuzufügen.", ui.Rect.new(at.rows.x, at.rows.y + 40.0, at.rows.w, 20.0), tang.paint.DIM, gray) }
+        return
+    }
+    if s.stays.is_empty() { tang.paint.write(mut v, look, "Keine Reisen im aktuellen Zeitraum.", ui.Rect.new(at.cards.x, at.cards.y + 40.0, at.cards.w, 20.0), tang.paint.DIM, gray) }
+    let (tops, whole) = s.tops()
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.rows.x + at.rows.w + 2.0, at.rows.y, 6.0, at.rows.h), whole, s.list.y))
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.cards.x + at.cards.w + 3.0, at.cards.y, 6.0, at.cards.h), s.cards_h(), s.side.y))
+    tang.paint.cut(mut v, "${id}trips", at.rows) { mut v =>
+        for i in 0..s.trips.len() {
+            let row = ui.Rect.new(0.0, tops[i] - s.list.y, at.rows.w, s.row_h(i))
+            if row.y < at.rows.h && row.y + row.h > 0.0 { draw_trip(mut v, look, s, i, row) }
+        }
+        for i in 0..s.trips.len() {
+            let k: Option<u64> = if rule_of(s.trips[i].country) is .Some((n, _)) { .Some(n) } else { .None }
+            flag(mut v, s, "flag$i", k, 0.0, tops[i] - s.list.y + (s.row_h(i) - 28.0) / 2.0, 28.0, at.rows)
+        }
+    }
+    let wide = std.f32.min(at.cards.w, 680.0)
+    let x = (at.cards.w - wide) / 2.0
+    tang.paint.cut(mut v, "${id}stays", at.cards) { mut v =>
+        let y = -s.side.y
+        for i in 0..s.stays.len() {
+            if y < at.cards.h && y + s.card_h(i) > 0.0 { draw_stay(mut v, look, s, i, x, y, wide) }
+            y += s.card_h(i)
+        }
+        y = -s.side.y
+        for i in 0..s.stays.len() { flag(mut v, s, "stay$i", s.stays[i].flag, x + 8.0, y + 11.0, 40.0, at.cards); y += s.card_h(i) }
+    }
+}
+
+priv fn draw_trip(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, i: u64, at: ui.Rect) {
+    let t = s.trips[i]
+    let box = ui.Rect.new(at.x + FLAG_W, at.y, at.w - FLAG_W, at.h)
+    if i == s.picked { tang.paint.fill(mut v, look, box, tang.paint.SELECTED, 5.0) }
+    let x = box.x + PAD
+    let w = box.w - PAD * 2.0
+    let y = at.y + PAD
+    let year = tang.days.parts(s.day()).year
+    let is_rolling = if rule_of(t.country) is .Some((_, r)) { r.window == .Rolling } else { false }
+    let is_bold = is_rolling || tang.days.parts(t.from()).year == year || tang.days.parts(t.to()).year == year
+    let name = if t.label is .Some(l) { if l.trim().is_empty() { t.country.clone() } else { "$l, ${t.country}" } } else { t.country.clone() }
+    let warns = i < s.warns.len() && !s.warns[i].is_empty()
+    tang.paint.write(mut v, look, name, ui.Rect.new(x, y, w - (if warns { 150.0 } else { 0.0 }), LINE), tang.paint.INK, ui.Font { size_pt: 14.0, face: if is_bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR } })
+    if warns { tang.paint.write(mut v, look, "↔ Überschneidung", ui.Rect.new(x + w - 150.0, y, 150.0, LINE), 0xFF6467, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD, align: .Right }) }
+    y += LINE
+    let left = x
+    let start = emoji_of(t.startTravelType)
+    let font = tang.paint.NAME
+    if !start.is_empty() { tang.paint.write(mut v, look, start, ui.Rect.new(left, y, 60.0, LINE), tang.paint.INK, font); left += v.measure_text(start, font) + 5.0 }
+    let days = "${tang.days.german(t.from())} → ${tang.days.german(t.to())}"
+    tang.paint.write(mut v, look, days, ui.Rect.new(left, y, 260.0, LINE), tang.paint.DIM, font)
+    left += v.measure_text(days, font) + 5.0
+    let end = emoji_of(t.endTravelType)
+    if !end.is_empty() { tang.paint.write(mut v, look, end, ui.Rect.new(left, y, 60.0, LINE), tang.paint.INK, font) }
+    tang.paint.write(mut v, look, "${t.days()} Tage", ui.Rect.new(x + w - 114.0, y, 100.0, LINE), tang.paint.INK, ui.Font { size_pt: 13.0, face: tang.paint.TEXT, align: .Right })
+    if s.trips.len() > 1 { tang.paint.fill(mut v, look, ui.Rect.new(x + w - 7.0, y + 6.0, 6.0, 6.0), if is_joined(s.trips, i) { tang.paint.GREEN } else { 0xFF6467 }, 3.0) }
+    y += LINE
+    if i < s.notes.len() {
+        for l in s.notes[i] { tang.processes.line(mut v, look, l, x, y, w, tang.paint.DIM); y += LINE }
+        for l in s.warns[i] { tang.paint.write(mut v, look, l, ui.Rect.new(x, y, w, LINE), 0xFF6467, font); y += LINE }
+    }
+}
+
+/// Months of 30 days, with a comma.
+fn months(days: i64) -> str { let tenths = (days * 10 + 15) / 30; "${tenths / 10},${tenths % 10} Monate je 30 Tage" }
+
+priv fn draw_stay(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, i: u64, x: f32, top: f32, w: f32) {
+    let r = s.stays[i]
+    let y = top + 8.0
+    let left = x + 72.0
+    let big = ui.Font { size_pt: 17.0, face: ui.FACE_SEMIBOLD }
+    let small = ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD, align: .Right }
+    let right = ui.Rect.new(x + w - 268.0, y, 260.0, 16.0)
+    let red: u32 = 0xFF6467
+    let .Some(rule) = r.rule else {
+        tang.paint.write(mut v, look, r.country, ui.Rect.new(left, y + 12.0, w - 340.0, 23.0), tang.paint.INK, big)
+        tang.paint.write(mut v, look, "KEINE REGEL", right, tang.paint.DIM, small)
+        tang.paint.write(mut v, look, "${r.days} Tage", ui.Rect.new(right.x, y + 16.0, right.w, 23.0), tang.paint.INK, ui.Font { size_pt: 17.0, face: ui.FACE_BOLD, align: .Right })
+        tang.paint.write(mut v, look, months(r.days), ui.Rect.new(right.x, y + 38.0, right.w, 16.0), tang.paint.DIM, ui.Font { size_pt: 12.0, face: tang.paint.TEXT, align: .Right })
+        return
+    }
+    tang.paint.write(mut v, look, r.country, ui.Rect.new(left, y + 4.0, w - 340.0, 23.0), tang.paint.INK, big)
+    tang.paint.write(mut v, look, rule.window.title(), ui.Rect.new(left, y + 27.0, w - 340.0, LINE), match rule.window { .Year => 0x51A2FF, .Rolling => 0xFF8904, .Special => 0xED6AFF }, tang.paint.NAME)
+    let is_over = r.is_over()
+    let n = if is_over { r.days - rule.most } else { rule.most - r.days }
+    tang.paint.write(mut v, look, if is_over { "LIMIT ÜBERSCHRITTEN" } else { "NOCH VERFÜGBAR" }, right, if is_over { red } else { tang.paint.DIM }, small)
+    tang.paint.write(mut v, look, if is_over { "$n Tage zu viel" } else { "$n Tage" }, ui.Rect.new(right.x, y + 16.0, right.w, 23.0), if is_over { red } else { tang.paint.GREEN }, ui.Font { size_pt: 17.0, face: ui.FACE_BOLD, align: .Right })
+    tang.paint.write(mut v, look, months(n), ui.Rect.new(right.x, y + 38.0, right.w, 16.0), if is_over { red } else { tang.paint.DIM }, ui.Font { size_pt: 12.0, face: tang.paint.TEXT, align: .Right })
+    let part = std.f32.min(r.days.to_f32() / rule.most.to_f32(), 1.0)
+    let bar = ui.Rect.new(x + 8.0, top + CARD, w - 16.0, 8.0)
+    tang.paint.fill(mut v, look, bar, tang.paint.UNFOCUSED, 4.0)
+    tang.paint.fill(mut v, look, ui.Rect.new(bar.x, bar.y, std.f32.max(bar.w * part, 8.0), bar.h), if is_over { tang.paint.RED } else if part > 0.75 { 0xFF6900 } else if part > 0.5 { 0xF0B100 } else { tang.paint.GREEN }, 4.0)
+    y = top + CARD + 14.0
+    if i < s.abouts.len() { for l in s.abouts[i] { tang.processes.line(mut v, look, l, x + 8.0, y, w - 16.0, tang.paint.DIM); y += LINE } }
+    tang.paint.write(mut v, look, "${r.days} / ${rule.most} Tage", ui.Rect.new(x + 8.0, y, w - 16.0, LINE), tang.paint.DIM, tang.paint.NAME)
+    y += LINE
+    if rule.window == .Year {
+        let over = r.at_year_end - rule.most
+        tang.paint.write(mut v, look, if over > 0 { "Wenn bis zum Jahresende, dann $over Tage überschritten." } else { "Bis 31.12.: ${r.at_year_end} / ${rule.most} (im Limit)" }, ui.Rect.new(x + 8.0, y, w - 16.0, LINE), if over > 0 { red } else { tang.paint.GREEN }, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD })
+    }
+}

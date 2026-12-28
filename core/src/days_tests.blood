@@ -1,0 +1,38 @@
+namespace tang.days_tests
+
+test "days and dates go into each other, also over leap years" {
+    assert tang.days.of(1970, 1, 1) == .Some(0)
+    assert tang.days.iso(0) == "1970-01-01"
+    let n: i64 = -200_000
+    while n < 100_000 {
+        let d = tang.days.parts(n)
+        assert tang.days.of(d.year, d.month, d.day) == .Some(n)
+        n += 137
+    }
+    assert tang.days.of(2026, 2, 29) is .None && !(tang.days.of(2028, 2, 29) is .None)
+}
+
+test "weekdays, weeks and months" {
+    let .Some(n) = tang.days.of(2026, 12, 28) else { assert false; return }
+    assert tang.days.weekday(n) == 0 && tang.days.week(n) == 53
+    assert tang.days.with_weekday(n) == "Mo., 28.12.2026"
+    let .Some(jan) = tang.days.of(2027, 1, 1) else { assert false; return }
+    assert tang.days.week(jan) == 53
+    let .Some(end) = tang.days.of(2026, 3, 31) else { assert false; return }
+    assert tang.days.iso(tang.days.add_months(end, -1)) == "2026-02-28"
+    assert tang.days.iso(tang.days.add_months(end, 10)) == "2027-01-31"
+    assert tang.days.iso(tang.days.add_months(end, -3)) == "2025-12-31"
+    let .Some(leap) = tang.days.of(2028, 2, 29) else { assert false; return }
+    assert tang.days.iso(tang.days.add_years(leap, 1)) == "2029-02-28"
+    assert tang.days.iso(tang.days.month_begin(leap)) == "2028-02-01" && tang.days.iso(tang.days.year_begin(leap)) == "2028-01-01"
+}
+
+test "what someone types as a date" {
+    let .Some(today) = tang.days.of(2026, 12, 28) else { assert false; return }
+    for (text, want) in [("15.03.2025", "2025-03-15"), ("1.1.25", "2025-01-01"), ("4.7", "2026-07-04"), ("4.7..", "2026-07-04"), ("4/7", "2026-07-04"), ("4 7 25", "2025-07-04"), ("2025-3-1", "2025-03-01"), ("20250315", "2025-03-15"), ("1.1.71", "1971-01-01")] {
+        let .Some(n) = tang.days.parse(text, today) else { assert false; return }
+        assert tang.days.iso(n) == want
+    }
+    for text in ["", "x", "31.2", "4", "1.13.2025", "99999999", "1.2.x"] { assert tang.days.parse(text, today) is .None }
+    assert tang.days.from_iso("2026-12-28T10:00:00Z") == .Some(today) && tang.days.from_iso("2026-1-1") is .None
+}

@@ -2,7 +2,7 @@
 /// asked for in `wishes`, which `main.blood` fulfils.
 namespace tang.app
 
-@derive(Copy, Eq, Show) pub enum Program { Files, Terminal, Chess, Mail, Agents, Editor, Processes, Notices, Browser, Sites }
+@derive(Copy, Eq, Show) pub enum Program { Files, Terminal, Chess, Mail, Agents, Editor, Processes, Notices, Residence, Browser, Sites }
 
 @derive(Eq)
 pub enum Wish {
@@ -164,6 +164,7 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Typed { text, at } => s.typed(text, at)
         .Leader { first, key } => s.leader_key(first, key)
         .Saved { path } => s.saved(path)
+        .Form { form } => s.open_form(form.clone())
         .Help => s.open_help()
         .TextHelp => { s.open_help(); s.top.of_text = true }
         // Beside the settings is their explanation, not another pane.
@@ -219,6 +220,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     if s.top.has_side() { let at = s.side_areas(s.top); any = s.top.settle(at, dt) || any }
     if s.sees_below() { let k = s.below.len() - 1; let at = s.side_areas(s.below[k]); any = s.below[k].settle(at, dt) || any }
     if s.top.has_help() { any = s.settle_help(dt) || any }
+    any = s.form_tick(dt) || any
     if s.top.dialog is .Pages { .. } { any = s.settle_pages(dt) || any }
     any
 }
@@ -328,7 +330,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26, .Sites => 27, .Crop { .. } => 28, .CropRatio => 29, .Trim { .. } => 30, .Clips => 31 }
+    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26, .Sites => 27, .Crop { .. } => 28, .CropRatio => 29, .Trim { .. } => 30, .Clips => 31, .Form => 32 }
     // The edited text of a pane and each vim dialog are places of their own.
     (dialog + (if s.edits() { 40 } else { 0 }) + s.apps.editor.pages.len() * 80 + s.below.len() * 8_000, s.leader is .Off, s.program(), s.active)
 }
@@ -378,7 +380,7 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
 }
 
 fn App.route(mut s: App, ev: ui.InputEvent) {
-    if s.field_key(ev) || s.edit_input(ev) { return }
+    if s.field_key(ev) || s.edit_input(ev) || s.form_input(ev) { return }
     let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.top.dialog is .Nothing && s.leader is .Off
     if in_terminal {
         match ev.kind {

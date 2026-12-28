@@ -1,0 +1,68 @@
+namespace tang.residence
+
+priv const FILE: str = "[{\"id\":\"b\",\"country\":\"Spanien\",\"startDate\":\"2026-03-01\",\"endDate\":\"2026-08-31\",\"label\":\"Málaga\",\"startTravelType\":\"Flight\"},{\"id\":\"a\",\"country\":\"Deutschland\",\"startDate\":\"2026-01-01\",\"endDate\":\"2026-03-01\"}]"
+
+priv fn day(iso: str) -> i64 { tang.days.from_iso(iso) ?? 0 }
+priv fn all_of(text: str) -> Vec<Trip> { let r = read(text); match move r { .Ok(x) => x, .Err(_) => [] } }
+
+test "the file is read, sorted and written like Kotlin Explorer does it" {
+    let all = all_of(FILE)
+    assert all.len() == 2 && all[0].id == "a" && all[1].days() == 184
+    assert written([all[1].clone(), all[0].clone()]) == FILE
+    assert read("[{\"id\":\"a\",\"country\":\"Spanien\",\"startDate\":\"soon\",\"endDate\":\"2026-03-01\"}]") is .Err(_)
+    assert read("no list") is .Err(_)
+    assert all_of("[{\"id\":\"a\",\"country\":\"Spanien\",\"startDate\":\"2026-01-01\",\"endDate\":\"2026-01-02\",\"label\":null,\"other\":1}]").len() == 1
+}
+
+test "days are counted once and only in the window of the rule" {
+    let all = all_of(FILE)
+    let s = stays(all, day("2026-07-01"))
+    assert s[0].country == "Spanien" && s[0].days == 184 && s[0].is_over()
+    // March to June, and then all the rest of the year.
+    assert s[0].at_year_end == 122 + 184
+    assert s[1].country == "Deutschland" && s[1].days == 60 && !s[1].is_over()
+    let twice: Vec<Trip> = [Trip { country: "Spanien", startDate: "2026-01-01", endDate: "2026-01-10" }, Trip { country: "Spanien", startDate: "2026-01-05", endDate: "2026-01-12" }]
+    assert count(twice, "Spanien", day("2026-01-02"), day("2026-12-31")) == 11
+    assert left_of_year(day("2026-12-28")) == 3
+}
+
+test "only days between the ends of a trip overlap" {
+    let all = all_of(FILE)
+    assert overlaps(all, 1, day("2026-07-01")).is_empty() && is_joined(all, 0)
+    all[1].startDate = "2026-02-27"
+    assert overlaps(all, 1, day("2026-07-01")).len() == 2 && !is_joined(all, 0)
+}
+
+test "a trip is added, changed and deleted in the dialog" {
+    let area = ui.Rect.new(0.0, 0.0, 1200.0, 800.0)
+    let s = State.new()
+    s.set_day(day("2026-07-01"))
+    s.load(all_of(FILE))
+    assert s.picked == 1
+    let asks = s.run(.Add, area)
+    let .Form { form } = asks[0] else { assert false; return }
+    let f = form.clone()
+    f.begin(s.today)
+    // Nothing is filled in yet.
+    assert f.key(.Enter, ui.Mods { cmd: true }) == .Nothing && f.problem == "Land is missing"
+    let _ = f.key(.Enter, ui.Mods {})
+    let _ = f.letters("schw")
+    assert f.key(.Enter, ui.Mods {}) == .Changed && f.value("country") == "Schweiz (CH)"
+    f.put("startDate", "2026-09-02")
+    f.put("endDate", "2026-09-01")
+    assert s.formed(f).1 == "Enddatum liegt vor Startdatum"
+    f.put("endDate", "2026-09-11")
+    s.form_changed(mut f)
+    assert f.sub == "Schweiz: +0 Tage, dann noch 89 von 89"
+    assert s.formed(f).1 == "" && s.is_changed && s.trips.len() == 3 && s.picked == 2 && s.trips[2].country == "Schweiz"
+    s.trips[2].id = "c"
+    let again = s.run(.Delete, area)
+    let .Form { form: gone } = again[0] else { assert false; return }
+    let _ = s.formed(gone)
+    assert s.trips.len() == 2 && s.picked == 1
+}
+
+test "each country has a rule once" {
+    for i in 0..RULES.len() { assert rule_of(RULES[i].iso) is .Some((k, _)) && k == i }
+    assert tang.keys.twice(KEYS).is_empty()
+}

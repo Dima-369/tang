@@ -20,7 +20,7 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 
 ## Folders
 
-Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`, `browser`, `notices`. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
+Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`, `browser`, `notices`, `residence`, and `form` for all of them. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
 `frame`, `pictures` what is decoded and kept on the GPU, `settings` the file of the user, `system` all else from macOS (threads, shell, menu bar, saving).
 `core/src` has the same folders for what needs neither a window nor C. A file is named without its folder: `tang.mail.post` is `src/mail/post.blood`,
 its tests are beside it.
@@ -45,6 +45,9 @@ its tests are beside it.
 - The names of a directory as a text (`z w`): `core/src/names.blood` has what the text means and in which order it is renamed, `window/names.blood` the dialog.
 - Notifications are a list (`notes.blood`), `s.say(text, is_error)` adds one, the same text again only stays longer.
 - `notices` is the app of Space H E, `App.say` gives it each one, the last 100 stay until the end of tang. What scrolls beside a list is a `tang.scroll.Scroll` (`core/src/scroll.blood`): it glides, and gets faster while c, t, v or m is held.
+- What is filled in by the user is a `tang.form.Form` (`src/form`), the generic dialog: rows with texts, choices, days and checkboxes. An app returns `Ask.Form` and gets it back in `Apps.form_changed` and `Apps.formed` with its `tag`.
+  With one red `Button` it is a question, with `is_list` only a list with a search. Do not write another dialog for these.
+- The Residence Tracker (`residence`): `trips.blood` counts, `rules.blood` has the countries in the order of `native/flags.png`, `run.blood` shares the file with Kotlin Explorer and never writes over a change of it.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
 - Slow work is behind a `tang.worker.Lane` (`src/system/worker.blood`): a queue with its threads. Never start a thread in another way.
 - The icons in the menu bar of macOS are in `tray.blood` (`look.menu_bar_icons`, off by default): `tip` says whether one is there, `click` what it does.

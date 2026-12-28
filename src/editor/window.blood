@@ -65,6 +65,7 @@ fn App.field(s: App) -> Option<(str, Line)> {
         .Pick { .. } => .Some((s.top.title.clone(), s.top.line.clone()))
         .Filter { is_name } => .Some((filter_title(is_name), s.top.line.clone()))
         .Help => .Some(("Query", s.top.line.clone()))
+        .Form => if s.form_field() is .Some(line) { .Some((if s.top.form is .Some(f) { f.title.clone() } else { "" }, line)) } else { .None }
         .Keys(_) => .Some(("Leader", s.top.line.clone()))
         .Nothing => if s.in_file_list() && s.apps.files.all[s.shown(s.active)].files.is_searching { .Some(("Search", s.apps.files.all[s.shown(s.active)].files.search.clone())) } else { .None }
         _ => .None
@@ -75,6 +76,7 @@ fn App.field(s: App) -> Option<(str, Line)> {
 fn App.typed(mut s: App, text: str, at: u64) {
     let line = Line { text: text.clone(), at }
     match s.top.dialog {
+        .Form => s.put_form_field(line)
         .Nothing => { let k = s.shown(s.active); s.apps.files.all[k].files.search = move line; s.apps.files.searched(k) }
         _ => {
             s.top.line = move line

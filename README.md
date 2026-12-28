@@ -90,6 +90,8 @@ Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an e
 | `Space =` | The directory in a new tab of kitty |
 | `Space C` | Git: commit, push, pull |
 | `Space T O` | What runs in the background |
+| `Space H E` | The last 100 notifications |
+| `Space T Y` | Your trips and the days which are left in each country, for the 183 day rule |
 | `Space H T` | Wrap long lines or not, in the editor and the changes of the agents |
 | `Space W N` | Light or dark |
 | `Space H R` | Build tang and restart it when that worked |

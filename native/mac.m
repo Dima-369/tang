@@ -90,6 +90,21 @@ uint64_t fx_svg(const uint8_t *text, uint64_t len, uint32_t w, uint32_t h) {
     }
 }
 
+// The flags of the countries, one below the other in the order of `RULES`, 80x60 each. From github.com/gotocva/flags, public domain:
+// magick montage ES.png … -background none -tile 1x -geometry 80x60+0+0 flags.png
+static const uint8_t flags[] = {
+#embed "flags.png"
+};
+
+uint64_t fx_flags(uint32_t *w, uint32_t *h) {
+    CGDataProviderRef from = CGDataProviderCreateWithData(NULL, flags, sizeof flags, NULL);
+    CGImageRef image = CGImageCreateWithPNGDataProvider(from, NULL, true, kCGRenderingIntentDefault);
+    CGDataProviderRelease(from);
+    if (!image) return 0;
+    *w = (uint32_t)CGImageGetWidth(image), *h = (uint32_t)CGImageGetHeight(image);
+    return (uint64_t)(uintptr_t)image;
+}
+
 uint64_t fx_picture(const uint8_t *path, uint64_t len, uint32_t edge, uint32_t *w, uint32_t *h, uint32_t *full_w,
                     uint32_t *full_h) {
     @autoreleasepool {

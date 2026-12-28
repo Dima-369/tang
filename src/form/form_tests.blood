@@ -1,0 +1,56 @@
+namespace tang.form
+
+priv fn sample() -> Form {
+    let f = Form { title: "Test", program: .Residence, tag: "", rows: [
+        Row { id: "name", title: "Name", choices: ["Apple", "Pear"] }, Row { id: "off", title: "Off", is_off: true }, Row { id: "on", title: "On", kind: .Check }
+        Row { id: "day", title: "Day", kind: .Day }, Row { id: "go", title: "Go", kind: .Button },
+    ] }
+    f.begin(tang.days.from_iso("2026-12-28") ?? 0)
+    f
+}
+priv fn press(mut f: Form, key: ui.KeyIn) -> Did { f.key(key, ui.Mods {}) }
+
+test "letters are keys until a text is typed" {
+    let f = sample()
+    assert !f.has_field() && f.letters("t") == .Nothing && f.at == 1
+    let _ = f.letters("c")
+    let _ = press(mut f, .Enter)
+    assert f.has_field() && f.letters("pea") == .Changed && f.hints() == ["Pear"]
+    assert press(mut f, .Tab) == .Changed && f.value("name") == "Pear" && f.hints().is_empty()
+    // Over the row which is off.
+    let _ = press(mut f, .Tab)
+    assert f.at == 2 && press(mut f, .Space) == .Changed && f.is_on("on")
+    assert press(mut f, .Backspace) == .Changed && !f.is_on("on")
+}
+
+test "changes are not lost by one Escape" {
+    let f = sample()
+    assert press(mut f, .Escape) == .Close
+    let _ = press(mut f, .Enter)
+    let _ = f.letters("x")
+    assert press(mut f, .Escape) == .Nothing && !f.has_field()
+    assert press(mut f, .Escape) == .Nothing && press(mut f, .Escape) == .Nothing
+    assert press(mut f, .Escape) == .Nothing && press(mut f, .Enter) == .Close
+}
+
+test "a day is typed or taken from the calendar" {
+    let f = sample()
+    f.at = 3
+    let _ = press(mut f, .Enter)
+    let _ = f.letters("1.2.2027")
+    assert press(mut f, .Enter) == .Changed && f.value("day") == "2027-02-01"
+    let _ = press(mut f, .Enter)
+    let _ = press(mut f, .Down)
+    let _ = f.letters("t")
+    let _ = f.letters("n")
+    assert press(mut f, .Enter) == .Changed && f.value("day") == "2027-02-09"
+    f.at = 4
+    assert press(mut f, .Enter) == .Confirm
+}
+
+test "a list confirms with its choice" {
+    let f = Form { title: "One", program: .Residence, tag: "", is_list: true, rows: [Row { id: "x", title: "One", kind: .Pick, choices: ["a", "b"] }] }
+    f.begin(0)
+    let _ = press(mut f, .Down)
+    assert press(mut f, .Enter) == .Confirm && f.value("x") == "b"
+}

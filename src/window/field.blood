@@ -3,6 +3,7 @@ namespace tang.app
 
 fn App.line_with_keys(s: App) -> Option<Line> {
     if s.page_on_top() || !(s.leader is .Off) { return .None }
+    if s.top.dialog is .Form { return s.form_field() }
     if !(s.top.dialog is .Nothing) { return if s.top.has_field() && !(s.top.dialog is .Names { .. }) { .Some(s.top.line.clone()) } else { Option<Line>.None } }
     let k = s.shown(s.active)
     if s.in_file_list() { return if s.apps.files.all[k].files.is_searching { .Some(s.apps.files.all[k].files.search.clone()) } else { Option<Line>.None } }
@@ -11,6 +12,7 @@ fn App.line_with_keys(s: App) -> Option<Line> {
 
 /// `is_new` when the text is another one, so what depends on it is looked for again.
 fn App.put_line(mut s: App, line: Line, is_new: bool) {
+    if s.top.dialog is .Form { s.put_form_field(line); return }
     if !(s.top.dialog is .Nothing) {
         s.top.line = line.clone()
         if is_new { s.line_changed() }

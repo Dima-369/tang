@@ -1,0 +1,44 @@
+/// The file of the trips. Kotlin Explorer writes it too, so it is read again after each change of it.
+namespace tang.residence
+
+const LOOK_NS: u64 = 1_000_000_000
+
+pub struct Files { path: str = "", changed: i64 = -1, looked: u64 = 0 }
+
+priv fn Files.stamp(f: Files) -> i64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f.path)) catch { _ => return 0 }
+    st.modified.ns
+}
+
+/// In every round while the app is seen. True when something has to be drawn.
+pub fn Files.serve(mut f: Files, mut s: State, path: str, home: str, today: i64, now: u64, mut sh: ui.Window) -> (bool, Vec<tang.frame.Ask>) needs { std.sys.Fs, tang.mac.Mac, tang.mac.Pictures, tang.editor.disk.Native, tang.mail.net.Post, ui.WindowHost } {
+    s.set_day(today)
+    if s.flags is .None { s.flags = .Some(if tang.mac.flags() is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }) }
+    let whole = if path.is_empty() { "${tang.store.dir(home)}/trips.json" } else if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
+    if f.path != whole { f = Files { path: whole }; s.is_changed = false }
+    let asks: Vec<tang.frame.Ask> = []
+    if s.is_changed {
+        s.is_changed = false
+        for i in 0..s.trips.len() { if s.trips[i].id.is_empty() { s.trips[i].id = tang.mail.net.uuid() } }
+        // What the other app has written since is not lost.
+        if f.stamp() != f.changed { asks.push(tang.frame.fail("The trips have changed in the file meanwhile, please do it again")); f.changed = -1 } else {
+            let text = written(s.trips)
+            let is_there = f.changed != 0
+            let ok = if is_there { tang.editor.disk.Native.save(f.path[0..f.path.len()], std.bytes.of_str(text), 0) == 0 } else { tang.store.save(f.path, text) }
+            if ok { f.changed = f.stamp() } else { asks.push(tang.frame.fail("Could not save residence trips")); f.changed = -1 }
+        }
+        f.looked = 0
+    }
+    if f.looked != 0 && now - f.looked < LOOK_NS { return (!asks.is_empty(), asks) }
+    f.looked = now
+    let stamp = f.stamp()
+    if stamp == f.changed && s.is_loaded { return (!asks.is_empty(), asks) }
+    f.changed = stamp
+    let text = if stamp == 0 { "" } else { std.text.from_utf8_lossy(std.sys.Fs.read(f.path) catch { _ => { s.error = "no access to the file"; return (true, asks) } }) }
+    let all = read(text)
+    match move all {
+        .Ok(trips) => s.load(move trips)
+        .Err(why) => s.error = why
+    }
+    (true, asks)
+}

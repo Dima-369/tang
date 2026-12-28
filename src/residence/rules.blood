@@ -1,0 +1,69 @@
+/// How long someone can stay in a country until taxes may be due there, as Kotlin Explorer has it. It is no legal advice.
+namespace tang.residence
+
+/// In which days are counted: from January to December, or the last 365.
+@derive(Copy, Eq)
+pub enum Window { Year, Rolling, Special }
+@derive(Copy, Eq)
+pub enum Count { PerYear, Rolling, Weighted }
+
+/// `most` days are still fine. `is_quiet` leaves its text out of the overview.
+@derive(Eq)
+pub struct Rule { pub name: str, pub iso: str, pub most: i64, pub window: Window, pub count: Count, pub is_quiet: bool, pub about: str }
+
+pub fn Window.title(w: Window) -> str { match w { .Year => "Kalenderjahr", .Rolling => "Rollierend (365-Tage-Fenster)", .Special => "Spezial-Formel" } }
+pub fn Count.title(c: Count) -> str { match c { .PerYear => "Pro Kalenderjahr", .Rolling => "Rollierend", .Weighted => "Gewichtete Formel" } }
+
+/// "Spanien", "ES" or "Spanien (ES)". The number is also that of its flag.
+pub fn rule_of(name: str) -> Option<(u64, Rule)> {
+    let want = std.text.lower(name.trim())
+    for i in 0..RULES.len() {
+        let r = RULES[i]
+        if want == std.text.lower(r.name) || want == std.text.lower(r.iso) || want == std.text.lower(r.full()) { return .Some((i, r.clone())) }
+    }
+    .None
+}
+
+pub fn Rule.full(r: Rule) -> str { "${r.name} (${r.iso})" }
+
+/// For the clipboard.
+pub fn Rule.text(r: Rule) -> str { "${r.full()}\nMax Tage: ${r.most}\nFenster: ${r.window.title()} (365 Tage)\nZählung: ${r.count.title()}\n${r.about}" }
+
+/// The flags in `native/flags.png` are in the same order.
+pub const RULES: [Rule; 35] = [
+    Rule { name: "Spanien", iso: "ES", most: 182, window: .Year, count: .PerYear, is_quiet: true, about: "183 Tage pro Kalenderjahr (1. Jan – 31. Dez). Jahr für Jahr separat — Tage über Jahresgrenze werden nicht zusammengezählt." },
+    Rule { name: "Frankreich", iso: "FR", most: 182, window: .Year, count: .PerYear, is_quiet: true, about: "183 Tage pro Kalenderjahr (1. Jan – 31. Dez). Jahr für Jahr separat — Tage über Jahresgrenze werden nicht zusammengezählt." },
+    Rule { name: "Belgien", iso: "BE", most: 182, window: .Year, count: .PerYear, is_quiet: true, about: "183 Tage pro Kalenderjahr (1. Jan – 31. Dez). Jahr für Jahr separat — Tage über Jahresgrenze werden nicht zusammengezählt." },
+    Rule { name: "Niederlande", iso: "NL", most: 182, window: .Year, count: .PerYear, is_quiet: true, about: "183 Tage pro Kalenderjahr (1. Jan – 31. Dez). Jahr für Jahr separat — Tage über Jahresgrenze werden nicht zusammengezählt." },
+    Rule { name: "Marokko", iso: "MA", most: 182, window: .Year, count: .PerYear, is_quiet: true, about: "183 Tage pro Kalenderjahr (1. Jan – 31. Dez). Jahr für Jahr separat — Tage über Jahresgrenze werden nicht zusammengezählt." },
+    Rule { name: "Italien", iso: "IT", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr (1. Jan – 31. Dez). Jahr für Jahr separat — Tage über Jahresgrenze werden nicht zusammengezählt. Zusätzlich: Anmeldeverpflichtung bei Aufenthalt > 3 Monate." },
+    Rule { name: "Luxemburg", iso: "LU", most: 182, window: .Year, count: .PerYear, is_quiet: true, about: "183 Tage pro Kalenderjahr (1. Jan – 31. Dez). Jahr für Jahr separat — Tage über Jahresgrenze werden nicht zusammengezählt." },
+    Rule { name: "Portugal", iso: "PT", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr (1. Jan – 31. Dez). Jahr für Jahr separat — Tage über Jahresgrenze werden nicht zusammengezählt. NHR-Status kann Steueransprüche beeinflussen." },
+    Rule { name: "Griechenland", iso: "GR", most: 182, window: .Year, count: .PerYear, is_quiet: true, about: "183 Tage pro Kalenderjahr." },
+    Rule { name: "Kroatien", iso: "HR", most: 182, window: .Year, count: .PerYear, is_quiet: true, about: "183 Tage pro Kalenderjahr." },
+    Rule { name: "Österreich", iso: "AT", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. Seit 2025 für digitale Nomaden: Wohnsitzprüfung nach 6 Monaten möglich." },
+    Rule { name: "Deutschland", iso: "DE", most: 182, window: .Rolling, count: .Rolling, is_quiet: false, about: "Konservative Warnung bei 183 Tagen in 365 Tagen (rollierend). ⚠️ § 9 AO verlangt einen 'gewöhnlichen Aufenthalt' — die reine Summe aller Tage ist steuerrechtlich nicht ausreichend. Die App warnt eher zu früh als zu spät. Ununterbrochenheit unterscheidet sich von Summe. Finanzamt prüft primär pro Kalenderjahr (§ 1 EStG)." },
+    Rule { name: "Irland", iso: "IE", most: 182, window: .Special, count: .Rolling, is_quiet: false, about: "183 Tage in einem Kalenderjahr ODER 280 Tage in zwei aufeinanderfolgenden Jahren. ⚠️ Custom: Irland-Steuerjahr = Kalenderjahr. Die App zeigt nur das aktuelle Jahr an. Die 2-Jahres-Regel (280 Tage) wird nicht automatisch berechnet — prüfe manuell." },
+    Rule { name: "Schweiz", iso: "CH", most: 89, window: .Special, count: .PerYear, is_quiet: false, about: "Abhängig vom Kanton: typisch 90 Tage Aufenthalt ohne Arbeitserlaubnis. Für Steuerpflicht variiert es stark — prüfe kantonale Regeln. Grenzgänger-Status kann gelten." },
+    Rule { name: "USA", iso: "US", most: 182, window: .Special, count: .Weighted, is_quiet: false, about: "Substantial Presence Test: Aktuelle Jahr-Tage × 1 + Letztes Jahr × 1/3 + Vorletztes Jahr × 1/6 ≥ 183. ⚠️ Gewichtete Formel — nicht direkt mit Tageszahl vergleichbar. Green Card unabhängig vom Test." },
+    Rule { name: "Mauritius", iso: "MU", most: 182, window: .Special, count: .Rolling, is_quiet: false, about: "183 Tage pro Kalenderjahr ODER 270 Tage in 3 aufeinanderfolgenden Jahren. Für digitale Nomaden: Premium-Visa verfügbar." },
+    Rule { name: "Zypern", iso: "CY", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. Non-Dom-Regelung: keine Steuer auf Dividenden/Auslandseinkommen." },
+    Rule { name: "Malta", iso: "MT", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. Malta Global Residence Programme für EU/EEA/CH-Bürger." },
+    Rule { name: "Vereinigtes Königreich", iso: "GB", most: 182, window: .Special, count: .Rolling, is_quiet: false, about: "Statutory Residence Test: komplexe Regel mit sufficient ties. 183 Tage = automatischer steuerlicher Wohnsitz. Unter 183 Tage: Anzahl der UK ties entscheidet." },
+    Rule { name: "Türkei", iso: "TR", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. Bei Überschreitung: unbeschränkte Steuerpflicht (Wohnsitz)." },
+    Rule { name: "Thailand", iso: "TH", most: 179, window: .Year, count: .PerYear, is_quiet: false, about: "180 Tage pro Kalenderjahr. LTV-Visa für digitale Nomaden verfügbar (bis 10 Jahre)." },
+    Rule { name: "Mexiko", iso: "MX", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr für steuerlichen Wohnsitz. Temporary Resident Visa: 1–4 Jahre verfügbar." },
+    Rule { name: "Kolumbien", iso: "CO", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr innerhalb der letzten 3 Jahre. Nomad-Visa (Visa V) verfügbar." },
+    Rule { name: "Brasilien", iso: "BR", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. Digitale-Nomaden-Visa verfügbar." },
+    Rule { name: "Japan", iso: "JP", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr ODER ständiger Wohnsitz. 6-Monats-Tourist-Visa vor Ort verlängerbar." },
+    Rule { name: "Südkorea", iso: "KR", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. H-1-Visa für Fachkräfte, Working Holiday für bestimmte Länder." },
+    Rule { name: "Australien", iso: "AU", most: 182, window: .Special, count: .Rolling, is_quiet: false, about: "183-Tage-Test ODER resides-Test (ökonomische + persönliche Bindungen). Working Holiday Visa (417/462) für digitale Nomaden." },
+    Rule { name: "Neuseeland", iso: "NZ", most: 182, window: .Rolling, count: .Rolling, is_quiet: false, about: "183 Tage in 12 Monaten (rollierend) ODER ständiger Wohnsitz. Working Holiday Visa verfügbar." },
+    Rule { name: "Kanada", iso: "CA", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr (Sojourner Rule, § 250(1)(a) ITA). Strikt kalenderbezogen — nicht rollierend. Individuelle Provinzregeln können gelten. Working Holiday (IEC) verfügbar." },
+    Rule { name: "Estland", iso: "EE", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. E-Residency verfügbar (für Unternehmen, nicht für Wohnsitz)." },
+    Rule { name: "Georgien", iso: "GE", most: 182, window: .Rolling, count: .Rolling, is_quiet: false, about: "183 Tage in 12 Monaten (rollierend). ⚠️ Kein Kalenderjahr! Jeder Tag wird individuell für die letzten 365 Tage geprüft." },
+    Rule { name: "Serbien", iso: "RS", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. Digitale-Nomaden-Visa für bis zu 1 Jahr verfügbar." },
+    Rule { name: "Albanien", iso: "AL", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. Visum-freier Aufenthalt für EU-Bürger unbegrenzt, aber Steuerregeln gelten." },
+    Rule { name: "Montenegro", iso: "ME", most: 182, window: .Year, count: .PerYear, is_quiet: false, about: "183 Tage pro Kalenderjahr. Digitale-Nomaden-Visa (2 Jahre, verlängerbar)." },
+    Rule { name: "VAE", iso: "AE", most: 182, window: .Rolling, count: .Rolling, is_quiet: false, about: "183 Tage in 12 Monaten für Steuerwohnsitz. ⚠️ VAE haben keine Einkommensteuer, aber Corporate Tax seit 2023. Remote Work Visa verfügbar." },
+]

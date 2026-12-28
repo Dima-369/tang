@@ -1,0 +1,55 @@
+/// The generic dialog in the window: what an app opened goes back to it.
+namespace tang.app
+
+pub fn App.open_form(mut s: App, move form: tang.form.Form) {
+    form.begin(s.today)
+    s.open(.Form)
+    s.apps.form_changed(mut form)
+    s.top.form = .Some(move form)
+}
+
+/// True when the event was for the form on top.
+fn App.form_input(mut s: App, ev: ui.InputEvent) -> bool {
+    if !(s.top.dialog is .Form) || s.page_on_top() || !(s.leader is .Off) { return false }
+    let .Some(f) = std.mem.replace(mut s.top.form, .None) else { return false }
+    let did: tang.form.Did = match ev.kind {
+        .Text { text } => f.letters(text)
+        .Key { key, .. } => {
+            if ev.mods.cmd && letter_of(key) == "q" { s.top.form = .Some(move f); return false }
+            f.key(key, ev.mods)
+        }
+        .Down { .. } | .Wheel { .. } => f.mouse(ev, s.w, s.h)
+        _ => .Nothing
+    }
+    match did {
+        .Confirm => {
+            // The app says why when it can not take it.
+            let (asks, why) = s.apps.formed(f)
+            if why.is_empty() { s.close(); s.do_asks(asks); return true }
+            f.problem = why
+        }
+        .Close => { s.close(); return true }
+        .Changed => s.apps.form_changed(mut f)
+        .Help => { let (title, rows) = tang.form.keys(f); s.top.form = .Some(move f); rows.push(("?", "Open this help")); s.open(.MiniHelp { title, rows }); return true }
+        .Paste => s.wishes.push(.PasteField)
+        .Copy { text } => { s.wishes.push(.Copy { text: text.clone() }); s.say("Copied") }
+        .Nothing => {}
+    }
+    s.top.form = .Some(move f)
+    true
+}
+
+fn App.form_field(s: App) -> Option<Line> { if s.top.form is .Some(f) { f.field() } else { .None } }
+fn App.put_form_field(mut s: App, line: Line) {
+    let .Some(f) = std.mem.replace(mut s.top.form, .None) else { return }
+    f.put_field(line)
+    s.apps.form_changed(mut f)
+    s.top.form = .Some(move f)
+}
+
+fn App.form_tick(mut s: App, dt: f32) -> bool {
+    let .Some(f) = std.mem.replace(mut s.top.form, .None) else { return false }
+    let any = f.tick(dt, s.w, s.h)
+    s.top.form = .Some(move f)
+    any
+}
