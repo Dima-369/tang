@@ -307,7 +307,7 @@ priv fn Board.castle_moves(b: Board, mut out: Vec<Move>, from: u8) {
 }
 
 /// Also moves which leave the king in check.
-priv fn Board.all_moves(b: Board) -> Vec<Move> {
+fn Board.all_moves(b: Board) -> Vec<Move> {
     let out: Vec<Move> = Vec.with_capacity<Move>(48)
     for i in 0..64u64 {
         let c = b.cells[i]
@@ -387,18 +387,6 @@ pub fn Board.lacks_material(b: Board) -> bool {
         }
     }
     if knights > 0 { knights == 1 && light + dark == 0 } else { light == 0 || dark == 0 }
-}
-
-/// How many positions there are after `depth` half moves. Known for some positions, so it tests all rules at once.
-pub fn Board.perft(b: Board, depth: u32) -> u64 {
-    if depth == 0 { return 1 }
-    let n: u64 = 0
-    for m in b.all_moves() {
-        let next = b.after(m)
-        if next.is_attacked(next.king(b.is_white), !b.is_white) { continue }
-        n += if depth == 1 { 1 } else { next.perft(depth - 1) }
-    }
-    n
 }
 
 // The names of the moves.
