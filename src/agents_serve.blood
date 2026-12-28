@@ -76,6 +76,12 @@ priv fn keep(mut s: State, mut e: Engine, now: u64) needs { std.sys.Fs, bfiles.m
     let _ = bfiles.store.save(file(e.home), std.text.join(s.saved(), "\n"))
 }
 
+/// Without them tmux asks the screen for its size, which still has an old one in the first moment.
+priv fn pixels(s: State, size: vt.GridSize) -> Option<vt.PixelSize> {
+    let m = s.metrics?
+    .Some(vt.PixelSize { width: (size.cols.to_f32() * m.cell_w * 2.0).to_u32(), height: (size.rows.to_f32() * m.cell_h * 2.0).to_u32() })
+}
+
 priv fn connect(mut s: State, i: u64, mut e: Engine) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
     let .Some(size) = s.terms[i].size else { return }
     let id = s.terms[i].id.clone()
@@ -94,7 +100,10 @@ priv fn connect(mut s: State, i: u64, mut e: Engine) needs { std.sys.Fs, pty.Pty
     for p in program { args.push(p.clone()) }
     let made = try ui.terminal.LocalSession.spawn_with_env(e.tmux, args, dir, size, [], .None, ["TMUX", "TMUX_PANE"])
     match move made {
-        .Ok(session) => e.links.push(Link { id, session: move session, wake: .None, said_end: false })
+        .Ok(session) => {
+            let _ = try session.resize(size, pixels(s, size))
+            e.links.push(Link { id, session: move session, wake: .None, said_end: false })
+        }
         .Err(_) => s.terms[i].note = "tmux does not start, Enter tries it again"
     }
 }
@@ -117,7 +126,7 @@ priv fn pump(mut s: State, i: u64, mut e: Engine, k: u64, is_seen: bool, now: u6
     }
     if s.terms[i].resized {
         s.terms[i].resized = false
-        if s.terms[i].size is .Some(size) { let _ = try e.links[k].session.resize(size, .None) }
+        if s.terms[i].size is .Some(size) { let _ = try e.links[k].session.resize(size, pixels(s, size)) }
     }
     if s.terms[i].out.len() > 0 {
         let _ = e.links[k].session.send(s.terms[i].out.view_of()) catch { _ => 0 }

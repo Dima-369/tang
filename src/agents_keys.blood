@@ -428,7 +428,11 @@ pub fn Desk.marks(d: Desk) -> Vec<(u64, bool)> {
         let next: u32 = 1
         for r in f.rows {
             if r.new > 0 { next = r.new + 1 }
-            if r.kind == .Added { out.push((r.new.to_u64() - 1, true)) } else if r.kind == .Removed {
+            if r.kind == .Added {
+                // Another line in the place of the old one is one change.
+                if !out.is_empty() { let last = out[out.len() - 1]; if last.0 == r.new.to_u64() - 1 && !last.1 { let _ = out.try_pop() } }
+                out.push((r.new.to_u64() - 1, true))
+            } else if r.kind == .Removed {
                 let at = next.to_u64() - 1
                 let is_there = if out.is_empty() { false } else { out[out.len() - 1].0 == at }
                 if !is_there { out.push((at, false)) }

@@ -453,6 +453,7 @@ fn State.need_term(mut s: State, id: str) -> Option<u64> {
     let none: Vec<ui.terminal.PaneAction> = []
     pane.feed(LOOK, s.now, mut none)
     pane.feed(DULL, s.now, mut none)
+    pane.handle_input(.Focus(false), s.now, mut none)
     s.terms.push(Term { id: id.clone(), pane: move pane })
     .Some(s.terms.len() - 1)
 }
@@ -465,10 +466,6 @@ fn State.act(mut s: State, i: u64, move actions: Vec<ui.terminal.PaneAction>) {
     for a in actions {
         match a {
             .SendBytes(bytes) => if s.terms[i].waits { s.terms[i].held.push_bytes(bytes.view_of()) } else { s.terms[i].out.push_bytes(bytes.view_of()) }
-            .ResizePty { size, .. } => {
-                s.terms[i].size = .Some(size)
-                s.terms[i].resized = true
-            }
             .CopyText(text) => s.asks.push(.Copy { text: text.clone() })
             .RequestPaste => { let id = s.terms[i].id.clone(); s.wishes.push(.Paste { term: id }) }
             .OpenLink(target) => match target {
@@ -778,7 +775,11 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect) -> bool {
             s.terms[i].w = at.w
             s.terms[i].h = at.h
             s.give(i, .Resize { width_pt: at.w, height_pt: at.h })
-            if s.metrics is .Some(m) { s.terms[i].size = .Some(m.grid_for(at.w, at.h)) }
+            // The pane says its size later, tmux has to know it now.
+            if s.metrics is .Some(m) {
+                s.terms[i].size = .Some(m.grid_for(at.w, at.h))
+                s.terms[i].resized = true
+            }
             any = true
         }
         let has = s.terms[i].id == typed && s.dialog is .Nothing && s.has_keys
