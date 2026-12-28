@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #import <ImageIO/ImageIO.h>
 #import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #include "mac.h"
@@ -288,5 +289,31 @@ uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap
         if (task.terminationStatus != 0 || n > cap) return 0;
         memcpy(out, bytes, n);
         return n;
+    }
+}
+
+// A window without a frame gets no keys unless it says so.
+@interface FxBorderless : NSWindow
+@end
+@implementation FxBorderless
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
+@end
+
+void fx_place_window(int32_t is_half) {
+    @autoreleasepool {
+        for (NSWindow *window in NSApp.windows) {
+            if ([window isMemberOfClass:NSWindow.class] && (window.styleMask & NSWindowStyleMaskTitled)) {
+                object_setClass(window, FxBorderless.class);
+                window.styleMask = NSWindowStyleMaskBorderless | NSWindowStyleMaskMiniaturizable;
+                window.hasShadow = NO;
+                [window makeFirstResponder:window.contentView];
+                if (NSApp.isActive) [window makeKeyAndOrderFront:nil];
+            }
+            if (![window isKindOfClass:FxBorderless.class]) continue;
+            NSRect at = (window.screen ?: NSScreen.mainScreen).visibleFrame;
+            if (is_half) at.size.width = floor(at.size.width / 2);
+            [window setFrame:at display:YES];
+        }
     }
 }

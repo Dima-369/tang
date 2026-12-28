@@ -26,6 +26,8 @@ const SWING_NS: u64 = 100_000_000
 
 @derive(Eq)
 pub enum Wish {
+    /// The window over the screen or its left half.
+    Place { is_half: bool }
     List { pane: u64 }
     Trash { paths: Vec<str> }
     Rename { from: str, to: str }
@@ -291,6 +293,13 @@ pub struct App {
     pub h: f32 = 860.0
     pub now: u64 = 0
     held: Vec<str> = []
+    /// The window is only over the left half of the screen.
+    is_half: bool = false
+    /// The key which opened or closed something. Until it is released it does nothing more, so it never reaches
+    /// what is below a closed dialog.
+    spent: Option<ui.KeyIn> = .None
+    /// It was pressed with Cmd, then macOS tells no release.
+    spent_by_cmd: bool = false
     drag: Drag = .Nothing
     wheel_at: u64 = 0
     /// A key was pressed, so the rest of the swing of the trackpad does not count.
@@ -323,19 +332,26 @@ pub fn App.is_marked(s: App, path: str) -> bool { s.marked.contains(path) }
 
 // Where things are.
 
+/// Two are side by side, the third is at the bottom right, the fourth at the bottom left.
 pub fn App.pane_rect(s: App, i: u64) -> ui.Rect {
-    let w = s.w / s.panes.len().to_f32()
-    ui.Rect.new(w * i.to_f32(), 0.0, w, s.h)
+    let (w, h, n) = (s.w / 2.0, s.h / 2.0, s.panes.len())
+    if n <= 1 { return ui.Rect.new(0.0, 0.0, s.w, s.h) }
+    match i {
+        0 => ui.Rect.new(0.0, 0.0, w, if n > 3 { h } else { s.h })
+        1 => ui.Rect.new(w, 0.0, w, if n > 2 { h } else { s.h })
+        2 => ui.Rect.new(w, h, w, h)
+        _ => ui.Rect.new(0.0, h, w, h)
+    }
 }
 
 /// The list on the left and the preview on the right.
 pub fn App.areas(s: App, i: u64) -> (ui.Rect, ui.Rect) {
     let all = s.pane_rect(i)
     let f = s.panes[i].files
-    let top: f32 = if f.is_searching || !f.search.text.is_empty() { 66.0 } else { 36.0 }
+    let top: f32 = all.y + (if f.is_searching || !f.search.text.is_empty() { 66.0f32 } else { 36.0f32 })
     let part: f32 = if f.is_wide { 0.25 } else { 0.5 }
     let w = all.w * part
-    let h = all.h - top - PAD
+    let h = all.y + all.h - top - PAD
     (
         ui.Rect.new(all.x + PAD, top, w - PAD * 1.5, h),
         ui.Rect.new(all.x + w + PAD * 0.5, top, all.w - w - PAD * 1.5, h),
@@ -445,7 +461,7 @@ pub fn App.has_app(s: App, i: u64) -> bool { s.panes[i].program != .Files && s.p
 /// Below the title of the pane.
 pub fn App.app_area(s: App, i: u64) -> ui.Rect {
     let all = s.pane_rect(i)
-    ui.Rect.new(all.x, 32.0, all.w, std.f32.max(all.h - 32.0, 1.0))
+    ui.Rect.new(all.x, all.y + 32.0, all.w, std.f32.max(all.h - 32.0, 1.0))
 }
 
 pub fn App.do_ask(mut s: App, ask: bfiles.frame.Ask) {
@@ -986,7 +1002,8 @@ fn App.letter(mut s: App, ch: str) {
             s.dialog = .Help
         }
         "+" => { for p in 0..s.panes.len() { s.wishes.push(.List { pane: p }) }; s.say("Reloaded") }
-        "4" | "6" | "-" => s.say("$ch is only in Kotlin Explorer")
+        "4" => { s.is_half = !s.is_half; s.wishes.push(.Place { is_half: s.is_half }) }
+        "6" | "-" => s.say("$ch is only in Kotlin Explorer")
         _ => if s.panes[i].program == .Files { s.files_letter(ch) }
     }
 }
@@ -1214,11 +1231,54 @@ fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
     }
 }
 
-fn is_window_text(ch: str) -> bool { match ch { "1" | "2" | "w" | "?" | "=" => true, _ => false } }
+fn is_window_text(ch: str) -> bool { match ch { "1" | "2" | "4" | "w" | "?" | "=" => true, _ => false } }
 /// With Cmd.
 fn window_keys(ch: str) -> bool { match ch { "t" | "w" | "q" | "-" | "f" => true, _ => false } }
 
+/// Who gets the keys: a dialog, the leader key or the program of a pane.
+fn App.front(s: App) -> (u64, bool, Program, u64) {
+    let dialog: u64 = match s.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8 }
+    (dialog, s.leader is .Off, s.program(), s.active)
+}
+
+/// The release names the key without Shift, so for a sign like the question mark any release has to do.
+fn App.is_spent_until(s: App, key: ui.KeyIn) -> bool {
+    if s.spent == .Some(key) { return true }
+    let .Some(old) = s.spent else { return false }
+    let ch = letter_of(old)
+    let is_plain = ch.len() == 1 && ((ch.byte(0) >= 'a' && ch.byte(0) <= 'z') || (ch.byte(0) >= '0' && ch.byte(0) <= '9'))
+    old is .Char { .. } && key is .Char { .. } && !is_plain
+}
+
+/// Every key goes to one place, which is decided here from the state alone.
 pub fn App.input(mut s: App, ev: ui.InputEvent) {
+    let pressed = match ev.kind {
+        .Key { key, .. } => Option<ui.KeyIn>.Some(key)
+        .Text { text } => if text.len() == 1 { Option<ui.KeyIn>.Some(.Char { ch: std.text.ascii_lower_str(text).byte(0).to_u32() }) } else { Option<ui.KeyIn>.None }
+        .KeyUp { key } => { if s.is_spent_until(key) { s.spent = .None }; Option<ui.KeyIn>.None }
+        .Blur => { s.spent = .None; Option<ui.KeyIn>.None }
+        _ => Option<ui.KeyIn>.None
+    }
+    if pressed is .Some(_) {
+        // A text does not say whether it repeats, a key does.
+        let is_again = if ev.kind is .Key { repeat, .. } { repeat } else { !s.spent_by_cmd }
+        if s.spent == pressed && is_again { return }
+        s.spent = .None
+    }
+    let before = s.front()
+    s.route(ev)
+    if before != s.front() {
+        s.spent = pressed
+        s.spent_by_cmd = ev.mods.cmd
+        // An app which loses the keys never sees the release of the ones it holds.
+        let (_, _, program, pane) = before
+        if pane < s.panes.len() && program != .Files && program != .Terminal {
+            let _ = s.apps.input(program, ui.InputEvent { kind: .Blur, x: 0.0, y: 0.0, rect: ev.rect, mods: ui.Mods {}, time_ns: ev.time_ns }, s.app_area(pane))
+        }
+    }
+}
+
+fn App.route(mut s: App, ev: ui.InputEvent) {
     let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.dialog is .Nothing && s.leader is .Off
     if in_terminal {
         match ev.kind {

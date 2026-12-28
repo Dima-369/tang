@@ -660,6 +660,7 @@ priv fn fulfil(mut d: bfiles.paint.Desk, mut shells: Vec<ui.terminal.LocalSessio
         for wish in now {
             match wish {
                 .List { pane } => list(mut d.app, pane)
+                .Place { is_half } => bfiles.mac.Mac.place_window(if is_half { 1 } else { 0 })
                 .Trash { paths } => {
                     let failed: u64 = 0
                     for p in paths { if bfiles.mac.Mac.trash(p[0..p.len()]) == 0 { failed += 1 } }
@@ -774,6 +775,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     let sh = ui.Window.open(W, H, "bfiles", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
+    bfiles.mac.Mac.place_window(0)
     let wall = std.time.Timestamp { ns: std.time.wall_ns() }
     let here = std.time.local(wall) catch { _ => std.time.utc(wall) }
     let d = bfiles.paint.Desk {
