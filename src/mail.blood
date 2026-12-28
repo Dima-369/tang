@@ -98,6 +98,15 @@ pub struct State {
 
 pub fn State.new(home: str) -> State { State { home: home.clone() } }
 
+/// Any mail of the inbox, also before its list was shown.
+pub fn State.has_unread(s: State) -> bool {
+    for k in s.kinds {
+        if k.kind != "inbox" { continue }
+        for b in s.boxes { if k.server.contains(b.name) { for m in b.mails { if !m.is_seen() && !s.hidden.contains(m.key()) { return true } } } }
+    }
+    false
+}
+
 pub fn State.has_account(s: State) -> bool { !s.email.address.is_empty() && !s.email.password.is_empty() && !s.email.imap.is_empty() }
 
 /// It gets every key, also Space, the digits and `w`, like while someone types.

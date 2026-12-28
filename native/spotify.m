@@ -10,7 +10,7 @@ static NSString *const ORIGIN = @"https://xpui.app.spotify.com";
 static const int64_t AGAIN_NS = 3 * NSEC_PER_SEC;
 
 static int ends[2] = {-1, -1};
-static BOOL has_news, was_clicked;
+static BOOL has_news;
 
 // A full pipe wakes the window already.
 static void wake(void) { if (ends[1] >= 0) (void)!write(ends[1], "x", 1); }
@@ -172,66 +172,4 @@ void fx_spotify_stop(void) {
         if (listener) nw_listener_cancel(listener);
         wire = nil;
     });
-}
-
-// The menu bar.
-
-@interface FxTray : NSObject
-@end
-@implementation FxTray
-- (void)click:(id)sender {
-    (void)sender;
-    was_clicked = YES;
-    [NSApp activateIgnoringOtherApps:YES];
-    wake();
-}
-@end
-
-static NSStatusItem *item;
-static FxTray *target;
-
-static NSImage *logo(void) {
-    // Three curves: where they start, what bends them, where they end and how wide they are.
-    static const double curves[3][7] = {{.25, .37, .5, .27, .76, .43, .085}, {.28, .53, .5, .45, .71, .58, .07}, {.31, .68, .5, .62, .66, .71, .057}};
-    return [NSImage imageWithSize:NSMakeSize(18, 18) flipped:YES drawingHandler:^BOOL(NSRect to) {
-        double w = to.size.width;
-        [[NSColor colorWithSRGBRed:0x1E / 255.0 green:0xD7 / 255.0 blue:0x60 / 255.0 alpha:1] setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:to] fill];
-        [NSColor.blackColor setStroke];
-        for (int i = 0; i < 3; i++) {
-            const double *c = curves[i];
-            NSBezierPath *line = [NSBezierPath bezierPath];
-            NSPoint bend = NSMakePoint(c[2] * w, c[3] * w);
-            [line moveToPoint:NSMakePoint(c[0] * w, c[1] * w)];
-            [line curveToPoint:NSMakePoint(c[4] * w, c[5] * w) controlPoint:bend];
-            line.lineWidth = c[6] * w;
-            line.lineCapStyle = NSLineCapStyleRound;
-            [line stroke];
-        }
-        return YES;
-    }];
-}
-
-void fx_spotify_tray(const uint8_t *tip, uint64_t len) {
-    @autoreleasepool {
-        if (len == 0) {
-            if (item) [NSStatusBar.systemStatusBar removeStatusItem:item];
-            item = nil;
-            return;
-        }
-        if (!item) {
-            target = target ?: [FxTray new];
-            item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-            item.button.image = logo();
-            item.button.target = target;
-            item.button.action = @selector(click:);
-        }
-        item.button.toolTip = [[NSString alloc] initWithBytes:tip length:len encoding:NSUTF8StringEncoding];
-    }
-}
-
-int32_t fx_spotify_clicked(void) {
-    int32_t any = was_clicked;
-    was_clicked = NO;
-    return any;
 }

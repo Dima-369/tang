@@ -1,0 +1,73 @@
+/// The icons in the menu bar of macOS, as in Kotlin Explorer: a sound plays, Spotify plays, the inbox has unread mails, a
+/// thread is unread. Only with `menu_bar_icons`, else those of a running Kotlin Explorer would be there twice.
+namespace tang.tray
+
+pub extern service Native {
+    fn show(which: u32, svg: [u8], tip: [u8]) = "fx_tray"
+    fn clicked() -> i32 = "fx_tray_clicked"
+}
+
+@derive(Copy, Eq, Show) pub enum Icon { Sound, Spotify, Mail, Agents }
+/// macOS puts each new one on the left.
+const ALL: [Icon; 4] = [.Sound, .Spotify, .Mail, .Agents]
+
+/// The text for the mouse, None when the icon is not there.
+pub fn tip(s: tang.app.App, icon: Icon) -> Option<str> {
+    match icon {
+        .Sound => if s.sound.state == .Playing { .Some(tang.files.stem(tang.files.last(s.sound.path))) } else { .None }
+        .Spotify => {
+            let .Some(t) = s.spotify.track() else { return .None }
+            if !t.is_playing { .None } else if t.artist.is_empty() { .Some(t.name.clone()) } else { .Some("${t.name} · ${t.artist}") }
+        }
+        .Mail => if s.apps.mail.has_unread() { .Some("Unread mails") } else { .None }
+        .Agents => {
+            let .Some(i) = s.apps.agents.newest() else { return .None }
+            .Some(s.apps.agents.title(i))
+        }
+    }
+}
+
+pub fn click(mut s: tang.app.App, icon: Icon) {
+    match icon {
+        .Sound => if !(s.top.dialog is .Sound) { s.open(.Sound) }
+        .Spotify => if !s.sees_spotify() { s.open(.Spotify) }
+        .Mail => s.show_app(.Mail)
+        .Agents => {
+            let id = if s.apps.agents.newest() is .Some(i) { s.apps.agents.threads[i].id.clone() } else { "" }
+            s.show_app(.Agents)
+            if !id.is_empty() { s.apps.agents.enter(id) }
+        }
+    }
+}
+
+/// White on the blue of Kotlin Explorer, the two logos have their own circle.
+fn drawing(icon: Icon) -> str {
+    let head = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'>"
+    let blue = "$head<rect width='22' height='22' rx='5' fill='#155DFC'/><g transform='translate(2 2) scale(.75)' fill='#fff'>"
+    match icon {
+        // Both from the Material Icons (Apache License 2.0).
+        .Sound => "$blue<path d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/></g></svg>"
+        .Mail => "$blue<path d='M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-.4 4.25-7.07 4.42c-.32.2-.74.2-1.06 0L4.4 8.25c-.25-.16-.4-.43-.4-.72 0-.67.73-1.07 1.3-.72L12 11l6.7-4.19c.57-.35 1.3.05 1.3.72 0 .29-.15.56-.4.72z'/></g></svg>"
+        .Spotify => tang.icons.svg("spotify 1ED760", false)
+        .Agents => "$head<circle cx='11' cy='11' r='11' fill='#D97757'/><g transform='translate(1.1 1.1) scale(1.2375)'>${tang.icons.claude("fff")}</g></svg>"
+    }
+}
+
+/// What is there now, None is not there.
+pub struct Tray { seen: [Option<str>; 4] = [.None, .None, .None, .None] }
+
+/// In every round. True when someone has clicked.
+pub fn Tray.serve(mut t: Tray, mut s: tang.app.App, is_on: bool) -> bool needs { Native } {
+    for k in 0..ALL.len() {
+        let next: Option<str> = if is_on { tip(s, ALL[k]) } else { .None }
+        if next == t.seen[k] { continue }
+        let text = next ?? ""
+        let svg = if next is .None { "" } else { drawing(ALL[k]) }
+        Native.show(k.to_u32(), svg[0..svg.len()], text[0..text.len()])
+        t.seen[k] = next
+    }
+    let at = Native.clicked()
+    if at < 0 { return false }
+    click(mut s, ALL[at.to_u64()])
+    true
+}

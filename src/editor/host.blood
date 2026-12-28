@@ -29,9 +29,8 @@ pub extern service Syntax {
 }
 
 pub linear struct Host {
-    jobs: std.sync.Channel<tang.editor.disk.Job>
+    jobs: tang.worker.Lane<tang.editor.disk.Job>
     done: std.sync.Channel<tang.editor.disk.Done>
-    thread: Option<std.sys.Thread<u8>>
     has_fonts: bool
     /// The texts of the previews which have colors.
     glances: Vec<u64>
@@ -39,9 +38,8 @@ pub linear struct Host {
     pub waits: bool
     room: Vec<u64>
     /// For DeepL.
-    asks: std.sync.Channel<tang.editor.translate.Job>
+    asks: tang.worker.Lane<tang.editor.translate.Job>
     answers: std.sync.Channel<tang.editor.translate.Done>
-    speaker: Option<std.sys.Thread<u8>>
     asked: u64
     /// Answers whose text was not looked at yet in this round.
     said: Vec<tang.editor.translate.Done>
@@ -53,59 +51,21 @@ pub linear struct Host {
 }
 
 pub fn Host.start() -> Host needs { std.sys.Host, std.sys.Threads, tang.editor.disk.Native } {
-    let jobs = std.sync.Channel.unbounded<tang.editor.disk.Job>()
     let done = std.sync.Channel.unbounded<tang.editor.disk.Done>()
-    let from = jobs.with_receiver { r => r.share() }
-    let to = done.sink()
-    let thread: Option<std.sys.Thread<u8>> = match std.sys.Thread.spawn((move from, move to, std.sys.temp_dir()), { move ends =>
-        let (r, s, temp) = move ends
-        tang.editor.disk.worker(r, s, temp)
-        std.sync.Receiver.release(move r)
-        std.sync.Sink.release(move s)
-        0u8
-    }) {
-        .Ok(t) => .Some(move t)
-        .Err(e) => {
-            let (r, s, _) = move e.arg
-            std.sync.Receiver.release(move r)
-            std.sync.Sink.release(move s)
-            .None
-        }
-    }
-    let asks = std.sync.Channel.unbounded<tang.editor.translate.Job>()
+    let jobs = tang.worker.Lane.new<tang.editor.disk.Job>()
+    jobs.add(std.sys.Thread.spawn(jobs.ends(done, std.sys.temp_dir()), { move e => tang.editor.disk.worker(e.jobs, e.done, e.with); e.close() }))
     let answers = std.sync.Channel.unbounded<tang.editor.translate.Done>()
-    let asked = asks.with_receiver { r => r.share() }
-    let said = answers.sink()
-    let speaker: Option<std.sys.Thread<u8>> = match std.sys.Thread.spawn((move asked, move said), { move ends =>
-        let (r, s) = move ends
-        tang.editor.translate.worker(r, s)
-        std.sync.Receiver.release(move r)
-        std.sync.Sink.release(move s)
-        0u8
-    }) {
-        .Ok(t) => .Some(move t)
-        .Err(e) => {
-            let (r, s) = move e.arg
-            std.sync.Receiver.release(move r)
-            std.sync.Sink.release(move s)
-            .None
-        }
-    }
-    Host { asks: move asks, answers: move answers, speaker: move speaker, asked: 0, said: [], key: "", kept: tang.editor.vim.Kept {}, searches: [], emojis: [], jobs: move jobs, done: move done, thread: move thread, has_fonts: false, glances: [], waits: false, room: Vec.filled(MAX_SPANS, 0u64) }
+    let asks = tang.worker.Lane.new<tang.editor.translate.Job>()
+    asks.add(std.sys.Thread.spawn(asks.ends(answers, 0u8), { move e => tang.editor.translate.worker(e.jobs, e.done); e.close() }))
+    Host { asks: move asks, answers: move answers, asked: 0, said: [], key: "", kept: tang.editor.vim.Kept {}, searches: [], emojis: [], jobs: move jobs, done: move done, has_fonts: false, glances: [], waits: false, room: Vec.filled(MAX_SPANS, 0u64) }
 }
 
 /// Ends after the last file is written.
 pub fn Host.stop(move h: Host) {
-    let Host { jobs, done, thread, asks, answers, speaker, .. } = move h
-    std.sync.Channel.close(asks)
-    if move speaker is .Some(t) { let _ = std.sys.Thread.join(move t) }
-    std.sync.Channel.close(answers)
-    std.sync.Channel.release(move asks)
+    let Host { jobs, done, asks, answers, .. } = move h
+    asks.stop()
+    jobs.stop()
     std.sync.Channel.release(move answers)
-    std.sync.Channel.close(jobs)
-    if move thread is .Some(t) { let _ = std.sys.Thread.join(move t) }
-    std.sync.Channel.close(done)
-    std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move done)
 }
 
@@ -222,7 +182,7 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
     let jobs = std.mem.take(mut s.jobs)
     for job in move jobs {
         waits = waits || job is .Load { .. }
-        let _ = h.jobs.send(move job)
+        h.jobs.ask(move job)
     }
     if waits {
         // Most files are there before the frame is drawn.
@@ -303,7 +263,7 @@ pub fn Host.care(mut h: Host, mut v: tang.editor.vim.Vim, mut faces: tang.editor
             } else {
                 h.asked += 1
                 v.asked_deepl = h.asked
-                let _ = h.asks.send(tang.editor.translate.Job { id: h.asked, key: h.key.clone(), text: text.clone(), to_english })
+                h.asks.ask(tang.editor.translate.Job { id: h.asked, key: h.key.clone(), text: text.clone(), to_english })
             }
             .Say { text, is_error } => v.wants.push(.Say { text: text.clone(), is_error })
             _ => {}

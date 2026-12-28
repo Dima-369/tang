@@ -11,46 +11,24 @@ pub struct Engine {
     socket: str
     tmux: str
     shell: str
-    asks_tmux: std.sync.Channel<tang.agents_work.Job>
-    asks_git: std.sync.Channel<tang.agents_work.Job>
+    asks_tmux: tang.worker.Lane<tang.agents_work.Job>
+    asks_git: tang.worker.Lane<tang.agents_work.Job>
     done: std.sync.Channel<tang.agents_work.Done>
-    workers: Vec<std.sys.Thread<u8>>
     links: Vec<Link>
     room: std.bytes.Bytes
     saved_at: u64
     wanted: str
 }
 
-priv fn start(jobs: std.sync.Channel<tang.agents_work.Job>, done: std.sync.Channel<tang.agents_work.Done>, socket: str, home: str) -> Option<std.sys.Thread<u8>> needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, tang.agents_work.Native } {
-    let from = jobs.with_receiver { r => r.share() }
-    let to = done.sink()
-    match std.sys.Thread.spawn((move from, move to, socket.clone(), home.clone()), { move ends =>
-        let (r, s, socket, home) = move ends
-        tang.agents_work.worker(r, s, socket, home)
-        std.sync.Receiver.release(move r)
-        std.sync.Sink.release(move s)
-        0u8
-    }) {
-        .Ok(t) => .Some(move t)
-        .Err(e) => {
-            let (r, s, _, _) = move e.arg
-            std.sync.Receiver.release(move r)
-            std.sync.Sink.release(move s)
-            .None
-        }
-    }
-}
-
 /// `TANG_TMUX` is another server of tmux, for tests.
 pub fn Engine.open(home: str) -> Engine needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, tang.agents_work.Native } {
     let socket = std.sys.Env.var("TANG_TMUX") ?? "tang"
-    let asks_tmux = std.sync.Channel.unbounded<tang.agents_work.Job>()
-    let asks_git = std.sync.Channel.unbounded<tang.agents_work.Job>()
     let done = std.sync.Channel.unbounded<tang.agents_work.Done>()
-    let workers: Vec<std.sys.Thread<u8>> = []
-    if start(asks_tmux, done, socket, home) is .Some(t) { workers.push(move t) }
-    if start(asks_git, done, socket, home) is .Some(t) { workers.push(move t) }
-    Engine { home: home.clone(), socket, tmux: tang.agents_work.tmux_path(), shell: std.sys.Env.var("SHELL") ?? "/bin/zsh", asks_tmux: move asks_tmux, asks_git: move asks_git, done: move done, workers: move workers, links: [], room: std.bytes.Bytes.new(), saved_at: 0, wanted: "" }
+    let asks_tmux = tang.worker.Lane.new<tang.agents_work.Job>()
+    let asks_git = tang.worker.Lane.new<tang.agents_work.Job>()
+    asks_tmux.add(std.sys.Thread.spawn(asks_tmux.ends(done, (socket.clone(), home.clone())), { move e => tang.agents_work.worker(e.jobs, e.done, e.with.0, e.with.1); e.close() }))
+    asks_git.add(std.sys.Thread.spawn(asks_git.ends(done, (socket.clone(), home.clone())), { move e => tang.agents_work.worker(e.jobs, e.done, e.with.0, e.with.1); e.close() }))
+    Engine { home: home.clone(), socket, tmux: tang.agents_work.tmux_path(), shell: std.sys.Env.var("SHELL") ?? "/bin/zsh", asks_tmux: move asks_tmux, asks_git: move asks_git, done: move done, links: [], room: std.bytes.Bytes.new(), saved_at: 0, wanted: "" }
 }
 
 priv fn file(home: str) -> str { "${tang.store.dir(home)}/agents" }
@@ -179,7 +157,7 @@ pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui
         match wish {
             .Work { job } => {
                 let is_tmux = job is .Poll || job is .Kill { .. } || job is .Cancel { .. } || job is .Compacted { .. }
-                let _ = if is_tmux { e.asks_tmux.send(job.clone()) } else { e.asks_git.send(job.clone()) }
+                if is_tmux { e.asks_tmux.ask(job.clone()) } else { e.asks_git.ask(job.clone()) }
             }
             .Paste { term } => if s.term_at(term) is .Some(i) { s.give(i, .Paste(sh.clipboard_read() ?? "")) }
             .PasteLine => s.paste_line(sh.clipboard_read() ?? "")
@@ -231,16 +209,16 @@ pub fn Engine.close(move e: Engine, mut s: State) needs { std.sys.Threads, std.s
     s.is_dirty = true
     keep(mut s, mut e, 0)
     while !e.links.is_empty() { cut_off(mut e, 0) }
-    let Engine { asks_tmux, asks_git, done, workers, links, .. } = move e
+    let Engine { asks_tmux, asks_git, done, links, .. } = move e
     for l in move links {
         let Link { session, .. } = move l
         let _ = session.kill_and_close()
     }
-    std.sync.Channel.close(asks_tmux)
-    std.sync.Channel.close(asks_git)
+    // Closed before anybody waits, so that a long answer does not hold up the end.
     std.sync.Channel.close(done)
-    for t in move workers { let _ = std.sys.Thread.join(move t) }
-    std.sync.Channel.release(move asks_tmux)
-    std.sync.Channel.release(move asks_git)
+    asks_tmux.close()
+    asks_git.close()
+    asks_tmux.stop()
+    asks_git.stop()
     std.sync.Channel.release(move done)
 }

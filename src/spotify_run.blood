@@ -10,8 +10,6 @@ pub extern service Native {
     fn send(text: [u8]) = "fx_spotify_send"
     fn take(mut out: [u8]) -> u64 = "fx_spotify_take"
     fn stop() = "fx_spotify_stop"
-    fn tray(tip: [u8]) = "fx_spotify_tray"
-    fn clicked() -> i32 = "fx_spotify_clicked"
 }
 
 /// Also in `spicetify/tang-bridge.js`.
@@ -31,11 +29,10 @@ enum Job { Read, Tell { command: tang.spotify.Command }, Cover { url: str, path:
 enum Done { State { text: str, error: str }, Told { error: str }, Cover { path: str } }
 
 pub linear struct Runner {
-    jobs: std.sync.Channel<Job>
+    jobs: tang.worker.Lane<Job>
     /// Slow pictures must not hold up a key.
-    pictures: std.sync.Channel<Job>
+    pictures: tang.worker.Lane<Job>
     done: std.sync.Channel<Done>
-    threads: Vec<std.sys.Thread<u8>>
     /// With the history and the blocked tracks.
     dir: str
     wake: Option<ui.FdWake>
@@ -48,40 +45,17 @@ pub linear struct Runner {
     asked: Vec<str>
     link: u32
     room: Vec<u8>
-    has_tray: bool
-    tip: str
-}
-
-priv fn spawn(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, tool: str) -> Option<std.sys.Thread<u8>> needs { std.sys.Threads, std.sys.Process, std.sys.Fs } {
-    let from = jobs.with_receiver { r => r.share() }
-    let to = done.sink()
-    match std.sys.Thread.spawn((move from, move to, tool.clone()), { move ends =>
-        let (r, s, tool) = move ends
-        worker(r, s, tool)
-        std.sync.Receiver.release(move r)
-        std.sync.Sink.release(move s)
-        0u8
-    }) {
-        .Ok(t) => .Some(move t)
-        .Err(e) => {
-            let (r, s, _) = move e.arg
-            std.sync.Receiver.release(move r)
-            std.sync.Sink.release(move s)
-            .None
-        }
-    }
 }
 
 /// For tests: `TANG_OSASCRIPT` is another program, `TANG_SPOTIFY_PORT` another port. Without a window nobody listens
 /// else, so that a test does not take the extension away from the app of the user.
 pub fn Runner.start(mut s: tang.app.App, sh: ui.Window, is_test: bool) -> Runner needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Env, ui.WindowHost, Native } {
-    let jobs = std.sync.Channel.unbounded<Job>()
-    let pictures = std.sync.Channel.unbounded<Job>()
     let done = std.sync.Channel.unbounded<Done>()
     let tool = std.sys.Env.var("TANG_OSASCRIPT") ?? "/usr/bin/osascript"
-    let threads: Vec<std.sys.Thread<u8>> = []
-    if spawn(jobs, done, tool) is .Some(t) { threads.push(move t) }
-    if spawn(pictures, done, tool) is .Some(t) { threads.push(move t) }
+    let jobs = tang.worker.Lane.new<Job>()
+    let pictures = tang.worker.Lane.new<Job>()
+    jobs.add(std.sys.Thread.spawn(jobs.ends(done, tool.clone()), { move e => worker(e.jobs, e.done, e.with); e.close() }))
+    pictures.add(std.sys.Thread.spawn(pictures.ends(done, tool.clone()), { move e => worker(e.jobs, e.done, e.with); e.close() }))
     let fd = Native.listen()
     let port = if std.sys.Env.var("TANG_SPOTIFY_PORT") is .Some(p) { (std.text.parse_u64(p) catch { _ => 0 }).to_u32() } else if is_test { 0u32 } else { PORT }
     if port != 0 { Native.serve(port) }
@@ -89,19 +63,17 @@ pub fn Runner.start(mut s: tang.app.App, sh: ui.Window, is_test: bool) -> Runner
     let dir = "${tang.store.dir(s.home)}/spotify"
     let data: Vec<u8> = std.sys.Fs.read("$dir/history.json") catch { _ => [] }
     s.spotify.history = tang.spotify.history_of(std.text.from_utf8_lossy(data))
-    Runner { jobs: move jobs, pictures: move pictures, done: move done, threads: move threads, dir, wake: if fd >= 0 { sh.watch_fd(fd) } else { Option<ui.FdWake>.None }, open: 0, is_reading: false, read_at: 0, next: 1, asked: [], link: 0, room: Vec.filled(65_536, 0u8), has_tray: !is_test, tip: "" }
+    Runner { jobs: move jobs, pictures: move pictures, done: move done, dir, wake: if fd >= 0 { sh.watch_fd(fd) } else { Option<ui.FdWake>.None }, open: 0, is_reading: false, read_at: 0, next: 1, asked: [], link: 0, room: Vec.filled(65_536, 0u8) }
 }
 
 pub fn Runner.stop(move r: Runner) needs { ui.WindowHost, Native } {
     Native.stop()
-    let Runner { jobs, pictures, done, threads, wake, .. } = move r
+    let Runner { jobs, pictures, done, wake, .. } = move r
     if wake is .Some(x) { let last = x; last.close() }
-    std.sync.Channel.close(jobs)
-    std.sync.Channel.close(pictures)
-    for t in move threads { let _ = std.sys.Thread.join(move t) }
-    std.sync.Channel.close(done)
-    std.sync.Channel.release(move jobs)
-    std.sync.Channel.release(move pictures)
+    jobs.close()
+    pictures.close()
+    jobs.stop()
+    pictures.stop()
     std.sync.Channel.release(move done)
 }
 
@@ -126,7 +98,6 @@ pub fn Runner.serve(mut r: Runner, mut s: tang.app.App) -> bool needs { std.sys.
                 if r.next == 0 {
                     if error.is_empty() { s.spotify.take(text, now) } else { s.spotify.now = .Failed { error: error.clone() } }
                     s.spotify.ask_context(now)
-                    r.show_tray(s.spotify)
                 }
             }
             .Told { error } => {
@@ -136,7 +107,6 @@ pub fn Runner.serve(mut r: Runner, mut s: tang.app.App) -> bool needs { std.sys.
             .Cover { path } => if !path.is_empty() { s.spotify.covers.push(path.clone()) }
         }
     }
-    if Native.clicked() == 1 && !s.sees_spotify() { s.open(.Spotify); any = true }
     let again = if s.sees_spotify() && r.link == 0 { OPEN_AGAIN } else { AGAIN }
     if r.next == 0 && now - r.read_at > again { r.next = now }
     if r.next != 0 && now >= r.next && !r.is_reading {
@@ -207,7 +177,7 @@ priv fn Runner.change(mut r: Runner, mut s: tang.app.App, track: tang.spotify.Bl
 
 priv fn Runner.ask(mut r: Runner, move job: Job) {
     r.open += 1
-    let _ = if job is .Cover { .. } { r.pictures.send(move job) } else { r.jobs.send(move job) }
+    if job is .Cover { .. } { r.pictures.ask(move job) } else { r.jobs.ask(move job) }
 }
 
 priv fn Runner.want_cover(mut r: Runner, mut s: tang.app.App, url: str) needs { std.sys.Fs } {
@@ -216,16 +186,6 @@ priv fn Runner.want_cover(mut r: Runner, mut s: tang.app.App, url: str) needs { 
     if r.asked.contains(path) { return }
     r.asked.push(path.clone())
     if std.sys.Fs.exists(path) catch { _ => false } { s.spotify.covers.push(path) } else { r.ask(.Cover { url: url.clone(), path }) }
-}
-
-/// Only while it plays, like in Kotlin Explorer.
-priv fn Runner.show_tray(mut r: Runner, s: tang.spotify.State) needs { Native } {
-    if !r.has_tray { return }
-    let tip = ""
-    if s.track() is .Some(t) { if t.is_playing { tip = if t.artist.is_empty() { t.name.clone() } else { "${t.name} · ${t.artist}" } } }
-    if tip == r.tip { return }
-    Native.tray(tip[0..tip.len()])
-    r.tip = tip
 }
 
 /// The longest pause in ms until `serve` has to be called.

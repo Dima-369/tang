@@ -15,8 +15,3 @@ void fx_spotify_send(const uint8_t *text, uint64_t len);
 // The length of the next message, 0 without one. It is only taken away when it fits.
 uint64_t fx_spotify_take(uint8_t *out, uint64_t cap);
 void fx_spotify_stop(void);
-
-// The logo in the menu bar while Spotify plays. An empty text takes it away.
-void fx_spotify_tray(const uint8_t *tip, uint64_t len);
-// 1 when someone has clicked on it since the last call. The window is in front then.
-int32_t fx_spotify_clicked(void);

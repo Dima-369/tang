@@ -199,7 +199,31 @@ priv fn job(f: tang.app.Files, i: u64, edge: u32, is_thumb: bool, keep: bool) ->
 }
 
 /// The threads which make the pictures.
-struct Makers { photos: std.sync.Channel<tang.photo.Job>, ahead: std.sync.Channel<tang.photo.Job>, thumbs: std.sync.Channel<tang.photo.Job> }
+/// Three lanes, so that the picture someone looks at never waits for the small ones.
+linear struct Makers { photos: tang.worker.Lane<tang.photo.Job>, ahead: tang.worker.Lane<tang.photo.Job>, thumbs: tang.worker.Lane<tang.photo.Job>, done: std.sync.Channel<tang.photo.Done> }
+
+priv fn Makers.start() -> Makers needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
+    let done = std.sync.Channel.new<tang.photo.Done>(32)
+    let photos = tang.worker.Lane.new<tang.photo.Job>(4)
+    let ahead = tang.worker.Lane.new<tang.photo.Job>(4)
+    let thumbs = tang.worker.Lane.new<tang.photo.Job>(16)
+    photos.add(std.sys.Thread.spawn(photos.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() }))
+    ahead.add(std.sys.Thread.spawn(ahead.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() }))
+    for _ in 0..2 { thumbs.add(std.sys.Thread.spawn(thumbs.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() })) }
+    Makers { photos: move photos, ahead: move ahead, thumbs: move thumbs, done: move done }
+}
+
+priv fn Makers.stop(move m: Makers) {
+    let Makers { photos, ahead, thumbs, done } = move m
+    std.sync.Channel.close(done)
+    photos.close()
+    ahead.close()
+    thumbs.close()
+    photos.stop()
+    ahead.stop()
+    thumbs.stop()
+    std.sync.Channel.release(move done)
+}
 
 /// Gives the threads what is seen first, then the neighbours. Never more than they can do, so nothing old waits in a queue.
 priv fn plan(d: tang.paint.Desk, mut b: Busy, m: Makers) {
@@ -235,7 +259,7 @@ priv fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.app.Pane, 
                 let keep = is_first && f.in_preview
                 b.photo = key
                 b.keeps = b.keeps || keep
-                let _ = m.photos.send(job(f, e, edge, false, keep))
+                m.photos.ask(job(f, e, edge, false, keep))
             }
         }
     }
@@ -245,7 +269,7 @@ priv fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.app.Pane, 
             let e = f.shown[k]
             if f.all[e].kind.is_read() && d.photos.get(tang.paint.key_of(f, e)) is .None {
                 b.ahead = tang.paint.key_of(f, e)
-                let _ = m.ahead.send(job(f, e, wanted_edge(box, .None, f, scale), false, false))
+                m.ahead.ask(job(f, e, wanted_edge(box, .None, f, scale), false, false))
             }
         }
     }
@@ -259,7 +283,7 @@ priv fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.app.Pane, 
             let e = f.shown[k]
             let key = tang.paint.key_of(f, e)
             if f.all[e].kind.is_read() && d.thumbs.get(key) is .None && !b.thumbs.contains(key) {
-                let _ = m.thumbs.send(job(f, e, (tang.app.THUMB * scale * 2.0).to_u32(), true, false))
+                m.thumbs.ask(job(f, e, (tang.app.THUMB * scale * 2.0).to_u32(), true, false))
                 b.thumbs.push(key)
             }
         }
@@ -457,16 +481,16 @@ priv fn plan_spotify(d: tang.paint.Desk, mut b: Busy, m: Makers) {
         if path.is_empty() { continue }
         if d.photos.get(key) is .None && b.photo.is_empty() && !is_list {
             b.photo = key.clone()
-            let _ = m.photos.send(tang.photo.Job { key, path, edge: 640, is_own: true })
+            m.photos.ask(tang.photo.Job { key, path, edge: 640, is_own: true })
         } else if is_list && d.thumbs.get(key) is .None && !b.thumbs.contains(key) && b.thumbs.len() < MAX_THUMB_JOBS {
             b.thumbs.push(key.clone())
-            let _ = m.thumbs.send(tang.photo.Job { key, path, edge: 80, is_own: true, is_thumb: true })
+            m.thumbs.ask(tang.photo.Job { key, path, edge: 80, is_own: true, is_thumb: true })
         }
     }
 }
 
 /// The cover of the track, for its dialog.
-priv fn plan_cover(mut d: tang.paint.Desk, mut b: Busy, photos: std.sync.Channel<tang.photo.Job>) {
+priv fn plan_cover(mut d: tang.paint.Desk, mut b: Busy, photos: tang.worker.Lane<tang.photo.Job>) {
     if !(d.app.top.dialog is .Sound) || d.app.sound.path.is_empty() { return }
     let key = tang.paint.cover_key(d.app.sound.path)
     if d.photos.get(key) is .Some(p) {
@@ -475,7 +499,7 @@ priv fn plan_cover(mut d: tang.paint.Desk, mut b: Busy, photos: std.sync.Channel
     } else if b.photo.is_empty() {
         b.photo = key.clone()
         let path = d.app.sound.cover.clone()
-        let _ = photos.send(tang.photo.Job { key, path, edge: 1024, is_own: tang.files.is_own_photo(path) })
+        photos.ask(tang.photo.Job { key, path, edge: 1024, is_own: tang.files.is_own_photo(path) })
     }
 }
 
@@ -822,26 +846,6 @@ priv fn fresh_term(sh: ui.Window) -> ui.terminal.PaneState needs { ui.WindowHost
     term
 }
 
-priv fn spawn_worker(jobs: std.sync.Channel<tang.photo.Job>, done: std.sync.Channel<tang.photo.Done>) -> Option<std.sys.Thread<u8>> needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
-    let from = jobs.with_receiver { r => r.share() }
-    let to = done.sink()
-    match std.sys.Thread.spawn((move from, move to), { move ends =>
-        let (r, s) = move ends
-        tang.photo.worker(r, s)
-        std.sync.Receiver.release(move r)
-        std.sync.Sink.release(move s)
-        0u8
-    }) {
-        .Ok(t) => .Some(move t)
-        .Err(e) => {
-            let (r, s) = move e.arg
-            std.sync.Receiver.release(move r)
-            std.sync.Sink.release(move s)
-            .None
-        }
-    }
-}
-
 priv fn say_times(mut frames: Vec<f32>) needs { std.sys.Stdio } {
     if frames.is_empty() { return }
     frames.sort_by({ (a: f32, b: f32) -> std.Ordering => (a * 1000.0).to_u64().cmp((b * 1000.0).to_u64()) })
@@ -875,7 +879,7 @@ priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.ap
 /// How it was started.
 priv struct Start { root: str = "", is_again: bool = false, goes_on: bool = true, times_frames: bool = false, is_test: bool = false }
 
-priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify_run.Native, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify_run.Native, tang.tray.Native, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "tang", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -895,22 +899,13 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         offset: seconds(here) - seconds(std.time.utc(wall))
         art: tang.paint.Art { tile: drawn(mut sh, 0, 300, 300), small_tile: drawn(mut sh, 0, 128, 128), play: drawn(mut sh, 1, 104, 104), pause: drawn(mut sh, 2, 104, 104), bar: drawn(mut sh, 3, 600, 12) }
     }
-    let photos = std.sync.Channel.new<tang.photo.Job>(4)
-    let ahead = std.sync.Channel.new<tang.photo.Job>(4)
-    let thumbs = std.sync.Channel.new<tang.photo.Job>(16)
-    let done = std.sync.Channel.new<tang.photo.Done>(32)
-    let threads: Vec<std.sys.Thread<u8>> = []
-    if spawn_worker(photos, done) is .Some(t) { threads.push(move t) }
-    if spawn_worker(ahead, done) is .Some(t) { threads.push(move t) }
-    if spawn_worker(thumbs, done) is .Some(t) { threads.push(move t) }
-    if spawn_worker(thumbs, done) is .Some(t) { threads.push(move t) }
-
-    let makers = Makers { photos: move photos, ahead: move ahead, thumbs: move thumbs }
+    let makers = Makers.start()
     let editor = tang.editor.host.Host.start()
     let moving = Moving {}
     let finder = tang.finder.Finder.start()
     let folders = tang.folders.Folders.start(sh)
     let spotify = tang.spotify_run.Runner.start(mut d.app, sh, start.is_test)
+    let tray = tang.tray.Tray {}
     let links = tang.mail_run.Links.new()
     let source = tang.settings.Source {}
     let settings = tang.settings.Settings {}
@@ -967,7 +962,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         // Before the tick, so that the list goes to its place with the right heights.
         let changed = fit_all(mut d.app, sh) || resized
         changed = d.app.tick(now, dt) || changed
-        changed = collect(mut d, mut b, mut sh, done) || changed
+        changed = collect(mut d, mut b, mut sh, makers.done) || changed
         changed = hear(mut d) || changed
         changed = spotify.serve(mut d.app) || spotify_moved(d.app, mut second) || changed
         while finder.take() is .Some(done) { d.app.found(move done); changed = true }
@@ -987,6 +982,9 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
                 source.error = ""
             }
         }
+        // Nobody wants the icons of a test in his menu bar.
+        if !start.is_test { changed = tray.serve(mut d.app, settings.has_menu_bar) || changed }
+        if settings.has_menu_bar { d.app.apps.mail.is_open = true }
         changed = follow_sun(mut d, mut sh, settings) || changed
         changed = serve(mut d, settings, mut sh, mut chess, mut links) || changed
         changed = tang.agents.serve(mut d.app.apps.agents, mut agents, settings.agents, sh, now) || changed
@@ -1012,7 +1010,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if b.keeps && !d.app.panes[d.app.active].files.in_preview && b.photo.is_empty() {
             // Nobody zooms any more, so the thread lets the pixels go.
             b.keeps = false
-            let _ = makers.photos.send(tang.photo.Job { key: "", path: "", edge: 0, is_own: true })
+            makers.photos.ask(tang.photo.Job { key: "", path: "", edge: 0, is_own: true })
         }
         if !shells.is_empty() {
             if wake is .None && shells[0].wait_handle().as_raw_fd() is .Some(fd) { wake = sh.watch_fd(fd) }
@@ -1086,16 +1084,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     say_rounds(mut rounds)
     for shell in move shells { let _ = shell.kill_and_close() }
     tang.mail_run.Links.finish(move links)
-    std.sync.Channel.close(makers.photos)
-    std.sync.Channel.close(makers.ahead)
-    std.sync.Channel.close(makers.thumbs)
-    std.sync.Channel.close(done)
-    for t in move threads { let _ = std.sys.Thread.join(move t) }
-    let Makers { photos: a, ahead: c, thumbs: e } = move makers
-    std.sync.Channel.release(move a)
-    std.sync.Channel.release(move c)
-    std.sync.Channel.release(move e)
-    std.sync.Channel.release(move done)
+    makers.stop()
     code
 }
 
@@ -1132,7 +1121,7 @@ priv fn areas_of(s: tang.app.App, p: tang.app.Program) -> Vec<ui.Rect> {
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify_run.Native } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify_run.Native, tang.tray.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()

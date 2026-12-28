@@ -231,6 +231,28 @@ pub fn State.rows(s: State) -> Vec<str> {
     out
 }
 
+fn State.has_news(mut s: State, i: u64) {
+    s.threads[i].unread = true
+    s.threads[i].news_at = s.now
+}
+
+/// The unread one which finished last, for the icon in the menu bar.
+pub fn State.newest(s: State) -> Option<u64> {
+    let out: Option<u64> = .None
+    for i in 0..s.threads.len() {
+        if !s.threads[i].unread { continue }
+        if out is .Some(k) { if s.threads[i].news_at > s.threads[k].news_at { out = .Some(i) } } else { out = .Some(i) }
+    }
+    out
+}
+
+/// Goes into the terminal of a thread.
+pub fn State.enter(mut s: State, id: str) {
+    s.unfold_of(id)
+    s.select(id)
+    if s.thread_at(id) is .Some(_) { s.go(.Terminal) }
+}
+
 fn State.select(mut s: State, key: str) {
     if s.pick != key {
         s.pick = key.clone()
@@ -597,7 +619,7 @@ pub fn State.take(mut s: State, done: tang.agents_work.Done) -> bool {
             s.terms[i].waits = false
             s.terms[i].out.push_bytes(held.view_of())
         }
-        .Compacted { id, was } => if s.thread_at(id) is .Some(i) { if !was && !s.is_seen(id) && s.threads[i].mark != .Works { s.threads[i].unread = true } }
+        .Compacted { id, was } => if s.thread_at(id) is .Some(i) { if !was && !s.is_seen(id) && s.threads[i].mark != .Works { s.has_news(i) } }
         .Looked { dir, look } => {
             s.git = ""
             if s.desk_at(dir) is .Some(d) { s.desks[d].take(look); s.desks[d].looked = s.now }
@@ -677,7 +699,7 @@ fn State.take_seen(mut s: State, all: Vec<tang.agents_work.Seen>, error: str) ->
         let id = s.threads[i].id.clone()
         if was == .Works && s.threads[i].mark != .Works && there && !s.is_seen(id) {
             let (cwd, session) = (s.threads[i].cwd.clone(), s.threads[i].session.clone())
-            if session.is_empty() { s.threads[i].unread = true } else { s.ask_work(.Compacted { id, cwd, session }) }
+            if session.is_empty() { s.has_news(i) } else { s.ask_work(.Compacted { id, cwd, session }) }
             any = true
         }
     }

@@ -1,0 +1,33 @@
+namespace tang.tray
+
+test "Only what is new has an icon in the menu bar, a click goes there" {
+    let s = tang.app.App.new("/home/me", "/tmp", "")
+    for icon in ALL { assert tip(s, icon) is .None }
+    s.sound.path = "/music/A song.mp3"
+    s.sound.state = .Playing
+    assert tip(s, .Sound) == .Some("A song")
+    click(mut s, .Sound)
+    assert s.top.dialog is .Sound
+    click(mut s, .Sound)
+    assert s.below.is_empty()
+
+    s.apps.agents.threads.push(tang.agents_threads.Thread { id: "old", dir: "/p", title: "First", unread: true, news_at: 1 })
+    s.apps.agents.threads.push(tang.agents_threads.Thread { id: "new", dir: "/p", title: "Second", unread: true, news_at: 2 })
+    assert tip(s, .Agents) == .Some("Second")
+    click(mut s, .Agents)
+    assert s.top.dialog is .Nothing && s.program() == .Agents && s.apps.agents.pick == "new"
+    assert tip(s, .Agents) == .Some("First")
+}
+
+test "An unread mail of the inbox counts, not one of another folder or in the trash" {
+    let s = tang.app.App.new("/home/me", "/tmp", "")
+    s.apps.mail.kinds.push(tang.settings.EmailFolder { name: "Inbox", kind: "inbox", server: ["INBOX"] })
+    s.apps.mail.boxes.push(tang.mail_box.Box { name: "News", mails: [tang.mail_box.Mail { folder: "News", uid: 1 }] })
+    assert tip(s, .Mail) is .None
+    s.apps.mail.boxes.push(tang.mail_box.Box { name: "INBOX", mails: [tang.mail_box.Mail { folder: "INBOX", uid: 7 }] })
+    assert tip(s, .Mail) is .Some(_)
+    let _ = s.apps.mail.hidden.insert("7@INBOX")
+    assert tip(s, .Mail) is .None
+}
+
+test "The drawings are whole" { for icon in ALL { assert drawing(icon).starts_with("<svg") && drawing(icon).ends_with("</svg>") } }

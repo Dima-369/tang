@@ -24,36 +24,16 @@ pub const FILES_MAX: u64 = 300_000
 /// In the home directory nobody looks for something in these.
 const NOT_AT_HOME: [str; 7] = ["Library", "node_modules", "target", "build", ".Trash", ".cache", "*.photoslibrary"]
 
-pub linear struct Finder {
-    jobs: std.sync.Channel<Job>
-    done: std.sync.Channel<Done>
-    thread: Option<std.sys.Thread<u8>>
-}
+pub linear struct Finder { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done> }
 
 pub fn Finder.start() -> Finder needs { std.sys.Threads, std.sys.Process, std.sys.Fs } {
-    let jobs = std.sync.Channel.unbounded<Job>()
     let done = std.sync.Channel.unbounded<Done>()
-    let from = jobs.with_receiver { r => r.share() }
-    let to = done.sink()
-    let thread: Option<std.sys.Thread<u8>> = match std.sys.Thread.spawn((move from, move to), { move ends =>
-        let (r, s) = move ends
-        worker(r, s)
-        std.sync.Receiver.release(move r)
-        std.sync.Sink.release(move s)
-        0u8
-    }) {
-        .Ok(t) => .Some(move t)
-        .Err(e) => {
-            let (r, s) = move e.arg
-            std.sync.Receiver.release(move r)
-            std.sync.Sink.release(move s)
-            .None
-        }
-    }
-    Finder { jobs: move jobs, done: move done, thread: move thread }
+    let lane = tang.worker.Lane.new<Job>()
+    lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e => worker(e.jobs, e.done); e.close() }))
+    Finder { lane: move lane, done: move done }
 }
 
-pub fn Finder.ask(f: Finder, move job: Job) { let _ = f.jobs.send(move job) }
+pub fn Finder.ask(f: Finder, move job: Job) { f.lane.ask(move job) }
 
 pub fn Finder.take(f: Finder) -> Option<Done> {
     let got = f.done.try_recv()
@@ -61,11 +41,8 @@ pub fn Finder.take(f: Finder) -> Option<Done> {
 }
 
 pub fn Finder.stop(move f: Finder) {
-    let Finder { jobs, done, thread } = move f
-    std.sync.Channel.close(jobs)
-    if move thread is .Some(t) { let _ = std.sys.Thread.join(move t) }
-    std.sync.Channel.close(done)
-    std.sync.Channel.release(move jobs)
+    let Finder { lane, done } = move f
+    lane.stop()
     std.sync.Channel.release(move done)
 }
 

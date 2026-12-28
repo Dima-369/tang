@@ -1,0 +1,55 @@
+/// Threads in the background. All slow work of the app is behind a `Lane`, so that the main loop never waits.
+///
+/// A lane has a queue of jobs and the threads which do them. The answers go to a channel of the owner, which several lanes
+/// may share: `Channel.unbounded<Done>()`.
+namespace tang.worker
+
+pub linear struct Lane<J> {
+    jobs: std.sync.Channel<J>
+    threads: Vec<std.sys.Thread<u8>>
+}
+
+/// With `room` for so many jobs, 0 for any number.
+pub fn Lane.new<J>(room: u64 = 0) -> Lane<J> { Lane { jobs: if room == 0 { std.sync.Channel.unbounded<J>() } else { std.sync.Channel.new<J>(room) }, threads: [] } }
+
+/// What a thread gets: where the jobs come from, where the answers go, and what else it has to know.
+pub linear struct Ends<J, D, X> { pub jobs: std.sync.Receiver<J>, pub done: std.sync.Sink<D>, pub with: X }
+
+pub fn Ends.close<J, D, X>(move e: Ends<J, D, X>) -> u8 {
+    let Ends { jobs, done, .. } = move e
+    std.sync.Receiver.release(move jobs)
+    std.sync.Sink.release(move done)
+    0
+}
+
+pub fn Lane.ends<J, D, X>(l: Lane<J>, done: std.sync.Channel<D>, move with: X) -> Ends<J, D, X> { Ends { jobs: l.jobs.with_receiver { r => r.share() }, done: done.sink(), with: move with } }
+
+/// One more thread for the jobs. Blood does not take a function which reaches the system as a value, so the owner starts it:
+/// `lane.add(std.sys.Thread.spawn(lane.ends(done, home), { move e => work(e.jobs, e.done, e.with); e.close() }))`
+pub fn Lane.add<J, D, X>(mut l: Lane<J>, move made: std.Result<std.sys.Thread<u8>, std.sys.Thread.SpawnError<Ends<J, D, X>>>) {
+    match move made {
+        .Ok(t) => l.threads.push(move t)
+        .Err(e) => { let _ = Ends.close(move e.arg) }
+    }
+}
+
+pub fn Lane.ask<J>(l: Lane<J>, move job: J) { let _ = l.jobs.send(move job) }
+
+/// Never waits, a full queue drops the job.
+pub fn Lane.try_ask<J>(l: Lane<J>, move job: J) { let _ = l.jobs.try_send(move job) }
+
+/// How many jobs no thread has taken yet.
+pub fn Lane.waiting<J>(l: Lane<J>) -> u64 { l.jobs.len() }
+
+pub fn Lane.is_running<J>(l: Lane<J>) -> bool { !l.threads.is_empty() }
+
+/// No thread waits for a job any more, but each still ends the one it has.
+pub fn Lane.close<J>(l: Lane<J>) { std.sync.Channel.close(l.jobs) }
+
+/// Waits for the threads.
+pub fn Lane.stop<J>(move l: Lane<J>) {
+    let Lane { jobs, threads } = move l
+    std.sync.Channel.close(jobs)
+    for t in move threads { let _ = std.sys.Thread.join(move t) }
+    std.sync.Channel.release(move jobs)
+}

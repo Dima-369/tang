@@ -26,6 +26,8 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 - The file explorer is also a tab of the agents (Cmd O): `guest.blood` swaps the files of the tab into the pane while it is seen. So ask
   `App.has_files(i)` whether a pane shows files, `in_file_list()` whether they have the keys and `files_rect(i)` where they are, never `program == .Files`.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
+- Slow work is behind a `tang.worker.Lane` (`src/worker.blood`): a queue with its threads. Never start a thread in another way.
+- The icons in the menu bar of macOS are in `tray.blood` (`look.menu_bar_icons`, off by default): `tip` says whether one is there, `click` what it does.
 - `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
 - The preview of a text and the editor share how rows are placed (`editor/vim.blood`), so Enter and Escape move nothing. A test holds that.
 - The text input: `editor/vim.blood` (state and movements), `vim_keys`, `vim_replace` (Cmd R, the pure part is `core/src/replace.blood`), `vim_menu` (lists over the text),
@@ -61,6 +63,8 @@ I/O is in `serve` of `src/main.blood`: keep there only one call to a function in
   White on a colored box is `tang.look.ON`, `fill_exact` is the same in both modes.
 - Tailwind colors, consts in `src/paint.blood` with `fill`, `write`, `frame`, `cut`, `picture`, `draw_field`, `draw_key`, `draw_foot`, `draw_bar`, `over_all`.
 - In one group all paints come before all children (`cut`, `picture`), else they are not seen. Texts are above, pictures above rects.
+- Blood draws letters thicker or thinner by the brightness of the nearest box with a `bg`. So a dialog is in `shaded`, and what is dark in the
+  light mode is in `cut_on` with its color. Else its texts are too thin.
 - `cut` clips and has its own 0, 0. Keys of children are unique in the window.
 - No gradients and no curves: draw them natively as a picture (`fx_drawing`, `fx_svg` in `native/`). Icons are Lucide shapes in `src/icons.blood`.
 - `ui.Font { size_pt, face, align }` with `ui.FACE_MONO`, `FACE_BOLD`, `FACE_SEMIBOLD`. Names are 14 pt, texts 13, code 11.5.

@@ -60,6 +60,13 @@ pub fn App.show_dir(mut s: App, dir: str, want: str) {
     s.go(dir, want)
 }
 
+/// From outside, like the menu bar: in the pane which shows it already, else in the active one. Dialogs would hide it.
+pub fn App.show_app(mut s: App, to: Program) {
+    while !(s.top.dialog is .Nothing) { s.close() }
+    for i in 0..s.panes.len() { if s.panes[i].program == to { s.active = i; return } }
+    s.switch_to(to)
+}
+
 pub fn App.switch_to(mut s: App, to: Program) {
     s.held.clear()
     if to == .Terminal {
