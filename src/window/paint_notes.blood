@@ -1,29 +1,74 @@
 /// Draws what is over everything: the keys after Space, the running work and the notifications.
 namespace tang.paint
 
-const TASK_W: f32 = 460.0
+const HEAD: ui.Font = ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }
+const DETAIL: ui.Font = ui.Font { size_pt: 14.0, face: TEXT }
+const WORKS: u32 = 0xA684FF
 
-fn task_h(t: tang.app.Task) -> f32 { 42.0 + t.lines.len().to_f32() * 18.0 + (if t.lines.is_empty() { 0.0f32 } else { 14.0f32 }) }
+/// One card for all, so that much fits into little room. The edge at the left says what a row is.
+fn draw_card(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
+    let card = s.card()
+    if card.at.h <= 0.0 { return }
+    let ground: u32 = if look.is_light { 0xFFFFFF } else { 0x18181B }
+    let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(ground, 1.0)), radius: 8.0, shadow_blur: 24.0, shadow_dy: 6.0, shadow_alpha: if look.is_light { 0.18 } else { 0.5 } })
+    let inside = v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.from_rgb(ground, 1.0)), radius: 8.0 })
+    v.col("card", ui.Box { pad: ui.Insets { left: card.at.x, top: card.at.y } }) { mut v =>
+        v.stack("box", ui.Box { w: .Fixed { pt: card.at.w }, h: .Fixed { pt: card.at.h }, style }) { mut v =>
+            v.stack("rows", ui.Box { w: .Fixed { pt: card.at.w }, h: .Fixed { pt: card.at.h }, style: inside }) { mut v =>
+                let all = s.running()
+                for k in 0..all.len() { draw_task(mut v, look, all[k], s.now, below(card.tasks[k], card.at)) }
+                for k in 0..card.notes.len() { draw_note(mut v, look, s.notes[k], below(card.notes[k], card.at)) }
+                if card.more is .Some(at) {
+                    let n = s.notes.len() - card.notes.len()
+                    let own = below(at, card.at)
+                    line_above(mut v, look, own)
+                    write(mut v, look, "$n more", ui.Rect.new(tang.app.CARD_LEFT, own.y + 5.0, own.w - 30.0, 18.0), DIM, DETAIL)
+                }
+                frame(mut v, look, ui.Rect.new(0.0, 0.0, card.at.w, card.at.h), if look.is_light { RIM } else { 0x3F3F46 }, 1.0)
+            }
+        }
+    }
+}
 
-/// Dark in both modes, like a terminal.
-fn draw_task(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: tang.app.Task, now: u64, w: f32) {
-    let dark = tang.look.Look { is_light: false, ..look }
-    let h = task_h(t)
-    cut_on(mut v, "task", ui.Rect.new(w - TASK_W - 12.0, 12.0, TASK_W, h), .Some(0x18181B)) { mut v =>
-        fill(mut v, dark, ui.Rect.new(0.0, 0.0, TASK_W, h), 0x18181B, 6.0)
-        write(mut v, dark, t.title, ui.Rect.new(14.0, 10.0, TASK_W - 100.0, 19.0), WHITE, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD })
-        write(mut v, dark, t.time(now), ui.Rect.new(TASK_W - 94.0, 10.0, 80.0, 19.0), DIM, ui.Font { size_pt: 14.0, align: .Right })
-        // The colors of Kotlin Explorer, they go through the line.
-        let part = TASK_W / 40.0
-        for i in 0..40u64 {
-            let x = i.to_f32() / 40.0 - t.sweep(now)
-            let near = 1.0 - (x - x.round()).abs() * 2.0
-            fill(mut v, dark, ui.Rect.new(i.to_f32() * part, 36.0, part + 0.5, 3.0), mix(0x7F22FE, 0xE12AFB, near * near))
-        }
-        for i in 0..t.lines.len() {
-            write(mut v, dark, t.lines[i], ui.Rect.new(14.0, 46.0 + i.to_f32() * 18.0, TASK_W - 28.0, 18.0), if i + 1 == t.lines.len() { INK } else { DIM }, ui.Font { size_pt: 14.0, face: TEXT })
-        }
-        frame(mut v, dark, ui.Rect.new(0.0, 0.0, TASK_W, h), 0x7F22FE, 1.5)
+/// The place of a row inside of the card.
+fn below(at: ui.Rect, card: ui.Rect) -> ui.Rect { ui.Rect.new(0.0, at.y - card.y, at.w, at.h) }
+
+/// Between two rows, the first one has none.
+fn line_above(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect) { if at.y > 0.0 { fill(mut v, look, ui.Rect.new(tang.app.CARD_EDGE, at.y, at.w, 1.0), 0x333333) } }
+
+/// The title and beside it what is known more.
+fn draw_line(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, title: str, detail: str, y: f32, right: f32) {
+    let left = tang.app.CARD_LEFT
+    let w = std.f32.min(v.measure_text(title, HEAD) + 1.0, right - left)
+    write(mut v, look, title, ui.Rect.new(left, y, w, 19.0), WHITE, HEAD)
+    write(mut v, look, detail, ui.Rect.new(left + w + 10.0, y + 1.0, right - left - w - 10.0, 18.0), DIM, DETAIL)
+}
+
+fn draw_task(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: tang.app.Task, now: u64, at: ui.Rect) {
+    line_above(mut v, look, at)
+    fill(mut v, look, ui.Rect.new(0.0, at.y, tang.app.CARD_EDGE, at.h), WORKS)
+    let y = at.y + tang.app.CARD_PAD
+    let right = at.w - tang.app.CARD_RIGHT
+    write(mut v, look, t.time(now), ui.Rect.new(right - 70.0, y + 1.0, 70.0, 18.0), DIM, ui.Font { align: .Right, ..DETAIL })
+    draw_line(mut v, look, t.title, t.detail, y, right - 66.0)
+    if t.percent is .Some(n) {
+        let track = ui.Rect.new(tang.app.CARD_LEFT, y + 22.0, right - tang.app.CARD_LEFT, 3.0)
+        fill(mut v, look, track, 0x333333, 1.5)
+        fill(mut v, look, ui.Rect.new(track.x, track.y, track.w * std.num.min(n, 100).to_f32() / 100.0, track.h), WORKS, 1.5)
+    }
+}
+
+fn draw_note(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, n: tang.app.Note, at: ui.Rect) {
+    line_above(mut v, look, at)
+    fill(mut v, look, ui.Rect.new(0.0, at.y, tang.app.CARD_EDGE, at.h), if n.is_error { 0xFF6467 } else { 0x51A2FF })
+    let y = at.y + tang.app.CARD_PAD
+    let right = at.w - tang.app.CARD_RIGHT
+    if n.lines.is_empty() { draw_line(mut v, look, n.text, "", y, right); return }
+    if n.is_beside { draw_line(mut v, look, n.lines[0], n.lines[1], y, right); return }
+    for i in 0..n.rows() {
+        let row = ui.Rect.new(tang.app.CARD_LEFT, y + i.to_f32() * tang.explorer.NAME_LINE, right - tang.app.CARD_LEFT, 19.0)
+        // A long text is not a title.
+        if i < n.heads { write(mut v, look, n.lines[i], row, WHITE, if n.heads == 1 { HEAD } else { NAME }) } else { write(mut v, look, n.lines[i], row, DIM, DETAIL) }
     }
 }
 
@@ -40,7 +85,7 @@ fn mix(a: u32, b: u32, by: f32) -> u32 {
 
 fn draw_pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     let leader = s.leader_text()
-    if leader.is_empty() && s.notes.is_empty() && s.task is .None { return }
+    if leader.is_empty() && s.notes.is_empty() && s.tasks.is_empty() { return }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     v.stack("pill", ui.Box { h: .Fill, style: over }) { mut v =>
         if !leader.is_empty() {
@@ -52,25 +97,6 @@ fn draw_pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
                 v.col("box", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 }, style: box }) { mut v => v.text("keys", leader, ink) }
             }
         }
-        if s.task is .Some(t) { draw_task(mut v, look, t, s.now, s.w) }
-        let (places, more) = s.note_places()
-        for k in 0..places.len() {
-            let n = s.notes[k]
-            let at = places[k]
-            let back: u32 = if n.is_error { RED } else { 0x364153 }
-            cut_on(mut v, "note$k", at, .Some(back), 5.0) { mut v =>
-                let own = tang.look.Look { is_light: false, ..look }
-                if n.lines.is_empty() { write(mut v, own, n.text, ui.Rect.new(8.0, 8.0, at.w - 16.0, 18.0), tang.look.ON, NAME) }
-                for i in 0..std.num.min(n.lines.len(), tang.app.NOTE_LINES) { write(mut v, own, n.lines[i], ui.Rect.new(8.0, 8.0 + i.to_f32() * 18.0, at.w - 16.0, 18.0), tang.look.ON, NAME) }
-            }
-        }
-        if s.notes.len() > places.len() {
-            let n = s.notes.len() - places.len()
-            cut(mut v, "more", more) { mut v =>
-                let at = ui.Rect.new((more.w - 150.0) / 2.0, 0.0, 150.0, 26.0)
-                fill_exact(mut v, at, 0xBEDBFF, 12.0)
-                write(mut v, tang.look.Look { is_light: true, ..look }, "+$n ${if n == 1 { "notification" } else { "notifications" }}", ui.Rect.new(at.x, 4.0, at.w, 18.0), WHITE, ui.Font { size_pt: 15.0, align: .Center })
-            }
-        }
+        draw_card(mut v, look, s)
     }
 }

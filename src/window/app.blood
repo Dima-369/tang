@@ -124,7 +124,9 @@ pub struct App {
     pub is_building: bool = false
     /// Someone has killed the build, so it is no error.
     pub stops_build: bool = false
-    pub task: Option<Task> = .None
+    /// What works now, the first one began first.
+    pub tasks: Vec<Task> = []
+    task_step: u64 = 0
     /// The programs which run for the user.
     pub flows: Vec<Flow> = []
     /// The key which opened or closed something. Until it is released it does nothing more, so it never reaches
@@ -449,7 +451,7 @@ pub fn App.rest(s: App) -> u64 {
     if s.is_moving() || s.top.trim.plays() { return FRAME }
     let hunts = s.top.hunt.is_busy || (s.sees_below() && s.below[s.below.len() - 1].hunt.is_busy)
     if hunts || s.sound.state == .Loading { return SOON }
-    let ms = if s.sound.state == .Playing { if s.top.dialog is .Sound { 50 } else { 250 } } else if !s.notes.is_empty() { 200 } else { LONG }
+    let ms = if s.sound.state == .Playing { if s.top.dialog is .Sound { 50 } else { 250 } } else if !s.tasks.is_empty() { 50 } else if !s.notes.is_empty() { 200 } else { LONG }
     for p in s.panes { ms = std.num.min(ms, s.apps.rest(p.program)) }
     // Its files are also in the tabs of the agents.
     std.num.min(ms, s.apps.editor.rest())

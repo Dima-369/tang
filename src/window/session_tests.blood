@@ -87,10 +87,11 @@ test "f3 in the text of a mail is not the terminal" {
     assert s.program() == .Mail
 }
 
-test "a build shows its last lines and how long it takes" {
-    assert tang.app.last_lines("a\n\n 1 %\r 2 %\nb\n") == ["a", "2 %", "b"]
-    assert tang.app.last_lines("1\n2\n3\n4\n5\n6\n") == ["2", "3", "4", "5", "6"]
-    let t = tang.app.Task { title: "x", since: 1_000_000_000 }
+test "a build shows its last line and how long it takes" {
+    assert tang.app.last_line("a\n\n 1 %\r 2 %\nb\n") == "b"
+    assert tang.app.last_line("a\n 1 %\r 2 %\n") == "2 %"
+    let t = tang.app.Task { key: "x", title: "x", since: 1_000_000_000 }
     assert t.time(5_250_000_000) == "4.2 s"
-    assert t.sweep(1_800_000_000) == 0.5
+    t.percent = .Some(42)
+    assert t.time(5_250_000_000) == "42 %"
 }

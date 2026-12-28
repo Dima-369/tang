@@ -39,6 +39,10 @@ pub struct State {
     pub at: u64 = 0
     /// What is trashed or moved, the server may not know it yet.
     pub hidden: std.Set<str> = std.Set.new<str>()
+    /// Those of them for which the server has not answered yet.
+    under_way: std.Set<str> = std.Set.new<str>()
+    /// What is done with them, like "Trashing".
+    doing: str = ""
     pub marks: std.Set<str> = std.Set.new<str>()
     pub last_marked: str = ""
     pub search: tang.app.Line = tang.app.Line {}
@@ -373,6 +377,7 @@ pub fn State.hear(mut s: State, move x: tang.mail.post.News) -> Vec<tang.frame.A
         .Done { deed, folder, uid, target, why, was_gone } => {
             if deed == .Seen { return [] }
             let key = tang.mail.box.key_of(folder, uid)
+            let _ = s.under_way.remove(key)
             if !why.is_empty() {
                 let _ = s.hidden.remove(key)
                 s.arrange()
@@ -454,6 +459,13 @@ fn State.keep_y(mut s: State) {
     let most = std.f32.max(s.sheet.h - s.preview_box(s.area).h, 0.0)
     if s.y > most { s.y = most; s.speed = 0.0 }
     if s.y < 0.0 { s.y = 0.0; s.speed = 0.0 }
+}
+
+/// What waits for the server, for the card of the window.
+pub fn State.work(s: State) -> Option<str> {
+    if s.letter.is_sending { return .Some("Sending email") }
+    let n = s.under_way.len()
+    if n == 0 { .None } else { .Some(if n == 1 { "${s.doing} email" } else { "${s.doing} $n emails" }) }
 }
 
 /// How long nothing has to be done, in milliseconds.

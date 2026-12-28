@@ -41,6 +41,8 @@ pub struct Plan { pub what: str, pub dir: str, pub steps: Vec<Vec<str>>, pub tit
 pub struct Flow { pub id: u64, plan: Plan, at: u64 = 0 }
 
 fn Flow.key(f: Flow) -> str { "tool ${f.id} ${f.at}" }
+/// All of its steps are one row in the card.
+fn Flow.row(f: Flow) -> str { "flow ${f.id}" }
 
 pub fn App.start_flow(mut s: App, plan: Plan) {
     for f in s.flows { if f.plan.what == plan.what { s.say("${plan.what} is still running", true); return } }
@@ -53,16 +55,9 @@ fn App.flow_step(mut s: App, i: u64) {
     let f = s.flows[i]
     let (all, dir, key, id) = (f.plan.steps[f.at].clone(), f.plan.dir.clone(), f.key(), f.id)
     s.apps.processes.begin(key, all[0], all[1..all.len()].to_vec(), dir)
-    s.flow_task()
+    let (row, what, at) = (f.row(), f.plan.what.clone(), s.short(f.plan.dir))
+    s.works(row, what, at)
     s.wishes.push(.Tool { job: .Run { id, dir, args: all } })
-}
-
-/// The box at the bottom shows the newest one, but the build comes first.
-fn App.flow_task(mut s: App) {
-    if s.is_building { return }
-    if s.flows.is_empty() { s.task = .None; return }
-    let f = s.flows[s.flows.len() - 1]
-    s.task = .Some(Task { title: "${f.plan.what}...", lines: [s.short(f.plan.dir)], since: s.now })
 }
 
 /// The file which is made by the newest flow and its length, when it trims.
@@ -71,13 +66,11 @@ pub fn App.trim_runs(s: App) -> Option<(str, u64)> {
     if s.flows[s.flows.len() - 1].plan.after is .Trimmed { temp, ms, .. } { .Some((temp.clone(), ms)) } else { .None }
 }
 
-/// How far the video is which is trimmed, for the box at the bottom.
+/// How far the video is which is trimmed.
 pub fn App.trim_progress(mut s: App, percent: u64) {
-    if s.is_building || s.flows.is_empty() { return }
+    if s.flows.is_empty() { return }
     let f = s.flows[s.flows.len() - 1]
-    if !(f.plan.after is .Trimmed { .. }) { return }
-    let lines: Vec<str> = [s.short(f.plan.dir), "$percent %"]
-    if s.task is .Some(t) { let next = t.clone(); next.lines = lines; s.task = .Some(next) }
+    if f.plan.after is .Trimmed { .. } { let (key, what, dir) = (f.row(), f.plan.what.clone(), s.short(f.plan.dir)); s.works(key, what, dir, .Some(percent)) }
 }
 
 /// The answer of a program.
@@ -97,8 +90,9 @@ pub fn App.flow_done(mut s: App, done: tang.tools.Done) {
                 return
             }
             let plan = s.flows[i].plan.clone()
+            let row = s.flows[i].row()
+            s.has_done(row)
             let _ = s.flows.try_remove(i)
-            s.flow_task()
             let words = "${out.trim()}\n${err.trim()}".trim().clone()
             if plan.after is .Trimmed { temp, .. } { if code != 0 { s.wishes.push(.Forget { paths: [temp.clone(), progress_of(temp)] }) } }
             if code == 0 { s.go_on(plan, out, words) } else { s.say(if words.is_empty() { "${plan.what} failed" } else { words }, true) }

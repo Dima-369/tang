@@ -187,12 +187,14 @@ static dispatch_queue_t transfers(void) {
 }
 // One batch is what someone copied or moved at once. A place is free again when nothing of it is left.
 enum { BATCHES = 64 };
-typedef struct { _Atomic uint64_t left, failed; _Atomic int stop; } Batch;
+typedef struct { _Atomic uint64_t left, failed; _Atomic uint64_t size, done, now; _Atomic int stop, has_directory; } Batch;
 static Batch batches[BATCHES];
 
 // Asked while the bytes of a file are copied.
 static int may_go_on(int what, int stage, copyfile_state_t state, const char *from, const char *to, void *batch) {
-    (void)what; (void)stage; (void)state; (void)from; (void)to;
+    (void)from; (void)to;
+    off_t copied = 0;
+    if (what == COPYFILE_COPY_DATA && stage == COPYFILE_PROGRESS && copyfile_state_get(state, COPYFILE_STATE_COPIED, &copied) == 0) ((Batch *)batch)->now = (uint64_t)copied;
     return ((Batch *)batch)->stop ? COPYFILE_QUIT : COPYFILE_CONTINUE;
 }
 
@@ -247,14 +249,22 @@ static BOOL transfer_one(NSString *from, NSString *to, BOOL is_move, Batch *batc
 
 void fx_transfer(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len, int32_t is_move, uint64_t number) {
     Batch *batch = &batches[number % BATCHES];
-    if (!batch->left) { batch->failed = 0; batch->stop = 0; }
+    if (!batch->left) { batch->failed = 0; batch->stop = 0; batch->size = 0; batch->done = 0; batch->now = 0; batch->has_directory = 0; }
     NSString *a = [[NSString alloc] initWithBytes:from length:from_len encoding:NSUTF8StringEncoding];
     NSString *b = [[NSString alloc] initWithBytes:to length:to_len encoding:NSUTF8StringEncoding];
+    struct stat st;
+    uint64_t size = 0;
+    if (a && lstat(a.fileSystemRepresentation, &st) == 0) {
+        if (S_ISDIR(st.st_mode)) batch->has_directory = 1; else size = (uint64_t)st.st_size;
+    }
+    batch->size += size;
     batch->left++;
     dispatch_async(transfers(), ^{
         @autoreleasepool {
             if (!a || !b || !transfer_one(a, b, is_move != 0, batch)) batch->failed++;
         }
+        batch->now = 0;
+        batch->done += size;
         batch->left--;
     });
 }
@@ -263,6 +273,13 @@ uint64_t fx_transfer_left(uint64_t number, uint64_t *failed) {
     uint64_t left = batches[number % BATCHES].left;
     *failed = batches[number % BATCHES].failed;
     return left;
+}
+
+uint64_t fx_transfer_bytes(uint64_t number, uint64_t *all) {
+    Batch *batch = &batches[number % BATCHES];
+    *all = batch->has_directory ? 0 : batch->size;
+    uint64_t done = batch->done + batch->now;
+    return done < *all ? done : *all;
 }
 
 void fx_transfer_stop(uint64_t number) { batches[number % BATCHES].stop = 1; }

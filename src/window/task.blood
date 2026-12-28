@@ -1,28 +1,41 @@
-/// Work which takes seconds and says something meanwhile, in a box at the top right.
+/// Work which takes a while. Its rows are in the card with the notifications, see `notes.blood`.
 namespace tang.app
 
-/// So many of the last lines are shown.
-const TASK_LINES: u64 = 5
+/// What is over before is never shown, so that nothing flickers.
+const SHOWN_NS: u64 = 250_000_000
 
-pub struct Task { pub title: str, pub lines: Vec<str> = [], pub since: u64 }
+/// `percent` only when it is really known. Who waits for a server or a compiler leaves it out, then no bar is shown.
+pub struct Task { pub key: str, pub title: str, pub detail: str = "", pub since: u64, pub percent: Option<u64> = .None }
 
-/// The last lines of what a program has written. A line which writes over itself counts as its last text.
-pub fn last_lines(text: str) -> Vec<str> {
-    let all: Vec<str> = []
+/// Something works, or is further than before.
+pub fn App.works(mut s: App, key: str, title: str, detail: str, percent: Option<u64> = .None) {
+    for i in 0..s.tasks.len() {
+        if s.tasks[i].key != key { continue }
+        s.tasks[i] = Task { key: key.clone(), title: title.clone(), detail: detail.clone(), since: s.tasks[i].since, percent }
+        return
+    }
+    s.tasks.push(Task { key: key.clone(), title: title.clone(), detail: detail.clone(), since: s.now, percent })
+}
+
+pub fn App.has_done(mut s: App, key: str) { s.tasks = [t.clone() for t in s.tasks if t.key != key] }
+
+pub fn App.running(s: App) -> Vec<Task> { [t.clone() for t in s.tasks if s.now.saturating_sub(t.since) >= SHOWN_NS] }
+
+/// The last line of what a program has written. A line which writes over itself counts as its last text.
+pub fn last_line(text: str) -> str {
+    let out = ""
     for l in text.split("\n") {
         let line = l.trim()
         let from = std.text.rfind(line, "\r") catch { _ => 0 }
         let shown = line[from..line.len()].trim()
-        if !shown.is_empty() { all.push(shown.clone()) }
+        if !shown.is_empty() { out = shown.clone() }
     }
-    all[all.len().saturating_sub(TASK_LINES)..all.len()].to_vec()
+    out
 }
 
-/// Like "4.2 s", in tenths.
+/// What is at the right of its row: how far it is, else how long it takes, like "4.2 s".
 pub fn Task.time(t: Task, now: u64) -> str {
+    if t.percent is .Some(n) { return "$n %" }
     let tenths = now.saturating_sub(t.since) / 100_000_000
     "${tenths / 10}.${tenths % 10} s"
 }
-
-/// Where the light in the line below the title is, from 0 to 1.
-pub fn Task.sweep(t: Task, now: u64) -> f32 { (now.saturating_sub(t.since) % 1_600_000_000).to_f32() / 1.6e9 }

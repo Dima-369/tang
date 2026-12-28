@@ -273,11 +273,11 @@ fn transfer(mut s: tang.app.App, sources: Vec<str>, typed: str, is_copy: bool, o
     for (from, to) in pairs { tang.mac.Mac.transfer(from[0..from.len()], to[0..to.len()], if is_copy { 0 } else { 1 }, moving.made) }
     let what = "${if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }} to ${s.short(target)}"
     s.apps.processes.begin("transfer ${moving.made}", "${if is_copy { "Copy" } else { "Move" }} $what", [], "", true)
-    moving.batches.push(Batch { id: moving.made, made: [to.clone() for (_, to) in pairs], moved: if is_copy { [] } else { pairs }, text: "${if is_copy { "Copied" } else { "Moved" }} $what" })
+    moving.batches.push(Batch { id: moving.made, made: [to.clone() for (_, to) in pairs], moved: if is_copy { [] } else { pairs }, text: "${if is_copy { "Copied" } else { "Moved" }} $what", title: "${if is_copy { "Copying" } else { "Moving" }} ${if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }}", target: "to ${s.short(target)}" })
 }
 
 /// What someone moves or copies at once.
-struct Batch { id: u64, made: Vec<str>, moved: Vec<(str, str)>, text: str, is_stopped: bool = false }
+struct Batch { id: u64, made: Vec<str>, moved: Vec<(str, str)>, text: str, title: str, target: str, is_stopped: bool = false }
 struct Moving { made: u64 = 0, batches: Vec<Batch> = [] }
 
 fn Moving.is_on(m: Moving) -> bool { !m.batches.is_empty() }
@@ -300,7 +300,16 @@ fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, tang.m
     let i: u64 = 0
     while i < m.batches.len() {
         let failed: u64 = 0
-        if tang.mac.Mac.transfer_left(m.batches[i].id, mut failed) > 0 { i += 1; continue }
+        let key = "transfer ${m.batches[i].id}"
+        if tang.mac.Mac.transfer_left(m.batches[i].id, mut failed) > 0 {
+            let all: u64 = 0
+            let done = tang.mac.Mac.transfer_bytes(m.batches[i].id, mut all)
+            // The size of a directory is not known.
+            if all > 0 { s.works(key, m.batches[i].title, "${tang.files.human(done)} of ${tang.files.human(all)}", .Some(done * 100 / all)) } else { s.works(key, m.batches[i].title, m.batches[i].target) }
+            i += 1
+            continue
+        }
+        s.has_done(key)
         let b = m.batches[i]
         let why = if failed == 0 { "" } else if b.is_stopped { "Stopped, $failed not moved or copied" } else { "Failed to move or copy $failed" }
         s.say(if why.is_empty() { b.text } else { why }, !why.is_empty())

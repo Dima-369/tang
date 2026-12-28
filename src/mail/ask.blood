@@ -203,7 +203,6 @@ fn State.confirmed(mut s: State, act: Act) -> Vec<tang.frame.Ask> {
         .Trash { keys } => {
             let trash = s.server_of("trash")
             s.do_all(keys, .Trash, trash)
-            return [tang.frame.say(if keys.len() == 1 { "Trashing email..." } else { "Trashing ${keys.len()} emails..." })]
         }
         .Move { keys, target } => return s.move_all(keys, target)
         .Save => if s.place(s.looks_at) is .Some((b, i)) {
@@ -234,14 +233,16 @@ fn State.move_all(mut s: State, keys: Vec<str>, target: str) -> Vec<tang.frame.A
     if left.is_empty() { return [tang.frame.say(if keys.len() == 1 { "Email is already in $name" } else { "All selected emails are already in $name" })] }
     let _ = tang.store.remember(mut s.recent, target)
     s.do_all(left, .Move, target)
-    [tang.frame.say(if left.len() == 1 { "Moving email to $name..." } else { "Moving ${left.len()} emails to $name..." })]
+    []
 }
 
 /// They leave the list at once, and come back when the server refuses.
 fn State.do_all(mut s: State, keys: Vec<str>, deed: tang.mail.box.Deed, target: str) {
     s.in_preview = false
+    s.doing = if deed == .Trash { "Trashing" } else { "Moving" }
     for k in keys {
         let .Some((b, i)) = s.place(k) else { continue }
+        let _ = s.under_way.insert(k.clone())
         s.jobs.push(.Do { deed, folder: s.boxes[b].name.clone(), uid: s.boxes[b].mails[i].uid, target: target.clone() })
         let _ = s.hidden.insert(k.clone())
         let _ = s.marks.remove(k)

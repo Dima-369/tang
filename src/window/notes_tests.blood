@@ -5,8 +5,11 @@ test "notifications are a list, the newest first, and each goes on its own" {
     for n in 0..7u64 { s.say("note $n") }
     s.say("it failed", true)
     assert s.notes.len() == 8 && s.notes[0].text == "it failed" && s.notes[0].is_error
-    let (places, more) = s.note_places()
-    assert places.len() == 5 && more.y > places[4].y + places[4].h
+    let card = s.card()
+    let places = card.notes.clone()
+    assert places.len() == 5 && card.more is .Some(_)
+    // One card without gaps.
+    assert places[1].y == places[0].y + places[0].h && card.at.h > places[4].y + places[4].h - card.at.y
     // The same again does not add one.
     s.say("note 3")
     assert s.notes.len() == 8 && s.notes[0].text == "note 3"
@@ -18,4 +21,23 @@ test "notifications are a list, the newest first, and each goes on its own" {
     assert s.notes.len() == 1 && s.notes[0].is_error
     let _ = s.tick(ERROR_NS + 1, 0.016)
     assert s.notes.is_empty()
+}
+
+test "what works is above the notifications, with a bar only when its progress is known" {
+    let s = App.new("/home", "/m", "")
+    s.works("a", "Trashing email", "Waiting for the server")
+    // What is over at once does not flicker.
+    assert s.card().at.h == 0.0
+    let _ = s.tick(SHOWN_NS, 0.016)
+    s.works("b", "Trimming video", "", .Some(10))
+    let _ = s.tick(SHOWN_NS * 2, 0.016)
+    s.say("done")
+    let card = s.card()
+    assert card.tasks.len() == 2 && card.tasks[1].h == card.tasks[0].h + CARD_BAR && card.notes[0].y == card.tasks[1].y + card.tasks[1].h
+    // Its time goes on from where it began.
+    s.works("b", "Trimming video", "", .Some(60))
+    assert s.tasks.len() == 2 && s.tasks[1].since == SHOWN_NS && s.tasks[1].time(s.now) == "60 %"
+    s.has_done("a")
+    s.has_done("b")
+    assert s.card().tasks.is_empty()
 }

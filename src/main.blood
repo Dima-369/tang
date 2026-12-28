@@ -35,15 +35,18 @@ priv fn broken(sh: ui.Window, name: str, w: f32) -> Vec<str> needs { ui.WindowHo
     out
 }
 
-/// Those of a note, which can have own line breaks. Empty for a short one.
-priv fn note_lines(sh: ui.Window, text: str) -> Vec<str> needs { ui.WindowHost } {
-    if !text.contains("\n") { return broken(sh, text, tang.app.note_room()) }
-    let out: Vec<str> = []
-    for l in text.split("\n") {
-        let parts = broken(sh, l, tang.app.note_room())
-        if parts.is_empty() { out.push(l.clone()) } else { for p in parts { out.push(p.clone()) } }
+/// The lines of a note as they fit, its text can have own line breaks. The first one is the title.
+priv fn lay_out_note(mut n: tang.app.Note, sh: ui.Window) needs { ui.WindowHost } {
+    // The title is bold, so it is a bit wider than what is measured.
+    let room = tang.app.note_room() * 0.95
+    n.lines = []
+    n.heads = 0
+    for l in n.text.split("\n") {
+        let parts = broken(sh, l, room)
+        if parts.is_empty() { n.lines.push(l.clone()) } else { for p in parts { n.lines.push(p.clone()) } }
+        if n.heads == 0 { n.heads = n.lines.len() }
     }
-    out
+    n.is_beside = n.heads == 1 && n.lines.len() == 2 && width(sh, n.lines[0]) + width(sh, n.lines[1]) + 16.0 <= room
 }
 
 /// Breaks the long names of a list, only when it has another place or other entries than before.
@@ -75,9 +78,7 @@ priv fn fit_all(mut s: tang.app.App, sh: ui.Window) -> bool needs { ui.WindowHos
     }
     for n in 0..s.notes.len() {
         if !s.notes[n].lines.is_empty() { continue }
-        let lines = note_lines(sh, s.notes[n].text)
-        if lines.is_empty() { lines.push(s.notes[n].text.clone()) }
-        s.notes[n].lines = lines
+        lay_out_note(mut s.notes[n], sh)
     }
     any
 }
@@ -101,14 +102,13 @@ priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs
     let code = tang.mac.Mac.build_end()
     if code == -1 {
         let data = std.sys.Fs.read(tang.rebuild.log(s.home)) catch { _ => [] }
-        let since = if s.task is .Some(t) { t.since } else { s.now }
         let text = std.text.from_utf8_lossy(data)
         s.apps.processes.says(BUILD, text)
-        s.task = .Some(tang.app.Task { title: "Building tang", lines: tang.app.last_lines(text), since })
+        s.works(BUILD, "Building tang", tang.app.last_line(text))
         return false
     }
     s.is_building = false
-    s.task = .None
+    s.has_done(BUILD)
     let data = std.sys.Fs.read(tang.rebuild.log(s.home)) catch { _ => [] }
     let text = std.text.from_utf8_lossy(data)
     s.apps.processes.says(BUILD, text)
@@ -342,8 +342,6 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         while services.finder.take() is .Some(done) { d.app.found(move done); changed = true }
         while services.tools.take() is .Some(done) { d.app.flow_done(done); changed = true }
         look_at_trim(mut d.app, mut looked_at_trim)
-        // The light in its box moves.
-        changed = changed || !d.app.flows.is_empty()
         changed = finish(mut d.app, mut moving) || changed
         if tang.mac.Mac.asked_to_end() != 0 { break }
         if d.app.is_building {

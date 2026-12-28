@@ -15,6 +15,7 @@ int32_t fx_picture_take(uint64_t picture, uint8_t *out, uint64_t cap);
 void fx_transfer(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len, int32_t is_move, uint64_t number);
 // What is copied at once has one `number`. How many of it are still to do, and how many failed.
 uint64_t fx_transfer_left(uint64_t number, uint64_t *failed);
+uint64_t fx_transfer_bytes(uint64_t number, uint64_t *all);
 // What is copied at the moment goes away again, what is done stays.
 void fx_transfer_stop(uint64_t number);
 // The file is replaced at once, only this user can read it. Makes the directory.
