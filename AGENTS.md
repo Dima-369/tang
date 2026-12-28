@@ -20,7 +20,7 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 
 ## Folders
 
-Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`, `browser`, `notices`, `residence`, `hackernews`, `feeds`, `calendar`, and `form` for all of them. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
+Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`, `browser`, `notices`, `residence`, `hackernews`, `feeds`, `calendar`, `finance`, and `form` for all of them. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
 `frame`, `pictures` what is decoded and kept on the GPU, `settings` the file of the user, `system` all else from macOS (threads, shell, menu bar, saving).
 `core/src` has the same folders for what needs neither a window nor C. A file is named without its folder: `tang.mail.post` is `src/mail/post.blood`,
 its tests are beside it.
@@ -51,6 +51,7 @@ its tests are beside it.
 - What is filled in by the user is a `tang.form.Form` (`src/form`), the generic dialog: rows with texts, choices, days and checkboxes. An app returns `Ask.Form` and gets it back in `Apps.form_changed` and `Apps.formed` with its `tag`.
   With one red `Button` it is a question, with `is_list` only a list with a search. Do not write another dialog for these.
 - The Residence Tracker (`residence`): `trips.blood` counts, `rules.blood` has the countries in the order of `native/flags.png`, `run.blood` shares the file with Kotlin Explorer and never writes over a change of it.
+- The finances (`finance`): `calc.blood` and `debts.blood` count in whole cents, `sync.blood` keeps what the server does not have yet, `run.blood` has the thread and the cache `~/.config/tang/finance.json`. The server is real money: test only with an own server on 127.0.0.1 and `TANG_NET`, with made-up data, also in pictures.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
 - Requests to servers go through `tang.net.fetch` (`src/system/net.blood`), on a thread. For tests `TANG_NET=http://127.0.0.1:PORT` sends all of them to a server of this computer.
 - Slow work is behind a `tang.worker.Lane` (`src/system/worker.blood`): a queue with its threads. Never start a thread in another way.

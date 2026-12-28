@@ -1,0 +1,189 @@
+/// What is counted from the entries: the months, the buckets, the investments and what a stay costs per month.
+namespace tang.finance
+
+/// `usual` is the median of the other months, only when this one has clearly more.
+@derive(Eq) struct Spending { category: str, cents: i64 = 0, usual: Option<i64> = .None }
+struct Month { earned: i64, spent: i64, by_category: Vec<Spending>, largest: Vec<u64> }
+
+/// Fewer months do not show what is usual, and less is no reason for an expensive month.
+const COMPARED: u64 = 2
+const EXTRA: i64 = 5_000
+const LARGEST: u64 = 8
+
+/// The shares count in their categories.
+priv fn shares(e: Entry) -> Vec<(str, i64)> { if e.splits.is_empty() { [(e.category.clone(), e.amount_cents)] } else { [(x.category.clone(), x.amount_cents) for x in e.splits] } }
+
+/// The numbers of a month. Nothing without any entry. Each month has all categories which were ever used, so the rows stay
+/// where they are when the month changes.
+fn month_stats(all: Vec<Entry>, month: i64, now: i64) -> Option<Month> {
+    let sums = Map.new<(i64, str), i64>()
+    let names: Vec<str> = []
+    let here: Vec<u64> = []
+    let (earned, spent, first, any) = (0i64, 0i64, now, false)
+    for i in 0..all.len() {
+        let e = all[i]
+        if e.category == START || is_debt(e.category) { continue }
+        any = true
+        let at = month_of(e.date)
+        if e.is_income() { if at == .Some(month) { earned += e.amount_cents }; continue }
+        for (name, _) in shares(e) { if !names.contains(name) { names.push(name.clone()) } }
+        let .Some(m) = at else { continue }
+        first = std.num.min(first, m)
+        for (name, cents) in shares(e) { let key = (m, name.clone()); let sum = (sums.lookup(key) ?? 0) + cents; sums.insert(key, sum) }
+        if m == month { spent += e.amount_cents; here.push(i) }
+    }
+    if !any { return .None }
+    names.sort_by({ (a: str, b: str) -> std.Ordering => { let (x, y) = (place_of(a), place_of(b)); if x == y { a.cmp(b) } else { x.cmp(y) } } })
+    let by_category: Vec<Spending> = []
+    for name in names {
+        let cents = sums.lookup((month, name.clone())) ?? 0
+        let others: Vec<i64> = []
+        for m in first..now { if m != month { others.push(sums.lookup((m, name.clone())) ?? 0) } }
+        by_category.push(Spending { category: name.clone(), cents, usual: exceeded(cents, others) })
+    }
+    here.sort_by({ (a: u64, b: u64) -> std.Ordering => if all[a].amount_cents == all[b].amount_cents { a.cmp(b) } else { all[b].amount_cents.cmp(all[a].amount_cents) } })
+    here.truncate(LARGEST)
+    .Some(Month { earned, spent, by_category, largest: here })
+}
+priv fn place_of(category: str) -> u64 { for i in 0..SPENT.len() { if SPENT[i].0 == category { return i } }; SPENT.len() }
+fn exceeded(cents: i64, others: Vec<i64>) -> Option<i64> {
+    if others.len() < COMPARED { return .None }
+    let sorted = others.clone()
+    sorted.sort()
+    let usual = (sorted[(sorted.len() - 1) / 2] + sorted[sorted.len() / 2]) / 2
+    if cents - usual >= EXTRA { .Some(usual) } else { .None }
+}
+
+/// What this expense takes from a bucket.
+priv fn Entry.takes(e: Entry, bucket: u64) -> i64 {
+    if e.is_income() || is_debt(e.category) { return 0 }
+    if e.splits.is_empty() { return if e.of_bucket() == .Some(bucket) { e.amount_cents } else { 0 } }
+    let out: i64 = 0
+    for x in e.splits { if bucket_of(x.bucket) == .Some(bucket) { out += x.amount_cents } }
+    out
+}
+fn spent_in(all: Vec<Entry>, bucket: u64, month: i64) -> i64 {
+    let out: i64 = 0
+    for e in all { if month_of(e.date) == .Some(month) { out += e.takes(bucket) } }
+    out
+}
+/// Per month since the first booking of the bucket.
+fn average(all: Vec<Entry>, bucket: u64, now: i64) -> i64 {
+    let total: i64 = 0
+    let first: Option<i64> = .None
+    for e in all {
+        let cents = e.takes(bucket)
+        if cents <= 0 { continue }
+        total += cents
+        if month_of(e.date) is .Some(m) { first = .Some(std.num.min(first ?? m, m)) }
+    }
+    if first is .Some(m) { total / std.num.max(now - m + 1, 1) } else { 0 }
+}
+
+// The investments.
+
+priv fn return_of(profit: i64, cost: i64) -> str { if profit == 0 || cost <= 0 { "" } else { "${if profit > 0 { "+" } else { "" }}${percent(profit, cost)} %" } }
+/// The return of a sell like "+11,3 %", empty for a buy.
+fn Event.gain(e: Event) -> str { if e.is_sell() { return_of(e.profit_cents, e.cost()) } else { "" } }
+
+/// Its buys and sells, the newest first.
+fn events_of(id: str, all: Vec<Event>) -> Vec<Event> {
+    let out = [e.clone() for e in all if e.position_id == id]
+    out.sort_by({ (a: Event, b: Event) -> std.Ordering => b.order().cmp(a.order()) })
+    out
+}
+/// Over all sells, never only the last one.
+fn total_gain(events: Vec<Event>) -> str {
+    let (profit, cost) = (0i64, 0i64)
+    for e in events { if e.is_sell() { profit += e.profit_cents; cost += e.cost() } }
+    return_of(profit, cost)
+}
+
+/// The first buy, and the last sell or nothing.
+priv fn span(p: Position, events: Vec<Event>) -> (str, str) {
+    let from = ""
+    let to = ""
+    for e in events { if e.is_sell() { if e.date > to { to = e.date.clone() } } else if from.is_empty() || e.date < from { from = e.date.clone() } }
+    (if from.is_empty() { p.date.clone() } else { from }, to)
+}
+/// "28. Juli – 10. Aug", empty while nothing was sold.
+fn range(p: Position, events: Vec<Event>) -> str {
+    let (from, to) = span(p, events)
+    if p.date.trim().is_empty() || to.is_empty() { return "" }
+    if to <= from { return short_day(to, true) }
+    let same = from[0..std.num.min(from.len(), 4)] == to[0..std.num.min(to.len(), 4)]
+    "${short_day(from, same)} – ${short_day(to, same)}"
+}
+/// "Seit 14. Juli 2026 · 116 Tage".
+fn long_range(p: Position, events: Vec<Event>, today: i64) -> str {
+    let (from, to) = span(p, events)
+    if p.date.trim().is_empty() { return "" }
+    let text = if to.is_empty() { "Seit ${long_day(from)}" } else if to <= from { long_day(to) } else { "${long_day(from)} – ${long_day(to)}" }
+    let .Some(a) = tang.days.from_iso(from) else { return text }
+    let days = std.num.max((tang.days.from_iso(to) ?? today) - a, 1)
+    "$text · ${if days == 1 { "1 Tag" } else { "$days Tage" }}"
+}
+
+/// The open ones by their begin, the closed ones by their last sell, the newest first.
+fn sorted_positions(all: Vec<Position>, events: Vec<Event>) -> (Vec<u64>, Vec<u64>) {
+    let (open, closed) = (Vec<(str, u64)>.new(), Vec<(str, u64)>.new())
+    for i in 0..all.len() {
+        let p = all[i]
+        if p.is_open() { open.push(("${if p.date.trim().is_empty() { p.created_at[0..std.num.min(p.created_at.len(), 10)].clone() } else { p.date.clone() }}${p.time}", i)); continue }
+        let last = ""
+        for e in events { if e.position_id == p.id && e.is_sell() { let at = "${e.date}${e.trade_time}"; if at > last { last = at } } }
+        closed.push((if last.is_empty() { p.updated_at.clone() } else { last }, i))
+    }
+    newest_first(mut open)
+    newest_first(mut closed)
+    ([x.1 for x in open], [x.1 for x in closed])
+}
+priv fn newest_first(mut all: Vec<(str, u64)>) { all.sort_by({ (a: (str, u64), b: (str, u64)) -> std.Ordering => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }) }
+
+/// What was paid for the position before this sell. The sell which is edited has lowered it already.
+fn cost_before(p: Position, old: Option<Event>) -> i64 { p.invested_cents + (if old is .Some(e) { if e.is_sell() { e.cost() } else { 0 } } else { 0 }) }
+
+/// Its size before this sell, as the edited one has lowered it already.
+fn size_before(p: Position, old: Option<Event>) -> str {
+    if old is .Some(e) { if e.is_sell() { return size_with(p.size_text, e.size_text) } }
+    p.size_text.clone()
+}
+
+/// The position after a buy or sell. An edited one is taken back first, else it would count twice. A sell lowers what is
+/// invested by what the sold part has cost, a complete one closes the position.
+fn booked(p: Position, new: Event, old: Option<Event>, is_complete: bool) -> Position {
+    let out = p.clone()
+    let (was_amount, was_cost, was_profit) = if old is .Some(e) { (e.amount_cents, e.cost(), e.profit_cents) } else { (0i64, 0i64, 0i64) }
+    out.realized_cents = p.realized_cents - was_profit + new.profit_cents
+    if !new.is_sell() {
+        out.invested_cents = std.num.max(p.invested_cents - was_amount + new.amount_cents, 0)
+        out.size_text = new.size_text.clone()
+        return out
+    }
+    out.invested_cents = if is_complete || !p.is_open() { 0 } else { std.num.max(p.invested_cents + was_cost - new.cost(), 0) }
+    if size_left(size_before(p, old), new.size_text) is .Some(size) { out.size_text = size }
+    if is_complete { out.status = "closed" }
+    out
+}
+
+// An expense over the nights of a stay.
+
+/// A month of it, booked on its first night.
+@derive(Copy, Eq) struct Nights { day: i64, cents: i64, nights: i64, of: i64 }
+
+/// The cents by the nights per month, `until` is the day of departure and no night. What does not divide goes to the last
+/// month. Empty when there is no night.
+fn spread(cents: i64, from: i64, until: i64) -> Vec<Nights> {
+    let out: Vec<Nights> = []
+    let of = until - from
+    let day = from
+    let rest = cents
+    while day < until {
+        let next = std.num.min(first_of(month_at(day) + 1), until)
+        let part = if next == until { rest } else { cents * (next - day) / of }
+        out.push(Nights { day, cents: part, nights: next - day, of })
+        rest -= part
+        day = next
+    }
+    out
+}

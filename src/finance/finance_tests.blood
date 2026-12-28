@@ -1,0 +1,268 @@
+namespace tang.finance
+
+priv const PULL: str = "{\"server_time\":\"2026-12-28T09:00:00Z\",\"extra\":1,\"entries\":[{\"id\":\"a\",\"kind\":\"expense\",\"amount_cents\":1250,\"description\":\"Markt\",\"category\":\"Essen\",\"bucket\":\"leben\",\"splits\":[],\"date\":\"2026-12-20\",\"created_by\":\"Kim\",\"created_at\":\"2026-12-20T10:00:00Z\",\"updated_at\":\"2026-12-20T10:00:00Z\",\"deleted_at\":null,\"version\":1},{\"id\":\"b\",\"kind\":\"income\",\"amount_cents\":200000,\"date\":\"2026-12-01\",\"category\":\"Einkommen\",\"bucket\":null,\"version\":1},{\"id\":\"c\",\"kind\":\"expense\",\"amount_cents\":70000,\"date\":\"2026-12-24\",\"category\":\"Miete\",\"bucket\":\"leben\",\"version\":1}],\"positions\":[{\"id\":\"p\",\"name\":\"Alpha\",\"platform\":\"Broker\",\"size_text\":\"2\",\"invested_cents\":50000,\"status\":\"open\",\"date\":\"2026-11-01\",\"version\":1}],\"events\":[{\"id\":\"e\",\"position_id\":\"p\",\"event_type\":\"buy\",\"size_text\":\"2\",\"amount_cents\":50000,\"date\":\"2026-11-01\",\"trade_time\":\"10:00\",\"version\":1}],\"buckets\":[{\"id\":\"leben\",\"income_cents\":100000,\"spent_cents\":71250,\"balance_cents\":28750}]}"
+priv const NS: i64 = 1_798_452_000_000_000_000
+
+priv fn reply(text: str) -> Reply { std.json.decode<Reply>(text) catch { _ => { assert false; Reply {} } } }
+priv fn state() -> State {
+    let s = State.new()
+    s.set_day(tang.days.from_iso("2026-12-28") ?? 0)
+    for k in 0..90 { s.ids.push("n$k") }
+    s.editor = "Kim"
+    s.clock = "09:30"
+    assert !(s.data.begin() is .None)
+    s.data.synced(reply(PULL), "")
+    s
+}
+priv const AREA: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1400.0, h: 800.0 }
+priv fn face() -> tang.editor.face.Face { tang.editor.face.Face.fixed(0, 7.0) }
+priv fn press(mut s: State, text: str) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }, AREA) }
+priv fn push(mut s: State, key: ui.KeyIn, cmd: bool = false) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Key { key, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods { cmd }, time_ns: 0 }, AREA) }
+priv fn form_of(asks: Vec<tang.frame.Ask>) -> tang.form.Form { for a in asks { if a is .Form { form } { return form.clone() } }; assert false; tang.form.Form { title: "", rows: [], program: .Finance, tag: "" } }
+priv fn said(asks: Vec<tang.frame.Ask>) -> str { for a in asks { if a is .Say { text, .. } { return text.clone() } }; "" }
+priv fn is_ok(got: (Vec<tang.frame.Ask>, str)) -> bool { got.1.is_empty() }
+
+test "the answer of the server is read, sorted and selected" {
+    let s = state()
+    assert s.data.status == .Ok && [e.id.clone() for e in s.data.entries] == ["c", "a", "b"]
+    assert s.balance(LEBEN).free() == 28_750 && s.balance(SPENDEN).free() == 0
+    assert press(mut s, "nn").is_empty() && s.tab == .Expenses && s.picked() == "c" && s.count() == (2u64, 2u64)
+    let _ = press(mut s, "t")
+    assert s.picked() == "a"
+    let _ = press(mut s, "t")
+    assert s.picked() == "a"
+    let _ = press(mut s, "C")
+    assert s.picked() == "c"
+    assert said(press(mut s, "p")) == "Tilgung nur im Schulden-Tab mit ausgewähltem Kredit" && said(press(mut s, "k")) == "Kauf/Verkauf nur im Invest-Tab"
+}
+
+test "each search belongs to its tab and Cmd Enter keeps what is selected" {
+    let s = state()
+    let _ = press(mut s, "b")
+    assert !s.types
+    let _ = press(mut s, "nn")
+    let _ = press(mut s, "b")
+    assert s.types && s.takes_text()
+    let _ = press(mut s, "12,5")
+    assert s.count() == (1u64, 2u64) && s.picked() == "a"
+    let _ = push(mut s, .Enter, true)
+    assert !s.types && s.query() == "" && s.picked() == "a"
+    let _ = press(mut s, "b")
+    let _ = press(mut s, "xyz")
+    let _ = push(mut s, .Enter)
+    assert s.picked() == "" && press(mut s, "e").is_empty() && s.query() == "xyz"
+    let _ = press(mut s, "h")
+    assert s.query() == ""
+    let _ = press(mut s, "nq")
+    assert s.query() == ""
+}
+
+test "a new expense waits until the server has it, and one which is changed meanwhile stays" {
+    let s = state()
+    let f = form_of(press(mut s, "a"))
+    assert f.title == "Neue Ausgabe" && f.day("date") == .Some(s.today)
+    assert s.formed(f).1 == NO_AMOUNT
+    f.put("amount", "12,34")
+    f.put("description", " Kino ")
+    f.put("category", "Spaß")
+    s.form_changed(mut f, face())
+    assert f.sub == "Wird aus dem Topf „Spaß“ gebucht."
+    assert is_ok(s.formed(f)) && s.settle(NS)
+    let .Some(e) = s.entry() else { assert false; return }
+    assert e.description == "Kino" && e.bucket == .Some("spass") && e.created_by == "Kim" && e.created_at == "2026-12-28T10:00:00.000000Z" && e.version == 1 && s.data.is_pending(e.id)
+    let .Some(body) = s.data.begin() else { assert false; return }
+    let p = std.json.decode<Payload>(body) catch { _ => { assert false; return } }
+    assert p.changes.len() == 1 && body.contains("\"deleted_at\":null") && body.contains("\"since\":null")
+    // While it is on its way it is changed again.
+    let g = form_of(press(mut s, "e"))
+    g.put("amount", "20")
+    assert g.title == "Ausgabe bearbeiten" && is_ok(s.formed(g)) && s.settle(NS + 5_000_000_000)
+    assert s.data.begin() is .None && s.data.again
+    s.data.synced(reply(PULL), "")
+    assert s.data.waiting() == 1 && s.data.entries[0].amount_cents == 2_000 && s.data.entries[0].version == 2
+    assert !(s.data.begin() is .None)
+    s.data.synced(reply(PULL), "")
+    assert s.data.waiting() == 0 && s.data.entries.len() == 3
+}
+
+test "what the server refuses stays and is said" {
+    let s = state()
+    let _ = press(mut s, "nn")
+    let f = form_of(press(mut s, "d"))
+    assert f.title == "Löschen?"
+    assert said(s.formed(f).0) == "Gelöscht\nMiete" && s.settle(NS)
+    assert s.data.entries.len() == 2 && s.data.pending[0].deleted_at == .Some("2026-12-28T10:00:00.000000Z") && !(s.data.begin() is .None)
+    s.data.failed("Server nicht erreichbar")
+    assert s.data.status == .Offline && s.data.waiting() == 1 && !(s.data.begin() is .None)
+    let r = reply(PULL)
+    r.applied = [Applied { id: "c", result: "invalid: x" }]
+    s.data.synced(move r, "")
+    assert s.data.waiting() == 1 && s.data.error == "Eintrag c: invalid: x" && s.data.entries.len() == 2
+    // It is still there after a restart.
+    let t = State.new()
+    assert t.data.load(s.data.cache()) && t.data.waiting() == 1 && t.data.entries.len() == 2 && t.data.last_sync == "2026-12-28T09:00:00Z"
+    assert !t.data.load("{") && t.data.load("{}")
+}
+
+test "an expense is split or spread over the nights" {
+    let s = state()
+    let f = form_of(press(mut s, "a"))
+    for (id, value) in [("amount", "100"), ("category", "Bildung"), ("split", "1"), ("second", "Bildung"), ("share", "70 %")] { f.put(id, value) }
+    assert s.formed(f).1 == "Kategorie 2 muss anders als Kategorie 1 sein."
+    f.put("second", "Essen")
+    s.form_changed(mut f, face())
+    assert f.sub.replace("\n", " ") == "Split: Bildung 70,00 € (70 %) · Lebenshaltung 30,00 € (30 %)"
+    assert is_ok(s.formed(f)) && s.settle(NS)
+    assert s.data.entries[0].splits.len() == 2 && s.data.entries[0].splits[1] == Split { amount_cents: 3_000, category: "Essen", bucket: .Some("leben") }
+    let g = form_of(press(mut s, "a"))
+    for (id, value) in [("amount", "500"), ("category", "Miete"), ("description", "Hotel"), ("date", "2026-12-30"), ("until", "2026-12-30")] { g.put(id, value) }
+    assert s.formed(g).1 == "Die Abreise muss nach dem Datum der ersten Nacht liegen."
+    g.put("until", "2206-01-04")
+    assert s.formed(g).1 == "Verteilen geht höchstens auf 60 Monate."
+    g.put("until", "2027-01-04")
+    assert is_ok(s.formed(g)) && s.settle(NS + 1_000_000_000)
+    assert s.data.entries[0].description == "Hotel · 3/5 Nächte" && s.data.entries[0].amount_cents == 30_000 && s.data.entries[1].date == "2026-12-30" && s.data.entries[1].amount_cents == 20_000
+    assert s.data.entries[0].id != s.data.entries[1].id && s.picked() == s.data.entries[1].id
+    assert share_of("100", 10_000) is .None && share_of("0 %", 10_000) is .None && share_of("62,5 %", 10_000) == .Some(6_250)
+}
+
+test "a copy is a new entry with the same day" {
+    let s = state()
+    let _ = press(mut s, "nn")
+    let f = form_of(press(mut s, "j"))
+    assert f.title == "Neue Ausgabe, kopiert von „Miete“" && f.value("amount") == "700,00" && f.value("date") == "2026-12-24"
+    assert is_ok(s.formed(f)) && s.settle(NS)
+    assert s.data.entries.len() == 4 && s.data.pending.len() == 1 && s.data.pending[0].id != "c" && s.data.pending[0].version == 1
+}
+
+test "a sell changes its position, all of it closes it" {
+    let s = state()
+    let _ = press(mut s, "nnn")
+    assert s.tab == .Invest && s.picked() == "p"
+    let f = form_of(press(mut s, "s"))
+    assert f.title == "Verkauf: Alpha" && f.value("time") == "09:30"
+    f.put("amount", "300")
+    f.put("size", "1")
+    f.put("percent", "10")
+    s.form_changed(mut f, face())
+    assert f.sub == "Einstand 500,00 € · Gewinn +50,00 € · Danach noch 1"
+    assert is_ok(s.formed(f)) && s.settle(NS)
+    let .Some(p) = s.investment() else { assert false; return }
+    assert p.invested_cents == 25_000 && p.realized_cents == 5_000 && p.size_text == "1" && s.data.waiting() == 2
+    // The first Enter goes to the details, the second one asks which one is edited.
+    assert push(mut s, .Enter).is_empty() && s.in_details
+    let g = form_of(push(mut s, .Enter))
+    assert g.is_list && g.rows[0].choices == ["Verkauf · +20 % · +50,00 €", "Kauf · 500,00 €"]
+    g.put("event", g.rows[0].choices[0])
+    let h = form_of(s.formed(g).0)
+    assert h.title == "Verkauf bearbeiten: Alpha" && h.value("profit") == "50,00"
+    // Only another note: the size is not lowered a second time.
+    h.put("note", "Teil")
+    s.form_changed(mut h, face())
+    assert h.sub.ends_with("Danach noch 1") && is_ok(s.formed(h)) && s.settle(NS + 500_000_000)
+    let .Some(o) = s.investment() else { assert false; return }
+    assert o.size_text == "1" && o.invested_cents == 25_000
+    let g = form_of(push(mut s, .Enter))
+    g.put("event", g.rows[0].choices[0])
+    let h = form_of(s.formed(g).0)
+    h.put("complete", "1")
+    h.put("profit", "")
+    h.put("amount", "600")
+    s.form_changed(mut h, face())
+    assert h.sub.replace("\n", " ") == "Einstand 500,00 € · Gewinn +100,00 € · Position schließt sich"
+    assert said(s.formed(h).0) == "Position geschlossen\nAlpha: +100,00 € realisiert" && s.settle(NS + 1_000_000_000)
+    let .Some(q) = s.investment() else { assert false; return }
+    assert !q.is_open() && q.invested_cents == 0 && s.data.events.len() == 2 && s.data.waiting() == 2
+    assert said(press(mut s, "k")).starts_with("Investment ist abgeschlossen")
+}
+
+test "a deposit comes back in parts and what is kept is an expense" {
+    let s = state()
+    let _ = press(mut s, "h")
+    let f = form_of(press(mut s, "o"))
+    for (id, value) in [("category", DEPOSIT), ("amount", "800"), ("note", "Wohnung")] { f.put(id, value) }
+    s.form_changed(mut f, face())
+    assert f.sub.starts_with("Kaution: geht aus") && std.text.lines(f.sub).len() > 1
+    assert is_ok(s.formed(f)) && s.settle(NS)
+    let .Some(e) = s.entry() else { assert false; return }
+    assert !e.is_income() && e.description == "Kaution · Wohnung"
+    let g = form_of(press(mut s, "p"))
+    assert s.formed(g).1 == "Zurückbekommen oder Einbehalten eintragen"
+    g.put("amount", "700")
+    g.put("kept", "150")
+    assert s.formed(g).1 == "850,00 € ist mehr als die offenen 800,00 €"
+    g.put("kept", "100")
+    g.put("why", "Endreinigung")
+    assert said(s.formed(g).0) == "Kaution zurück gebucht\n700,00 € zurück, 100,00 € einbehalten" && s.settle(NS + 1_000_000_000)
+    assert s.left_of(e) == 0 && debts(s.data.entries).deposits == 0
+    let kept = [x.clone() for x in s.data.entries if x.description == "Endreinigung, von der Kaution · Wohnung einbehalten"]
+    assert kept.len() == 1 && kept[0].amount_cents == 10_000 && kept[0].category == "Miete"
+}
+
+test "a jump goes to the closest day, in the overview to the month" {
+    let s = state()
+    let _ = press(mut s, "nn")
+    let f = form_of(press(mut s, "g"))
+    f.put("date", "2026-12-19")
+    assert said(s.formed(f).0) == "Nichts am Sa., 19.12.2026\nNächster Eintrag am So., 20.12.2026" && s.picked() == "a"
+    let _ = press(mut s, "hh")
+    assert s.tab == .Overview
+    let g = form_of(press(mut s, "G"))
+    g.put("date", "2020-01-01")
+    assert said(s.formed(g).0).starts_with("Keine Daten in diesem Monat")
+    let _ = press(mut s, "g")
+    assert s.month == month_at(s.today)
+}
+
+test "all rows have a place and the selected one is seen" {
+    let s = state()
+    for k in 0..80 { s.data.entries.push(Entry { id: "x$k", date: tang.days.iso(s.today - 40 - k.to_i64() * 3), amount_cents: 100, category: "Essen", bucket: .Some("leben") }) }
+    s.data.version += 1
+    for _ in TABS {
+        assert s.fit(face(), AREA) && !s.fit(face(), AREA)
+        assert s.items_h() > 0.0 || s.tab == .Debts
+        let _ = press(mut s, "n")
+    }
+    let _ = press(mut s, "nnT")
+    assert s.picked() == "x79"
+    for _ in 0..200 { let _ = s.tick(0.016, AREA, face()) }
+    let at = s.places(AREA)
+    assert (s.list.y + at.list.h - s.items_h()).abs() < 1.0
+    assert s.items.contains(.Dots)
+    assert State.new().rest() == 8
+}
+
+test "times go to the server and back" {
+    assert stamp(NS) == "2026-12-28T10:00:00.000000Z" && seconds_of("2026-12-28T10:00:00.5Z") == .Some(NS / 1_000_000_000)
+    assert seconds_of("2026-12-28T12:00:00.123+02:00") == .Some(NS / 1_000_000_000) && seconds_of("soon") is .None
+}
+
+test "the history says what was another value" {
+    let p = std.json.decode<Past>("{\"seq\":1,\"action\":\"update\",\"old_value\":{\"amount_cents\":100,\"category\":\"Essen\",\"x\":[]},\"new_value\":{\"amount_cents\":200,\"category\":\"Essen\"}}") catch { _ => { assert false; return } }
+    assert p.changes() == ["1,00 € → 2,00 €"]
+    let s = state()
+    assert said(s.show_past("Markt", [])) == "Verlauf\nKeine Einträge."
+    let f = form_of(s.show_past("Markt", [p.clone()]))
+    assert f.rows[0].choices == ["GEÄNDERT", "      1,00 € → 2,00 €"] && is_ok(s.formed(f))
+}
+
+test "the status is never over the tabs of a narrow pane" {
+    let s = state()
+    for w in [300.0f32, 500.0, 700.0, 1060.0, 1400.0] {
+        let area = ui.Rect.new(0.0, 0.0, w, 800.0)
+        let _ = s.fit(face(), area)
+        let at = s.places(area)
+        let p = s.pills[s.pills.len() - 1]
+        assert at.status.w == 0.0 || at.status.x >= at.title.x + p.0 + p.1
+    }
+}
+
+test "the tab and the selected row are there after a restart" {
+    let s = state()
+    let _ = press(mut s, "nnt")
+    let t = state()
+    t.resume(s.last())
+    assert t.tab == .Expenses && t.picked() == "a"
+    t.resume(Last { tab: 99, bucket: 99, income: "", expense: "gone", position: "", loan: "" })
+    assert t.tab == .Debts && t.picked() == ""
+}

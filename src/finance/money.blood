@@ -1,0 +1,162 @@
+/// Amounts, sizes, percents and days as texts and back, all without floats.
+namespace tang.finance
+
+/// 123456 is "1.234,56".
+fn plain(cents: i64) -> str {
+    let n = cents.abs()
+    "${if cents < 0 { "-" } else { "" }}${thousands(n / 100)},${n % 100 / 10}${n % 10}"
+}
+fn thousands(n: i64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(".") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+pub fn euro(cents: i64) -> str { "${plain(cents)} €" }
+fn signed(cents: i64) -> str { "${if cents > 0 { "+" } else { "" }}${euro(cents)}" }
+
+/// a / b, a half goes up.
+fn rounded(a: i64, b: i64) -> i64 {
+    let (n, d) = (a * 2 + b, b * 2)
+    if n < 0 && n % d != 0 { n / d - 1 } else { n / d }
+}
+
+/// "12.345" with a dot as a number with `places` decimals, nothing for other texts.
+priv fn decimal(text: str, places: u64) -> Option<i64> {
+    let parts = text.split(".")
+    if parts.len() > 2 || text.len() > 15 || text == "." || text.is_empty() { return .None }
+    let digits = "${parts[0]}"
+    let after = if parts.len() == 2 { parts[1].clone() } else { "" }
+    for c in "$digits$after".chars() { if c < '0' || c > '9' { return .None } }
+    // One more for rounding.
+    while after.len() < places + 1 { after.push("0") }
+    digits.push(after[0..places + 1])
+    .Some(rounded(std.text.parse_i64(digits) catch { _ => return .None }, 10))
+}
+
+priv fn without(text: str, all: [str]) -> str { let out = text.clone(); for x in all { out = out.replace(x, "") }; out }
+
+/// "6,50", "1.200,50", "12.50" and "6.500" in cents. One dot with at most two digits behind it is the comma. A minus is ignored.
+pub fn cents_of(text: str) -> Option<i64> {
+    let s = without(text, [" ", "\t", " ", "€", "-", "−", "–"])
+    let has_comma = s.contains(",")
+    let clean = if s.contains(".") && has_comma { s.replace(".", "").replace(",", ".") } else if has_comma { s.replace(",", ".") } else {
+        let parts = s.split(".")
+        if parts.len() == 2 && parts[1].len() <= 2 { s.clone() } else { s.replace(".", "") }
+    }
+    decimal(clean, 2)
+}
+fn signed_cents_of(text: str) -> Option<i64> {
+    let t = text.trim()
+    let .Some(n) = cents_of(t) else { return .None }
+    .Some(if t.starts_with("-") || t.starts_with("−") || t.starts_with("–") { -n } else { n })
+}
+
+/// Only digits and one comma, with at most `most` digits behind it. A dot before three digits is only for reading.
+priv fn cleaned(text: str, most: u64, dot_is_comma: bool) -> str {
+    let kept = ""
+    for c in text.chars() { if (c >= '0' && c <= '9') || c == ',' || c == '.' { std.text.push_char(mut kept, std.text.Char.check(c) ?? '0') } }
+    let last: Option<u64> = .None
+    for i in 0..kept.len() { if kept[i..i + 1] == "," || kept[i..i + 1] == "." { last = .Some(i) } }
+    let digits = kept.replace(",", "").replace(".", "")
+    let .Some(k) = last else { return digits }
+    let after = kept.len() - k - 1
+    if kept[k..k + 1] == "." && !dot_is_comma && after > most { return digits }
+    let cut = digits.len() - after
+    "${digits[0..cut]},${digits[cut..cut + std.num.min(after, most)]}"
+}
+fn clean_amount(text: str) -> str { cleaned(text, 2, false) }
+/// A size like "8,454684".
+fn clean_size(text: str) -> str { cleaned(text, 6, true) }
+
+/// In ten thousandths of a percent, only from -100 to 100 and not 0.
+fn percent_of(text: str) -> Option<i64> {
+    let t = text.trim()
+    let is_minus = t.starts_with("-")
+    let digits = ""
+    let has_comma = false
+    for c in t.chars() {
+        if c >= '0' && c <= '9' { std.text.push_char(mut digits, std.text.Char.check(c) ?? '0') }
+        if (c == ',' || c == '.') && !has_comma { has_comma = true; digits.push(".") }
+    }
+    if digits.len() > 6 { digits = digits[0..6].clone() }
+    let .Some(n) = decimal(digits, 4) else { return .None }
+    if n == 0 || n > 1_000_000 { .None } else { .Some(if is_minus { -n } else { n }) }
+}
+
+/// 11.25 is "11,3", 75.0 is "75". The number is `part` of `whole` in percent.
+fn percent(part: i64, whole: i64) -> str {
+    if whole <= 0 { return "" }
+    let tenths = rounded(part * 1000, whole)
+    let n = tenths.abs()
+    "${if tenths < 0 { "-" } else { "" }}${n / 10}${if n % 10 == 0 { "" } else { ",${n % 10}" }}"
+}
+
+/// What is left of a size after a sell. Nothing when the size of the position is no number.
+fn size_left(size: str, sold: str) -> Option<str> {
+    let .Some(p) = decimal(size.replace(",", "."), 9) else { return .None }
+    let .Some(s) = decimal(sold.replace(",", "."), 9) else { return .Some("0") }
+    .Some(size_text(std.num.max(p - s, 0)))
+}
+/// Both together, the first one as it is when one of them is no number.
+fn size_with(size: str, more: str) -> str {
+    if decimal(size.replace(",", "."), 9) is .Some(a) { if decimal(more.replace(",", "."), 9) is .Some(b) { return size_text(a + b) } }
+    size.clone()
+}
+priv fn size_text(n: i64) -> str {
+    let after = "${1_000_000_000 + n % 1_000_000_000}"[1..10].clone()
+    while after.ends_with("0") { after = after[0..after.len() - 1].clone() }
+    "${n / 1_000_000_000}${if after.is_empty() { "" } else { ",$after" }}"
+}
+
+/// "9", "930", "9:30" as "09:30".
+fn clock_of(text: str) -> Option<str> {
+    let t = text.trim()
+    // Without a colon the last two of three or four digits are the minutes.
+    let cut = if (t.len() == 3 || t.len() == 4) && t.is_char_boundary(t.len() - 2) { t.len() - 2 } else { t.len() }
+    let parts = if t.contains(":") { t.split(":") } else if cut < t.len() { "${t[0..cut]}:${t[cut..t.len()]}".split(":") } else { "$t:0".split(":") }
+    if parts.len() != 2 { return .None }
+    let h = std.num.parse_u64(parts[0].trim()) catch { _ => return .None }
+    let m = std.num.parse_u64(parts[1].trim()) catch { _ => return .None }
+    if h > 23 || m > 59 { .None } else { .Some("${two(h)}:${two(m)}") }
+}
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+// The days.
+
+priv const SHORT: [str; 12] = ["Jan", "Feb", "März", "Apr", "Mai", "Juni", "Juli", "Aug", "Sep", "Okt", "Nov", "Dez"]
+
+/// "Heute", "Gestern", "Morgen", "Do, 21. Okt" or with the year when it is another one.
+fn pretty(iso: str, today: i64) -> str {
+    let .Some(n) = tang.days.from_iso(iso) else { return iso.clone() }
+    if n == today { return "Heute" }
+    if n == today - 1 { return "Gestern" }
+    if n == today + 1 { return "Morgen" }
+    let d = tang.days.parts(n)
+    "${tang.days.WEEKDAYS[tang.days.weekday(n)][0..2]}, ${d.day}. ${SHORT[d.month - 1]}${if d.year == tang.days.parts(today).year { "" } else { " ${d.year}" }}"
+}
+fn long_day(iso: str) -> str {
+    let .Some(n) = tang.days.from_iso(iso) else { return iso.clone() }
+    let d = tang.days.parts(n)
+    "${d.day}. ${tang.days.MONTHS[d.month - 1]} ${d.year}"
+}
+fn pretty_long(iso: str) -> str { if tang.days.from_iso(iso) is .Some(n) { "${tang.days.WEEKDAYS[tang.days.weekday(n)]}, ${long_day(iso)}" } else { iso.clone() } }
+priv fn short_day(iso: str, same_year: bool) -> str {
+    let .Some(n) = tang.days.from_iso(iso) else { return iso.clone() }
+    let d = tang.days.parts(n)
+    "${d.day}. ${SHORT[d.month - 1]}${if same_year { "" } else { " ${two((d.year % 100).to_u64())}" }}"
+}
+
+/// Months count from the year 0.
+fn month_of(iso: str) -> Option<i64> {
+    if iso.len() < 7 || !iso.is_char_boundary(7) { return .None }
+    let .Some(n) = tang.days.from_iso("${iso[0..7]}-01") else { return .None }
+    .Some(month_at(n))
+}
+fn month_at(day: i64) -> i64 { let d = tang.days.parts(day); d.year * 12 + d.month.to_i64() - 1 }
+/// Its first day.
+fn first_of(month: i64) -> i64 { tang.days.of(month / 12, (month % 12 + 1).to_u64(), 1) ?? 0 }
+fn month_label(month: i64) -> str { "${tang.days.MONTHS[(month % 12).to_u64()]} ${month / 12}" }

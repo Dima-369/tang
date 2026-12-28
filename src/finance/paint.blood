@@ -1,0 +1,240 @@
+/// Draws the Finance app from the rows of `view.blood`.
+namespace tang.finance
+
+priv const PLAIN: ui.Font = ui.Font { size_pt: 14.0, face: tang.paint.TEXT }
+priv const RIGHT: ui.Font = ui.Font { size_pt: 14.0, face: tang.paint.TEXT, align: .Right }
+priv const BOLD: ui.Font = ui.Font { size_pt: 14.0, face: ui.FACE_BOLD }
+priv const BOLD_RIGHT: ui.Font = ui.Font { size_pt: 14.0, face: ui.FACE_BOLD, align: .Right }
+priv const TITLE: ui.Font = ui.Font { size_pt: 16.0, face: ui.FACE_BOLD }
+priv const DOT: f32 = 10.0
+
+/// A bit of a color on the ground, both of the dark mode. Mixed here, transparent colors come out much stronger on dark.
+priv fn tint(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, percent: u32, radius: f32, ground: u32 = tang.paint.BG) {
+    let (a, b) = (look.of(ground), look.of(color))
+    let out: u32 = 0
+    for by in [16u32, 8, 0] { out = out | ((a >> by & 0xFF) * (100 - percent) + (b >> by & 0xFF) * percent) / 100 << by }
+    tang.paint.fill_exact(mut v, at, out, radius)
+}
+/// The buckets have their colors in both modes, others follow it.
+priv fn dot(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, color: u32, x: f32, middle: f32) { tang.paint.fill(mut v, look, ui.Rect.new(x, middle - DOT / 2.0, DOT, DOT), color, DOT / 2.0) }
+
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) {
+    let at = s.places(area)
+    draw_top(mut v, look, s, at, has_keys)
+    if s.items.is_empty() { tang.paint.write(mut v, look, s.nothing(), ui.Rect.new(at.list.x, at.list.y + 24.0, at.list.w, 20.0), GRAY, ui.Font { size_pt: 14.0, face: tang.paint.TEXT, align: .Center }) }
+    if !s.head.is_empty() { card(mut v, look, s.head, at.head) }
+    let whole = s.items_h()
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.list.x - 10.0, at.list.y, 6.0, at.list.h), whole, s.list.y))
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.side.x + at.side.w - 6.0, at.side.y, 6.0, at.side.h), s.cards_h(), s.side.y))
+    if s.in_details { tang.paint.frame(mut v, look, ui.Rect.new(at.side.x - 5.0, at.side.y - 4.0, at.side.w + 9.0, at.side.h + 8.0), 0x51A2FF, 2.0) }
+    let picked = s.picked()
+    tang.paint.cut(mut v, "${id}finance list", at.list) { mut v =>
+        let y = -s.list.y
+        for i in s.items {
+            let h = i.h()
+            if y < at.list.h && y + h > 0.0 { item(mut v, look, s, i, ui.Rect.new(0.0, y, at.list.w, h), picked) }
+            y += h
+        }
+    }
+    tang.paint.cut(mut v, "${id}finance side", at.side) { mut v =>
+        let y = -s.side.y
+        for c in s.cards {
+            let h = lines_h(c) + CARD_PAD * 2.0
+            if y < at.side.h && y + h > 0.0 { card(mut v, look, c, ui.Rect.new(0.0, y, at.side.w - 12.0, h)) }
+            y += h + CARD_GAP
+        }
+    }
+}
+
+priv fn State.nothing(s: State) -> str {
+    if s.server.is_empty() { return "Kein Server, er fehlt unter [finance] in den Einstellungen (Space H S)." }
+    if !s.query().trim().is_empty() { return "Keine Treffer für „${s.query()}“." }
+    match s.tab { .Income => "Noch keine Einnahmen.", .Expenses => "Noch keine Ausgaben.", .Invest => "Noch keine Investments.", _ => "Noch keine Kredite, nichts verliehen und keine Kaution." }
+}
+
+priv fn draw_top(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: Places, has_keys: bool) {
+    tang.paint.write(mut v, look, "Finanzen", ui.Rect.new(at.title.x, at.title.y + 5.0, PILL_X, 25.0), tang.paint.WHITE, ui.Font { size_pt: 19.0, face: ui.FACE_BOLD })
+    for i in 0..s.pills.len() {
+        let r = s.pill(i, at)
+        let is_here = TABS[i].0 == s.tab
+        if is_here { tang.paint.fill(mut v, look, r, tang.paint.SELECTED, 6.0) }
+        tang.paint.frame(mut v, look, r, if is_here { 0x51A2FF } else { tang.paint.RIM }, 1.0)
+        tang.paint.write(mut v, look, TABS[i].1, ui.Rect.new(r.x, r.y + 4.0, r.w, 19.0), tang.paint.WHITE, ui.Font { size_pt: 14.0, face: tang.paint.TEXT, align: .Center })
+    }
+    if s.tab.is_searchable() {
+        let (n, all) = s.count()
+        tang.paint.draw_field(mut v, look, at.search, "Suche", s.lines[place(s.tab)], if s.query().trim().is_empty() { "$all" } else { "$n / $all" }, s.types && has_keys)
+    }
+    if at.status.w < 24.0 { return }
+    let is_short = at.status.w < 240.0
+    let waiting = if s.data.waiting() > 0 { if is_short { " · ${s.data.waiting()}" } else { " · ${s.data.waiting()} ausstehend" } } else { "" }
+    let (text, ink) = match s.data.status {
+        .Syncing => (if is_short { "…$waiting" } else { "Synchronisiere …$waiting" }, GRAY)
+        .Ok => ("${if is_short { "" } else { "Synchronisiert " }}${s.time(s.data.last_sync)}$waiting", PLUS)
+        .Offline => ("Offline$waiting", MINUS)
+        .Idle => (if is_short { "–$waiting" } else { "Noch nicht synchronisiert$waiting" }, GRAY)
+    }
+    let small = ui.Font { size_pt: 13.0, face: tang.paint.TEXT, align: .Right }
+    let w = std.f32.min(v.measure_text(text, small), at.status.w - 16.0)
+    dot(mut v, look, ink, at.status.x + at.status.w - w - 16.0, at.status.y + 9.0)
+    tang.paint.write(mut v, look, text, ui.Rect.new(at.status.x, at.status.y, at.status.w, 18.0), ink, small)
+    let is_bad = !s.data.error.is_empty() && s.data.status != .Syncing
+    let below = if is_bad { s.data.error.replace("\n", " ") } else if is_short { s.editor.clone() } else if s.editor.is_empty() { s.server.clone() } else { "${s.editor} · ${s.server}" }
+    let wide = std.f32.max(at.status.w, if is_bad && !is_short { std.f32.min(v.measure_text(below, small) + 4.0, at.title.w * 0.4) } else { 0.0 })
+    if !s.tab.is_searchable() || at.search.y > at.status.y + 20.0 || !is_bad { tang.paint.write(mut v, look, below, ui.Rect.new(at.status.x + at.status.w - wide, at.status.y + 18.0, wide, 18.0), if is_bad { MINUS } else { GRAY }, small) } else { tang.paint.write(mut v, look, below, ui.Rect.new(at.status.x, at.status.y + 18.0, at.status.w, 18.0), MINUS, small) }
+}
+
+priv fn item(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, i: Item, at: ui.Rect, picked: str) {
+    let is_here = if i is .Bucket { k, .. } { k == s.bucket } else { !i.id().is_empty() && i.id() == picked }
+    // The others are weaker while the details have the keys.
+    let is_weak = s.in_details && !is_here
+    let ink = if is_weak { tang.paint.WEAK } else { tang.paint.WHITE }
+    if is_here { tang.paint.fill(mut v, look, ui.Rect.new(at.x, at.y, at.w, at.h - 2.0), tang.paint.SELECTED, 5.0) }
+    let ground = if is_here { tang.paint.SELECTED } else { tang.paint.BG }
+    let x = at.x + 12.0
+    let w = at.w - 24.0
+    match i {
+        .Bucket { k, whole, free, ink } => {
+            let b = BUCKETS[k]
+            let y = at.y + 7.0
+            dot(mut v, look, b.color, x, y + 9.5)
+            tang.paint.write(mut v, look, b.label, ui.Rect.new(x + 18.0, y, w * 0.4, 20.0), tang.paint.INK, PLAIN)
+            tang.paint.write(mut v, look, free, ui.Rect.new(x + w - 130.0, y - 2.0, 130.0, 22.0), ink, ui.Font { size_pt: 16.0, face: ui.FACE_BOLD, align: .Right })
+            tang.paint.write(mut v, look, "${b.percent} %", ui.Rect.new(x + w - 186.0, y, 46.0, 20.0), GRAY, RIGHT)
+            // Only where it has room.
+            if w > 560.0 { tang.paint.write(mut v, look, whole, ui.Rect.new(x + w - 520.0, y, 320.0, 20.0), GRAY, RIGHT) }
+        }
+        .Card { lines } => card(mut v, look, lines, ui.Rect.new(at.x, at.y + 10.0, at.w - 2.0, at.h - 10.0))
+        .Dots => for k in 0u64..3 { tang.paint.fill(mut v, look, ui.Rect.new(at.x + 15.0, at.y + 5.0 + k.to_f32() * 7.0, 3.0, 3.0), tang.paint.WEAK, 1.5) }
+        .Day { text, sum, gap } => {
+            tang.paint.write(mut v, look, text, ui.Rect.new(at.x, at.y + gap, at.w * 0.6, 20.0), tang.paint.WHITE, BOLD)
+            tang.paint.write(mut v, look, sum, ui.Rect.new(x, at.y + gap, w, 20.0), tang.paint.WHITE, BOLD_RIGHT)
+        }
+        .Entry { dot: color, title, sub, money, ink, .. } => {
+            let left = x
+            if color is .Some(c) { dot(mut v, look, c, x, at.y + (at.h - 2.0) / 2.0); left += 22.0 }
+            let room = v.measure_text(money, BOLD) + 12.0
+            tang.paint.write(mut v, look, title, ui.Rect.new(left, at.y + 4.0, x + w - left - room, 20.0), tang.paint.WHITE, PLAIN)
+            tang.paint.write(mut v, look, sub, ui.Rect.new(left, at.y + 23.0, x + w - left - room, 19.0), GRAY, PLAIN)
+            tang.paint.write(mut v, look, money, ui.Rect.new(x, at.y + (at.h - 22.0) / 2.0, w, 20.0), ink, BOLD_RIGHT)
+        }
+        .Section { text, ink, gap } => {
+            let font = ui.Font { size_pt: 17.0, face: ui.FACE_BOLD, align: .Center }
+            let wide = v.measure_text(text, font) + 20.0
+            let y = at.y + gap
+            let side = std.f32.max((at.w - wide) / 2.0, 0.0)
+            for left in [at.x, at.x + at.w - side] { tint(mut v, look, ui.Rect.new(left, y + 12.0, side, 2.0), ink, 35, 1.0) }
+            tang.paint.write(mut v, look, text, ui.Rect.new(at.x, y + 1.0, at.w, 23.0), ink, font)
+        }
+        .Position { mark, name, platform, invested, realized, ink: won, gain, sub, is_pending, .. } => {
+            let left = x
+            if mark is .Some(c) {
+                let round = ui.Rect.new(x, at.y + (at.h - 2.0 - 28.0) / 2.0, 28.0, 28.0)
+                tint(mut v, look, round, c, 15, 14.0, ground)
+                tang.paint.write(mut v, look, "✓", ui.Rect.new(round.x, round.y + 4.0, 28.0, 20.0), if is_weak { tang.paint.WEAK } else { c }, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD, align: .Center })
+                left += 41.0
+            }
+            let right = x + w - left
+            tang.paint.write(mut v, look, name, ui.Rect.new(left, at.y + 4.0, right - v.measure_text(platform, PLAIN) - 12.0, 20.0), ink, BOLD)
+            tang.paint.write(mut v, look, platform, ui.Rect.new(left, at.y + 4.0, right, 20.0), if is_weak { tang.paint.WEAK } else { GRAY }, RIGHT)
+            let to = left
+            let y = at.y + 25.0
+            for (text, color) in [(invested.clone(), tang.paint.WHITE), (realized.clone(), won)] {
+                if text.is_empty() { continue }
+                tang.paint.write(mut v, look, text, ui.Rect.new(to, y, 200.0, 20.0), if is_weak { tang.paint.WEAK } else { color }, BOLD)
+                to += v.measure_text(text, BOLD) + 9.0
+            }
+            if !gain.is_empty() { pill(mut v, look, gain, to, y, if is_weak { tang.paint.WEAK } else { won }, ground) }
+            y += TEXT_LINE + 2.0
+            if !sub.is_empty() { tang.paint.write(mut v, look, sub, ui.Rect.new(left, y, right, 19.0), if is_weak { tang.paint.WEAK } else { GRAY }, PLAIN); y += TEXT_LINE }
+            if is_pending { tang.paint.write(mut v, look, "offline geändert", ui.Rect.new(left, y, right, 19.0), MINUS, PLAIN) }
+        }
+    }
+}
+
+priv fn pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, x: f32, y: f32, ink: u32, ground: u32) {
+    let font = ui.Font { size_pt: 13.0, face: ui.FACE_BOLD }
+    let w = v.measure_text(text, font) + 16.0
+    tint(mut v, look, ui.Rect.new(x, y, w, 20.0), ink, 15, 10.0, ground)
+    tang.paint.write(mut v, look, text, ui.Rect.new(x + 8.0, y + 1.0, w, 18.0), ink, font)
+}
+
+priv fn card(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, lines: Vec<Line>, at: ui.Rect) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x + 0.5, at.y + 0.5, at.w - 1.0, at.h - 1.0), fill: ui.Color.clear(), radius: 10.0, border_w: 1.0, border_color: tang.paint.rgb(look, tang.paint.RIM) })
+    let x = at.x + 13.0
+    let w = at.w - 26.0
+    let y = at.y + CARD_PAD
+    for l in lines { line(mut v, look, l, x, y, w); y += l.h() }
+}
+
+priv fn line(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: Line, x: f32, y: f32, w: f32) {
+    match l {
+        .Space { .. } => {}
+        .Rule => tang.paint.fill(mut v, look, ui.Rect.new(x, y + 4.0, w, 1.0), tang.paint.RIM)
+        .Title { text, dot: color } => {
+            if color is .Some(c) { dot(mut v, look, c, x, y + 11.0) }
+            let left = if color is .None { x } else { x + 18.0 }
+            tang.paint.write(mut v, look, text, ui.Rect.new(left, y, w, 23.0), tang.paint.WHITE, TITLE)
+        }
+        .Month { text, arrows } => {
+            tang.paint.write(mut v, look, text, ui.Rect.new(x, y, w, 23.0), tang.paint.WHITE, ui.Font { size_pt: 16.0, face: ui.FACE_BOLD, align: if arrows is .None { .Left } else { .Center } })
+            if arrows is .Some((back, on)) {
+                tang.paint.write(mut v, look, "‹", ui.Rect.new(x + 6.0, y - 4.0, 20.0, 28.0), if back { tang.paint.WHITE } else { tang.paint.RIM }, ui.Font { size_pt: 21.0, face: ui.FACE_BOLD })
+                tang.paint.write(mut v, look, "›", ui.Rect.new(x + w - 26.0, y - 4.0, 20.0, 28.0), if on { tang.paint.WHITE } else { tang.paint.RIM }, ui.Font { size_pt: 21.0, face: ui.FACE_BOLD, align: .Right })
+            }
+        }
+        .Money { text, ink, is_big } => tang.paint.write(mut v, look, text, ui.Rect.new(x, y, w, 31.0), ink, ui.Font { size_pt: if is_big { 23.0 } else { 16.0 }, face: ui.FACE_BOLD })
+        .Text { text, ink } => tang.paint.write(mut v, look, text, ui.Rect.new(x, y, w, 19.0), ink, PLAIN)
+        .Amount { label, money, ink } => {
+            tang.paint.write(mut v, look, label, ui.Rect.new(x, y + 1.0, w - v.measure_text(money, BOLD) - 10.0, 20.0), tang.paint.INK, PLAIN)
+            tang.paint.write(mut v, look, money, ui.Rect.new(x, y + 1.0, w, 20.0), ink, BOLD_RIGHT)
+        }
+        .Detail { label, value } => {
+            tang.paint.write(mut v, look, label, ui.Rect.new(x, y, w * 0.5, 19.0), tang.paint.INK, PLAIN)
+            tang.paint.write(mut v, look, value, ui.Rect.new(x + v.measure_text(label, PLAIN) + 12.0, y, w - v.measure_text(label, PLAIN) - 12.0, 19.0), tang.paint.INK, RIGHT)
+        }
+        .Share { color, label, money } => {
+            dot(mut v, look, color, x, y + 10.5)
+            tang.paint.write(mut v, look, label, ui.Rect.new(x + 18.0, y + 1.0, w * 0.6, 20.0), tang.paint.INK, PLAIN)
+            tang.paint.write(mut v, look, money, ui.Rect.new(x, y + 1.0, w, 20.0), tang.paint.WHITE, BOLD_RIGHT)
+        }
+        .Trading { money, ink } => {
+            tang.paint.write(mut v, look, "Trading", ui.Rect.new(x, y + 8.0, w * 0.5, 23.0), tang.paint.WHITE, TITLE)
+            tang.paint.write(mut v, look, "Realisiert", ui.Rect.new(x, y, w, 19.0), GRAY, RIGHT)
+            tang.paint.write(mut v, look, money, ui.Rect.new(x, y + 19.0, w, 20.0), ink, BOLD_RIGHT)
+        }
+        .Platform { name, sub, money, ink } => {
+            tang.paint.write(mut v, look, name, ui.Rect.new(x, y + 1.0, w * 0.6, 20.0), tang.paint.INK, BOLD)
+            tang.paint.write(mut v, look, sub, ui.Rect.new(x, y + 20.0, w * 0.6, 19.0), GRAY, PLAIN)
+            tang.paint.write(mut v, look, money, ui.Rect.new(x, y + l.h() / 2.0 - 10.0, w, 20.0), ink, BOLD_RIGHT)
+        }
+        .Category { color, name, usual, money, is_bold, rows, .. } => {
+            let top = if rows > 0 { 3.0f32 } else { 0.0 }
+            if rows > 0 { tint(mut v, look, ui.Rect.new(x - 4.0, y, w + 8.0, rows.to_f32() * 21.0 + 6.0), color, 13, 6.0) }
+            let ink = if money == "–" { tang.paint.WEAK } else if is_bold { tang.paint.WHITE } else { tang.paint.INK }
+            let face = if is_bold { ui.FACE_BOLD } else { tang.paint.TEXT }
+            let right = std.f32.max(v.measure_text(money, BOLD), 80.0)
+            tang.paint.write(mut v, look, name, ui.Rect.new(x + 4.0, y + top + 1.0, w * 0.5, 19.0), ink, ui.Font { size_pt: 14.0, face })
+            tang.paint.write(mut v, look, usual, ui.Rect.new(x + w * 0.3, y + top + 1.0, w * 0.7 - right - 16.0, 19.0), tang.paint.DIM, RIGHT)
+            tang.paint.write(mut v, look, money, ui.Rect.new(x, y + top + 1.0, w - 4.0, 19.0), ink, ui.Font { size_pt: 14.0, face, align: .Right })
+        }
+        .Expense { color, day, name, money, .. } => {
+            dot(mut v, look, color, x, y + 10.5)
+            tang.paint.write(mut v, look, day, ui.Rect.new(x + 18.0, y + 1.0, 50.0, 20.0), GRAY, PLAIN)
+            tang.paint.write(mut v, look, name, ui.Rect.new(x + 66.0, y + 1.0, w - 78.0 - v.measure_text(money, PLAIN), 20.0), tang.paint.INK, PLAIN)
+            tang.paint.write(mut v, look, money, ui.Rect.new(x, y + 1.0, w, 20.0), GRAY, RIGHT)
+        }
+        .Booking { color, label, gain, gain_ink, note, sub, money, ink, is_last } => {
+            let h = l.h()
+            dot(mut v, look, color, x, y + (h - 2.0) / 2.0)
+            let left = x + 22.0
+            tang.paint.write(mut v, look, label, ui.Rect.new(left, y + 3.0, 100.0, 20.0), tang.paint.WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD })
+            tang.paint.write(mut v, look, gain, ui.Rect.new(left + v.measure_text(label, BOLD) + 8.0, y + 3.0, 100.0, 20.0), gain_ink, BOLD)
+            let top = y + 22.0
+            for n in note { tang.processes.line(mut v, look, n, left, top, w - 22.0, tang.paint.INK); top += TEXT_LINE }
+            tang.paint.write(mut v, look, sub, ui.Rect.new(left, top, w - 22.0, 19.0), GRAY, PLAIN)
+            tang.paint.write(mut v, look, money, ui.Rect.new(x, y + (h - 22.0) / 2.0, w, 20.0), ink, BOLD_RIGHT)
+            if !is_last { tang.paint.fill(mut v, look, ui.Rect.new(left, y + h - 2.0, w - 22.0, 1.0), tang.paint.RIM) }
+        }
+    }
+}

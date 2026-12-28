@@ -1,0 +1,142 @@
+/// The Finance app of Kotlin Explorer: what is earned and spent, in the six buckets of "Secrets of the Millionaire Mind",
+/// investments and debts. The server of the user is the source of truth, `sync.blood` has the changes which are not there
+/// yet and `run.blood` talks to it. All texts are German like in Kotlin Explorer and the app on the phone.
+namespace tang.finance
+
+/// One of the six, in the order in which they are shown. The percentages add up to 100.
+pub struct Bucket { pub id: str, pub label: str, pub percent: i64, pub color: u32, pub about: str }
+
+const BUCKETS: [Bucket; 6] = [
+    Bucket { id: "leben", label: "Lebenshaltung", percent: 50, color: 0x5CB878, about: "Dein normales Leben: Miete, Essen, Transport, Rechnungen. Die 50 % sind bewusst groß — so passt der Alltag hinein, ohne die anderen Töpfe anzutasten." },
+    Bucket { id: "ffa", label: "Finanzielle Freiheit", percent: 10, color: 0xE8B93E, about: "Nur zum Investieren, nie zum Ausgeben: baut den \"goldenen Gans\"-Stapel passiven Einkommens auf. Später lebst du vom Ertrag — das Kapital bleibt." },
+    Bucket { id: "spass", label: "Spaß", percent: 10, color: 0xC86BD9, about: "Purer Genuss ohne schlechtes Gewissen — und laut Buch die Regel: jeden Monat komplett ausgeben. Balance zum Sparen, damit dein \"innerer Reicher\" mitspielt." },
+    Bucket { id: "lts", label: "Langfrist-Sparen", percent: 10, color: 0xD6529E, about: "Sparen für Größeres: Haus, Auto, Notgroschen. Ausgeben ist erlaubt — aber bewusst und geplant, nicht aus dem Bauch heraus." },
+    Bucket { id: "bildung", label: "Bildung", percent: 10, color: 0x5B8DEF, about: "Kurse, Bücher, Coaching — alles, was dich wachsen lässt. Motto aus dem Buch: \"The more you learn, the more you earn.\"" },
+    Bucket { id: "geben", label: "Spenden", percent: 10, color: 0xEF8354, about: "Spenden und Verschenken — zeigt deinem Gehirn, dass es genug hat, und verbindet dich mit dem, was du aufbaust." },
+]
+
+const LEBEN: u64 = 0
+const FFA: u64 = 1
+const SPENDEN: u64 = 5
+
+fn bucket_of(id: Option<str>) -> Option<u64> {
+    let .Some(x) = id else { return .None }
+    for i in 0..BUCKETS.len() { if BUCKETS[i].id == x { return .Some(i) } }
+    .None
+}
+fn bucket_named(label: str) -> Option<u64> {
+    for i in 0..BUCKETS.len() { if BUCKETS[i].label == label { return .Some(i) } }
+    .None
+}
+fn label_of(b: Option<u64>) -> str { if b is .Some(i) { BUCKETS[i].label.clone() } else { "" } }
+
+/// The categories of the expenses in their order, each with the bucket from which it is booked.
+const SPENT: [(str, u64); 15] = [
+    ("Essen", 0), ("Miete", 0), ("Nebenkosten", 0), ("Transport", 0), ("Haushalt", 0), ("Kleidung", 0), ("Gesundheit", 0), ("Bankgebühren", 0), ("Abos & Server", 0)
+    ("Spaß", 2), ("Bildung", 4), ("Investition", 1), ("Sparen", 3), ("Spenden", 5), ("Geschenk", 5),
+]
+/// Money from before the app. It goes into Finanzielle Freiheit and is no income of a month.
+const START: str = "Startkapital"
+const GIFT: str = "Geschenk"
+const EARNED: [str; 5] = ["Einkommen", GIFT, "Zinsen", "Erstattung", START]
+
+fn spent_categories() -> Vec<str> { [x.0.clone() for x in SPENT] }
+/// Everyday expenses land in Lebenshaltung.
+fn bucket_for(category: str) -> u64 { for x in SPENT { if x.0 == category { return x.1 } }; LEBEN }
+
+// What the server has. The names are those of its JSON, so an entry goes there as it is.
+
+pub const INCOME: str = "income"
+pub const EXPENSE: str = "expense"
+
+/// A share of an expense which is split between two categories.
+@derive(Eq, std.Json) pub struct Split { pub amount_cents: i64 = 0, pub category: str = "", pub bucket: Option<str> = .None }
+
+@derive(Eq, std.Json) pub struct Entry {
+    pub id: str = ""
+    pub kind: str = EXPENSE
+    pub amount_cents: i64 = 0
+    pub description: str = ""
+    pub category: str = ""
+    pub bucket: Option<str> = .None
+    pub splits: Vec<Split> = []
+    /// Like 2026-12-28.
+    pub date: str = ""
+    pub created_by: str = ""
+    pub created_at: str = ""
+    pub updated_at: str = ""
+    pub deleted_at: Option<str> = .None
+    pub version: i64 = 0
+}
+
+pub fn Entry.is_income(e: Entry) -> bool { e.kind == INCOME }
+fn Entry.of_bucket(e: Entry) -> Option<u64> { bucket_of(e.bucket) }
+/// "Bildung + Investition" for a split one.
+fn Entry.category_label(e: Entry) -> str { if e.splits.len() < 2 { e.category.clone() } else { std.text.join([x.category.clone() for x in e.splits], " + ") } }
+fn Entry.name(e: Entry) -> str { if !e.description.trim().is_empty() { e.description.clone() } else { e.category.clone() } }
+fn Entry.title(e: Entry) -> str { let name = e.name(); if name.trim().is_empty() { "(ohne Beschreibung)" } else { name } }
+/// The newest is the greatest.
+fn Entry.order(e: Entry) -> str { "${e.date}${e.created_at}" }
+
+@derive(Eq, std.Json) pub struct Position {
+    pub id: str = ""
+    pub name: str = ""
+    pub platform: str = ""
+    /// Free text like "0,5".
+    pub size_text: str = ""
+    pub invested_cents: i64 = 0
+    /// Of all sells, negative is a loss.
+    pub realized_cents: i64 = 0
+    pub unrealized_cents: i64 = 0
+    pub status: str = "open"
+    pub note: str = ""
+    pub date: str = ""
+    pub time: str = ""
+    pub created_by: str = ""
+    pub created_at: str = ""
+    pub updated_at: str = ""
+    pub deleted_at: Option<str> = .None
+    pub version: i64 = 0
+}
+pub fn Position.is_open(p: Position) -> bool { p.status != "closed" }
+
+/// A buy or a (partial) sell of a position.
+@derive(Eq, std.Json) pub struct Event {
+    pub id: str = ""
+    pub position_id: str = ""
+    pub event_type: str = "buy"
+    pub size_text: str = ""
+    pub amount_cents: i64 = 0
+    /// Only of a sell.
+    pub profit_cents: i64 = 0
+    pub note: str = ""
+    pub date: str = ""
+    pub trade_time: str = ""
+    pub created_by: str = ""
+    pub created_at: str = ""
+    pub updated_at: str = ""
+    pub deleted_at: Option<str> = .None
+    pub version: i64 = 0
+}
+pub fn Event.is_sell(e: Event) -> bool { e.event_type == "sell" }
+fn Event.label(e: Event) -> str { if e.is_sell() { "Verkauf" } else { "Kauf" } }
+fn Event.order(e: Event) -> str { "${e.date}${e.trade_time}${e.created_at}" }
+/// What was paid for what is sold.
+fn Event.cost(e: Event) -> i64 { e.amount_cents - e.profit_cents }
+
+/// What is in a bucket, the server counts it.
+@derive(Eq, std.Json) pub struct Balance {
+    pub id: str = ""
+    pub income_cents: i64 = 0
+    pub spent_cents: i64 = 0
+    pub balance_cents: i64 = 0
+    /// Won and lost with all positions, only in Finanzielle Freiheit.
+    pub invest_realized_cents: i64 = 0
+    /// The part of the income which was not split, like a loan.
+    pub direct_income_cents: i64 = 0
+    /// Paid for the open positions, only in Finanzielle Freiheit.
+    pub invested_open_cents: i64 = 0
+    pub free_cents: Option<i64> = .None
+}
+/// The cash. Negative means overdrawn.
+pub fn Balance.free(b: Balance) -> i64 { b.free_cents ?? b.balance_cents - b.invested_open_cents }

@@ -1,0 +1,479 @@
+/// The dialogs, made with `tang.form`: what is asked, the line below the title while it is filled in, and what is done.
+/// A text from `formed` says why something can not be taken, the dialog stays open then.
+namespace tang.finance
+
+/// What the open form is about.
+@derive(Eq) enum About {
+    Nothing
+    Entry { entry: Entry }
+    /// A new one has no category yet.
+    Loan { loan: Entry }
+    Pay { loan: Entry }
+    Position { position: Position }
+    Booking { position: Position, event: Event, old: Option<Event> }
+    /// The rows of the list with what they are.
+    Bookings { position: Position, all: Vec<(str, Event)> }
+    DropEntry { entry: Entry }
+    DropPosition { position: Position }
+    Day
+    /// Only to read.
+    History
+}
+
+priv const NO_AMOUNT: str = "Betrag größer 0, z. B. 6,50"
+priv const NO_PLATFORM: str = "Keine"
+/// A typing mistake in the year would make thousands of entries.
+priv const MOST_MONTHS: u64 = 60
+
+priv fn row(id: str, title: str, value: str, is_needed: bool = false) -> tang.form.Row { tang.form.Row { id: id.clone(), title: title.clone(), value: value.clone(), is_needed } }
+priv fn day_row(title: str, value: str, is_needed: bool = true) -> tang.form.Row { tang.form.Row { id: if is_needed { "date" } else { "until" }, title: title.clone(), kind: .Day, value: value.clone(), is_needed } }
+priv fn check(id: str, title: str, is_on: bool) -> tang.form.Row { tang.form.Row { id: id.clone(), title: title.clone(), kind: .Check, value: if is_on { "1" } else { "" } } }
+priv fn choice(id: str, title: str, value: str, move choices: Vec<str>, is_needed: bool = false) -> tang.form.Row { tang.form.Row { id: id.clone(), title: title.clone(), kind: .Pick, value: value.clone(), choices: move choices, is_needed } }
+/// With the bucket beside each category.
+priv fn category(id: str, title: str, value: str, is_needed: bool = true) -> tang.form.Row {
+    let r = choice(id, title, value, spent_categories(), is_needed)
+    r.details = [BUCKETS[x.1].label.clone() for x in SPENT]
+    r
+}
+
+priv fn State.open(mut s: State, title: str, about: About, move rows: Vec<tang.form.Row>, sub: str = "", is_list: bool = false) -> Vec<tang.frame.Ask> {
+    s.about = about.clone()
+    s.in_details = s.in_details && s.tab == .Invest
+    [.Form { form: tang.form.Form { title: title.clone(), program: .Finance, tag: "", rows: move rows, sub: sub.clone(), is_list } }]
+}
+
+/// Asks before something is deleted.
+priv fn State.sure(mut s: State, title: str, about: About, sub: str) -> Vec<tang.frame.Ask> { s.open(title, about, [tang.form.Row { id: "yes", title: "Löschen", kind: .Button, value: "red" }], sub) }
+
+// Entries.
+
+fn State.blank(mut s: State, kind: str) -> Entry { Entry { id: s.id(), kind: kind.clone(), bucket: if kind == EXPENSE { .Some("leben") } else { .None }, date: tang.days.iso(s.today), created_by: s.editor.clone() } }
+
+fn State.new_entry(mut s: State, kind: str) -> Vec<tang.frame.Ask> {
+    s.show_tab(if kind == INCOME { .Income } else { .Expenses })
+    let e = s.blank(kind)
+    s.entry_form(e, if kind == INCOME { "Neue Einnahme" } else { "Neue Ausgabe" })
+}
+
+fn State.copy_entry(mut s: State) -> Vec<tang.frame.Ask> {
+    let .Some(old) = s.entry() else { return [tang.frame.fail("Keine Buchung ausgewählt")] }
+    if s.tab == .Debts { return [tang.frame.fail("Keine Buchung ausgewählt")] }
+    let name = old.name()
+    if name.trim().is_empty() { name = euro(old.amount_cents) }
+    let e = old.clone()
+    e.id = s.id()
+    e.created_at = ""
+    e.updated_at = ""
+    e.version = 0
+    s.entry_form(e, "Neue ${if e.is_income() { "Einnahme" } else { "Ausgabe" }}, kopiert von „$name“")
+}
+
+priv fn State.entry_form(mut s: State, e: Entry, title: str) -> Vec<tang.frame.Ask> {
+    let is_split = e.splits.len() >= 2
+    let all: Vec<tang.form.Row> = [row("amount", "Betrag in €", if e.amount_cents == 0 { "" } else { plain(e.amount_cents) }, true), row("description", "Beschreibung", e.description)]
+    if e.is_income() {
+        let k = e.of_bucket()
+        all.push(choice("category", "Kategorie", e.category, [x.clone() for x in EARNED]))
+        all.push(day_row("Datum", e.date))
+        all.push(check("direct", "Weitergeleitet — gehört nicht uns", !(k is .None)))
+        all.push(choice("bucket", "Topf für die volle Summe", BUCKETS[k ?? SPENDEN].label, [b.label.clone() for b in BUCKETS], true))
+    } else {
+        all.push(category("category", "Kategorie", e.category))
+        all.push(day_row("Datum", e.date))
+        all.push(check("split", "Auf 2 Kategorien splitten", is_split))
+        all.push(category("second", "Kategorie 2 (bekommt den Rest)", if is_split { e.splits[1].category.clone() } else { "" }))
+        all.push(row("share", "Anteil Kategorie 1 (300 oder 70 %)", if is_split { plain(e.splits[0].amount_cents) } else { "" }, true))
+        if e.version == 0 { all.push(day_row("Auf Nächte verteilen bis Abreise (optional)", "", false)) }
+    }
+    s.open(title, .Entry { entry: e.clone() }, move all)
+}
+
+fn State.edit(mut s: State) -> Vec<tang.frame.Ask> {
+    if s.investment() is .Some(p) { return s.position_form(p) }
+    let .Some(e) = s.entry() else { return [] }
+    if s.tab == .Debts { return s.loan_form(e) }
+    s.entry_form(e, if e.is_income() { "Einnahme bearbeiten" } else { "Ausgabe bearbeiten" })
+}
+
+/// The cents of the first of two shares, "300" or "70 %". Something has to be left for the other one.
+fn share_of(text: str, whole: i64) -> Option<i64> {
+    let cents: Option<i64> = if text.contains("%") { if percent_of(text) is .Some(p) { if p > 0 { .Some(rounded(whole * p, 1_000_000)) } else { .None } } else { .None } } else { cents_of(clean_amount(text)) }
+    let .Some(n) = cents else { return .None }
+    if n >= 1 && n < whole { .Some(n) } else { .None }
+}
+
+/// What the dialog says below its title.
+priv fn entry_text(f: tang.form.Form, e: Entry) -> str {
+    let cents = cents_of(f.value("amount")) ?? 0
+    if e.is_income() {
+        if f.is_on("direct") && !(bucket_named(f.value("bucket")) is .None) { return "Weitergeleitet: volle Summe in „${f.value("bucket")}“, keine Aufteilung. Die passende Ausgabe danach ebenfalls aus diesem Topf buchen." }
+        return if f.value("category") == GIFT { "Geschenke an euch werden wie Einkommen auf alle 6 Töpfe verteilt. Nur Durchlauf? „Weitergeleitet“ anhaken." } else { "Wird automatisch auf alle 6 Töpfe verteilt." }
+    }
+    let first = BUCKETS[bucket_for(f.value("category"))]
+    if f.day("until") is .Some(until) {
+        let .Some(from) = f.day("date") else { return "Verteilen: erst das Datum der ersten Nacht wählen." }
+        if !f.is_on("split") && cents <= 0 { return "Verteilen: erst einen gültigen Betrag eingeben." }
+        let why = spread_problem(f, cents, from, until)
+        if !why.is_empty() { return why }
+        let parts: Vec<str> = []
+        for n in spread(cents, from, until) { parts.push("${month_label(month_at(n.day))} ${euro(n.cents)} (${n.nights} N.)") }
+        return "Verteilt auf die Nächte: ${std.text.join(parts, " · ")}"
+    }
+    if !f.is_on("split") { return "Wird aus dem Topf „${first.label}“ gebucht." }
+    if cents <= 0 { return "Split: erst einen gültigen Gesamtbetrag eingeben." }
+    let .Some(part) = share_of(f.value("share"), cents) else { return "Split: Anteil 1 als Betrag (300) oder Prozent (70 %)." }
+    let second = BUCKETS[bucket_for(f.value("second"))]
+    "Split: ${first.label} ${euro(part)} (${percent(part, cents)} %) · ${second.label} ${euro(cents - part)} (${percent(cents - part, cents)} %)"
+}
+
+priv fn spread_problem(f: tang.form.Form, cents: i64, from: i64, until: i64) -> str {
+    if f.is_on("split") { return "Verteilen geht nicht zusammen mit dem Split auf 2 Kategorien." }
+    if until <= from { return "Die Abreise muss nach dem Datum der ersten Nacht liegen." }
+    if month_at(until) - month_at(from) >= MOST_MONTHS.to_i64() { return "Verteilen geht höchstens auf $MOST_MONTHS Monate." }
+    for n in spread(cents, from, until) { if n.cents <= 0 { return "Der Betrag ist zu klein, um ihn auf diese Monate zu verteilen." } }
+    ""
+}
+
+priv fn State.take_entry(mut s: State, f: tang.form.Form, old: Entry) -> str {
+    let cents = cents_of(f.value("amount")) ?? 0
+    if cents <= 0 { return NO_AMOUNT }
+    let e = old.clone()
+    e.amount_cents = cents
+    e.description = f.value("description").trim().clone()
+    e.category = f.value("category")
+    e.date = f.value("date")
+    e.created_by = s.editor.clone()
+    e.splits = []
+    if e.is_income() {
+        e.bucket = .None
+        if f.is_on("direct") { let .Some(k) = bucket_named(f.value("bucket")) else { return "Bitte einen Topf für die volle Summe wählen." }; e.bucket = .Some(BUCKETS[k].id.clone()) }
+    } else {
+        let first = BUCKETS[bucket_for(e.category)].id.clone()
+        e.bucket = .Some(first.clone())
+        if f.is_on("split") {
+            let second = f.value("second")
+            let .Some(part) = share_of(f.value("share"), cents) else { return "Anteil 1 muss zwischen 0 und dem Gesamtbetrag liegen." }
+            if second == e.category { return "Kategorie 2 muss anders als Kategorie 1 sein." }
+            e.splits = [Split { amount_cents: part, category: e.category.clone(), bucket: .Some(first) }, Split { amount_cents: cents - part, category: second.clone(), bucket: .Some(BUCKETS[bucket_for(second)].id.clone()) }]
+        }
+        if f.day("until") is .Some(until) {
+            let from = f.day("date") ?? s.today
+            let why = spread_problem(f, cents, from, until)
+            if !why.is_empty() { return why }
+            let parts = spread(cents, from, until)
+            for i in 0..parts.len() {
+                let x = e.clone()
+                if i > 0 { x.id = s.id() }
+                x.amount_cents = parts[i].cents
+                x.date = tang.days.iso(parts[i].day)
+                // In one month all nights are in the one entry.
+                if parts.len() > 1 { let nights = "${parts[i].nights}/${parts[i].of} Nächte"; x.description = if e.description.is_empty() { nights } else { "${e.description} · $nights" } }
+                s.todo.push(.SaveEntry { entry: x })
+            }
+            s.show_saved(e)
+            return ""
+        }
+    }
+    s.todo.push(.SaveEntry { entry: e.clone() })
+    s.show_saved(e)
+    ""
+}
+/// It is selected, also when the search would hide it.
+priv fn State.show_saved(mut s: State, e: Entry) {
+    if e.is_income() { s.income = e.id.clone() } else { s.expense = e.id.clone() }
+    if !s.query().is_empty() { s.lines[place(s.tab)] = tang.app.Line {} }
+    s.shows = true
+}
+
+fn State.ask_delete(mut s: State) -> Vec<tang.frame.Ask> {
+    if s.investment() is .Some(p) { return s.sure("Investment löschen?", .DropPosition { position: p.clone() }, "„${p.name}“ wird gelöscht. Der Kauf-/Verkaufs-Verlauf bleibt serverseitig erhalten.") }
+    let .Some(e) = s.entry() else { return [] }
+    let what = "„${e.name()}“ (${euro(e.amount_cents)}) wird gelöscht"
+    if s.tab == .Debts { s.sure("${e.category} löschen?", .DropEntry { entry: e }, "$what und aus den Töpfen zurückgebucht.") } else { s.sure("Löschen?", .DropEntry { entry: e }, "$what — auf allen Geräten. Die Änderung bleibt im Verlauf sichtbar.") }
+}
+
+// Debts.
+
+fn State.new_loan(mut s: State) -> Vec<tang.frame.Ask> { let e = s.blank(INCOME); s.loan_form(e) }
+
+/// An edited one keeps its direction, a loan does not turn into lent money.
+priv fn State.loan_form(mut s: State, e: Entry) -> Vec<tang.frame.Ask> {
+    let is_new = e.version == 0
+    let loans: Vec<str> = [x.clone() for x in LOANS]
+    if is_new { loans.push(LENT.clone()); loans.push(DEPOSIT.clone()) } else if e.comes_back() { loans = [e.category.clone()] }
+    s.open(if is_new { "Kredit, Verliehen oder Kaution" } else { "${e.category} bearbeiten" }, .Loan { loan: e.clone() }, [
+        choice("category", "Kategorie", if is_new { FAMILY } else { e.category.clone() }, move loans, true)
+        row("amount", if is_new { "Betrag in €" } else if e.category == DEPOSIT { "Kaution in €" } else if e.category == LENT { "Verliehener Betrag in €" } else { "Kreditbetrag in €" }, if is_new { "" } else { plain(e.amount_cents) }, true)
+        row("note", "Notiz (z. B. „von Mama“, „an Peter“ oder „Vermieterin“)", note_of(e.description))
+        day_row("Datum", e.date)
+    ])
+}
+
+priv fn loan_hint(category: str) -> str {
+    if category == DEPOSIT { return "Kaution: geht aus Lebenshaltung raus, ist aber keine Ausgabe. P bucht, was zurückkommt, und was einbehalten wird." }
+    if category == LENT { return "Verliehen: geht aus Lebenshaltung raus, P bucht später, was zurückkommt." }
+    "Der Kredit landet komplett in Lebenshaltung (geliehen)${if category == FAMILY { " · $NO_INTEREST" } else { "" }}."
+}
+
+priv fn State.take_loan(mut s: State, f: tang.form.Form, old: Entry) -> str {
+    let e = old.clone()
+    e.amount_cents = cents_of(f.value("amount")) ?? 0
+    if e.amount_cents <= 0 { return NO_AMOUNT }
+    e.category = f.value("category")
+    if e.version == 0 { e.kind = if e.comes_back() { EXPENSE } else { INCOME } }
+    e.description = loan_text(e.category, f.value("note").trim())
+    e.bucket = .Some("leben")
+    e.date = f.value("date")
+    s.todo.push(.SaveEntry { entry: e.clone() })
+    s.loan = e.id.clone()
+    s.shows = true
+    ""
+}
+
+fn State.left_of(s: State, loan: Entry) -> i64 { std.num.max(loan.amount_cents - repaid(s.data.entries, loan), 0) }
+
+fn State.pay_back(mut s: State) -> Vec<tang.frame.Ask> {
+    let none: Vec<tang.frame.Ask> = [tang.frame.fail("Tilgung nur im Schulden-Tab mit ausgewähltem Kredit")]
+    if s.tab != .Debts { return none }
+    let .Some(loan) = s.entry() else { return none }
+    let left = euro(s.left_of(loan))
+    let (name, whole) = (loan.description.clone(), euro(loan.amount_cents))
+    let today = day_row("Datum", tang.days.iso(s.today))
+    let about: About = .Pay { loan: loan.clone() }
+    if loan.category == DEPOSIT {
+        return s.open("Kaution zurück", about, [
+            row("amount", "Zurückbekommen in € (offen $left)", "")
+            row("kept", "Einbehalten in € (Endreinigung, Strom, …)", "")
+            category("category", "Kategorie des Einbehaltenen", "Miete", false)
+            row("why", "Wofür einbehalten", "")
+            today
+        ], "Von „$name“ · $whole hinterlegt, $left offen. Zurück kommt in Lebenshaltung, Einbehaltenes wird eine Ausgabe.")
+    }
+    if loan.category == LENT { return s.open(LENT_BACK, about, [row("amount", "Zurückbekommen in €", "", true), today], "Von „$name“ · $whole verliehen, $left offen. Die Rückzahlung kommt komplett in Lebenshaltung.") }
+    s.open("Tilgung zahlen", about, [row("amount", "Tilgungsbetrag in €", "", true), today], "Auf „$name“ · $whole erhalten, $left offen. Die Tilgung wird komplett aus Lebenshaltung abgezogen.")
+}
+
+priv fn State.take_payment(mut s: State, f: tang.form.Form, loan: Entry) -> (str, str) {
+    let is_deposit = loan.category == DEPOSIT
+    for id in ["amount", "kept"] { if !f.value(id).trim().is_empty() && (cents_of(f.value(id)) ?? 0) <= 0 { return ("", NO_AMOUNT) } }
+    let (back, kept) = (cents_of(f.value("amount")) ?? 0, cents_of(f.value("kept")) ?? 0)
+    if back + kept <= 0 { return ("", if is_deposit { "Zurückbekommen oder Einbehalten eintragen" } else { NO_AMOUNT }) }
+    // Else it would book an income which never came.
+    if is_deposit && back + kept > s.left_of(loan) { return ("", "${euro(back + kept)} ist mehr als die offenen ${euro(s.left_of(loan))}") }
+    let e = s.blank(if loan.comes_back() { INCOME } else { EXPENSE })
+    e.category = back_of(loan)
+    e.description = "${e.category} · ${loan.description}"
+    e.amount_cents = back + kept
+    e.bucket = .Some("leben")
+    e.date = f.value("date")
+    s.todo.push(.SaveEntry { entry: e })
+    if kept > 0 {
+        let x = s.blank(EXPENSE)
+        let why = f.value("why").trim().clone()
+        x.amount_cents = kept
+        x.category = if f.value("category").trim().is_empty() { "Miete" } else { f.value("category") }
+        x.description = if why.is_empty() { "Von der ${loan.description} einbehalten" } else { "$why, von der ${loan.description} einbehalten" }
+        x.bucket = .Some(BUCKETS[bucket_for(x.category)].id.clone())
+        x.date = f.value("date")
+        s.todo.push(.SaveEntry { entry: x })
+    }
+    (if is_deposit { "Kaution zurück gebucht\n${euro(back)} zurück, ${euro(kept)} einbehalten" } else if loan.comes_back() { "Rückzahlung gebucht\n${euro(back)}" } else { "Tilgung gebucht\n${euro(back)}" }, "")
+}
+
+// Investments.
+
+fn State.new_position(mut s: State) -> Vec<tang.frame.Ask> { let id = s.id(); let p = Position { id, date: tang.days.iso(s.today), time: s.clock.clone() }; s.position_form(p) }
+
+/// Only what it is. All numbers come from its buys and sells.
+priv fn State.position_form(mut s: State, p: Position) -> Vec<tang.frame.Ask> {
+    let all: Vec<str> = [NO_PLATFORM]
+    all.append_move(s.platforms.clone())
+    for x in s.data.positions { if !x.platform.trim().is_empty() && !all.contains(x.platform) { all.push(x.platform.clone()) } }
+    let where_ = choice("platform", "Plattform", if p.platform.trim().is_empty() { NO_PLATFORM } else { p.platform.clone() }, move all)
+    where_.allows_new = true
+    s.open(if p.version == 0 { "Neues Investment" } else { "Investment bearbeiten" }, .Position { position: p.clone() }, [row("name", "Name (z. B. Tesla, BTC)", p.name, true), where_, row("note", "Notiz", p.note)], if p.version == 0 { "Danach im Invest-Tab mit K einen Kauf buchen." } else { "" })
+}
+
+priv fn State.take_position(mut s: State, f: tang.form.Form, old: Position) -> str {
+    let p = old.clone()
+    p.name = f.value("name").trim().clone()
+    if p.name.is_empty() { return "Bitte einen Namen eingeben." }
+    let platform = f.value("platform").trim().clone()
+    p.platform = if platform == NO_PLATFORM { "" } else { platform }
+    p.note = f.value("note").trim().clone()
+    p.created_by = s.editor.clone()
+    s.todo.push(.SavePosition { position: p.clone() })
+    if !s.query().is_empty() { s.lines[place(s.tab)] = tang.app.Line {} }
+    s.pick(p.id)
+    ""
+}
+
+fn State.book(mut s: State, is_sell: bool) -> Vec<tang.frame.Ask> {
+    if s.tab != .Invest { return [tang.frame.fail("Kauf/Verkauf nur im Invest-Tab")] }
+    let .Some(p) = s.investment() else { return [tang.frame.fail("Kein Investment ausgewählt\nMit O ein neues anlegen")] }
+    if !p.is_open() { return [tang.frame.fail("Investment ist abgeschlossen\nNeuer Trade = neues Investment (O)")] }
+    let e = Event { id: s.id(), position_id: p.id.clone(), event_type: if is_sell { "sell" } else { "buy" }, date: tang.days.iso(s.today), trade_time: s.clock.clone() }
+    s.event_form(p, e, .None)
+}
+
+priv fn State.event_form(mut s: State, p: Position, e: Event, old: Option<Event>) -> Vec<tang.frame.Ask> {
+    let is_new = old is .None
+    let amount = if is_new { "" } else { plain(e.amount_cents) }
+    let size = if e.size_text == "0" { "" } else { e.size_text.clone() }
+    let rows: Vec<tang.form.Row> = []
+    if e.is_sell() {
+        rows.push(check("complete", "Komplett verkauft — Position schließt sich", false))
+        rows.push(row("size", "Verkaufte Größe (z. B. 0,7)", size))
+        rows.push(row("amount", "Verkaufserlös in € (was du erhältst)", amount, true))
+        rows.push(row("profit", "Realisierter Gewinn/Verlust in € (z. B. -50)", if e.profit_cents == 0 { "" } else { plain(e.profit_cents) }))
+        rows.push(row("percent", "Rendite in % (optional, füllt den Gewinn)", ""))
+    } else {
+        rows.push(row("size", "Größe (z. B. 0,7)", size))
+        rows.push(row("amount", "Kaufbetrag in €", amount, true))
+    }
+    rows.push(row("note", "Notiz", e.note))
+    rows.push(day_row("Datum", e.date))
+    rows.push(row("time", "Uhrzeit (HH:MM, optional)", e.trade_time))
+    s.open("${e.label()}${if is_new { "" } else { " bearbeiten" }}: ${p.name}", .Booking { position: p.clone(), event: e.clone(), old: old.clone() }, move rows)
+}
+
+/// What was written counts, then the percents of what it has cost, then all of it for a complete sell. Nothing when the
+/// written one is no amount.
+fn profit_of(f: tang.form.Form, amount: i64, cost: i64) -> Option<i64> {
+    if !f.value("profit").trim().is_empty() { return signed_cents_of(f.value("profit")) }
+    if percent_of(f.value("percent")) is .Some(p) { return .Some(rounded(cost * p, 1_000_000)) }
+    .Some(if f.is_on("complete") && amount > 0 { amount - cost } else { 0 })
+}
+
+priv fn event_text(f: tang.form.Form, p: Position, e: Event, old: Option<Event>) -> str {
+    let size = clean_size(f.value("size"))
+    if !e.is_sell() { return "Investiert bisher ${euro(p.invested_cents)}${if size.is_empty() { "" } else { " · Größe danach $size" }}" }
+    let cost = cost_before(p, old)
+    let out = "Einstand ${euro(cost)}"
+    if profit_of(f, cents_of(f.value("amount")) ?? 0, cost) is .Some(n) { if n != 0 || f.is_on("complete") { out.push(" · Gewinn ${signed(n)}") } }
+    if f.is_on("complete") { out.push(" · Position schließt sich") } else if size_left(size_before(p, old), size) is .Some(rest) { out.push(" · Danach noch $rest") }
+    out
+}
+
+priv fn State.take_event(mut s: State, f: tang.form.Form, p: Position, new: Event, old: Option<Event>) -> (str, str) {
+    let e = new.clone()
+    e.amount_cents = cents_of(f.value("amount")) ?? 0
+    if e.amount_cents <= 0 { return ("", NO_AMOUNT) }
+    if e.is_sell() {
+        let .Some(profit) = profit_of(f, e.amount_cents, cost_before(p, old)) else { return ("", "Gewinn: bitte -Betrag oder leer lassen.") }
+        e.profit_cents = profit
+    }
+    e.trade_time = ""
+    if !f.value("time").trim().is_empty() { let .Some(t) = clock_of(f.value("time")) else { return ("", "Uhrzeit bitte als HH:MM.") }; e.trade_time = t }
+    let is_complete = f.is_on("complete")
+    e.size_text = if is_complete { "" } else { clean_size(f.value("size")) }
+    e.note = f.value("note").trim().clone()
+    e.date = f.value("date")
+    e.created_by = s.editor.clone()
+    let q = booked(p, e, old, is_complete)
+    s.todo.push(.SaveEvent { event: e, position: q.clone() })
+    s.position = p.id.clone()
+    (if p.is_open() && !q.is_open() { "Position geschlossen\n${p.name}: ${signed(q.realized_cents)} realisiert" } else { "" }, "")
+}
+
+/// Which buy or sell should be edited?
+fn State.ask_event(mut s: State) -> Vec<tang.frame.Ask> {
+    let .Some(p) = s.investment() else { return [] }
+    let all: Vec<(str, Event)> = []
+    let details: Vec<str> = []
+    for e in events_of(p.id, s.data.events) {
+        let gain = e.gain()
+        let text = "${e.label()}${if gain.is_empty() { "" } else { " · $gain" }} · ${if e.is_sell() && e.profit_cents != 0 { signed(e.profit_cents) } else { euro(e.amount_cents) }}"
+        // The row is found by its text.
+        let name = text.clone()
+        let n: u64 = 2
+        loop { let is_there = false; for (x, _) in all { is_there = is_there || x == name }; if !is_there { break }; name = "$text ($n)"; n += 1 }
+        all.push((name, e.clone()))
+        details.push("${pretty(e.date, s.today)}${if e.trade_time.trim().is_empty() { "" } else { " · ${e.trade_time}" }}${if e.note.trim().is_empty() { "" } else { " · ${e.note}" }}")
+    }
+    if all.is_empty() { return [tang.frame.fail("Noch keine Käufe/Verkäufe gebucht")] }
+    let title = "Kauf/Verkauf bearbeiten: ${p.name}"
+    let r = choice("event", title, "", [x.0.clone() for x in all])
+    r.details = details
+    s.open(title, .Bookings { position: p, all }, [r], "", true)
+}
+
+// A day, and the history.
+
+fn State.ask_day(mut s: State) -> Vec<tang.frame.Ask> { s.open("Zu Datum springen", .Day, [day_row("Datum", tang.days.iso(s.day()))]) }
+
+/// An old value of an entry on the server.
+@derive(Eq, std.Json) pub struct Was { pub amount_cents: Option<i64> = .None, pub description: Option<str> = .None, pub category: Option<str> = .None, pub date: Option<str> = .None }
+@derive(Eq, std.Json) pub struct Past { pub changed_at: str = "", pub changed_by: str = "", pub action: str = "", pub old_value: Option<Was> = .None, pub new_value: Option<Was> = .None }
+
+fn Past.changes(p: Past) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(a) = p.old_value else { return out }
+    let .Some(b) = p.new_value else { return out }
+    if a.amount_cents is .Some(x) { if b.amount_cents is .Some(y) { if x != y { out.push("${euro(x)} → ${euro(y)}") } } }
+    if a.description is .Some(x) { if b.description is .Some(y) { if x != y { out.push("„$x“ → „$y“") } } }
+    if a.category is .Some(x) { if b.category is .Some(y) { if x != y { out.push("$x → $y") } } }
+    if a.date is .Some(x) { if b.date is .Some(y) { if x != y { out.push("$x → $y") } } }
+    out
+}
+
+/// The rows of the list. `changed_at` is a text for people already.
+fn State.show_past(mut s: State, name: str, all: Vec<Past>) -> Vec<tang.frame.Ask> {
+    if all.is_empty() { return [tang.frame.say("Verlauf\nKeine Einträge.")] }
+    let texts: Vec<str> = []
+    let details: Vec<str> = []
+    for p in all {
+        let what = match p.action { "create" => "ANGELEGT", "update" => "GEÄNDERT", "delete" => "GELÖSCHT", _ => std.text.ascii_upper_str(p.action) }
+        texts.push(what)
+        details.push("${if p.changed_by.is_empty() { "" } else { "${p.changed_by} · " }}${p.changed_at}")
+        for c in p.changes() { texts.push("      $c"); details.push("") }
+    }
+    let title = "Verlauf: $name"
+    let r = choice("past", title, "", texts)
+    r.details = details
+    s.open(title, .History, [r], "", true)
+}
+
+// What the form calls.
+
+/// After each change. The face is for the line below the title, it can be longer than the dialog is wide.
+pub fn State.form_changed(s: State, mut f: tang.form.Form, face: tang.editor.face.Face) {
+    match s.about {
+        .Entry { entry } => {
+            f.turn("second", !f.is_on("split"))
+            f.turn("share", !f.is_on("split"))
+            f.turn("bucket", !f.is_on("direct"))
+            f.sub = entry_text(f, entry)
+        }
+        .Loan { .. } => f.sub = loan_hint(f.value("category"))
+        .Booking { position, event, old } => { f.turn("size", f.is_on("complete")); f.sub = event_text(f, position, event, old) }
+        _ => {}
+    }
+    let lines: Vec<str> = []
+    for l in tang.processes.wrapped(f.sub.replace("\n", " "), face, 526.0) { if !l.trim().is_empty() { lines.push(l.trim().clone()) } }
+    f.sub = std.text.join(lines, "\n")
+}
+
+/// The form is confirmed.
+pub fn State.formed(mut s: State, f: tang.form.Form) -> (Vec<tang.frame.Ask>, str) {
+    let about = s.about.clone()
+    let (said, why) = match about {
+        .Nothing | .History => ("", "")
+        .Entry { entry } => ("", s.take_entry(f, entry))
+        .Loan { loan } => ("", s.take_loan(f, loan))
+        .Pay { loan } => s.take_payment(f, loan)
+        .Position { position } => ("", s.take_position(f, position))
+        .Booking { position, event, old } => s.take_event(f, position, event, old)
+        .DropEntry { entry } => { s.todo.push(.DropEntry { entry: entry.clone() }); ("Gelöscht\n${entry.name()}", "") }
+        .DropPosition { position } => { s.todo.push(.DropPosition { position: position.clone() }); s.in_details = false; ("Investment gelöscht\n${position.name}", "") }
+        .Day => return (if f.day("date") is .Some(d) { s.jump(d) } else { [] }, "")
+        .Bookings { position, all } => {
+            let name = f.value("event")
+            for (text, e) in all { if text == name { return (s.event_form(position, e, .Some(e.clone())), "") } }
+            return ([], "")
+        }
+    }
+    if !why.is_empty() { return ([], why) }
+    s.about = .Nothing
+    (if said.is_empty() { [] } else { [tang.frame.say(said)] }, "")
+}

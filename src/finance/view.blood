@@ -1,0 +1,433 @@
+/// Everything which is shown, as rows with their heights and texts. Made again when something it depends on is another one,
+/// `paint.blood` only draws it.
+namespace tang.finance
+
+/// Dark modes, `tang.look` has the light ones: they are darker than usual to be read well on a selected row.
+const PLUS: u32 = 0x05DF71
+const MINUS: u32 = 0xFFA2A2
+const GRAY: u32 = 0xD1D5DB
+
+const CARD_PAD: f32 = 10.0
+const CARD_GAP: f32 = 14.0
+const ROW: f32 = 46.0
+const TEXT_LINE: f32 = 19.0
+/// Below this the details are below the list.
+const WIDE: f32 = 840.0
+/// Below this the search is below the tabs.
+const ONE_ROW: f32 = 1_060.0
+const PILL_X: f32 = 96.0
+
+/// Of the list on the left.
+@derive(Eq) enum Item {
+    Bucket { k: u64, whole: str, free: str, ink: u32 }
+    Card { lines: Vec<Line> }
+    /// Some days are between the days.
+    Dots
+    /// `gap` is the space above.
+    Day { text: str, sum: str, gap: f32 }
+    Entry { id: str, dot: Option<u32>, title: str, sub: str, money: str, ink: u32 }
+    Section { text: str, ink: u32, gap: f32 }
+    Position { id: str, mark: Option<u32>, name: str, platform: str, invested: str, realized: str, ink: u32, gain: str, sub: str, is_pending: bool }
+}
+
+fn Item.id(i: Item) -> str { match i { .Entry { id, .. } | .Position { id, .. } => id.clone(), _ => "" } }
+fn Item.gap(i: Item) -> f32 { match i { .Day { gap, .. } | .Section { gap, .. } => gap, _ => 0.0 } }
+fn Item.h(i: Item) -> f32 {
+    match i {
+        .Bucket { .. } => 34.0
+        .Card { lines } => lines_h(lines) + CARD_PAD * 2.0 + 10.0
+        .Dots => 24.0
+        .Day { gap, .. } => gap + 23.0
+        .Entry { sub, .. } => if sub.is_empty() { ROW - TEXT_LINE + 4.0 } else { ROW + 2.0 }
+        .Section { gap, .. } => gap + 30.0
+        .Position { sub, is_pending, .. } => ROW + 4.0 + (if sub.is_empty() { 0.0f32 } else { TEXT_LINE }) + (if is_pending { TEXT_LINE } else { 0.0 })
+    }
+}
+
+/// Of a card.
+@derive(Eq) enum Line {
+    Space { h: f32 }
+    Rule
+    Title { text: str, dot: Option<u32> }
+    Month { text: str, arrows: Option<(bool, bool)> }
+    Money { text: str, ink: u32, is_big: bool }
+    Text { text: str, ink: u32 }
+    /// The money on the right.
+    Amount { label: str, money: str, ink: u32 }
+    Detail { label: str, value: str }
+    Share { color: u32, label: str, money: str }
+    Trading { money: str, ink: u32 }
+    Platform { name: str, sub: str, money: str, ink: u32 }
+    /// Those of one bucket have one ground, the first one has how many they are, the others 0.
+    Category { color: u32, name: str, usual: str, money: str, is_bold: bool, is_last: bool, rows: u64 }
+    Expense { id: str, color: u32, day: str, name: str, money: str }
+    /// A buy or a sell.
+    Booking { color: u32, label: str, gain: str, gain_ink: u32, note: Vec<str>, sub: str, money: str, ink: u32, is_last: bool }
+}
+
+fn Line.h(l: Line) -> f32 {
+    match l {
+        .Space { h } => h
+        .Rule => 9.0
+        .Title { .. } => 25.0
+        .Month { .. } => 31.0
+        .Money { is_big, .. } => if is_big { 33.0 } else { 24.0 }
+        .Text { .. } | .Detail { .. } => TEXT_LINE + 1.0
+        .Amount { .. } | .Share { .. } => 22.0
+        .Trading { .. } => 41.0
+        .Platform { sub, .. } => if sub.is_empty() { 23.0 } else { 41.0 }
+        .Category { rows, is_last, .. } => 21.0 + (if rows > 0 { 3.0f32 } else { 0.0 }) + (if is_last { 6.0f32 } else { 0.0 })
+        .Expense { .. } => 23.0
+        .Booking { note, .. } => 28.0 + (note.len() + 1).to_f32() * TEXT_LINE
+    }
+}
+fn lines_h(all: Vec<Line>) -> f32 { let h: f32 = 0.0; for l in all { h += l.h() }; h }
+
+// The places.
+
+struct Places { title: ui.Rect, search: ui.Rect, status: ui.Rect, head: ui.Rect, list: ui.Rect, side: ui.Rect }
+
+fn State.places(s: State, area: ui.Rect) -> Places {
+    let x = area.x + 12.0
+    let w = area.w - 24.0
+    let is_one = area.w >= ONE_ROW
+    let title = ui.Rect.new(x, area.y + 6.0, w, 36.0)
+    let tabs_w = if s.pills.is_empty() { 420.0f32 } else { let p = s.pills[s.pills.len() - 1]; p.0 + p.1 }
+    // Never over the tabs of a narrow pane.
+    let status_w = std.f32.min(270.0, std.f32.max(w - tabs_w - 24.0, 0.0))
+    let status = ui.Rect.new(x + w - 12.0 - status_w, area.y + 5.0, status_w, 38.0)
+    let free = status.x - x - tabs_w
+    let search = if is_one { ui.Rect.new(x + tabs_w + 20.0, area.y + 3.0, std.f32.min(free - 40.0, 340.0), 46.0) } else { ui.Rect.new(x, area.y + 46.0, w, 46.0) }
+    let top = if is_one || !s.tab.is_searchable() { 56.0f32 } else { 100.0 }
+    let body = ui.Rect.new(x, area.y + top, w, std.f32.max(area.h - top - 8.0, 0.0))
+    let part: f32 = match s.tab { .Income | .Expenses => 0.6, .Invest => 0.5, _ => 0.55 }
+    let is_wide = area.w >= WIDE
+    let left = if is_wide { ui.Rect.new(body.x, body.y, (body.w - 16.0) * part, body.h) } else { ui.Rect.new(body.x, body.y, body.w, (body.h - 12.0) * part) }
+    let side = if is_wide { ui.Rect.new(left.x + left.w + 16.0, body.y, body.w - left.w - 16.0, body.h) } else { ui.Rect.new(body.x, left.y + left.h + 12.0, body.w, body.h - left.h - 12.0) }
+    let head = ui.Rect.new(left.x, left.y, left.w, if s.head.is_empty() { 0.0 } else { std.f32.min(lines_h(s.head) + CARD_PAD * 2.0, left.h) })
+    let down = if s.head.is_empty() { 0.0f32 } else { head.h + 10.0 }
+    Places { title, search, status, head, list: ui.Rect.new(left.x + 12.0, left.y + down, left.w - 12.0, std.f32.max(left.h - down, 0.0)), side }
+}
+fn State.pill(s: State, i: u64, at: Places) -> ui.Rect { ui.Rect.new(at.title.x + s.pills[i].0, at.title.y + 4.0, s.pills[i].1, 27.0) }
+
+fn State.items_h(s: State) -> f32 { let h: f32 = 0.0; for i in s.items { h += i.h() }; h }
+fn State.cards_h(s: State) -> f32 { let h: f32 = 0.0; for c in s.cards { h += lines_h(c) + CARD_PAD * 2.0 + CARD_GAP }; if h > 0.0 { h - CARD_GAP + 1.0 } else { h } }
+
+// The rows.
+
+priv fn State.make_items(s: State) -> Vec<Item> {
+    let out: Vec<Item> = []
+    match s.tab {
+        .Overview => for k in 0..BUCKETS.len() {
+            let b = s.balance(k)
+            out.push(.Bucket { k, whole: if b.invested_open_cents > 0 { "gesamt ${euro(b.balance_cents)} inkl. angelegt" } else { "" }, free: euro(b.free()), ink: if b.free() < 0 { MINUS } else { tang.paint.WHITE } })
+        }
+        .Income | .Expenses => {
+            let all = s.entries()
+            let before = ""
+            for n in 0..all.len() {
+                let e = s.data.entries[all[n]]
+                if e.date != before || n == 0 {
+                    let gap: f32 = if n == 0 { 4.0 } else { 18.0 }
+                    if tang.days.from_iso(before) is .Some(last) { if tang.days.from_iso(e.date) is .Some(day) { if last - day > 1 { out.push(.Dots); gap = 6.0 } } }
+                    let (sum, count) = (0i64, 0u64)
+                    for k in n..all.len() { if s.data.entries[all[k]].date != e.date { break }; sum += s.data.entries[all[k]].amount_cents; count += 1 }
+                    out.push(.Day { text: pretty(e.date, s.today), sum: if count > 1 { euro(sum) } else { "" }, gap })
+                    before = e.date.clone()
+                }
+                out.push(s.entry_row(e))
+            }
+        }
+        .Invest => {
+            let (open, closed) = s.positions()
+            if !open.is_empty() { out.push(.Section { text: "Offen (${open.len()})", ink: PLUS, gap: 0.0 }) }
+            for i in open { out.push(s.position_row(s.data.positions[i])) }
+            if !closed.is_empty() { out.push(.Section { text: "Abgeschlossen (${closed.len()})", ink: GRAY, gap: if open.is_empty() { 0.0 } else { 20.0 } }) }
+            for i in closed { out.push(s.position_row(s.data.positions[i])) }
+        }
+        .Debts => for i in debts(s.data.entries).loans {
+            let e = s.data.entries[i]
+            let back = repaid(s.data.entries, e)
+            let all: Vec<str> = [e.category.clone()]
+            if e.category == FAMILY { all.push(NO_INTEREST.clone()) }
+            all.push(pretty(e.date, s.today))
+            if back > 0 { all.push("${euro(back)} / ${euro(e.amount_cents)} ${if e.comes_back() { "zurück" } else { "getilgt" }}") }
+            out.push(.Entry { id: e.id.clone(), dot: .None, title: loan_title(e), sub: std.text.join(all, " · "), money: signed(e.amount_cents), ink: if e.comes_back() { PLUS } else { MINUS } })
+        }
+    }
+    out
+}
+
+fn State.balance(s: State, k: u64) -> Balance { for b in s.data.balances { if b.id == BUCKETS[k].id { return b.clone() } }; Balance {} }
+
+priv fn money_ink(cents: i64, is_income: bool) -> u32 { if cents < 0 { MINUS } else if is_income && cents > 0 { PLUS } else { tang.paint.WHITE } }
+priv fn dot_of(b: Option<u64>) -> u32 { if b is .Some(k) { BUCKETS[k].color } else { GRAY } }
+
+priv fn State.entry_row(s: State, e: Entry) -> Item {
+    let sub: Vec<str> = []
+    if !e.category_label().trim().is_empty() { sub.push(e.category_label()) }
+    if e.of_bucket() is .Some(k) {
+        if e.is_income() { sub.push("weitergeleitet → ${BUCKETS[k].label}") } else if e.splits.is_empty() && BUCKETS[k].label != e.category { sub.push(BUCKETS[k].label.clone()) }
+    }
+    if s.data.is_pending(e.id) { sub.push("offline geändert") }
+    let dot: Option<u32> = if e.is_income() { .None } else { .Some(dot_of(e.of_bucket())) }
+    .Entry { id: e.id.clone(), dot, title: e.title(), sub: std.text.join(sub, " · "), money: if e.is_income() { signed(e.amount_cents) } else { euro(e.amount_cents) }, ink: money_ink(e.amount_cents, e.is_income()) }
+}
+
+priv fn State.position_row(s: State, p: Position) -> Item {
+    let events = events_of(p.id, s.data.events)
+    let mark: Option<u32> = if p.is_open() { .None } else { .Some(if p.realized_cents >= 0 { PLUS } else { MINUS }) }
+    .Position {
+        id: p.id.clone(), mark, name: p.name.clone(), platform: p.platform.trim().clone()
+        invested: if p.invested_cents > 0 && p.is_open() { euro(p.invested_cents) } else { "" }
+        realized: if !p.is_open() || p.realized_cents != 0 { signed(p.realized_cents) } else { "" }, ink: money_ink(p.realized_cents, true)
+        gain: total_gain(events), sub: if p.is_open() { "" } else { range(p, events) }, is_pending: s.data.is_pending(p.id)
+    }
+}
+
+priv fn amount(label: str, cents: i64, is_income: bool = false) -> Line { .Amount { label: label.clone(), money: if is_income { signed(cents) } else { euro(cents) }, ink: money_ink(cents, is_income) } }
+priv fn title(text: str) -> Line { .Title { text: text.clone(), dot: .None } }
+
+/// What needs the width for its lines.
+struct Room { face: tang.editor.face.Face, w: f32 }
+priv fn Room.text(r: Room, text: str, ink: u32) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for part in text.split("\n") { for l in tang.processes.wrapped(part, r.face, r.w) { out.push(.Text { text: l.trim().clone(), ink }) } }
+    out
+}
+
+/// What is in the bucket and what goes out of it.
+priv fn State.bucket_card(s: State, room: Room) -> Vec<Line> {
+    let k = s.bucket
+    let b = BUCKETS[k]
+    let x = s.balance(k)
+    let out: Vec<Line> = [.Title { text: "${b.label} · ${b.percent} %", dot: .Some(b.color) }]
+    out.append_move(room.text(b.about, GRAY))
+    out.push(.Space { h: 5.0 })
+    out.push(amount("Eingenommen (Anteil aller Einnahmen)", x.income_cents - x.direct_income_cents, true))
+    if x.direct_income_cents != 0 { out.push(amount(if k == FFA { "Startkapital / direkt eingebucht" } else { "Direkt eingebucht (ohne Split)" }, x.direct_income_cents, true)) }
+    out.push(amount("Ausgegeben gesamt", x.spent_cents))
+    if k == FFA { out.push(amount("Invest realisiert (Gewinn/Verlust)", x.invest_realized_cents, true)) }
+    out.push(.Rule)
+    if x.invested_open_cents > 0 {
+        out.push(amount("Topf gesamt inkl. angelegt", x.balance_cents, true))
+        out.push(amount("abzüglich angelegt (offene Positionen, Einstand)", x.invested_open_cents))
+        out.push(.Rule)
+    }
+    out.push(amount(if x.invested_open_cents > 0 { "Verfügbar (frei)" } else { "Rest im Topf" }, x.free(), true))
+    if x.free() < 0 { out.append_move(room.text(if k == FFA { "Kein freies Geld — erst wieder investieren, wenn Verfügbar im Plus ist." } else { "Topf ist überzogen — neue Ausgaben buchen trotzdem." }, MINUS)) }
+    out.push(amount("Ausgaben diesen Monat", spent_in(s.data.entries, k, month_at(s.today))))
+    out.push(amount("Ø Ausgaben pro Monat", average(s.data.entries, k, month_at(s.today))))
+    out
+}
+
+/// `arrows` when the month can be changed, then the largest expenses are below it.
+priv fn State.month_card(s: State, month: i64, bold: str, is_overview: bool) -> Vec<Line> {
+    let out: Vec<Line> = [.Month { text: month_label(month), arrows: if is_overview { .Some((s.can_show(month - 1), s.can_show(month + 1))) } else { .None } }]
+    let .Some(m) = month_stats(s.data.entries, month, month_at(s.today)) else { out.push(.Text { text: "Noch keine Daten.", ink: GRAY }); return out }
+    out.push(amount("Einnahmen", m.earned, true))
+    out.push(amount("Ausgaben", m.spent))
+    out.push(.Rule)
+    out.push(amount("Saldo", m.earned - m.spent, true))
+    out.push(.Space { h: 6.0 })
+    for k in 0..BUCKETS.len() {
+        let all = [c.clone() for c in m.by_category if bucket_for(c.category) == k]
+        for i in 0..all.len() {
+            let c = all[i]
+            let usual = if c.usual is .Some(n) { if rounded(n, 100) == 0 { "sonst nichts" } else { "sonst ${thousands(rounded(n, 100))} €" } } else { "" }
+            out.push(.Category { color: BUCKETS[k].color, name: c.category.clone(), usual, money: if c.cents == 0 { "–" } else { euro(c.cents) }, is_bold: c.category == bold, is_last: i + 1 == all.len(), rows: if i == 0 { all.len() } else { 0 } })
+        }
+    }
+    if is_overview && !m.largest.is_empty() {
+        out.push(.Space { h: 7.0 })
+        out.push(title("Größte Ausgaben"))
+        for i in m.largest { let e = s.data.entries[i]; out.push(.Expense { id: e.id.clone(), color: dot_of(e.of_bucket()), day: if tang.days.from_iso(e.date) is .Some(d) { tang.days.german(d)[0..6].clone() } else { "" }, name: if e.description.trim().is_empty() { e.category_label() } else { e.description.clone() }, money: euro(e.amount_cents) }) }
+    }
+    out
+}
+
+priv fn or_dash(text: str) -> str { if text.trim().is_empty() { "—" } else { text.clone() } }
+/// A time of the server on the clock of the wall.
+fn State.time(s: State, text: str) -> str { if text.trim().is_empty() { "—" } else { s.times.lookup(text) ?? "…" } }
+
+priv fn State.entry_card(s: State, e: Entry, room: Room) -> Vec<Line> {
+    let out: Vec<Line> = []
+    // The bold letters are a bit wider.
+    for l in tang.processes.wrapped(e.title(), room.face, room.w * 0.84) { out.push(title(l.trim())) }
+    out.push(.Money { text: if e.is_income() { signed(e.amount_cents) } else { euro(e.amount_cents) }, ink: money_ink(e.amount_cents, e.is_income()), is_big: false })
+    out.push(.Text { text: pretty_long(e.date), ink: GRAY })
+    out.push(.Space { h: 6.0 })
+    out.push(.Detail { label: "Kategorie", value: or_dash(e.category_label()) })
+    if e.splits.len() >= 2 {
+        for x in e.splits { let k = bucket_of(x.bucket) ?? bucket_for(x.category); out.push(.Share { color: BUCKETS[k].color, label: "${BUCKETS[k].label} · ${percent(x.amount_cents, e.amount_cents)} %", money: euro(x.amount_cents) }) }
+    } else if !e.is_income() { out.push(.Detail { label: "Topf", value: or_dash(label_of(e.of_bucket())) }) } else if e.of_bucket() is .Some(k) { out.push(.Detail { label: "Weitergeleitet", value: "volle Summe in ${BUCKETS[k].label}" }) } else { out.push(.Detail { label: "Töpfe", value: "auf alle 6 Töpfe verteilt" }) }
+    out.push(.Detail { label: "Erfasst von", value: or_dash(e.created_by) })
+    out.push(.Detail { label: "Geändert", value: s.time(e.updated_at) })
+    if s.data.is_pending(e.id) { out.push(.Text { text: "Noch nicht synchronisiert", ink: MINUS }) }
+    out
+}
+
+/// The platform of a position in the sums. Without a list in the settings each one counts for itself.
+priv fn State.group_of(s: State, p: Position) -> str { if p.platform.trim().is_empty() || (!s.platforms.is_empty() && !s.platforms.contains(p.platform)) { "Sonstige" } else { p.platform.clone() } }
+
+priv fn State.trading_card(s: State) -> Vec<Line> {
+    let (won, invested, open) = (0i64, 0i64, 0u64)
+    let names = s.platforms.clone()
+    for p in s.data.positions {
+        won += p.realized_cents
+        if p.is_open() { invested += p.invested_cents; open += 1 }
+        let g = s.group_of(p)
+        if g != "Sonstige" && !names.contains(g) { names.push(g) }
+    }
+    names.push("Sonstige")
+    let out: Vec<Line> = [.Trading { money: signed(won), ink: money_ink(won, true) }]
+    if open > 0 { out.push(.Rule); out.push(amount("Aktuell investiert ($open offen)", invested)) }
+    let groups: Vec<Line> = []
+    for name in names {
+        let (sum, there, any) = (0i64, 0i64, false)
+        for p in s.data.positions { if s.group_of(p) == name { any = true; sum += p.realized_cents; if p.is_open() { there += p.invested_cents } } }
+        if any { groups.push(.Platform { name: name.clone(), sub: if there > 0 { "${euro(there)} offen" } else { "" }, money: signed(sum), ink: money_ink(sum, true) }) }
+    }
+    if groups.len() >= 2 { out.push(.Rule); out.append_move(groups) }
+    out
+}
+
+priv fn has_size(text: str) -> bool { !text.trim().is_empty() && text != "0" }
+
+priv fn State.position_card(s: State, p: Position, room: Room) -> Vec<Line> {
+    let events = events_of(p.id, s.data.events)
+    let out: Vec<Line> = []
+    for l in tang.processes.wrapped(p.name, room.face, room.w * 0.84) { out.push(title(l.trim())) }
+    let all: Vec<str> = [if p.is_open() { "Offen" } else { "Abgeschlossen" }]
+    if !p.platform.trim().is_empty() { all.push(p.platform.clone()) }
+    if has_size(p.size_text) { all.push("Größe ${p.size_text}") }
+    out.append_move(room.text(std.text.join(all, " · "), tang.paint.INK))
+    let time = long_range(p, events, s.today)
+    if !time.is_empty() { out.append_move(room.text(time, tang.paint.INK)) }
+    out.push(.Space { h: 8.0 })
+    let (cost, got, sells) = (0i64, 0i64, 0u64)
+    for e in events { if e.is_sell() { cost += e.cost(); got += e.amount_cents; sells += 1 } }
+    if sells > 0 {
+        out.push(.Detail { label: "Investiert → Erlös", value: "${euro(cost)} → ${euro(got)}" })
+        out.push(amount("Insgesamt realisiert", p.realized_cents, true))
+    }
+    if p.invested_cents > 0 { out.push(amount("Aktuell investiert", p.invested_cents)) }
+    out.push(.Space { h: 8.0 })
+    out.push(title("Verlauf"))
+    if events.is_empty() { out.push(.Text { text: "Noch keine Käufe/Verkäufe gebucht.", ink: GRAY }) }
+    for i in 0..events.len() {
+        let e = events[i]
+        let note: Vec<str> = []
+        if !e.note.trim().is_empty() { note = [l.trim().clone() for l in tang.processes.wrapped(e.note, room.face, room.w - 140.0)] }
+        if has_size(e.size_text) { note.push("Größe ${e.size_text}") }
+        let won = e.is_sell() && e.profit_cents != 0
+        out.push(.Booking {
+            color: if e.is_sell() { 0xFF8904 } else { PLUS }, label: e.label(), gain: e.gain(), gain_ink: if e.profit_cents > 0 { PLUS } else { MINUS }, note
+            sub: "${pretty(e.date, s.today)}${if e.trade_time.trim().is_empty() { "" } else { " · ${e.trade_time}" }}"
+            money: if won { signed(e.profit_cents) } else if e.amount_cents > 0 { euro(e.amount_cents) } else { "" }, ink: if won { money_ink(e.profit_cents, true) } else { tang.paint.WHITE }, is_last: i + 1 == events.len()
+        })
+    }
+    if !p.note.trim().is_empty() { out.push(.Space { h: 8.0 }); out.push(title("Notiz")); out.append_move(room.text(p.note, tang.paint.INK)) }
+    if !p.is_open() { out.push(.Space { h: 8.0 }); out.append_move(room.text("Abgeschlossen — ein neuer Trade ist ein neues Investment", GRAY)) }
+    out
+}
+
+priv fn State.debts_card(s: State) -> Vec<Line> {
+    let d = debts(s.data.entries)
+    let out: Vec<Line> = [title("Offene Schulden"), .Money { text: euro(d.owed), ink: if d.owed > 0 { MINUS } else { tang.paint.WHITE }, is_big: true }]
+    // Negative when more came back than was given.
+    for (label, cents) in [("Kautionen hinterlegt", d.deposits), ("Mir geschuldet", d.owed_to_me)] { if cents != 0 { out.push(.Amount { label: label.clone(), money: euro(cents), ink: if cents > 0 { PLUS } else { MINUS } }) } }
+    out
+}
+
+priv fn State.loan_card(s: State, e: Entry, room: Room) -> Vec<Line> {
+    let back = repayments(s.data.entries, e)
+    let sum: i64 = 0
+    for x in back { sum += x.amount_cents }
+    let mine = e.comes_back()
+    let is_deposit = e.category == DEPOSIT
+    let out: Vec<Line> = [title(e.category), .Text { text: "${pretty_long(e.date)}${if e.category == FAMILY { " · $NO_INTEREST" } else { "" }}", ink: GRAY }]
+    let note = note_of(e.description)
+    if !note.trim().is_empty() { out.append_move(room.text(note, tang.paint.INK)) }
+    out.push(.Space { h: 5.0 })
+    out.push(amount(if is_deposit { "Hinterlegt (aus Lebenshaltung, keine Ausgabe)" } else if mine { "Verliehen (aus Lebenshaltung)" } else { "Erhalten (komplett in Lebenshaltung)" }, e.amount_cents))
+    out.push(amount(if is_deposit { "Zurück oder einbehalten" } else if mine { "Zurückbekommen" } else { "Getilgt" }, sum))
+    out.push(.Amount { label: if is_deposit { "Offen, liegt noch dort" } else if mine { "Offen, mir geschuldet" } else { "Offen" }, money: euro(std.num.max(e.amount_cents - sum, 0)), ink: if mine { PLUS } else { MINUS } })
+    if !back.is_empty() {
+        out.push(.Space { h: 8.0 })
+        out.push(title(if mine { "Rückzahlungen" } else { "Tilgungen" }))
+        for x in back { out.push(.Amount { label: pretty(x.date, s.today), money: euro(x.amount_cents), ink: tang.paint.WHITE }) }
+    }
+    if s.data.is_pending(e.id) { out.push(.Text { text: "Noch nicht synchronisiert", ink: MINUS }) }
+    out
+}
+
+/// Makes what is another one than before. True when something was.
+fn State.fit(mut s: State, face: tang.editor.face.Face, area: ui.Rect) -> bool {
+    if s.pills.is_empty() || s.pills[0].1 != text_w(face, TABS[0].1) + 20.0 {
+        s.pills = []
+        let x = PILL_X
+        for t in TABS { let w = text_w(face, t.1) + 20.0; s.pills.push((x, w)); x += w + 7.0 }
+    }
+    let at = s.places(area)
+    let base = "${s.data.version} ${place(s.tab)} ${s.today} ${area.w} ${face.space()} ${std.text.join(s.platforms, ",")}"
+    let for_items = "$base ${if s.tab == .Overview { "${s.bucket}" } else { s.query() }}"
+    let id = s.picked()
+    let for_cards = "$base $id ${s.month} ${s.times.len()}"
+    let any = false
+    if s.items_for != for_items {
+        s.items_for = for_items
+        s.items = s.make_items()
+        s.head = if s.tab == .Debts { s.debts_card() } else { [] }
+        if s.tab == .Overview { s.items.push(.Card { lines: s.bucket_card(Room { face: face.clone(), w: at.list.w - 26.0 }) }) }
+        any = true
+    }
+    if s.cards_for != for_cards {
+        s.cards_for = for_cards
+        let room = Room { face: face.clone(), w: at.side.w - 40.0 }
+        let e = s.entry()
+        s.unknown = []
+        s.cards = []
+        if s.tab == .Overview { s.cards.push(s.month_card(s.month, "", true)) }
+        if s.tab == .Invest { s.cards.push(s.trading_card()); if s.investment() is .Some(p) { s.cards.push(s.position_card(p, room)) } }
+        if e is .Some(x) {
+            if s.tab == .Debts { s.cards.push(s.loan_card(x, room)) } else {
+                if !x.updated_at.is_empty() && !s.times.contains(x.updated_at) { s.unknown.push(x.updated_at.clone()) }
+                s.cards.push(s.entry_card(x, room))
+                if month_of(x.date) is .Some(m) { s.cards.push(s.month_card(m, if x.is_income() { "" } else { x.category.clone() }, false)) }
+            }
+        }
+        any = true
+    }
+    if s.shows { s.show_picked(area, id); any = true }
+    any
+}
+priv fn text_w(face: tang.editor.face.Face, text: str) -> f32 { face.x_of(std.bytes.of_str(text).view_of(), text.len()) }
+
+/// The header above the first row of a day or a section is seen too.
+priv fn State.show_picked(mut s: State, area: ui.Rect, id: str) {
+    s.shows = false
+    let room = s.places(area).list.h
+    let (y, from) = (0.0f32, 0.0f32)
+    for i in 0..s.items.len() {
+        let x = s.items[i]
+        let is_it = if x is .Bucket { k, .. } { k == s.bucket } else { !id.is_empty() && x.id() == id }
+        if is_it { let top = if i > 0 && s.items[i - 1].id().is_empty() && !(x is .Bucket { .. }) { from } else { y }; s.list.reveal(top, y + x.h() - top, room); return }
+        from = y
+        y += x.h()
+    }
+}
+
+pub fn State.tick(mut s: State, dt: f32, area: ui.Rect, face: tang.editor.face.Face) -> bool {
+    let any = s.fit(face, area)
+    let at = s.places(area)
+    let (rows, cards) = (s.items_h(), s.cards_h())
+    let a = s.list.tick(dt, rows - at.list.h)
+    let b = s.side.tick(dt, cards - at.side.h)
+    any || a || b
+}
+
+pub fn State.rest(s: State) -> u64 {
+    if s.shows || s.list.moves() || s.side.moves() || !s.todo.is_empty() || !s.wishes.is_empty() { return 8 }
+    if s.data.status == .Syncing { 30 } else { tang.app.LONG }
+}

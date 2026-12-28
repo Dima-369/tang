@@ -1,0 +1,181 @@
+/// Between the Finance app and its server: a thread asks it, the data and the changes which it does not have yet are kept
+/// in a file, so that the app starts at once and works without the server.
+namespace tang.finance.run
+
+pub enum What {
+    /// Sends the changes and gets everything.
+    Sync { body: str }
+    History { id: str, name: str }
+    Health
+}
+
+pub struct Job { pub server: str, pub token: str, pub editor: str, pub what: What }
+
+pub enum News {
+    Synced { reply: tang.finance.Reply }
+    Failed { why: str }
+    Past { name: str, all: Vec<tang.finance.Past> }
+    Healthy { text: str }
+    /// Of a question, not of a sync.
+    Refused { title: str, why: str }
+}
+
+pub linear struct Bank {
+    net: tang.worker.Lane<Job>
+    news: std.sync.Channel<News>
+    saved: str = ""
+    looked: i64 = 0
+}
+
+pub fn Bank.new() -> Bank { Bank { net: tang.worker.Lane.new<Job>(64), news: std.sync.Channel.new<News>(64) } }
+
+/// A request which runs is ended. What the server did not take is in the file.
+pub fn Bank.stop(move b: Bank) needs { tang.net.Net } {
+    let Bank { net, news, .. } = move b
+    net.close()
+    std.sync.Channel.close(news)
+    if net.is_running() { tang.net.Net.stop() }
+    net.stop()
+    std.sync.Channel.release(move news)
+}
+
+// The thread.
+
+@derive(std.Json) struct Trouble { error: str = "" }
+@derive(std.Json) struct Health { time: str = "ok" }
+@derive(std.Json) struct Pasts { history: Vec<tang.finance.Past> = [] }
+
+/// The text of the answer, or why there is none.
+priv fn ask(j: Job, path: str, body: str) -> std.Result<str, str> needs { tang.net.Net, tang.mail.net.Post } {
+    let headers: Vec<str> = ["Accept: application/json"]
+    let token = tang.mail.net.secret(j.token)
+    if !token.is_empty() { headers.push("Authorization: Bearer $token") }
+    if !j.editor.is_empty() { headers.push("X-Editor: ${j.editor}") }
+    if !body.is_empty() { headers.push("Content-Type: application/json") }
+    let server = j.server.clone()
+    while server.ends_with("/") { server = server[0..server.len() - 1].clone() }
+    let a = tang.net.fetch(tang.net.Request { url: "$server$path", method: if body.is_empty() { "GET" } else { "POST" }, headers, body: body.clone() })
+    if a.is_ok() { return .Ok(a.text()) }
+    if a.status == 0 { return .Err("Server nicht erreichbar (${a.why()})") }
+    let said = std.json.decode<Trouble>(a.text()) catch { _ => Trouble {} }
+    .Err(if said.error.trim().is_empty() { "HTTP ${a.status} von $path" } else { said.error })
+}
+
+priv const UNREADABLE: str = "Server-Antwort nicht lesbar"
+
+priv fn work(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs { tang.net.Net, tang.mail.net.Post, std.sys.Clock } {
+    loop {
+        let j = move (jobs.recv() catch { _ => return })
+        let news: News = match j.what {
+            .Sync { body } => {
+                let got = ask(j, "/api/sync", body)
+                match move got {
+                    .Ok(text) => match move (try std.json.decode<tang.finance.Reply>(text)) { .Ok(reply) => .Synced { reply: move reply }, .Err(_) => .Failed { why: UNREADABLE } }
+                    .Err(why) => .Failed { why }
+                }
+            }
+            .History { id, name } => {
+                let title = "Verlauf nicht abrufbar"
+                let got = ask(j, "/api/entries/$id/history", "")
+                match move got {
+                    .Ok(text) => match move (try std.json.decode<Pasts>(text)) {
+                        .Ok(x) => { let all = x.history.clone(); for i in 0..all.len() { all[i].changed_at = here(all[i].changed_at) }; .Past { name: name.clone(), all: move all } }
+                        .Err(_) => .Refused { title, why: UNREADABLE }
+                    }
+                    .Err(why) => .Refused { title, why }
+                }
+            }
+            .Health => {
+                let got = ask(j, "/api/health", "")
+                match move got { .Ok(text) => .Healthy { text: (std.json.decode<Health>(text) catch { _ => Health {} }).time.clone() }, .Err(why) => .Refused { title: "Nicht erreichbar", why } }
+            }
+        }
+        let _ = out.send(move news)
+    }
+}
+
+/// A time of the server on the clock of the wall, like "21.10. 18:30".
+priv fn here(text: str) -> str needs { std.sys.Clock } {
+    let .Some(at) = tang.finance.seconds_of(text) else { return text.clone() }
+    let t = std.time.Timestamp { ns: at * 1_000_000_000 }
+    let x = std.time.local(t) catch { _ => std.time.utc(t) }
+    "${x.date.day.to_i64()}.${x.date.month.to_i64()}. ${tang.finance.two(x.time.hour.to_u64())}:${tang.finance.two(x.time.minute.to_u64())}"
+}
+
+// The window.
+
+/// In every round of the main loop, it never waits. True when something has to be drawn, and what the app wants.
+pub fn serve(mut b: Bank, mut s: tang.finance.State, set: tang.settings.Finance, home: str, today: i64) -> (bool, Vec<tang.frame.Ask>) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.net.Net, tang.mail.net.Post, tang.mac.Mac } {
+    let asks: Vec<tang.frame.Ask> = []
+    let path = "${tang.store.dir(home)}/finance.json"
+    let ns = std.time.wall_ns()
+    s.set_day(today)
+    if ns / 1_000_000_000 != b.looked {
+        b.looked = ns / 1_000_000_000
+        let t = std.time.Timestamp { ns }
+        let x = std.time.local(t) catch { _ => std.time.utc(t) }
+        s.clock = "${tang.finance.two(x.time.hour.to_u64())}:${tang.finance.two(x.time.minute.to_u64())}"
+    }
+    let changed = false
+    if s.server != set.server || s.editor != set.editor || s.platforms != set.platforms {
+        let is_other = s.server != set.server
+        s.server = set.server.clone()
+        s.editor = set.editor.clone()
+        s.platforms = set.platforms.clone()
+        if is_other && s.is_open { s.sync() }
+        changed = true
+    }
+    if !s.is_open {
+        s.is_open = true
+        let data = std.sys.Fs.read(path) catch { _ => [] }
+        if !data.is_empty() {
+            let text = std.text.from_utf8_lossy(data)
+            // Changes which only this file has are not written over.
+            if s.data.load(text) { b.saved = text } else if tang.store.save("$path.broken", text) { asks.push(tang.frame.fail("Cache nicht lesbar\nEr liegt jetzt in $path.broken")) }
+        }
+        s.sync()
+        changed = true
+    }
+    // First the time, then new IDs: what was done has its IDs already.
+    if s.settle(ns) { s.sync(); keep(mut b, s, path, mut asks); changed = true }
+    while s.ids.len() < 70 { s.ids.push(tang.mail.net.uuid()) }
+    loop {
+        match b.news.try_recv() {
+            .Ok(x) => {
+                changed = true
+                match move x {
+                    .Synced { reply } => { s.data.synced(move reply, tang.finance.stamp(ns)); s.shows = true; keep(mut b, s, path, mut asks); if s.data.again { s.sync() } }
+                    .Failed { why } => { s.data.failed(why); if s.data.again { s.sync() } }
+                    .Past { name, all } => asks.append_move(s.show_past(name, all))
+                    .Healthy { text } => asks.push(tang.frame.say("Verbunden ✓\n${s.server} ($text)"))
+                    .Refused { title, why } => asks.push(tang.frame.fail("$title\n$why"))
+                }
+            }
+            .Err(_) => break
+        }
+    }
+    let wanted = s.unknown.clone()
+    if !s.data.last_sync.is_empty() { wanted.push(s.data.last_sync.clone()) }
+    for t in wanted { if !s.times.contains(t) { s.times.insert(t.clone(), here(t)); changed = true } }
+    if s.wishes.is_empty() { return (changed, asks) }
+    for w in std.mem.replace(mut s.wishes, []) {
+        if s.server.is_empty() {
+            if w != .Sync || s.data.waiting() > 0 { asks.push(tang.frame.fail("Kein Server\nEr fehlt unter [finance] in den Einstellungen")) }
+            continue
+        }
+        if !b.net.is_running() { b.net.add(std.sys.Thread.spawn(b.net.ends(b.news, 0u8), { move e => work(e.jobs, e.done); e.close() })) }
+        let what: What = match w {
+            .Sync => { let .Some(body) = s.data.begin() else { continue }; What.Sync { body } }
+            .History { id, name } => What.History { id: id.clone(), name: name.clone() }
+            .Health => What.Health
+        }
+        b.net.try_ask(Job { server: s.server.clone(), token: set.token.clone(), editor: s.editor.clone(), what: move what })
+    }
+    (true, asks)
+}
+
+priv fn keep(mut b: Bank, s: tang.finance.State, path: str, mut asks: Vec<tang.frame.Ask>) needs { std.sys.Fs, tang.mac.Mac } {
+    let text = s.data.cache()
+    if text == b.saved { return }
+    if tang.store.save(path, text) { b.saved = text } else { asks.push(tang.frame.fail("Cache nicht speicherbar")) }
+}

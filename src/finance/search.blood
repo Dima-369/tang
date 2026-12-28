@@ -1,0 +1,97 @@
+/// The search in the entries and investments. All words have to match, in the texts or in the amount:
+/// `75` is 75,00 to 75,99 € and 7,50 to 7,59 €, the comma can be anywhere. `7,5` is 7,50 to 7,59 €. `2**` is 200 to 299,99 €.
+/// `>100`, `<20`, `50-100`, `85-` and `-20` are limits, but `2026-08` stays a date.
+namespace tang.finance
+
+@derive(Eq) enum Amount {
+    Any
+    More { than: i64 }
+    Less { than: i64 }
+    Within { from: i64, to: i64 }
+    /// How the amount may begin, `*` is any digit.
+    Like { all: Vec<str> }
+}
+
+@derive(Eq) struct Word { text: str, amount: Amount, is_amount: bool }
+
+priv fn all_of(text: str, allowed: str) -> bool { for c in text.chars() { let one = ""; std.text.push_char(mut one, std.text.Char.check(c) ?? '?'); if !allowed.contains(one) { return false } }; !text.is_empty() }
+/// Begins with a digit.
+priv fn is_number(text: str) -> bool { all_of(text, "0123456789.,") && !text.starts_with(".") && !text.starts_with(",") }
+
+fn words_of(query: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    // `>` alone is not finished yet, so it does not empty the list.
+    for w in query.split(" ") { if !w.trim().is_empty() && !all_of(w, "<>") { out.push(word_of(std.text.lower(w))) } }
+    out
+}
+
+priv fn word_of(text: str) -> Word {
+    let word = Word { text: text.clone(), amount: .Any, is_amount: true }
+    if text.starts_with(">") || text.starts_with("<") {
+        let .Some(n) = cents_of(text[1..text.len()]) else { word.is_amount = false; return word }
+        word.amount = if text.starts_with(">") { Amount.More { than: n } } else { Amount.Less { than: n } }
+        return word
+    }
+    let parts = text.split("-")
+    if parts.len() == 2 {
+        let (a, b) = (parts[0].clone(), parts[1].clone())
+        let from: Option<i64> = if is_number(a) { cents_of(a) } else { .None }
+        let to: Option<i64> = if is_number(b) { cents_of(b) } else { .None }
+        if from is .Some(n) && b.is_empty() { word.amount = .Within { from: n, to: std.i64.MAX }; return word }
+        if to is .Some(n) && a.is_empty() { word.amount = .Within { from: 0, to: n }; return word }
+        let is_date = a.len() == 4 && b.len() == 2 && !a.contains(".") && !a.contains(",") && !b.contains(",") && !b.contains(".")
+        if from is .Some(x) && !is_date { if to is .Some(y) { word.amount = .Within { from: std.num.min(x, y), to: std.num.max(x, y) }; word.is_amount = false; return word } }
+    }
+    word.is_amount = false
+    let all = patterns(with_comma(text))
+    if !all.is_empty() { word.amount = .Like { all }; word.is_amount = text.contains("*") }
+    word
+}
+
+/// "1.200,5" is "1200,5" and "7.5" is "7,5".
+priv fn with_comma(text: str) -> str {
+    if text.contains(",") { return text.replace(".", "") }
+    let parts = text.split(".")
+    let out = parts[0].clone()
+    for k in 1..parts.len() { if parts[k].len() == 3 && all_of(parts[k], "0123456789") { out.push(parts[k]) } else { out.push(",${parts[k]}") } }
+    out
+}
+
+priv fn patterns(text: str) -> Vec<str> {
+    let parts = text.split(",")
+    let digits = "0123456789*"
+    if parts.len() > 2 || !all_of(parts[0], digits) { return [] }
+    if parts.len() == 2 { return if parts[1].len() <= 2 && (parts[1].is_empty() || all_of(parts[1], digits)) { [text.clone()] } else { [] } }
+    let out = ["$text,"]
+    if !text.contains("*") { for k in 1..text.len() { if text.len() - k <= 2 { out.push("${text[0..k]},${text[k..text.len()]}") } } }
+    out
+}
+
+priv fn begins(text: str, pattern: str) -> bool {
+    if text.len() < pattern.len() { return false }
+    for i in 0..pattern.len() {
+        let a = text[i..i + 1]
+        let b = pattern[i..i + 1]
+        if b == "*" { if a == "," { return false } } else if a != b { return false }
+    }
+    true
+}
+
+fn Word.fits(w: Word, texts: Vec<str>, amounts: Vec<i64>) -> bool {
+    for signed in amounts {
+        let n = signed.abs()
+        let ok = match w.amount {
+            .Any => false
+            .More { than } => n > than
+            .Less { than } => n < than
+            .Within { from, to } => n >= from && n <= to
+            .Like { all } => { let text = "${n / 100},${n % 100 / 10}${n % 10}"; let any = false; for p in all { any = any || begins(text, p) }; any }
+        }
+        if ok { return true }
+    }
+    if w.is_amount { return false }
+    for t in texts { if std.text.lower(t).contains(w.text) { return true } }
+    false
+}
+
+fn found(words: Vec<Word>, texts: Vec<str>, amounts: Vec<i64>) -> bool { for w in words { if !w.fits(texts, amounts) { return false } }; true }

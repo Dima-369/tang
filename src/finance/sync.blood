@@ -1,0 +1,224 @@
+/// The data and the changes which the server does not have yet. A change is there at once and waits until the server has
+/// taken it, the last one wins. Each sync sends what waits and gets everything.
+namespace tang.finance
+
+@derive(Copy, Eq) enum Status { Idle, Syncing, Ok, Offline }
+
+@derive(Eq) enum Change {
+    SaveEntry { entry: Entry }
+    DropEntry { entry: Entry }
+    SavePosition { position: Position }
+    DropPosition { position: Position }
+    /// With the position as it is after it.
+    SaveEvent { event: Event, position: Position }
+}
+
+@derive(std.Json) pub struct Cache {
+    pub last_sync: Option<str> = .None
+    pub entries: Vec<Entry> = []
+    pub positions: Vec<Position> = []
+    pub events: Vec<Event> = []
+    pub buckets: Vec<Balance> = []
+    pub pending: Vec<Entry> = []
+    pub pending_positions: Vec<Position> = []
+    pub pending_events: Vec<Event> = []
+}
+
+@derive(std.Json) pub struct Payload {
+    pub since: Option<str> = .None
+    pub changes: Vec<Entry> = []
+    pub recurring_changes: Vec<str> = []
+    pub trades_changes: Vec<str> = []
+    pub positions_changes: Vec<Position> = []
+    pub events_changes: Vec<Event> = []
+}
+
+@derive(std.Json) pub struct Applied { pub id: str = "", pub result: str = "" }
+fn Applied.is_problem(a: Applied) -> bool { a.result.starts_with("invalid") || a.result.starts_with("db_error") }
+
+@derive(std.Json) pub struct Reply {
+    pub server_time: str = ""
+    pub entries: Vec<Entry> = []
+    pub positions: Vec<Position> = []
+    pub events: Vec<Event> = []
+    pub buckets: Vec<Balance> = []
+    pub applied: Vec<Applied> = []
+}
+
+struct Store {
+    /// All without the deleted ones, the newest first.
+    entries: Vec<Entry> = []
+    positions: Vec<Position> = []
+    events: Vec<Event> = []
+    balances: Vec<Balance> = []
+    pending: Vec<Entry> = []
+    pending_positions: Vec<Position> = []
+    pending_events: Vec<Event> = []
+    last_sync: str = ""
+    status: Status = .Idle
+    error: str = ""
+    /// The ID and the time of each change which is on its way.
+    sent: Vec<(str, str)> = []
+    /// Something has changed since, so it is sent right after.
+    again: bool = false
+    /// Counts the changes, for what is made from the data.
+    version: u64 = 0
+}
+
+fn Store.waiting(s: Store) -> u64 { s.pending.len() + s.pending_positions.len() + s.pending_events.len() }
+fn Store.is_pending(s: Store, id: str) -> bool {
+    for x in s.pending { if x.id == id { return true } }
+    for x in s.pending_positions { if x.id == id { return true } }
+    for x in s.pending_events { if x.id == id { return true } }
+    false
+}
+
+priv fn put_entry(mut all: Vec<Entry>, x: Entry) { drop_entry(mut all, x.id); all.push(x.clone()) }
+priv fn drop_entry(mut all: Vec<Entry>, id: str) { for i in 0..all.len() { if all[i].id == id { let _ = all.try_remove(i); return } } }
+priv fn put_position(mut all: Vec<Position>, x: Position) { drop_position(mut all, x.id); all.push(x.clone()) }
+priv fn drop_position(mut all: Vec<Position>, id: str) { for i in 0..all.len() { if all[i].id == id { let _ = all.try_remove(i); return } } }
+priv fn put_event(mut all: Vec<Event>, x: Event) { for i in 0..all.len() { if all[i].id == x.id { let _ = all.try_remove(i); break } }; all.push(x.clone()) }
+
+priv fn Store.order(mut s: Store) {
+    s.entries.sort_by({ (a: Entry, b: Entry) -> std.Ordering => b.order().cmp(a.order()) })
+    s.version += 1
+}
+
+/// One change at the time `now`, like 2026-12-28T10:00:00.000000Z.
+fn Store.apply(mut s: Store, change: Change, now: str) {
+    match change {
+        .SaveEntry { entry } => {
+            let x = entry.clone()
+            if x.version == 0 { x.created_at = now.clone() }
+            x.updated_at = now.clone()
+            x.version += 1
+            put_entry(mut s.entries, x)
+            put_entry(mut s.pending, x)
+        }
+        .DropEntry { entry } => {
+            let x = entry.clone()
+            x.updated_at = now.clone()
+            x.deleted_at = .Some(now.clone())
+            x.version += 1
+            drop_entry(mut s.entries, x.id)
+            put_entry(mut s.pending, x)
+        }
+        .SavePosition { position } => s.keep_position(position, now)
+        .DropPosition { position } => {
+            let x = position.clone()
+            x.updated_at = now.clone()
+            x.deleted_at = .Some(now.clone())
+            x.version += 1
+            drop_position(mut s.positions, x.id)
+            put_position(mut s.pending_positions, x)
+        }
+        .SaveEvent { event, position } => {
+            let x = event.clone()
+            if x.version == 0 { x.created_at = now.clone() }
+            x.updated_at = now.clone()
+            x.version += 1
+            put_event(mut s.events, x)
+            put_event(mut s.pending_events, x)
+            s.keep_position(position, now)
+        }
+    }
+    s.order()
+}
+priv fn Store.keep_position(mut s: Store, p: Position, now: str) {
+    let x = p.clone()
+    if x.version == 0 { x.created_at = now.clone() }
+    x.updated_at = now.clone()
+    x.version += 1
+    put_position(mut s.positions, x)
+    put_position(mut s.pending_positions, x)
+}
+
+/// What is sent, nothing while a sync is on its way.
+fn Store.begin(mut s: Store) -> Option<str> {
+    if s.status == .Syncing { s.again = true; return .None }
+    s.status = .Syncing
+    s.again = false
+    s.sent = [(x.id.clone(), x.updated_at.clone()) for x in s.pending]
+    for x in s.pending_positions { s.sent.push((x.id.clone(), x.updated_at.clone())) }
+    for x in s.pending_events { s.sent.push((x.id.clone(), x.updated_at.clone())) }
+    .Some(std.json.encode(Payload { changes: s.pending.clone(), positions_changes: s.pending_positions.clone(), events_changes: s.pending_events.clone() }))
+}
+
+fn Store.failed(mut s: Store, why: str) { s.status = .Offline; s.error = why.clone(); s.sent = []; s.version += 1 }
+
+/// The server has everything again. What it did not take stays, and also what was changed meanwhile.
+fn Store.synced(mut s: Store, move r: Reply, now: str) {
+    let bad: Vec<str> = []
+    let why: Vec<str> = []
+    for a in r.applied { if a.is_problem() { bad.push(a.id.clone()); why.push("Eintrag ${a.id[0..a.id.floor_char_boundary(std.num.min(a.id.len(), 8))]}: ${a.result}") } }
+    let sent = std.mem.replace(mut s.sent, [])
+    s.pending = [x.clone() for x in s.pending if bad.contains(x.id) || !sent.contains((x.id.clone(), x.updated_at.clone()))]
+    s.pending_positions = [x.clone() for x in s.pending_positions if bad.contains(x.id) || !sent.contains((x.id.clone(), x.updated_at.clone()))]
+    s.pending_events = [x.clone() for x in s.pending_events if bad.contains(x.id) || !sent.contains((x.id.clone(), x.updated_at.clone()))]
+    let Reply { server_time, entries, positions, events, buckets, .. } = move r
+    if !buckets.is_empty() { s.balances = move buckets }
+    s.last_sync = if server_time.trim().is_empty() { now.clone() } else { server_time }
+    s.status = if why.is_empty() { .Ok } else { .Offline }
+    s.error = std.text.join(why, "\n")
+    s.merge(move entries, move positions, move events)
+}
+
+/// The items of the server with those which wait instead of theirs, without the deleted ones.
+priv fn Store.merge(mut s: Store, move entries: Vec<Entry>, move positions: Vec<Position>, move events: Vec<Event>) {
+    for x in s.pending { put_entry(mut entries, x) }
+    for x in s.pending_positions { put_position(mut positions, x) }
+    for x in s.pending_events { put_event(mut events, x) }
+    s.entries = [x.clone() for x in entries if x.deleted_at is .None]
+    s.positions = [x.clone() for x in positions if x.deleted_at is .None]
+    s.events = [x.clone() for x in events if x.deleted_at is .None]
+    s.order()
+}
+
+fn Store.cache(s: Store) -> str {
+    std.json.encode(Cache {
+        last_sync: if s.last_sync.is_empty() { .None } else { .Some(s.last_sync.clone()) }
+        entries: s.entries.clone(), positions: s.positions.clone(), events: s.events.clone(), buckets: s.balances.clone()
+        pending: s.pending.clone(), pending_positions: s.pending_positions.clone(), pending_events: s.pending_events.clone()
+    })
+}
+
+/// False when it can not be read.
+fn Store.load(mut s: Store, text: str) -> bool {
+    let c = std.json.decode<Cache>(text) catch { _ => { s.error = "Cache nicht lesbar"; return false } }
+    let Cache { last_sync, entries, positions, events, buckets, pending, pending_positions, pending_events } = move c
+    s.last_sync = last_sync ?? ""
+    s.balances = move buckets
+    s.pending = move pending
+    s.pending_positions = move pending_positions
+    s.pending_events = move pending_events
+    s.merge(move entries, move positions, move events)
+    true
+}
+
+/// Nanoseconds since 1970 as the server writes a time.
+fn stamp(ns: i64) -> str {
+    let secs = ns / 1_000_000_000
+    let day = secs % 86_400
+    let part = "${1_000_000 + ns % 1_000_000_000 / 1_000}"
+    "${tang.days.iso(secs / 86_400)}T${two((day / 3_600).to_u64())}:${two((day % 3_600 / 60).to_u64())}:${two((day % 60).to_u64())}.${part[1..7]}Z"
+}
+
+/// And back, in seconds. With `Z` or an offset like +02:00.
+fn seconds_of(text: str) -> Option<i64> {
+    if text.len() < 19 || !text.is_char_boundary(10) || !text.is_char_boundary(19) { return .None }
+    let .Some(day) = tang.days.from_iso(text[0..10]) else { return .None }
+    let clock = text[11..19].clone()
+    let t = clock.split(":")
+    if t.len() != 3 { return .None }
+    let at = day * 86_400
+    for k in 0u64..3 { at += (std.text.parse_i64(t[k]) catch { _ => return .None }) * [3_600i64, 60, 1][k] }
+    let rest = text[19..text.len()].clone()
+    for (sign, by) in [("+", -1i64), ("-", 1i64)] {
+        let k = std.text.find(rest, sign) catch { _ => continue }
+        let zone = rest[k + 1..rest.len()].clone()
+        let p = zone.split(":")
+        if p.len() != 2 { return .None }
+        at += by * ((std.text.parse_i64(p[0]) catch { _ => return .None }) * 3_600 + (std.text.parse_i64(p[1]) catch { _ => return .None }) * 60)
+    }
+    .Some(at)
+}

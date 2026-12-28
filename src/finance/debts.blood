@@ -1,0 +1,57 @@
+/// Loans, money which others owe the user, and deposits. All of them are normal entries with their own categories, which
+/// are hidden everywhere but in their tab. A loan is an income fully in Lebenshaltung and its repayment an expense from it,
+/// lent money and deposits are the other way round. A repayment names its loan in the description.
+namespace tang.finance
+
+const FAMILY: str = "Familienkredit"
+const LOANS: [str; 3] = [FAMILY, "Bankkredit", "Sonstiger Kredit"]
+const REPAID: str = "Tilgung"
+const LENT: str = "Verliehen"
+const LENT_BACK: str = "Rückzahlung erhalten"
+/// It is no expense and comes back in the end. What the landlord keeps is booked as an expense then.
+const DEPOSIT: str = "Kaution"
+const DEPOSIT_BACK: str = "Kaution zurück"
+const NO_INTEREST: str = "0 % Zinsen"
+
+priv fn is_one(all: [str], text: str) -> bool { for x in all { if x == text { return true } }; false }
+fn is_debt(category: str) -> bool { is_one(LOANS, category) || is_one([REPAID, LENT, LENT_BACK, DEPOSIT, DEPOSIT_BACK], category) }
+/// Others hold it for the user.
+fn Entry.comes_back(e: Entry) -> bool { e.category == LENT || e.category == DEPOSIT }
+
+fn loan_text(category: str, note: str) -> str { if note.trim().is_empty() { category.clone() } else { "$category · $note" } }
+fn note_of(text: str) -> str { let at = std.text.find(text, " · ") catch { _ => return "" }; text[at + " · ".len()..text.len()].clone() }
+/// Who it is, else what.
+fn loan_title(e: Entry) -> str {
+    let who = note_of(e.description)
+    for word in ["von ", "an "] { if who.starts_with(word) { who = who[word.len()..who.len()].clone() } }
+    if who.trim().is_empty() { e.category.clone() } else { who.trim().clone() }
+}
+
+priv fn back_of(loan: Entry) -> str { if loan.category == DEPOSIT { DEPOSIT_BACK } else if loan.category == LENT { LENT_BACK } else { REPAID } }
+/// What was paid back, the newest first.
+fn repayments(all: Vec<Entry>, loan: Entry) -> Vec<Entry> {
+    let category = back_of(loan)
+    let text = "$category · ${loan.description}"
+    [e.clone() for e in all if e.category == category && e.is_income() == loan.comes_back() && e.description == text]
+}
+fn repaid(all: Vec<Entry>, loan: Entry) -> i64 { let out: i64 = 0; for e in repayments(all, loan) { out += e.amount_cents }; out }
+
+struct Debts { owed: i64 = 0, owed_to_me: i64 = 0, deposits: i64 = 0, loans: Vec<u64> = [] }
+
+fn debts(all: Vec<Entry>) -> Debts {
+    let d = Debts {}
+    for i in 0..all.len() {
+        let e = all[i]
+        let n = e.amount_cents
+        if e.is_income() {
+            if is_one(LOANS, e.category) { d.owed += n; d.loans.push(i) }
+            if e.category == LENT_BACK { d.owed_to_me -= n }
+            if e.category == DEPOSIT_BACK { d.deposits -= n }
+        } else {
+            if e.category == REPAID { d.owed -= n }
+            if e.category == LENT { d.owed_to_me += n; d.loans.push(i) }
+            if e.category == DEPOSIT { d.deposits += n; d.loans.push(i) }
+        }
+    }
+    d
+}

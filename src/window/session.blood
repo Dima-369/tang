@@ -60,15 +60,16 @@ pub struct Session {
     @std.Json(default: true) mail: str,
     @std.Json(default: true) mail_preview: bool,
     @std.Json(default: true) draft: Option<Draft>,
+    @std.Json(default: true) finance: Option<tang.finance.Last>,
 }
 
 pub fn path(home: str) -> str { "${tang.store.dir(home)}/session.json" }
 
 priv fn name_of(p: tang.app.Program) -> str {
-    match p { .Files => "files", .Terminal => "terminal", .Chess => "chess", .Mail => "mail", .Agents => "agents", .Editor => "editor", .Processes => "processes", .Notices => "notices", .Residence => "residence", .HackerNews => "hackernews", .Feeds => "feeds", .Calendar => "calendar", .Browser => "browser", .Sites => "sites" }
+    match p { .Files => "files", .Terminal => "terminal", .Chess => "chess", .Mail => "mail", .Agents => "agents", .Editor => "editor", .Processes => "processes", .Notices => "notices", .Residence => "residence", .HackerNews => "hackernews", .Feeds => "feeds", .Calendar => "calendar", .Finance => "finance", .Browser => "browser", .Sites => "sites" }
 }
 priv fn program_of(name: str) -> tang.app.Program {
-    match name { "terminal" => .Terminal, "chess" => .Chess, "mail" => .Mail, "agents" => .Agents, "editor" => .Editor, "processes" => .Processes, "notices" => .Notices, "residence" => .Residence, "hackernews" => .HackerNews, "feeds" => .Feeds, "calendar" => .Calendar, "browser" => .Browser, "sites" => .Sites, _ => .Files }
+    match name { "terminal" => .Terminal, "chess" => .Chess, "mail" => .Mail, "agents" => .Agents, "editor" => .Editor, "processes" => .Processes, "notices" => .Notices, "residence" => .Residence, "hackernews" => .HackerNews, "feeds" => .Feeds, "calendar" => .Calendar, "finance" => .Finance, "browser" => .Browser, "sites" => .Sites, _ => .Files }
 }
 
 pub fn of(s: tang.app.App, mode: tang.look.Mode) -> Session {
@@ -92,7 +93,7 @@ pub fn of(s: tang.app.App, mode: tang.look.Mode) -> Session {
     let m = s.apps.mail.place_of()
     Session {
         panes, active: s.active, is_half: s.is_half, ring, marked: s.apps.files.marked.clone(), is_light: mode.chosen, was_night: mode.was_night
-        edited: s.apps.editor.shown.clone(), site: s.apps.sites.shown.clone(), site_login: s.apps.sites.shown_login.clone(), cursors, changed, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, draft: draft_of(s.apps.mail)
+        edited: s.apps.editor.shown.clone(), site: s.apps.sites.shown.clone(), site_login: s.apps.sites.shown_login.clone(), cursors, changed, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, draft: draft_of(s.apps.mail), finance: .Some(s.apps.finance.last())
     }
 }
 
@@ -137,6 +138,7 @@ pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
     for c in x.changed { s.apps.editor.put_changes(c.path, c.places) }
     if !x.edited.is_empty() { s.apps.editor.show(x.edited) }
     s.apps.mail.resume(tang.mail.Last { folder: x.mail_folder.clone(), mail: x.mail.clone(), in_preview: x.mail_preview })
+    if x.finance is .Some(l) { s.apps.finance.resume(l) }
     if x.draft is .Some(d) {
         s.apps.mail.letter = tang.mail.Letter {
             to: tang.app.Line.of(d.to), cc: tang.app.Line.of(d.cc), subject: tang.app.Line.of(d.subject), text: tang.app.Line.of(d.text)
