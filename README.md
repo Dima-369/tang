@@ -8,11 +8,9 @@
 
 Written in [Blood](https://blood-lang.org) · macOS on Apple Silicon
 
-[Why](#why) · [What it can do](#what-it-can-do) · [Get started](#get-started) · [Keyboard](#keyboard) · [How it works](#how-it-works)
+[Why](#why) · [Screenshots](#screenshots) · [What it can do](#what-it-can-do) · [Get started](#get-started) · [Keyboard](#keyboard) · [How it works](#how-it-works)
 
 </div>
-
-<img src="docs/panes.webp" alt="Three panes: code in the text editor, the calendar, and photos in the file explorer">
 
 > [!NOTE]
 > tang is made for one person and shaped by their habits. It works every day, but keys and settings change without notice.
@@ -27,6 +25,35 @@ an app on the JVM can only be so quick: it takes a lot of memory and sometimes p
 
 tang is the next step. It began as a test of a young language, draws everything itself on the GPU and has no garbage
 collector. One plain state decides what each key does. The test felt so quick that it became the real thing.
+
+## Screenshots
+
+These are real pictures, taken by the program itself and not drawn by hand. A script starts tang without a window, in an
+empty home directory with invented files and events, presses the keys and saves what is on the screen. To make them again:
+
+```sh
+brew install imagemagick
+tools/build.sh
+tools/readme-pictures.py
+```
+
+It needs less than a minute. With a name it makes only that one, like `tools/readme-pictures.py editor`.
+
+### Code, calendar and photos side by side
+
+<img src="docs/panes.webp" alt="Three panes: code in the text editor, the calendar, and photos in the file explorer">
+
+### Every hit of a search in its colors
+
+<img src="docs/editor.webp" alt="The editor with the list of a search">
+
+### All pages of a PDF
+
+<img src="docs/pdf.webp" alt="The pages of a PDF beside the files">
+
+### The weeks of the calendar
+
+<img src="docs/calendar.webp" alt="The calendar with its weeks, all events are invented">
 
 ## What it can do
 
@@ -44,18 +71,6 @@ collector. One plain state decides what each key does. The test felt so quick th
 - **Everywhere:** a dialog for Spotify, the history of the clipboard without passwords, your own web sites with their own logins, and Git without
   leaving the files.
 - **Up to four panes**, light by day and dark after sunset, and everything is where it was after a restart.
-
-### Every hit of a search in its colors
-
-<img src="docs/editor.webp" alt="The editor with the list of a search">
-
-### All pages of a PDF
-
-<img src="docs/pdf.webp" alt="The pages of a PDF beside the files">
-
-### The weeks of the calendar
-
-<img src="docs/calendar.webp" alt="The calendar with its weeks, all events are invented">
 
 ## Get started
 
