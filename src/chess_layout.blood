@@ -205,29 +205,12 @@ pub const PICK_H: f32 = 84.0
 /// The list of the saved positions.
 pub fn picks_box(box: ui.Rect) -> ui.Rect { ui.Rect.new(box.x + 8.0, box.y + 106.0, box.w - 16.0, std.f32.max(box.h - 150.0, 0.0)) }
 
-/// Keeps the picked position in sight.
-fn State.settle_load(mut s: State, area: ui.Rect, dt: f32) -> bool {
-    let list = picks_box(s.dialog_box(area))
-    let most = std.f32.max(s.found().len().to_f32() * PICK_H - list.h, 0.0)
-    let top = s.picked.to_f32() * PICK_H
-    let to = if s.picks_free { s.picked_y } else { std.f32.min(std.f32.max(s.picked_y, top + PICK_H - list.h), top) }
-    let end = std.f32.max(std.f32.min(to, most), 0.0)
-    if s.picked_y == end { return false }
-    s.picked_y = if std.f32.abs(end - s.picked_y) < 0.5 { end } else { eased(s.picked_y, end, dt, 25.0) }
-    true
-}
-
 fn State.dialog_down(mut s: State, x: f32, y: f32, area: ui.Rect) {
     let box = s.dialog_box(area)
     if !inside(box, x, y) { s.dialog = .Nothing; return }
     if s.dialog is .Load {
         let list = picks_box(box)
-        if !inside(list, x, y) { return }
-        let i = ((y - list.y + s.picked_y) / PICK_H).to_u64()
-        if i < s.found().len() {
-            s.picked = i
-            s.load_picked()
-        }
+        if inside(list, x, y) && s.list.click(y - list.y) { s.load_picked() }
         return
     }
     let rows = s.choices()

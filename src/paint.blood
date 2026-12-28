@@ -439,38 +439,62 @@ fn draw_foot(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, k
     }
 }
 
+/// The rows of a picker, 0, 0 is the corner of its list.
+fn draw_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.pick.List, size: ui.Size) {
+    let (first, last) = l.in_sight(size.h)
+    for k in first..last {
+        let r = l.rows[l.shown[k]]
+        let y = k.to_f32() * l.row_h - l.scroll
+        if k == l.at && !r.is_head { fill(mut v, look, ui.Rect.new(0.0, y, size.w, l.row_h), SELECTED, 4.0) }
+        let at = y + (l.row_h - 20.0) / 2.0
+        if r.is_head { write(mut v, look, r.text, ui.Rect.new(10.0, at, size.w - 20.0, 20.0), 0x51A2FF, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }); continue }
+        if l.label_w > 0.0 { write(mut v, look, r.label, ui.Rect.new(0.0, at + 1.0, l.label_w - 10.0, 20.0), DIM, ui.Font { size_pt: 13.0, align: .Right }) }
+        let x = std.f32.max(l.label_w, 10.0)
+        let room = if r.detail.is_empty() { 0.0f32 } else { std.f32.min(v.measure_text(r.detail, ui.Font { size_pt: 13.0, face: TEXT }) + 16.0, size.w * 0.55) }
+        write(mut v, look, r.text, ui.Rect.new(x, at, size.w - x - room - 8.0, 20.0), INK, NAME)
+        write(mut v, look, r.detail, ui.Rect.new(size.w - room - 2.0, at + 1.0, room - 6.0, 20.0), DIM, ui.Font { size_pt: 13.0, align: .Right })
+    }
+}
+
+/// The directory of the path in the field, and the preview of its entry.
+priv fn draw_path(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, has_keys: bool, has_preview: bool) {
+    let s = d.app
+    let at = s.side_areas()
+    // Paints have to come before all children.
+    draw_bar(mut v, look, tang.app.list_bar(s.side.files, ui.Rect.new(at.list.x + at.list.w + 12.0, at.list.y, 0.0, at.list.h)))
+    let shows = s.side.files.entry() is .Some(_) && has_preview
+    if shows { draw_preview(mut v, look, d, s.side, at.preview, false) }
+    cut(mut v, "side", at.list) { mut v => if !s.side.files.shown.is_empty() { draw_list(mut v, look, d, s.side.files, ui.Rect.new(0.0, 0.0, at.list.w, at.list.h), has_keys, false) } }
+    draw_thumbs(mut v, look, d, s.side.files, "side", at.list, false)
+    if shows { draw_inside(mut v, look, d, s.side, "side", at.preview) }
+}
+
 fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
     let s = d.app
     let at = s.side_areas()
     over_all(mut v, look, at.box) { mut v =>
-        if s.dialog is .Transfer { sources, is_copy } {
+        if s.dialog is .Jump {
+            draw_field(mut v, look, at.field, "Find File", s.line, "${if s.side.files.shown.is_empty() { 0 } else { s.side.files.at + 1 }}/${s.side.files.shown.len()}", true)
+            draw_foot(mut v, look, at.box, [("⇥", "into the directory"), ("↵", "show"), ("⌘ e", "copy path")])
+            if s.side.files.shown.is_empty() { write(mut v, look, "No files found", ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), 0xFF6467, ui.Font { size_pt: 14.0, align: .Center }) }
+            draw_path(mut v, look, d, true, true)
+        } else if s.dialog is .Transfer { sources, is_copy } {
             let what = if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }
             let verb = if is_copy { "Copy" } else if sources.len() == 1 { "Rename" } else { "Move" }
             draw_field(mut v, look, at.field, "$verb $what to:", s.line, if s.side.files.shown.is_empty() { "" } else { "${s.side.files.shown.len()}" }, !s.side_selected)
             draw_foot(mut v, look, at.box, [("⌘ d", "Pick directory from history")])
-            // Paints have to come before all children.
-            draw_bar(mut v, look, tang.app.list_bar(s.side.files, ui.Rect.new(at.list.x + at.list.w + 12.0, at.list.y, 0.0, at.list.h)))
             // With several files only a directory is a target, so only it is shown.
-            let shows = s.side.files.entry() is .Some(_) && !(sources.len() > 1 && s.side.files.kind() != .Directory)
-            if shows { draw_preview(mut v, look, d, s.side, at.preview, false) }
-            cut(mut v, "side", at.list) { mut v => if !s.side.files.shown.is_empty() { draw_list(mut v, look, d, s.side.files, ui.Rect.new(0.0, 0.0, at.list.w, at.list.h), s.side_selected, false) } }
-            draw_thumbs(mut v, look, d, s.side.files, "side", at.list, false)
-            if shows { draw_inside(mut v, look, d, s.side, "side", at.preview) }
+            draw_path(mut v, look, d, s.side_selected, !(sources.len() > 1 && s.side.files.kind() != .Directory))
         } else {
-            draw_field(mut v, look, at.field, s.picker.title, s.line, "${s.picker.shown.len()}/${s.picker.items.len()}", true)
-            draw_foot(mut v, look, at.box, [("↓", "select next file"), ("↑", "select previous file"), ("⌘ e", "copy path")])
-            if s.picker.shown.is_empty() { write(mut v, look, "No files found", ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), 0xFF6467, ui.Font { size_pt: 14.0, align: .Center }) }
+            draw_field(mut v, look, at.field, s.pick_title, s.line, s.pick_count(), true)
+            draw_foot(mut v, look, at.box, if s.hunts() { [("⌘ n", if s.hunt.all { "without hidden and ignored" } else { "also hidden and ignored" }), ("⌘ t", "search from home"), ("⌘ e", "copy path")] } else { [("↓", "select next file"), ("↑", "select previous file"), ("⌘ e", "copy path")] })
+            if s.hunt.shows_spare && !s.picker.shown.is_empty() { write(mut v, look, "No match, these are hidden or ignored", ui.Rect.new(at.list.x, at.box.y + at.box.h - 30.0, at.list.w, 18.0), AMBER) }
+            let nothing = s.pick_empty()
+            if !nothing.is_empty() { write(mut v, look, nothing, ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), if s.hunt.is_busy { DIM } else { 0xFF6467 }, ui.Font { size_pt: 14.0, align: .Center }) }
             draw_bar(mut v, look, tang.app.picker_bar(s))
             let shows = s.side.files.entry() is .Some(_)
             if shows { draw_preview(mut v, look, d, s.side, at.preview, false) }
-            cut(mut v, "side", at.list) { mut v =>
-                let first = (s.picker.scroll / tang.app.SIDE_ROW).to_u64()
-                for k in first..std.num.min(first + (at.list.h / tang.app.SIDE_ROW).to_u64() + 2, s.picker.shown.len()) {
-                    let row = ui.Rect.new(0.0, k.to_f32() * tang.app.SIDE_ROW - s.picker.scroll, at.list.w - 8.0, tang.app.SIDE_ROW)
-                    if k == s.picker.at { fill(mut v, look, row, SELECTED) }
-                    write(mut v, look, s.short(s.picker.items[s.picker.shown[k]]), ui.Rect.new(12.0, row.y + 4.0, row.w - 20.0, 20.0), INK, NAME)
-                }
-            }
+            cut(mut v, "side", at.list) { mut v => draw_rows(mut v, look, s.picker, ui.Size { w: at.list.w - 8.0, h: at.list.h }) }
             if shows { draw_inside(mut v, look, d, s.side, "side", at.preview) }
         }
     }
@@ -569,16 +593,20 @@ fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App,
             y += 24.0
         }
         if s.buttons() is .Some((no, yes, text)) {
-            write(mut v, look, "Cancel", ui.Rect.new(no.x, no.y + 7.0, no.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
-            fill(mut v, look, yes, BLUE, 5.0)
-            write(mut v, look, text, ui.Rect.new(yes.x, yes.y + 7.0, yes.w, 20.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
+            draw_button(mut v, look, no, "Cancel", false)
+            draw_button(mut v, look, yes, text, true)
         } else { write(mut v, look, foot, ui.Rect.new(x, y + 6.0, w - 40.0, 16.0), DIM, ui.Font { size_pt: 11.5 }) }
     }
 }
 
+fn draw_button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, text: str, is_blue: bool) {
+    if is_blue { fill(mut v, look, at, BLUE, 5.0) }
+    write(mut v, look, text, ui.Rect.new(at.x, at.y + 7.0, at.w, 20.0), if is_blue { tang.look.ON } else { DIM }, ui.Font { size_pt: 14.0, align: .Center })
+}
+
 fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     match s.dialog {
-        .Nothing | .Sound | .Transfer { .. } | .Pick { .. } => {}
+        .Nothing | .Sound | .Transfer { .. } | .Pick { .. } | .Jump => {}
         .Overwrite { names, is_copy, .. } => {
             let rows: Vec<(str, str)> = []
             for k in 0..std.num.min(names.len(), 12) { rows.push(("•", names[k].clone())) }

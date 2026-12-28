@@ -166,6 +166,23 @@ pub fn Buffer.line_begin(b: Buffer, from: u64) -> u64 {
     }
 }
 
+/// Where the line begins, the first one is 0. The end of the text when there are fewer.
+pub fn Buffer.start_of(b: Buffer, line: u64) -> u64 {
+    let left = line
+    let base: u64 = 0
+    for i in 0..b.chunks.len() {
+        if left == 0 { return base }
+        if b.breaks[i] < left { left -= b.breaks[i]; base += b.chunks[i].len(); continue }
+        let at: u64 = 0
+        while left > 0 {
+            at = std.bytes.find_byte(b.chunks[i], at, b.chunks[i].len(), '\n') + 1
+            left -= 1
+        }
+        return base + at
+    }
+    if left == 0 { base } else { b.bytes }
+}
+
 pub fn Buffer.line_of(b: Buffer, offset: u64) -> u64 {
     if b.chunks.is_empty() { return 0 }
     let s = b.spot(std.num.min(offset, b.bytes))

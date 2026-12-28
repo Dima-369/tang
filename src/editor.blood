@@ -74,6 +74,8 @@ pub struct State {
     /// Where the cursor was, by the path.
     places: std.Map<str, u64> = std.Map.new<str, u64>()
     looked_at: u64 = 0
+    /// The line and the words in it, for a file which is still read.
+    goes_to: Option<(str, u64, Vec<str>)> = .None
 }
 
 pub fn State.new(_home: str) -> State {
@@ -135,6 +137,23 @@ pub fn State.open(mut s: State, path: str) {
 pub fn State.show(mut s: State, path: str) {
     s.open(path)
     s.shown = path.clone()
+}
+
+/// With the cursor at the first of the `words` in this line, the first one is 1.
+pub fn State.show_line(mut s: State, path: str, line: u64, words: Vec<str>) {
+    s.show(path)
+    s.goes_to = .Some((path.clone(), line, words.clone()))
+    s.go_to_line()
+}
+
+/// Waits until the file is read.
+priv fn State.go_to_line(mut s: State) {
+    let .Some((path, line, words)) = s.goes_to else { return }
+    let .Some(i) = s.find(path) else { return }
+    if s.docs[i].is_loading { return }
+    let to = tang.editor.glance.first_hit(s.docs[i].vim.text, line, words)
+    s.goes_to = .None
+    s.docs[i].vim.show(s.faces, to)
 }
 
 priv fn State.close(mut s: State, path: str) {
@@ -367,6 +386,7 @@ priv fn State.loaded(mut s: State, path: str, move file: tang.editor.disk.Loaded
     s.docs[i].side = .Same
     s.docs[i].base = move file.base
     s.docs[i].is_crlf = file.is_crlf
+    s.go_to_line()
 }
 
 priv fn State.looked(mut s: State, path: str, stamp: Option<tang.editor.disk.Stamp>) {

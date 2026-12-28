@@ -60,6 +60,8 @@ pub enum Wish {
     SideList { path: str }
     /// Only this path in `side`, for its preview.
     SideEntry { path: str }
+    /// Looks for files or texts below a directory.
+    Find { job: tang.finder.Job }
     Transfer { sources: Vec<str>, target: str, is_copy: bool, overwrites: bool }
     /// The picker with the recent paths, only directories to move or copy there.
     Recent { use: PickUse }
@@ -92,6 +94,8 @@ pub enum Dialog {
     /// The new code does not compile.
     Failed { lines: Vec<str> }
     Pick { use: PickUse }
+    /// The path of a file, with its directory below.
+    Jump
 }
 
 /// One line of text with a cursor.
@@ -281,8 +285,15 @@ pub struct App {
     pub side: Pane = Pane { files: Files.new("/", "") }
     /// The list has the keys, not the text.
     pub side_selected: bool = false
-    pub picker: Picker = Picker {}
-    picker_free: bool = false
+    /// What the picker shows, with the search in `line`.
+    pub picker: tang.pick.List = tang.pick.List {}
+    spare: tang.pick.List = tang.pick.List {}
+    pub pick_title: str = ""
+    pub hunt: Hunt = Hunt {}
+    /// The matches of a search for a text, without the names of the files.
+    pub hits: u64 = 0
+    /// The line which the preview of the picker shows, 0 is none.
+    pub side_line: u64 = 0
     pub help_scroll: f32 = 0.0
     help_to: f32 = 0.0
     /// The last used paths, the newest first.
@@ -821,15 +832,10 @@ fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, d
         return true
     }
     if gap == 0.0 { return false }
-    if gap.abs() < 0.5 {
-        f.scroll = to
-        return true
-    }
     // A far jump starts near its end, so that no long directory flies by.
     let far = list.h * 1.5
     if gap.abs() > far { f.scroll = if gap > 0.0 { to - far } else { to + far } }
-    // A slow frame makes the movement later, never a jump.
-    f.scroll += (to - f.scroll) * (1.0 - std.f32.exp(-18.0 * std.f32.min(dt, 0.02)))
+    f.scroll = tang.pick.glide(f.scroll, to, dt)
     true
 }
 
@@ -867,7 +873,12 @@ fn App.dialog_letter(mut s: App, ch: str) {
         .Menu => { if tang.keys.find(MENU, ch) is .Some(does) { s.in_menu(does) }; return }
         .Help | .Keys(_) => { s.line.type_in(ch); s.help_to = 0.0 }
         .Transfer { .. } => { s.line.type_in(ch); s.target_changed() }
-        .Pick { .. } => { s.line.type_in(ch); s.picker_free = false; s.search_picker() }
+        .Pick { .. } => { s.line.type_in(ch); s.query_changed() }
+        .Jump => {
+            // A pasted path is a new one.
+            if ch.len() > 1 && (ch.starts_with("/") || ch.starts_with("~/")) { s.line = Line.of(ch) } else { s.line.type_in(ch) }
+            s.target_changed()
+        }
         .Sound => { let key = ch.clone(); s.sound_key(key); return }
         _ => {}
     }
@@ -881,8 +892,13 @@ fn App.dialog_letter(mut s: App, ch: str) {
 }
 
 fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
-    s.picker_free = false
+    // Like in the file explorer, these move the preview.
+    if s.has_side() && mods.ctrl {
+        s.side.files.line += match letter_of(key) { "c" => -3.0, "t" => 3.0, "v" => -15.0, "m" => 15.0, _ => 0.0 }
+        return
+    }
     if s.dialog is .Transfer { .. } { s.transfer_key(key, mods); return }
+    if s.dialog is .Jump { s.jump_key(key, mods); return }
     if s.dialog is .Pick { .. } { s.picker_key(key, mods); return }
     if s.has_help() { s.help_key(key, mods); return }
     if s.dialog is .Overwrite { sources, target, is_copy, .. } {
@@ -996,12 +1012,12 @@ fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         }
         return
     }
-    if s.dialog is .Pick { .. } || s.dialog is .Rename { .. } || s.has_help() {
+    if s.dialog is .Pick { .. } || s.dialog is .Jump || s.dialog is .Rename { .. } || s.has_help() {
         match ch {
-            "e" if s.dialog is .Pick { .. } => { let text = s.picker.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
+            "e" if s.dialog is .Jump => { let text = s.side.files.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
             "v" => s.wishes.push(.PasteLine)
             "q" => s.wishes.push(.Quit)
-            _ => {}
+            _ => if s.dialog is .Pick { .. } { s.picker_command(ch) }
         }
         return
     }
@@ -1160,7 +1176,7 @@ fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12 }
+    let dialog: u64 = match s.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13 }
     // The edited text of a pane and each vim dialog are places of their own.
     (dialog + (if s.edits() { 20 } else { 0 }) + s.apps.editor.pages.len() * 40, s.leader is .Off, s.program(), s.active)
 }

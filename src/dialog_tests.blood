@@ -75,7 +75,7 @@ test "the search of the help knows words, one key and the leader key" {
     assert one.right.len() == 3
     s.line = tang.app.Line.of(" t")
     let leader = s.help()
-    assert leader.right.len() == 1 && leader.left.len() == 8
+    assert leader.right.len() == 1 && leader.left.len() == 9
     assert leader.unbound.contains("b") && !leader.unbound.contains("z")
 }
 
@@ -83,7 +83,7 @@ test "the picker shows the best match first and gives the path back" {
     let s = app()
     s.open_picker("x", ["/q/swansong.mp3", "/q/song.mp3", "/song/other"], .Open)
     text(mut s, "song")
-    assert s.picker.path() == "/q/song.mp3" && s.picker.shown.len() == 3
+    assert s.picked_path() == "/q/song.mp3" && s.picker.shown.len() == 3
     s.wishes.clear()
     key(mut s, .Enter)
     assert s.wishes[0] == tang.app.Wish.Show { path: "/q/song.mp3" }
@@ -92,4 +92,98 @@ test "the picker shows the best match first and gives the path back" {
 test "a moved directory moves in the history too" {
     assert tang.store.moved("/a/b/c", "/a/b", "/x") == "/x/c"
     assert tang.store.moved("/a/bc", "/a/b", "/x") == "/a/bc"
+}
+
+priv fn asked(s: tang.app.App) -> tang.finder.Job {
+    let last = tang.finder.Job.Files { id: 0, dir: "", all: false, is_home: false }
+    for w in s.wishes { if w is .Find { job } { last = job.clone() } }
+    last
+}
+
+test "space t g finds files below the directory, the last used ones first" {
+    let s = app()
+    s.recent = ["/home/a/src/z.txt", "/home/b/other"]
+    key(mut s, .Space)
+    text(mut s, "tg")
+    assert asked(s) == .Files { id: 1, dir: "/home/a", all: false, is_home: false }
+    // An old answer changes nothing.
+    s.found(.Files { id: 0, paths: ["old"], error: "" })
+    assert s.picker.rows.is_empty() && s.hunt.is_busy
+    s.found(.Files { id: 1, paths: ["b.txt", "src/a.txt", "src/z.txt"], error: "" })
+    assert [r.text.clone() for r in s.picker.rows] == ["src/z.txt", "b.txt", "src/a.txt"]
+    text(mut s, "a.txt")
+    assert s.picked_path() == "/home/a/src/a.txt"
+    s.wishes.clear()
+    key(mut s, .Enter)
+    assert s.wishes[0] == tang.app.Wish.Show { path: "/home/a/src/a.txt" } && s.dialog is .Nothing
+}
+
+test "without a match also the ignored files are searched, once" {
+    let s = app()
+    key(mut s, .Space)
+    text(mut s, "tg")
+    s.found(.Files { id: 1, paths: ["b.txt"], error: "" })
+    text(mut s, "q")
+    assert asked(s) == .Files { id: 2, dir: "/home/a", all: true, is_home: false }
+    s.found(.Files { id: 2, paths: ["b.txt", ".q"], error: "" })
+    assert s.picked_path() == "/home/a/.q" && s.hunt.shows_spare
+    // They go as soon as another file matches.
+    key(mut s, .Backspace)
+    text(mut s, "b")
+    assert !s.hunt.shows_spare && s.picker.rows.len() == 1 && s.picked_path() == "/home/a/b.txt"
+    text(mut s, "qq")
+    assert s.hunt.id == 2 && s.pick_empty() == "No files found"
+}
+
+test "space w f asks for lines with all words and opens the editor at the line" {
+    let s = app()
+    key(mut s, .Space)
+    text(mut s, "wf")
+    text(mut s, "a")
+    assert s.wishes.is_empty() || !(asked(s) is .Text { .. })
+    text(mut s, "p")
+    key(mut s, .Space)
+    text(mut s, "Fo")
+    assert asked(s) == .Text { id: s.hunt.id, dir: "/home/a", words: ["ap", "fo"], all: false, is_home: false }
+    s.found(.Text { id: s.hunt.id, hits: [tang.pick.Hit { path: "x/b.txt", line: 7, text: "ap fo" }, tang.pick.Hit { path: "x/b.txt", line: 9, text: "fo ap" }], error: "" })
+    assert s.pick_count() == "2 in 1" && s.side_line == 7
+    key(mut s, .Down)
+    assert s.side_line == 9 && s.picked_path() == "/home/a/x/b.txt"
+    key(mut s, .Enter)
+    assert s.program() == .Editor && s.apps.editor.shown == "/home/a/x/b.txt"
+}
+
+test "i shows a path and its directory, a pasted path replaces it" {
+    let s = app()
+    text(mut s, "i")
+    assert s.dialog is .Jump && s.line.text == "~/a/"
+    s.side.files.show("/home/a", [entry("one", .Directory), entry("two.txt", .Text)])
+    key(mut s, .Up)
+    assert s.side.files.name() == "two.txt"
+    key(mut s, .Down)
+    s.wishes.clear()
+    key(mut s, .Tab)
+    assert s.line.text == "~/a/one/" && s.wishes[0] == tang.app.Wish.SideList { path: "/home/a/one/" }
+    key(mut s, .Left)
+    assert s.line.text == "~/"
+    s.dialog_letter("/etc/hosts")
+    assert s.line.text == "/etc/hosts"
+    s.side.files.show("/etc", [entry("hosts", .Text)])
+    s.wishes.clear()
+    key(mut s, .Enter)
+    assert s.wishes[0] == tang.app.Wish.Show { path: "/etc/hosts" }
+}
+
+test "ripgrep finds files and lines, hidden ones only when asked" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("tang-find-") { dir =>
+            std.sys.Fs.write("$dir/a.txt", std.bytes.of_str("one\nAn Apple, a pear\nonly apple\n"))?
+            std.sys.Fs.write("$dir/.b", std.bytes.of_str("apple pear"))?
+            if tang.finder.files(dir, false, false) is .Ok(all) { assert all == ["a.txt"] } else { assert false }
+            if tang.finder.files(dir, true, false) is .Ok(all) { assert all == [".b", "a.txt"] } else { assert false }
+            if tang.finder.text(dir, ["pear", "apple"], false, false) is .Ok(all) { assert all == [tang.pick.Hit { path: "a.txt", line: 2, text: "An Apple, a pear" }] } else { assert false }
+            // A word which looks like an option is only a word.
+            if tang.finder.text(dir, ["--files"], false, false) is .Ok(all) { assert all.is_empty() } else { assert false }
+        }?
+    }
 }

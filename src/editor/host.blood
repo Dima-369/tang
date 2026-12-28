@@ -104,14 +104,18 @@ pub fn Host.show_glances(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
     let changed = false
     let now: Vec<u64> = []
     h.waits = false
+    let none: Option<f32> = .None
     for i in 0..app.panes.len() {
         let (_, preview) = app.areas(i)
         let line = app.panes[i].files.line
-        if app.panes[i].program == .Files { changed = h.show_glance(mut app.panes[i].glance, mut s, preview, line, mut now, mut sh) || changed }
+        if app.panes[i].program == .Files { changed = h.show_glance(mut app.panes[i].glance, mut s, preview, line, (0, []), mut none, mut now, mut sh) || changed }
     }
     if app.has_side() {
         let line = app.side.files.line
-        changed = h.show_glance(mut app.side.glance, mut s, app.side_areas().preview, line, mut now, mut sh) || changed
+        let aim = (app.side_line, app.words())
+        let to: Option<f32> = .None
+        changed = h.show_glance(mut app.side.glance, mut s, app.side_areas().preview, line, aim, mut to, mut now, mut sh) || changed
+        if to is .Some(y) { app.side.files.line = y; changed = true }
     }
     for id in h.glances { if !now.contains(id) { Syntax.close(id) } }
     h.glances = move now
@@ -119,16 +123,19 @@ pub fn Host.show_glances(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
     changed
 }
 
-priv fn Host.show_glance(mut h: Host, mut glance: Option<tang.editor.glance.Glance>, mut s: tang.editor.State, preview: ui.Rect, line: f32, mut now: Vec<u64>, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+priv fn Host.show_glance(mut h: Host, mut glance: Option<tang.editor.glance.Glance>, mut s: tang.editor.State, preview: ui.Rect, line: f32, aim: (u64, Vec<str>), mut goes_to: Option<f32>, mut now: Vec<u64>, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
     let had = std.mem.replace(mut glance, .None)
     let .Some(g) = move had else { return false }
     h.need_fonts(mut s, mut sh)
+    g.look_at(aim.0, aim.1)
     g.place(s.faces, preview, line)
     let changed = learn(g.vim, mut s.faces, sh)
     if changed {
         g.forget()
         g.place(s.faces, preview, line)
     }
+    goes_to = g.goes_to
+    g.goes_to = .None
     changed = h.color(mut g.vim, s.faces, if g.vim.syntax == 0 { FIRST_US } else { COLORS_US }) || changed
     h.waits = h.waits || g.vim.waits_for_colors
     if g.vim.syntax != 0 { now.push(g.vim.syntax) }

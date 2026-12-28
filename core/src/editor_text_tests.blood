@@ -105,3 +105,15 @@ test "an emoji of several parts is one character" {
     let accent = "e\u{301}x"
     assert tang.editor.face.glyph_at(accent[0..accent.len()], 0).len == 3
 }
+
+test "the start of each line, also over the borders of the parts" {
+    let all = ""
+    for i in 0..5000 { all.push("line $i\n") }
+    let b = tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(all).view_of())
+    let at: u64 = 0
+    for i in 0..b.lines() {
+        assert b.start_of(i) == at
+        at = b.line_end(at) + 1
+    }
+    assert b.start_of(9_999) == b.len()
+}

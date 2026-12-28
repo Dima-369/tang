@@ -386,44 +386,18 @@ fn draw_commit(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.agent
 
 fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State) {
     let a = s.area
-    let w = std.f32.min(a.w - 40.0, 640.0)
-    let x = a.x + (a.w - w) / 2.0
     match s.dialog {
         .Nothing => {}
         .Rename { .. } | .Find => {
             let is_find = s.dialog is .Find
-            let box = ui.Rect.new(x, a.y + 90.0, w, 130.0)
+            let box = field_box(a)
             tang.paint.over_all(mut v, look, box) { mut v =>
                 tang.paint.draw_field(mut v, look, ui.Rect.new(box.x + 18.0, box.y + 18.0, box.w - 36.0, 50.0), if is_find { "Search in this tab" } else { "Rename the thread" }, s.line, "", true)
                 if !is_find { tang.paint.write(mut v, look, "Empty shows the title of the terminal again", ui.Rect.new(box.x + 18.0, box.y + 70.0, box.w - 36.0, 18.0), GRAY, ui.Font { size_pt: 12.0 }) }
                 tang.paint.draw_foot(mut v, look, box, [("⏎", if is_find { "Next" } else { "Rename" })])
             }
         }
-        .Confirm { title, text, button, .. } => {
-            let box = ui.Rect.new(x, a.y + 90.0, w, 130.0)
-            tang.paint.over_all(mut v, look, box) { mut v =>
-                tang.paint.write(mut v, look, title, ui.Rect.new(box.x + 18.0, box.y + 18.0, box.w - 36.0, 22.0), 0xFFFFFF, ui.Font { size_pt: 16.0 })
-                tang.paint.write(mut v, look, text, ui.Rect.new(box.x + 18.0, box.y + 48.0, box.w - 36.0, 20.0), GRAY)
-                tang.paint.draw_foot(mut v, look, box, [("⏎", button.clone()), ("N", "Cancel")])
-            }
-        }
-        .Pick { title, .. } => {
-            let h = std.f32.min(a.h - 60.0, 620.0)
-            let box = ui.Rect.new(x, a.y + 30.0, w, h)
-            let list = ui.Rect.new(box.x + 8.0, box.y + 72.0, box.w - 16.0, h - 80.0)
-            let fits = std.num.max((list.h / ITEM).to_u64(), 1)
-            let first = std.num.min(s.item.saturating_sub(fits / 2), s.found.len().saturating_sub(fits))
-            tang.paint.over_all(mut v, look, box) { mut v =>
-                tang.paint.draw_field(mut v, look, ui.Rect.new(box.x + 18.0, box.y + 14.0, box.w - 36.0, 50.0), title, s.line, "${if s.found.is_empty() { 0 } else { s.item + 1 }}/${s.found.len()}", true)
-                for i in first..std.num.min(first + fits, s.found.len()) {
-                    let it = s.items[s.found[i]]
-                    let at = ui.Rect.new(list.x, list.y + (i - first).to_f32() * ITEM, list.w, ITEM)
-                    if i == s.item { tang.paint.fill(mut v, look, at, tang.paint.SELECTED, 6.0) }
-                    let room = if it.detail.is_empty() { 0.0f32 } else { std.f32.min(count(it.detail).to_f32() * 7.4 + 14.0, at.w * 0.55) }
-                    tang.paint.write(mut v, look, it.text, ui.Rect.new(at.x + 10.0, at.y + 4.0, at.w - room - 20.0, 18.0), tang.paint.INK, tang.paint.NAME)
-                    tang.paint.write(mut v, look, it.detail, ui.Rect.new(at.x + at.w - room - 8.0, at.y + 4.0, room, 18.0), GRAY, ui.Font { size_pt: 13.0, align: .Right })
-                }
-            }
-        }
+        .Confirm { title, text, button, .. } => tang.pick_view.draw_confirm(mut v, look, a, title, [text.clone()], button)
+        .Pick { title, .. } => tang.pick_view.draw(mut v, look, title, s.line, s.list, tang.pick_view.place(a))
     }
 }

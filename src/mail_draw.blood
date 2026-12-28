@@ -327,48 +327,8 @@ priv fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.
     if !has_keys { return }
     match s.dialog {
         .Nothing => {}
-        .Confirm { title, sub, button: text, .. } => {
-            let n = std.num.min(sub.len(), 12)
-            let more = sub.len() - n
-            let w = std.f32.min(area.w - 24.0, 560.0)
-            let h = 112.0 + n.to_f32() * 22.0 + (if more > 0 { 22.0 } else { 0.0 })
-            let box = ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + std.f32.max((area.h - h) / 3.0, 0.0), w, h)
-            tang.paint.over_all(mut v, look, box) { mut v =>
-                let x = box.x + 20.0
-                tang.paint.write(mut v, look, title, ui.Rect.new(x, box.y + 16.0, w - 40.0, 22.0), tang.paint.WHITE, ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD })
-                let y = box.y + 48.0
-                for k in 0..n {
-                    tang.paint.write(mut v, look, fit(s.widths, tang.mail_layout.PLAIN, sub[k], w - 40.0), ui.Rect.new(x, y, w - 36.0, 20.0), tang.paint.INK, tang.paint.NAME)
-                    y += 22.0
-                }
-                if more > 0 { tang.paint.write(mut v, look, "and $more more", ui.Rect.new(x, y, w - 40.0, 20.0), tang.paint.DIM, tang.paint.NAME) }
-                button(mut v, look, box, text)
-            }
-        }
-        .Choose { title, all, .. } => {
-            let found = s.choices()
-            let w = std.f32.min(area.w - 24.0, 760.0)
-            let h = std.f32.min(area.h - 24.0, 560.0)
-            let box = ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 3.0, w, h)
-            tang.paint.over_all(mut v, look, box) { mut v =>
-                tang.paint.draw_field(mut v, look, ui.Rect.new(box.x + 16.0, box.y + 12.0, w - 32.0, 46.0), title, s.pick, if found.len() == all.len() { "${all.len()}" } else { "${found.len()} / ${all.len()}" }, true)
-                let room = ((h - 76.0) / 30.0).to_u64()
-                let from = if s.picked >= room { s.picked + 1 - room } else { 0 }
-                let y = box.y + 68.0
-                for k in from..std.num.min(from + room, found.len()) {
-                    let c = all[found[k]]
-                    if k == s.picked { tang.paint.fill(mut v, look, ui.Rect.new(box.x + 8.0, y, w - 16.0, 30.0), tang.paint.SELECTED, 5.0) }
-                    let x = box.x + 16.0
-                    if !c.label.is_empty() {
-                        tang.paint.write(mut v, look, "${c.label}:", ui.Rect.new(x, y + 5.0, 120.0, 20.0), tang.paint.INK, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD })
-                        x += 120.0
-                    }
-                    tang.paint.write(mut v, look, fit(s.widths, tang.mail_layout.PLAIN, c.text, box.x + w - 16.0 - x), ui.Rect.new(x, y + 5.0, box.x + w - 12.0 - x, 20.0), tang.paint.INK, tang.paint.NAME)
-                    y += 30.0
-                }
-                if found.is_empty() { tang.paint.write(mut v, look, "Nothing found", ui.Rect.new(box.x + 16.0, y + 5.0, w - 32.0, 20.0), tang.paint.DIM, tang.paint.NAME) }
-            }
-        }
+        .Confirm { title, sub, button, .. } => tang.pick_view.draw_confirm(mut v, look, area, title, [fit(s.widths, tang.mail_layout.PLAIN, line, tang.pick_view.confirm_box(area, 0).w - 40.0) for line in sub], button)
+        .Choose { title, .. } => tang.pick_view.draw(mut v, look, title, s.pick, s.list, tang.pick_view.place(area))
         .Write => draw_letter(mut v, look, s, area)
     }
 }

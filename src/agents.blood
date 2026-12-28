@@ -86,8 +86,6 @@ pub enum Act { CloseThreads { ids: Vec<str> }, CloseProject { dir: str }, Revert
 @derive(Copy, Eq)
 pub enum Use { Jump, Changed, File, Project, Search }
 
-pub struct Item { pub text: str, pub detail: str = "", pub value: str = "", pub line: u64 = 0 }
-
 pub enum Dialog {
     Nothing
     Rename { id: str }
@@ -117,9 +115,8 @@ pub struct State {
     pub side_scroll: f32 = 0.0
     pub dialog: Dialog = .Nothing
     pub line: tang.app.Line = tang.app.Line {}
-    pub items: Vec<Item> = []
-    pub found: Vec<u64> = []
-    pub item: u64 = 0
+    /// What `Pick` shows, with the search in `line`.
+    pub list: tang.pick.List = tang.pick.List {}
     pub query: str = ""
     pub wishes: Vec<Wish> = []
     pub asks: Vec<tang.frame.Ask> = []
@@ -617,8 +614,8 @@ pub fn State.take(mut s: State, done: tang.agents_work.Done) -> bool {
                 s.projects[p].has_binary = has_binary
             }
         }
-        .Files { dir, paths } => if s.dialog is .Pick { use, .. } && use == .File && s.dir() == dir { s.offer([Item { text: p.clone(), value: p.clone() } for p in paths]) }
-        .Dirs { paths } => if s.dialog is .Pick { use, .. } && use == .Project { s.offer([Item { text: s.short(p), value: p.clone() } for p in paths if s.project_at(p) is .None]) }
+        .Files { dir, paths } => if s.dialog is .Pick { use, .. } && use == .File && s.dir() == dir { s.offer([tang.pick.Row { text: p.clone(), value: p.clone() } for p in paths]) }
+        .Dirs { paths } => if s.dialog is .Pick { use, .. } && use == .Project { s.offer([tang.pick.Row { text: s.short(p), value: p.clone() } for p in paths if s.project_at(p) is .None]) }
         .Add { dir, is_dir } => if is_dir { s.add_and_select(dir) } else { s.asks.push(tang.frame.fail("No directory: ${s.short(dir)}")) }
         .Read { path, page } => for d in 0..s.desks.len() {
             for t in 0..s.desks[d].tabs.len() {
@@ -766,6 +763,7 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect) -> bool {
     s.ticked = now
     let any = false
     if s.area.w != area.w || s.area.h != area.h || s.area.x != area.x { s.area = area; any = true }
+    if s.dialog is .Pick { .. } { any = s.list.settle(tang.pick_view.place(area).list.h, dt) || any }
     if s.thread_at(s.pick) is .Some(i) {
         if now.saturating_sub(s.picked_at) > SECOND {
             let last: u64 = 0
@@ -834,7 +832,7 @@ fn State.settle(mut s: State, dt: f32) -> bool {
     if gap.abs() < 0.5 { at = to } else {
         // A far jump starts near its end.
         if gap.abs() > h * 1.5 { at = if gap > 0.0 { to - h * 1.5 } else { to + h * 1.5 } }
-        at += (to - at) * (1.0 - std.f32.exp(-18.0 * std.f32.min(dt, 0.02)))
+        at = tang.pick.glide(at, to, dt)
         s.is_moving = true
     }
     let any = at != t.scroll

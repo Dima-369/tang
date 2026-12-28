@@ -23,12 +23,11 @@ pub enum Act {
 }
 /// What happens with what is picked.
 pub enum Use { Folder, Target { keys: Vec<str> }, Copy, Server }
-pub struct Choice { pub label: str = "", pub text: str, pub value: str }
 
 pub enum Dialog {
     Nothing
     Confirm { title: str, sub: Vec<str>, button: str, act: Act }
-    Choose { title: str, all: Vec<Choice>, use: Use }
+    Choose { title: str, use: Use }
     Write
 }
 
@@ -110,7 +109,8 @@ pub struct State {
     pub hints: Hints = .Off
     pub dialog: Dialog = .Nothing
     pub pick: tang.app.Line = tang.app.Line {}
-    pub picked: u64 = 0
+    /// What `Choose` shows, with the search in `pick`.
+    pub list: tang.pick.List = tang.pick.List {}
     pub letter: Letter = Letter {}
     pub is_busy: bool = false
     pub turn: f32 = 0.0
@@ -505,10 +505,11 @@ pub fn State.tick(mut s: State, _now: u64, dt: f32, area: ui.Rect) -> bool {
         let gap = s.goal - s.scroll
         let far = s.list_box(area).h * 1.5
         if gap.abs() > far { s.scroll = if gap > 0.0 { s.goal - far } else { s.goal + far } }
-        s.scroll += (s.goal - s.scroll) * (1.0 - std.f32.exp(-18.0 * std.f32.min(dt, 0.02)))
-        if (s.goal - s.scroll).abs() < 0.5 { s.scroll = s.goal; s.glides = false }
+        s.scroll = tang.pick.glide(s.scroll, s.goal, dt)
+        if s.scroll == s.goal { s.glides = false }
         any = true
     }
+    if s.dialog is .Choose { .. } { any = s.list.settle(tang.pick_view.place(area).list.h, dt) || any }
     let steps = dt / 0.016
     if !s.held.is_empty() && s.in_preview {
         let most: f32 = if s.held == "t" || s.held == "c" { FASTEST / 3.0 } else { FASTEST }
@@ -715,6 +716,8 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             if ch == "y" { s.last_marked = "" }
             []
         }
+        .Down { .. } if s.dialog is .Choose { .. } || s.dialog is .Confirm { .. } => s.dialog_mouse(ev, area)
+        .Wheel { .. } if s.dialog is .Choose { .. } => s.dialog_mouse(ev, area)
         .Down { .. } => { s.click(ev.x, ev.y, area); [] }
         .Wheel { dy, .. } => {
             if !(s.dialog is .Nothing) {} else if inside(s.list_box(area), ev.x, ev.y) {
@@ -731,6 +734,16 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
         .Blur => { s.held = ""; [] }
         _ => []
     }
+}
+
+/// Like the keys: beside a dialog is Escape, its button and two clicks are Enter.
+priv fn State.dialog_mouse(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let done = match s.dialog {
+        .Choose { .. } => tang.pick_view.mouse(mut s.list, ev, tang.pick_view.place(area))
+        .Confirm { sub, button, .. } => tang.pick_view.confirm_mouse(ev, area, sub.len(), button)
+        _ => tang.pick_view.Done.Nothing
+    }
+    match done { .Nothing => [], .Close => s.key(.Escape, ui.Mods {}, false), .Take => s.key(.Enter, ui.Mods {}, false) }
 }
 
 fn State.click(mut s: State, x: f32, y: f32, area: ui.Rect) {
@@ -767,7 +780,7 @@ pub fn State.type_in(mut s: State, text: str) -> Vec<tang.frame.Ask> {
         s.hints = if text == "i" { Hints.Off } else if fits { Hints.On { typed: now } } else { Hints.On { typed: "" } }
         return []
     }
-    if s.dialog is .Choose { .. } { s.pick.type_in(text.replace("\n", " ")); s.picked = 0; return [] }
+    if s.dialog is .Choose { .. } { s.pick.type_in(text.replace("\n", " ")); s.filter_choices(); return [] }
     if s.dialog is .Write {
         if s.letter.is_sending { return [] }
         s.letter.is_changed = true
@@ -793,19 +806,7 @@ fn State.searched(mut s: State) {
     s.center()
 }
 
-/// What is in `Choose` after the search, the best first.
-pub fn State.choices(s: State) -> Vec<u64> {
-    let .Choose { all, .. } = s.dialog else { return [] }
-    let terms = tang.search.terms(s.pick.text)
-    let found: Vec<(u64, u64)> = []
-    for i in 0..all.len() {
-        if terms.is_empty() { found.push((0, i)) } else if tang.search.cost(["${all[i].label} ${all[i].text}"], terms) is .Some(c) { found.push((c, i)) }
-    }
-    found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => (a.0 * 100_000 + a.1).cmp(b.0 * 100_000 + b.1) })
-    let out: Vec<u64> = []
-    for (_, i) in found { out.push(i) }
-    out
-}
+priv fn State.filter_choices(mut s: State) { let query = s.pick.text.clone(); s.list.search(query) }
 
 /// The one place where a field gets its keys, so another editor can be put here.
 fn edit(mut l: tang.app.Line, key: ui.KeyIn, mods: ui.Mods, has_lines: bool) {
@@ -1005,8 +1006,8 @@ fn State.run(mut s: State, does: Does) -> Vec<tang.frame.Ask> {
         }
         .FolderPath => {
             if s.folders.is_empty() { return [tang.frame.say("The server was not asked yet")] }
-            let all: Vec<Choice> = []
-            for f in s.folders { all.push(Choice { text: tang.mail_imap.shown_name(f.name), value: f.name.clone() }) }
+            let all: Vec<tang.pick.Row> = []
+            for f in s.folders { all.push(tang.pick.Row { text: tang.mail_imap.shown_name(f.name), value: f.name.clone() }) }
             s.choose("Copy server email folder path", all, .Server)
         }
         .Plain => {
@@ -1105,15 +1106,16 @@ fn State.ask_trash(mut s: State) -> Vec<tang.frame.Ask> {
     []
 }
 
-fn State.choose(mut s: State, title: str, all: Vec<Choice>, use: Use) {
+fn State.choose(mut s: State, title: str, all: Vec<tang.pick.Row>, use: Use) {
     s.pick = tang.app.Line {}
-    s.picked = 0
-    s.dialog = .Choose { title: title.clone(), all: all.clone(), use: use.clone() }
+    s.list = tang.pick.List.of(all.clone())
+    if use is .Copy { s.list.label_w = 130.0 }
+    s.dialog = .Choose { title: title.clone(), use: use.clone() }
 }
 
 fn State.choose_folder(mut s: State) {
-    let all: Vec<Choice> = []
-    for k in s.kinds { all.push(Choice { text: k.name.clone(), value: k.name.clone() }) }
+    let all: Vec<tang.pick.Row> = []
+    for k in s.kinds { all.push(tang.pick.Row { text: k.name.clone(), value: k.name.clone() }) }
     s.choose("Change email folder type", all, .Folder)
 }
 
@@ -1125,8 +1127,8 @@ fn State.ask_move(mut s: State) -> Vec<tang.frame.Ask> {
     for k in s.kinds { for f in k.server { if !names.contains(f) && !others.contains(f) { others.push(f.clone()) } } }
     others.sort_by({ (a: str, b: str) -> std.Ordering => a.cmp(b) })
     for o in others { names.push(o.clone()) }
-    let all: Vec<Choice> = []
-    for f in names { all.push(Choice { text: tang.mail_imap.shown_name(f), value: f.clone() }) }
+    let all: Vec<tang.pick.Row> = []
+    for f in names { all.push(tang.pick.Row { text: tang.mail_imap.shown_name(f), value: f.clone() }) }
     let title = if s.marks.is_empty() { "Move 1 email to folder" } else if keys.len() == 1 { "Move 1 marked email to folder" } else { "Move ${keys.len()} marked emails to folder" }
     s.choose(title, all, .Target { keys })
     []
@@ -1153,22 +1155,22 @@ fn State.ask_save(mut s: State) -> Vec<tang.frame.Ask> {
 fn State.ask_copy(mut s: State) -> Vec<tang.frame.Ask> {
     if s.at >= s.shown.len() { return [] }
     let m = s.mail(s.at)
-    let all: Vec<Choice> = [Choice { label: "ID", text: m.key(), value: m.key() }]
-    if !m.subject.trim().is_empty() { all.push(Choice { label: "Subject", text: m.subject.clone(), value: m.subject.clone() }) }
+    let all: Vec<tang.pick.Row> = [tang.pick.Row { label: "ID", text: m.key(), value: m.key() }]
+    if !m.subject.trim().is_empty() { all.push(tang.pick.Row { label: "Subject", text: m.subject.clone(), value: m.subject.clone() }) }
     if s.body is .Some(x) {
         if !x.html.is_empty() {
-            all.push(Choice { label: "Markdown", text: "... (without images)", value: x.doc.written(true) })
-            all.push(Choice { label: "HTML", text: brief(x.html), value: x.html.clone() })
+            all.push(tang.pick.Row { label: "Markdown", text: "... (without images)", value: x.doc.written(true) })
+            all.push(tang.pick.Row { label: "HTML", text: brief(x.html), value: x.html.clone() })
         }
-        if !x.plain.is_empty() { all.push(Choice { label: "Plain text", text: brief(x.plain), value: x.plain.clone() }) }
+        if !x.plain.is_empty() { all.push(tang.pick.Row { label: "Plain text", text: brief(x.plain), value: x.plain.clone() }) }
     }
     for (label, list) in [("From", m.from.clone()), ("To", m.to.clone()), ("CC", m.cc.clone()), ("BCC", m.bcc.clone()), ("Reply-To", m.reply_to.clone())] {
         for a in list {
-            all.push(Choice { label: label.clone(), text: a.shown(), value: a.shown() })
-            if !a.name.is_empty() { all.push(Choice { label: "$label Email", text: a.email.clone(), value: a.email.clone() }) }
+            all.push(tang.pick.Row { label: label.clone(), text: a.shown(), value: a.shown() })
+            if !a.name.is_empty() { all.push(tang.pick.Row { label: "$label Email", text: a.email.clone(), value: a.email.clone() }) }
         }
     }
-    if !m.id.is_empty() { all.push(Choice { label: "Message-ID", text: m.id.clone(), value: m.id.clone() }) }
+    if !m.id.is_empty() { all.push(tang.pick.Row { label: "Message-ID", text: m.id.clone(), value: m.id.clone() }) }
     s.choose("Copy from email", all, .Copy)
     []
 }
@@ -1180,13 +1182,12 @@ priv fn brief(text: str) -> str {
 fn State.choose_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> Vec<tang.frame.Ask> {
     match key {
         .Escape => s.dialog = .Nothing
-        .Down => s.picked = std.num.min(s.picked + 1, s.choices().len().saturating_sub(1))
-        .Up => s.picked = s.picked.saturating_sub(1)
+        .Down => s.list.move_by(1)
+        .Up => s.list.move_by(-1)
         .Enter => {
-            let found = s.choices()
-            let .Choose { all, use, .. } = s.dialog else { return [] }
-            if s.picked >= found.len() { return [] }
-            let value = all[found[s.picked]].value.clone()
+            let .Choose { use, .. } = s.dialog else { return [] }
+            let .Some(row) = s.list.row() else { return [] }
+            let value = row.value
             let what = use.clone()
             s.dialog = .Nothing
             match what {
@@ -1195,7 +1196,11 @@ fn State.choose_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> Vec<tang.fram
                 .Copy | .Server => return [.Copy { text: value }, tang.frame.say("Copied")]
             }
         }
-        _ => { edit(mut s.pick, key, mods, false); s.picked = 0 }
+        _ => {
+            let before = s.pick.text.clone()
+            edit(mut s.pick, key, mods, false)
+            if before != s.pick.text { s.filter_choices() }
+        }
     }
     []
 }

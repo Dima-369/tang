@@ -95,10 +95,8 @@ pub struct State {
     pub dialog: Dialog = .Nothing
     pub line: tang.app.Line = tang.app.Line {}
     pub saved: Vec<Saved> = []
-    pub picked: u64 = 0
-    pub picked_y: f32 = 0.0
-    /// The wheel has moved the list, so it does not go back to the picked one.
-    picks_free: bool = false
+    /// The notes of `saved` in their order, with the search in `line`.
+    pub list: tang.pick.List = tang.pick.List {}
 
     /// By the key of the position.
     pub evals: std.Map<str, tang.chess_game.Eval> = std.Map.new<str, tang.chess_game.Eval>()
@@ -647,11 +645,8 @@ pub fn State.paste(mut s: State, text: str) {
 }
 
 /// The places in `saved` whose note has all words of the query.
-pub fn State.found(s: State) -> Vec<u64> {
-    let out: Vec<u64> = []
-    for i in 0..s.saved.len() { if tang.search.matches(s.saved[i].note, s.line.text) { out.push(i) } }
-    out
-}
+/// Which of `saved` match.
+pub fn State.found(s: State) -> Vec<u64> { s.list.shown.clone() }
 
 priv fn State.open_load(mut s: State) {
     if s.saved.is_empty() {
@@ -659,15 +654,14 @@ priv fn State.open_load(mut s: State) {
         return
     }
     s.line = tang.app.Line {}
-    s.picked = 0
-    s.picked_y = 0.0
+    s.list = tang.pick.List { rows: [tang.pick.Row { text: o.note.clone() } for o in s.saved], row_h: PICK_H }
+    s.list.search("")
     s.dialog = .Load
 }
 
 pub fn State.load_picked(mut s: State) {
-    let all = s.found()
-    if s.picked >= all.len() { return }
-    let p = s.saved[all[s.picked]]
+    if s.list.at >= s.list.shown.len() { return }
+    let p = s.saved[s.list.shown[s.list.at]]
     let white = p.is_white
     let made = tang.chess_game.Game.of(p.start, p.moves)
     s.dialog = .Nothing
@@ -695,9 +689,8 @@ priv fn State.dialog_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if mods.cmd && key is .Char { ch } {
         if ch == 'v' && types { s.wants_paste = true }
         if ch == 'd' && s.dialog is .Load {
-            let all = s.found()
-            if s.picked < all.len() {
-                let _ = try s.saved.remove(all[s.picked])
+            if s.list.at < s.list.shown.len() {
+                let _ = try s.saved.remove(s.list.shown[s.list.at])
                 s.saved_changed = true
                 s.say("Deleted the saved position")
                 s.dialog = .Nothing
@@ -710,22 +703,23 @@ priv fn State.dialog_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
         return
     }
     if s.dialog is .Load && (key is .Down || key is .Up) {
-        let n = s.found().len()
-        s.picks_free = false
-        s.picked = if key is .Down { std.num.min(s.picked + 1, n.saturating_sub(1)) } else { s.picked.saturating_sub(1) }
+        s.list.move_by(if key is .Down { 1 } else { -1 })
         return
     }
     if types {
+        let before = s.line.text.clone()
         s.line.key(key, mods)
-        s.picked = 0
+        if before != s.line.text { s.filter_saved() }
     }
 }
 
 /// Text of the keyboard or the clipboard for the field of a dialog.
 pub fn State.type_in(mut s: State, text: str) {
     s.line.type_in(text)
-    s.picked = 0
+    s.filter_saved()
 }
+
+priv fn State.filter_saved(mut s: State) { if s.dialog is .Load { let query = s.line.text.clone(); s.list.search(query) } }
 
 // The keys.
 
@@ -912,7 +906,7 @@ priv fn State.moved(mut s: State, x: f32, y: f32, area: ui.Rect) {
 }
 
 priv fn State.wheel(mut s: State, x: f32, y: f32, dy: f32, area: ui.Rect) {
-    if s.dialog is .Load { s.picked_y += dy; s.picks_free = true; return }
+    if s.dialog is .Load { s.list.wheel(dy); return }
     if s.dialog != .Nothing || !inside(s.places(area).list, x, y) { return }
     s.list_free = true
     s.list_y += dy
@@ -1033,7 +1027,7 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect) -> bool {
         any = any || s.banner_moves()
         if now.saturating_sub(b.since) > BANNER_NS + FADE_NS { s.banner = .None }
     }
-    if s.dialog is .Load { any = s.settle_load(area, dt) || any }
+    if s.dialog is .Load { any = s.list.settle(picks_box(s.dialog_box(area)).h, dt) || any }
     s.settle_list(area, dt) || any
 }
 

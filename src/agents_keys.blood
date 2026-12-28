@@ -4,7 +4,6 @@ namespace tang.agents
 /// The keys of the jump hints, the threads come first.
 pub const HINTS: str = "dhtnsfgcrbmwv"
 const FOUND_MAX: u64 = 200
-pub const ITEM: f32 = 26.0
 
 /// It gets every key, also Space, the digits and `w`, like while someone types.
 pub fn State.takes_text(s: State) -> bool { !(s.dialog is .Nothing) || s.hints || s.typed_term() is .Some(_) }
@@ -748,38 +747,27 @@ fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, precise: bool) {
 fn State.open_pick(mut s: State, title: str, use: Use) {
     s.dialog = .Pick { title: title.clone(), use }
     s.line = tang.app.Line {}
-    s.items = []
-    s.found = []
-    s.item = 0
+    s.list = tang.pick.List { has_paths: use == .File || use == .Project }
 }
 
-pub fn State.offer(mut s: State, move items: Vec<Item>) {
-    s.items = move items
+pub fn State.offer(mut s: State, move items: Vec<tang.pick.Row>) {
+    s.list.rows = move items
     s.filter()
 }
 
-fn State.filter(mut s: State) {
-    let words = tang.search.terms(s.line.text)
-    let all: Vec<(u64, u64)> = []
-    for i in 0..s.items.len() { if tang.search.cost([s.items[i].text.clone(), s.items[i].detail.clone()], words) is .Some(c) { all.push((c, i)) } }
-    // Those which match the same stay in their order.
-    if !words.is_empty() { all.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }) }
-    all.truncate(FOUND_MAX)
-    s.found = [x.1 for x in all]
-    s.item = 0
-}
+fn State.filter(mut s: State) { let query = s.line.text.clone(); s.list.search(query) }
 
 fn State.pick_thread(mut s: State) {
     if s.threads.is_empty() && s.projects.is_empty() { s.asks.push(tang.frame.say("No thread")); return }
     s.open_pick("Jump to a thread or project", .Jump)
-    let items: Vec<Item> = []
-    let own: Option<Item> = .None
+    let items: Vec<tang.pick.Row> = []
+    let own: Option<tang.pick.Row> = .None
     for i in s.by_use() {
-        let x = Item { text: s.title(i), detail: name_of(s.threads[i].dir), value: s.threads[i].id.clone() }
+        let x = tang.pick.Row { text: s.title(i), detail: name_of(s.threads[i].dir), value: s.threads[i].id.clone() }
         // Nobody jumps to where he is.
         if s.threads[i].id == s.pick { own = .Some(x) } else { items.push(x) }
     }
-    for p in s.projects { items.push(Item { text: name_of(p.dir), detail: s.short(p.dir), value: p.dir.clone() }) }
+    for p in s.projects { items.push(tang.pick.Row { text: name_of(p.dir), detail: s.short(p.dir), value: p.dir.clone() }) }
     if own is .Some(x) { items.push(x.clone()) }
     s.offer(move items)
 }
@@ -788,7 +776,7 @@ fn State.pick_changed(mut s: State) {
     let .Some(d) = s.desk() else { return }
     let .Some(l) = s.desks[d].look else { return }
     if l.files.is_empty() { s.asks.push(tang.frame.say("No uncommitted changes")); return }
-    let items: Vec<Item> = [Item { text: tang.files.last(f.path), detail: "+${f.added} −${f.removed}   ${tang.files.parent(f.path) ?? ""}", value: f.path.clone() } for f in l.files]
+    let items: Vec<tang.pick.Row> = [tang.pick.Row { text: tang.files.last(f.path), detail: "+${f.added} −${f.removed}   ${tang.files.parent(f.path) ?? ""}", value: f.path.clone() } for f in l.files]
     s.open_pick("Jump to a file of the uncommitted changes", .Changed)
     s.offer(move items)
 }
@@ -796,24 +784,42 @@ fn State.pick_changed(mut s: State) {
 /// All lines of the changes and the open files of this project.
 fn State.pick_text(mut s: State) {
     let .Some(d) = s.desk() else { return }
-    let items: Vec<Item> = []
+    let items: Vec<tang.pick.Row> = []
     if s.desks[d].look is .Some(l) {
         for f in l.files {
-            items.push(Item { text: f.path.clone(), detail: "changed", value: tang.files.join(l.root, f.path) })
-            for r in f.rows { if r.new > 0 && !r.text.trim().is_empty() { items.push(Item { text: r.text.trim().clone(), detail: "${tang.files.last(f.path)}:${r.new}", value: tang.files.join(l.root, f.path), line: r.new.to_u64() }) } }
+            items.push(tang.pick.Row { text: f.path.clone(), detail: "changed", value: tang.files.join(l.root, f.path) })
+            for r in f.rows { if r.new > 0 && !r.text.trim().is_empty() { items.push(tang.pick.Row { text: r.text.trim().clone(), detail: "${tang.files.last(f.path)}:${r.new}", value: tang.files.join(l.root, f.path), line: r.new.to_u64() }) } }
         }
     }
     for t in s.desks[d].tabs {
         let .File { path } = t.kind else { continue }
-        items.push(Item { text: tang.files.last(path), detail: "tab", value: path.clone() })
-        if t.page is .Some(p) { for i in 0..p.lines.len() { if !p.lines[i].trim().is_empty() { items.push(Item { text: p.lines[i].trim().clone(), detail: "${tang.files.last(path)}:${i + 1}", value: path.clone(), line: i + 1 }) } } }
+        items.push(tang.pick.Row { text: tang.files.last(path), detail: "tab", value: path.clone() })
+        if t.page is .Some(p) { for i in 0..p.lines.len() { if !p.lines[i].trim().is_empty() { items.push(tang.pick.Row { text: p.lines[i].trim().clone(), detail: "${tang.files.last(path)}:${i + 1}", value: path.clone(), line: i + 1 }) } } }
     }
     s.open_pick("Search the open tabs and their texts", .Search)
     s.offer(move items)
 }
 
+/// The mouse in a dialog, beside it the dialog is closed.
+priv fn State.dialog_mouse(mut s: State, ev: ui.InputEvent) {
+    let area = s.area
+    let done = match s.dialog {
+        .Pick { .. } => tang.pick_view.mouse(mut s.list, ev, tang.pick_view.place(area))
+        .Confirm { button, .. } => tang.pick_view.confirm_mouse(ev, area, 1, button)
+        _ => if ev.kind is .Down { .. } && !is_in(field_box(area), ev.x, ev.y) { tang.pick_view.Done.Close } else { tang.pick_view.Done.Nothing }
+    }
+    if done == .Close { s.dialog = .Nothing } else if done == .Take { s.confirm() }
+}
+
+/// The box of the dialogs with only a field.
+pub fn field_box(a: ui.Rect) -> ui.Rect {
+    let w = std.f32.min(a.w - 40.0, 640.0)
+    ui.Rect.new(a.x + (a.w - w) / 2.0, a.y + 90.0, w, 130.0)
+}
+
 fn State.dialog_input(mut s: State, ev: ui.InputEvent) {
     match ev.kind {
+        .Down { .. } | .Wheel { .. } => s.dialog_mouse(ev)
         .Text { text } => if s.dialog is .Confirm { .. } { if text == "y" { s.confirm() } else if text == "n" { s.dialog = .Nothing } } else {
             s.line.type_in(text)
             if s.dialog is .Pick { .. } { s.filter() }
@@ -827,8 +833,8 @@ fn State.dialog_input(mut s: State, ev: ui.InputEvent) {
             let is_pick = s.dialog is .Pick { .. }
             let down = key is .Down || (ev.mods.cmd && ch == "t")
             let up = key is .Up || (ev.mods.cmd && ch == "c")
-            if is_pick && down { s.item = std.num.min(s.item + 1, s.found.len().saturating_sub(1)); return }
-            if is_pick && up { s.item = s.item.saturating_sub(1); return }
+            if is_pick && down { s.list.move_by(1); return }
+            if is_pick && up { s.list.move_by(-1); return }
             let was = s.line.text.clone()
             s.line.key(key, ev.mods)
             if is_pick && s.line.text != was { s.filter() }
@@ -866,13 +872,12 @@ fn State.confirm(mut s: State) {
 }
 
 fn State.picked(mut s: State, use: Use) {
-    if s.item >= s.found.len() {
+    let .Some(it) = s.list.row() else {
         let typed = s.line.text.trim().clone()
         // Also a directory which zoxide does not know.
         if use == .Project && (typed.starts_with("/") || typed.starts_with("~/")) { s.add_typed(if typed.starts_with("~/") { "${s.home}${typed[1..typed.len()]}" } else { typed }) }
         return
     }
-    let it = s.items[s.found[s.item]].clone()
     match use {
         .Jump => { s.unfold_of(it.value); s.select(it.value); if s.thread_at(it.value) is .Some(_) { s.go(.Terminal) } }
         .Changed => if s.desk() is .Some(d) {

@@ -58,7 +58,7 @@ fn App.field(s: App) -> Option<(str, Line)> {
     match s.dialog {
         .Rename { .. } => .Some(("Rename", s.line.clone()))
         .Transfer { .. } => .Some(("Path", s.line.clone()))
-        .Pick { .. } => .Some((s.picker.title.clone(), s.line.clone()))
+        .Pick { .. } => .Some((s.pick_title.clone(), s.line.clone()))
         .Help => .Some(("Query", s.line.clone()))
         .Keys(_) => .Some(("Leader", s.line.clone()))
         .Nothing => if s.program() == .Files && s.panes[s.active].files.is_searching { .Some(("Search", s.panes[s.active].files.search.clone())) } else { .None }
@@ -74,7 +74,7 @@ fn App.typed(mut s: App, text: str, at: u64) {
         _ => {
             s.line = move line
             if s.dialog is .Transfer { .. } { s.target_changed() }
-            if s.dialog is .Pick { .. } { s.search_picker() }
+            if s.dialog is .Pick { .. } { s.query_changed() } else if s.dialog is .Jump { s.target_changed() }
         }
     }
 }

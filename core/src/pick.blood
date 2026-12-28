@@ -1,0 +1,170 @@
+/// A list in which someone searches and takes one row: the same for the files, the agents, the emails and chess.
+namespace tang.pick
+
+pub const ROW: f32 = 28.0
+
+@derive(Eq)
+pub struct Row {
+    pub text: str
+    /// Weaker, on the right.
+    pub detail: str = ""
+    /// Before the text, in the column `label_w` of the list.
+    pub label: str = ""
+    pub value: str = ""
+    pub line: u64 = 0
+    /// The title of the rows below it, nobody can take it.
+    pub is_head: bool = false
+}
+
+pub struct List {
+    pub rows: Vec<Row> = []
+    /// What matches, the best first.
+    pub shown: Vec<u64> = []
+    pub at: u64 = 0
+    pub scroll: f32 = 0.0
+    pub row_h: f32 = ROW
+    pub label_w: f32 = 0.0
+    /// The texts are paths, so their last name counts more.
+    pub has_paths: bool = false
+    /// The mouse has moved it, so it does not go back to the taken row.
+    pub is_free: bool = false
+}
+
+pub fn List.of(move rows: Vec<Row>) -> List {
+    let l = List { rows: move rows }
+    l.search("")
+    l
+}
+
+/// Those which match the same stay in their order.
+pub fn List.search(mut l: List, query: str) {
+    let words = tang.search.terms(query)
+    let all: Vec<(u64, u64)> = []
+    for i in 0..l.rows.len() {
+        if words.is_empty() { all.push((0, i)); continue }
+        let r = l.rows[i]
+        let fields: Vec<str> = if l.has_paths { [tang.files.last(r.text), r.text.clone()] } else if r.label.is_empty() { [r.text.clone(), r.detail.clone()] } else { ["${r.label} ${r.text}"] }
+        if tang.search.cost(fields, words) is .Some(c) { all.push((c, i)) }
+    }
+    if !words.is_empty() { all.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }) }
+    l.shown = [x.1 for x in all]
+    l.at = 0
+    l.is_free = false
+    l.skip_head(1)
+}
+
+priv fn List.is_head(l: List, k: u64) -> bool { k < l.shown.len() && l.rows[l.shown[k]].is_head }
+
+/// Over the titles, back when there is nothing behind them.
+priv fn List.skip_head(mut l: List, by: i64) {
+    let was = l.at
+    while l.is_head(l.at) {
+        let to = l.at.to_i64() + by
+        if to < 0 || to.to_u64() >= l.shown.len() {
+            l.at = was
+            while l.is_head(l.at) && l.at + 1 < l.shown.len() { l.at += 1 }
+            return
+        }
+        l.at = to.to_u64()
+    }
+}
+
+pub fn List.move_by(mut l: List, by: i64) {
+    l.is_free = false
+    if l.shown.is_empty() { return }
+    l.at = std.num.min(std.num.max(l.at.to_i64() + by, 0).to_u64(), l.shown.len() - 1)
+    l.skip_head(if by < 0 { -1 } else { 1 })
+}
+
+pub fn List.row(l: List) -> Option<Row> { if l.at < l.shown.len() && !l.is_head(l.at) { .Some(l.rows[l.shown[l.at]].clone()) } else { .None } }
+
+pub fn List.wheel(mut l: List, dy: f32) {
+    l.is_free = true
+    l.scroll += dy
+}
+
+/// Takes the row at `y` of the list. False when there is none.
+pub fn List.click(mut l: List, y: f32) -> bool {
+    let at = l.scroll + y
+    if at < 0.0 { return false }
+    let k = (at / l.row_h).to_u64()
+    if k >= l.shown.len() || l.is_head(k) { return false }
+    l.at = k
+    // It is seen already, so the rows stay under the mouse.
+    l.is_free = true
+    true
+}
+
+/// The first and the last row which are seen.
+pub fn List.in_sight(l: List, h: f32) -> (u64, u64) {
+    let first = std.num.min((l.scroll / l.row_h).to_u64(), l.shown.len())
+    (first, std.num.min(first + (h / l.row_h).to_u64() + 2, l.shown.len()))
+}
+
+pub fn List.height(l: List) -> f32 { l.shown.len().to_f32() * l.row_h }
+
+/// Glides the taken row to the middle. True while it moves.
+pub fn List.settle(mut l: List, h: f32, dt: f32) -> bool {
+    let to = if l.is_free { l.scroll } else { (l.at.to_f32() + 0.5) * l.row_h - h / 2.0 }
+    to = std.f32.max(std.f32.min(to, l.height() - h), 0.0)
+    if to == l.scroll { return false }
+    // A far jump starts near its end, so that no long list flies by.
+    let far = h * 1.5
+    let from = if l.scroll < to - far { to - far } else if l.scroll > to + far { to + far } else { l.scroll }
+    l.scroll = if l.is_free { to } else { glide(from, to, dt) }
+    true
+}
+
+/// The next place on the way from `from` to `to`. A slow frame makes it later, never a jump.
+pub fn glide(from: f32, to: f32, dt: f32) -> f32 { if std.f32.abs(to - from) < 0.5 { to } else { from + (to - from) * (1.0 - std.f32.exp(-18.0 * std.f32.min(dt, 0.02))) } }
+
+// The lines of ripgrep.
+
+@derive(Eq)
+pub struct Hit { pub path: str, pub line: u64, pub text: str }
+
+/// The parts of `path\0line:text`. The lines without all of the words are left out, ripgrep looked only for one.
+pub fn hits(out: str, words: Vec<str>) -> Vec<Hit> {
+    let all: Vec<Hit> = []
+    for l in out.split("\n") {
+        let zero = std.text.find(l, "\u{0}") catch { _ => continue }
+        let rest = l[zero + 1..l.len()]
+        let colon = std.text.find(rest, ":") catch { _ => continue }
+        let line = std.text.parse_u64(rest[0..colon]) catch { _ => continue }
+        let text = rest[colon + 1..rest.len()]
+        let low = std.text.lower(text)
+        let has_all = true
+        for w in words { has_all = has_all && low.contains(w) }
+        if !has_all { continue }
+        let path = l[0..zero]
+        all.push(Hit { path: if path.starts_with("./") { path[2..path.len()].clone() } else { path.clone() }, line, text: around(text, low, words) })
+    }
+    all.sort_by({ (a: Hit, b: Hit) -> std.Ordering => if a.path != b.path { a.path.cmp(b.path) } else { a.line.cmp(b.line) } })
+    all
+}
+
+const BEFORE: u64 = 60
+const SHOWN: u64 = 300
+
+/// The part of a long line in which the first word is.
+priv fn around(text: str, low: str, words: Vec<str>) -> str {
+    let at = if words.is_empty() || low.len() != text.len() { 0u64 } else { std.text.find(low, words[0]) catch { _ => 0 } }
+    let from = if at > BEFORE * 2 { std.text.floor_char_boundary(text, at - BEFORE) } else { 0 }
+    let to = std.text.floor_char_boundary(text, std.num.min(from + SHOWN, text.len()))
+    let part = text[from..to].clone().replace("\t", " ")
+    if from > 0 { "…${part.trim()}" } else { "${part.trim()}" }
+}
+
+/// Below the name of each file its lines.
+pub fn by_file(all: Vec<Hit>) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let last = ""
+    for h in all {
+        if h.path != last {
+            last = h.path.clone()
+            out.push(Row { text: last.clone(), value: last.clone(), is_head: true })
+        }
+        out.push(Row { text: h.text.clone(), label: "${h.line}", value: h.path.clone(), line: h.line })
+    }
+    out
+}

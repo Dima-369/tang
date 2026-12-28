@@ -4,7 +4,7 @@ namespace tang.app
 @derive(Copy, Eq)
 enum InFiles {
     Hidden, Search, Up, Down, Up6, Down6, Left, Right, Trash, Open, Copy, Grid, MoveOver, MoveHere, CopyOver, CopyHere, Rename, Paste, MarkAll, UnmarkAll, Mark
-    Menu, ArrowUp, ArrowDown, Back, Wide, Enter, Escape, Missing
+    Jump, Menu, ArrowUp, ArrowDown, Back, Wide, Enter, Escape, Missing
     /// For the help only: as long as they are held in a picture.
     Held
 }
@@ -42,7 +42,7 @@ const FILES: [tang.keys.Key<InFiles>; 35] = [
     tang.keys.Key { on: "m v", text: "In a picture: zoom in and out while held", does: .Held },
     tang.keys.Key { on: "c t h n", text: "In a picture: move it while held", does: .Held },
     tang.keys.Key { on: "o", text: "", does: .Missing },
-    tang.keys.Key { on: "i", text: "", does: .Missing },
+    tang.keys.Key { on: "i", text: "Open dialog to jump to file", does: .Jump },
     tang.keys.Key { on: "k", text: "", does: .Missing },
     tang.keys.Key { on: "e", text: "", does: .Missing, also: "a" },
 ]
@@ -153,6 +153,7 @@ fn App.in_files(mut s: App, does: InFiles) {
             s.panes[i].files.measure()
         }
         .Menu => s.dialog = .Menu
+        .Jump => s.open_jump()
         .Paste => s.wishes.push(.GoToClipboard)
         .Missing => s.say("This key is only in Kotlin Explorer")
         .Held => {}

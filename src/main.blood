@@ -212,7 +212,7 @@ priv fn plan(d: tang.paint.Desk, mut b: Busy, m: Makers) {
     let s = d.app
     if s.has_side() {
         let at = s.side_areas()
-        plan_pane(d, mut b, m, s.side, at.list, at.preview, true, s.dialog is .Transfer { .. })
+        plan_pane(d, mut b, m, s.side, at.list, at.preview, true, !(s.dialog is .Pick { .. }))
     }
     for step in 0..s.panes.len() {
         let i = (s.active + step) % s.panes.len()
@@ -516,9 +516,12 @@ priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(pat
 
 /// The list to move or copy to: what was used before comes first.
 priv fn list_side(mut s: tang.app.App, path: str) needs { std.sys.Fs } {
-    let .Transfer { sources, .. } = s.dialog else { return }
-    let only_dirs = sources.len() > 1
-    let .Some((dir, name)) = nearest(path) else {
+    let only_dirs = if s.dialog is .Transfer { sources, .. } { sources.len() > 1 } else { false }
+    let is_jump = s.dialog is .Jump
+    let place = nearest(path)
+    // There what is behind the last slash is always the search, also when it is a directory already.
+    if is_jump && !path.ends_with("/") && tang.files.parent(path) is .Some(up) { if is_dir(up) { place = .Some((up, tang.files.last(path))) } }
+    let .Some((dir, name)) = place else {
         s.side.files.show("/", [])
         return
     }
@@ -527,9 +530,12 @@ priv fn list_side(mut s: tang.app.App, path: str) needs { std.sys.Fs } {
     let used: std.Map<str, u64> = std.Map.new<str, u64>()
     for i in 0..s.recent.len() { if (tang.files.parent(s.recent[i]) ?? "") == dir { used.insert(tang.files.last(s.recent[i]), i) } }
     let found: Vec<(u64, u64)> = []
+    let words = tang.search.terms(name)
     for i in 0..all.len() {
-        if (only_dirs && all[i].kind != .Directory) || !tang.search.matches(all[i].name, name) { continue }
-        found.push((used.get(all[i].name) ?? (s.recent.len() + i), i))
+        if only_dirs && all[i].kind != .Directory { continue }
+        let .Some(cost) = tang.search.cost([all[i].name.clone()], words) else { continue }
+        let place = used.get(all[i].name) ?? (s.recent.len() + i)
+        found.push((if is_jump { cost * 1_000_000 + place } else { place }, i))
     }
     found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => a.0.cmp(b.0) })
     let next: Vec<tang.files.Entry> = []
@@ -698,7 +704,7 @@ priv fn drawn(mut sh: ui.Window, which: u32, w: u32, h: u32) -> ui.ImageId needs
     sh.upload_image(m.pixels.view_of(), w.to_u64(), h.to_u64())
 }
 
-priv fn fulfil(mut d: tang.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>, sh: ui.Window, mut moving: Moving) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, pty.PtySys, std.os.Libc } {
+priv fn fulfil(mut d: tang.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, pty.PtySys, std.os.Libc } {
     if d.app.wishes.is_empty() { return true }
     while d.app.wishes.len() > 0 {
         let now: Vec<tang.app.Wish> = std.mem.replace(mut d.app.wishes, [])
@@ -755,6 +761,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>
                 .Volume => tang.mac.Mac.sound_volume(d.app.sound.volume())
                 .SideList { path } => list_side(mut d.app, path)
                 .SideEntry { path } => show_side(mut d.app, path)
+                .Find { job } => finder.ask(job.clone())
                 .Transfer { sources, target, is_copy, overwrites } => transfer(mut d.app, sources, target, is_copy, overwrites, mut moving)
                 .Recent { use } => open_recent(mut d.app, use)
                 .PasteLine => {
@@ -862,6 +869,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let makers = Makers { photos: move photos, ahead: move ahead, thumbs: move thumbs }
     let editor = tang.editor.host.Host.start()
     let moving = Moving {}
+    let finder = tang.finder.Finder.start()
     let links = tang.mail_run.Links.new()
     let source = tang.settings.Source {}
     let settings = tang.settings.Settings {}
@@ -911,12 +919,13 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if start.times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
         was_moving = moves
         before = now
-        if !fulfil(mut d, mut shells, sh, mut moving) { break }
+        if !fulfil(mut d, mut shells, sh, mut moving, finder) { break }
         // Before the tick, so that the list goes to its place with the right heights.
         let changed = fit_all(mut d.app, sh) || resized
         changed = d.app.tick(now, dt) || changed
         changed = collect(mut d, mut b, mut sh, done) || changed
         changed = hear(mut d) || changed
+        while finder.take() is .Some(done) { d.app.found(move done); changed = true }
         changed = finish(mut d.app, mut moving) || changed
         if tang.mac.Mac.asked_to_end() != 0 { break }
         if d.app.is_building {
@@ -1004,6 +1013,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         let wait: u64 = if d.app.is_moving() || lively > 0 || w.wants_frame() { 8 } else if b.any() || moving.is_on { 12 } else if d.app.sound.state == .Loading { 12 } else if d.app.sound.state == .Playing { if d.app.dialog is .Sound { 50 } else { 250 } } else if !d.app.note.is_empty() { 200 } else { 2_000 }
         for p in d.app.panes { wait = std.num.min(wait, d.app.apps.rest(p.program)) }
         wait = std.num.min(wait, d.app.apps.editor.rest())
+        if d.app.hunt.is_busy { wait = std.num.min(wait, 12) }
         if editor.waits { wait = std.num.min(wait, 8) }
         if script.is_on() { wait = std.num.min(wait, script.rest(now)) }
         rested = wait > 12
@@ -1017,6 +1027,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     keep_session(d, mut session)
     tang.editor.host.rescue(d.app.apps.editor, home)
     editor.stop()
+    finder.stop()
     if wake is .Some(x) { let last = x; last.close() }
     let last_dir = d.app.panes[d.app.active].files.dir.clone()
     let last_name = d.app.panes[d.app.active].files.name()

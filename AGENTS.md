@@ -53,3 +53,4 @@ I/O is in `serve` of `src/main.blood`: keep there only one call to a function in
 - Each app is drawn in its own group (`group$i` in `paint.draw`), its paints would be lost behind the icons of the bar otherwise.
 - Keys are tables of `tang.keys.Key` (`core/src/keys.blood`): the key, its text for the help and what it does as an enum of the app, `match` over it has the code. Never compare a key by hand when a table can have it, and never write a help text elsewhere. `src/window_keys.blood` has those of the window and after Space.
 - What needs neither the window nor C belongs into `core`, its tests are kept and take no time.
+- A list to pick from is a `tang.pick.List` (`core/src/pick.blood`), drawn with `tang.paint.draw_rows`, in an app with `tang.pick_view` which also has the question with its button and the mouse. All movements of lists use `tang.pick.glide`.

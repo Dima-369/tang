@@ -1,0 +1,46 @@
+namespace tang.pick_tests
+
+priv fn row(text: str) -> tang.pick.Row { tang.pick.Row { text: text.clone(), value: text.clone() } }
+
+test "the name of a path counts more than its directories, the same cost keeps the order" {
+    let l = tang.pick.List.of([row("/q/swansong.mp3"), row("/q/song.mp3"), row("/song/b"), row("/song/a"), row("/x")])
+    l.has_paths = true
+    l.search("song")
+    assert [l.rows[i].text.clone() for i in l.shown] == ["/q/song.mp3", "/song/b", "/song/a", "/q/swansong.mp3"]
+    l.search("")
+    assert l.shown.len() == 5
+}
+
+test "titles are never taken, neither by the keys nor by the mouse" {
+    let all = tang.pick.hits("./b.txt\u{0}7:	an Apple and a pear\n./a.txt\u{0}12:apple: pear\n./a.txt\u{0}3:only apple\nnoise\n./a.txt\u{0}2:Pear, apple", ["apple", "pear"])
+    assert all.len() == 3 && all[2].text == "an Apple and a pear"
+    let l = tang.pick.List.of(tang.pick.by_file(all))
+    assert l.rows.len() == 5 && l.at == 1
+    l.move_by(-1)
+    assert l.at == 1
+    l.move_by(2)
+    // From the line over the title of b.txt to its line.
+    assert l.at == 4
+    l.move_by(-1)
+    assert l.at == 2
+    assert !l.click(3.0) && l.click(tang.pick.ROW * 4.5) && l.at == 4
+    if l.row() is .Some(r) { assert r.value == "b.txt" && r.line == 7 } else { assert false }
+    assert tang.pick.List.of([]).row() is .None
+}
+
+test "a long line is shown where the word is" {
+    let long = "${"x".repeat(5000)} needle ${"y".repeat(5000)}"
+    let all = tang.pick.hits("a\u{0}1:$long", ["needle"])
+    assert all[0].text.contains("needle") && all[0].text.len() < 320
+}
+
+test "the list ends at the taken row and stays where the wheel put it" {
+    let l = tang.pick.List.of([row("$i") for i in 0..100])
+    l.move_by(50)
+    for _ in 0..200 { let _ = l.settle(280.0, 0.016) }
+    assert l.scroll == 50.5 * tang.pick.ROW - 140.0 && !l.settle(280.0, 0.016)
+    l.wheel(10_000.0)
+    let _ = l.settle(280.0, 0.016)
+    assert l.scroll == 90.0 * tang.pick.ROW
+    assert l.in_sight(280.0) == (90, 100)
+}

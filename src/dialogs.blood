@@ -1,32 +1,39 @@
 /// The dialogs with a list and a preview: move, copy and the recent paths. And the help.
 namespace tang.app
 
-pub const SIDE_ROW: f32 = 28.0
-
-/// What happens with the path which is picked.
+/// What happens with the row which is picked.
 @derive(Eq)
 pub enum PickUse {
     Open
     /// Back in the dialog to move or copy, with this directory.
     Target { sources: Vec<str>, is_copy: bool }
+    /// A file somewhere below the directory of the search.
+    File
+    /// A line of one, `for_agents` opens it in their tabs.
+    Text { for_agents: bool }
 }
 
-/// The paths of a picker and what of them matches the search in `line`.
-pub struct Picker {
-    pub title: str = ""
-    pub items: Vec<str> = []
-    pub shown: Vec<u64> = []
-    pub at: u64 = 0
-    pub scroll: f32 = 0.0
+/// What ripgrep looks for.
+pub struct Hunt {
+    /// Only the answer to the last question counts.
+    pub id: u64 = 0
+    pub dir: str = ""
+    /// Also the hidden and the ignored ones.
+    pub all: bool = false
+    pub is_busy: bool = false
+    /// The hidden and ignored ones were asked for because nothing matched, and wait in `App.spare`.
+    has_spare: bool = false
+    /// They are shown, as long as nothing else matches.
+    pub shows_spare: bool = false
 }
-
-pub fn Picker.path(p: Picker) -> str { if p.at < p.shown.len() { p.items[p.shown[p.at]].clone() } else { "" } }
 
 /// The box of a dialog with a list and a preview, and its parts.
 @derive(Copy)
 pub struct Side { pub box: ui.Rect, pub field: ui.Rect, pub list: ui.Rect, pub preview: ui.Rect }
 
-pub fn App.has_side(s: App) -> bool { s.dialog is .Transfer { .. } || s.dialog is .Pick { .. } }
+/// The dialogs with a path in the field and its directory below.
+fn App.has_path(s: App) -> bool { s.dialog is .Transfer { .. } || s.dialog is .Jump }
+pub fn App.has_side(s: App) -> bool { s.has_path() || s.dialog is .Pick { .. } }
 
 pub fn App.side_areas(s: App) -> Side {
     let box = ui.Rect.new(30.0, 30.0, std.f32.max(s.w - 60.0, 100.0), std.f32.max(s.h - 60.0, 100.0))
@@ -122,14 +129,7 @@ fn App.transfer_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         .Tab => s.take_side()
         .Right => if s.line.at < s.line.text.len() { s.line.key(key, mods) } else { s.take_side() }
         .Left | .Backspace => {
-            let at_slash = s.line.at > 0 && s.line.text.byte(s.line.at - 1) == '/' && s.line.at == s.line.text.len()
-            if (key is .Left && at_slash) || (key is .Backspace && s.line.at == 0) {
-                let dir = s.side.files.dir.clone()
-                if tang.files.parent(dir) is .Some(up) { s.set_target(if up == "/" { "/" } else { "$up/" }) }
-            } else {
-                s.line.key(key, mods)
-                if key is .Backspace { s.target_changed() }
-            }
+            s.path_back(key, mods)
         }
         _ => {
             s.line.key(key, mods)
@@ -138,33 +138,220 @@ fn App.transfer_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     }
 }
 
+/// Left behind a slash, or Backspace at the start: the directory above.
+fn App.path_back(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    let at_slash = s.line.at > 0 && s.line.text.byte(s.line.at - 1) == '/' && s.line.at == s.line.text.len()
+    if (key is .Left && at_slash) || (key is .Backspace && s.line.at == 0) {
+        let dir = s.side.files.dir.clone()
+        if tang.files.parent(dir) is .Some(up) { s.set_target(if up == "/" { "/" } else { "$up/" }) }
+        return
+    }
+    s.line.key(key, mods)
+    if key is .Backspace { s.target_changed() }
+}
+
+// Jump to a file by its path.
+
+fn App.open_jump(mut s: App) {
+    let dir = s.panes[s.active].files.dir.clone()
+    s.dialog = .Jump
+    s.side = Pane { files: Files.new(dir, "") }
+    s.set_target(if dir == "/" { "/" } else { "$dir/" })
+}
+
+fn App.confirm_jump(mut s: App) {
+    let path = s.side.files.path()
+    // Also what is hidden or was typed as a whole.
+    if path.is_empty() { path = s.full(s.line.text) }
+    s.dialog = .Nothing
+    s.wishes.push(.Show { path })
+}
+
+fn App.jump_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    let n = s.side.files.shown.len()
+    match key {
+        .Enter => s.confirm_jump()
+        .Escape => s.dialog = .Nothing
+        // From the first to the last and back.
+        .Up => if s.side.files.at == 0 { s.side.files.pick(n.saturating_sub(1)) } else { s.side.files.move_by(-1) }
+        .Down => if s.side.files.at + 1 >= n { s.side.files.pick(0) } else { s.side.files.move_by(1) }
+        .Tab => s.take_side()
+        .Right => if s.line.at < s.line.text.len() { s.line.key(key, mods) } else { s.take_side() }
+        .Left | .Backspace => s.path_back(key, mods)
+        _ => {
+            let before = s.line.text.clone()
+            s.line.key(key, mods)
+            if before != s.line.text { s.target_changed() }
+        }
+    }
+}
+
 // The picker.
 
 pub fn App.open_picker(mut s: App, title: str, items: Vec<str>, use: PickUse) {
     s.line = Line {}
-    s.picker = Picker { title: title.clone(), items: items.clone() }
+    s.pick_title = title.clone()
     s.dialog = .Pick { use: use.clone() }
     s.side = Pane { files: Files.new("/", "") }
+    s.hunt.is_busy = false
+    s.drop_spare()
+    s.offer([tang.pick.Row { text: s.short(p), value: p.clone() } for p in items])
+}
+
+fn App.offer(mut s: App, move rows: Vec<tang.pick.Row>) {
+    let l = tang.pick.List { rows: move rows, has_paths: true }
+    if s.dialog is .Pick { use } && use is .Text { .. } { l.label_w = 56.0 }
+    s.picker = move l
     s.search_picker()
 }
 
-fn App.search_picker(mut s: App) {
-    let wanted = tang.search.terms(s.line.text)
-    let found: Vec<(u64, u64)> = []
-    for i in 0..s.picker.items.len() {
-        let path = s.picker.items[i].clone()
-        if tang.search.cost([tang.files.last(path), path.clone()], wanted) is .Some(c) { found.push((c, i)) }
-    }
-    if !wanted.is_empty() { found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }) }
-    let shown: Vec<u64> = []
-    for (_, i) in found { shown.push(i) }
-    s.picker.shown = shown
-    s.pick_row(0)
+priv fn App.finds_text(s: App) -> bool { if s.dialog is .Pick { use } { use is .Text { .. } } else { false } }
+
+/// The words of the search in `line`, for ripgrep.
+pub fn App.words(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in std.text.lower(s.line.text).split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    out
 }
 
-fn App.pick_row(mut s: App, at: u64) {
-    s.picker.at = std.num.min(at, s.picker.shown.len().saturating_sub(1))
-    s.wishes.push(.SideEntry { path: s.picker.path() })
+fn App.search_picker(mut s: App) {
+    let query = if s.finds_text() { "" } else { s.line.text.clone() }
+    s.picker.search(query)
+    s.picked_row()
+}
+
+/// The preview of the taken row.
+fn App.picked_row(mut s: App) {
+    let row = s.picker.row()
+    s.side_line = if row is .Some(r) { r.line } else { 0 }
+    s.wishes.push(.SideEntry { path: s.picked_path() })
+}
+
+/// The files of a search are only stored below its directory.
+pub fn App.picked_path(s: App) -> str {
+    let .Some(r) = s.picker.row() else { return "" }
+    if r.value.is_empty() { tang.files.join(s.hunt.dir, r.text) } else if r.value.starts_with("/") { r.value } else { tang.files.join(s.hunt.dir, r.value) }
+}
+
+// The search below a directory.
+
+/// Below the shown directory, from other apps below home.
+fn App.find_file(mut s: App) {
+    let dir = if s.program() == .Files { s.panes[s.active].files.dir.clone() } else { s.home.clone() }
+    s.hunt.all = s.program() == .Files && s.panes[s.active].files.shows_hidden
+    s.open_hunt(dir, .File)
+}
+
+fn App.find_text(mut s: App) {
+    let for_agents = s.program() == .Agents
+    let dir = if for_agents { s.apps.agents.dir() } else if s.program() == .Files { s.panes[s.active].files.dir.clone() } else { "" }
+    if dir.is_empty() { s.say("The search in files starts in the file explorer or in a project of the agents", true); return }
+    s.hunt.all = false
+    s.open_hunt(dir, .Text { for_agents })
+}
+
+fn App.open_hunt(mut s: App, dir: str, use: PickUse) {
+    s.hunt.dir = dir.clone()
+    s.open_picker("${if use is .File { "Find file in" } else { "Find text in" }} ${s.short(dir)}", [], use)
+    s.ask_hunt()
+}
+
+fn App.drop_spare(mut s: App) {
+    s.spare = tang.pick.List {}
+    s.hunt.has_spare = false
+    s.hunt.shows_spare = false
+}
+
+fn App.ask_hunt(mut s: App) {
+    let .Pick { use } = s.dialog else { return }
+    s.drop_spare()
+    let is_text = use is .Text { .. }
+    s.hunt.id += 1
+    let words = s.words()
+    if is_text && (words.is_empty() || s.line.text.trim().len() < 2) {
+        // One letter is in nearly all lines.
+        s.hunt.is_busy = false
+        s.offer([])
+        return
+    }
+    s.hunt.is_busy = true
+    let (id, dir, all, is_home) = (s.hunt.id, s.hunt.dir.clone(), s.hunt.all, s.hunt.dir == s.home)
+    s.wishes.push(.Find { job: if is_text { .Text { id, dir, words, all, is_home } } else { .Files { id, dir, all, is_home } } })
+}
+
+/// What ripgrep has found.
+pub fn App.found(mut s: App, move done: tang.finder.Done) {
+    match move done {
+        .Files { id, paths, error } => {
+            if id != s.hunt.id || !(s.dialog is .Pick { .. }) { return }
+            s.hunt.is_busy = false
+            if !error.is_empty() { s.say(error, true) }
+            let rows: Vec<tang.pick.Row> = Vec.with_capacity(paths.len())
+            let first = std.Map.new<str, bool>()
+            let start = if s.hunt.dir == "/" { "/" } else { "${s.hunt.dir}/" }
+            for p in s.recent { if p.starts_with(start) { first.insert(p[start.len()..p.len()].clone(), false) } }
+            for p in paths { if first.contains(p) { first.insert(p.clone(), true) } }
+            // What was used last is on top.
+            for p in s.recent { if p.starts_with(start) && (first.get(p[start.len()..p.len()]) ?? false) { rows.push(tang.pick.Row { text: p[start.len()..p.len()].clone() }) } }
+            for p in paths { if !first.contains(p) { rows.push(tang.pick.Row { text: p.clone() }) } }
+            if s.hunt.has_spare {
+                s.spare = tang.pick.List { rows: move rows, has_paths: true }
+                s.search_files()
+            } else {
+                s.offer(move rows)
+                s.search_files()
+            }
+        }
+        .Text { id, hits, error } => {
+            if id != s.hunt.id || !s.finds_text() { return }
+            s.hunt.is_busy = false
+            if !error.is_empty() { s.say(error, true) }
+            s.hits = hits.len()
+            s.offer(tang.pick.by_file(hits))
+        }
+    }
+}
+
+/// Nothing matches, so the hidden and the ignored files are searched too.
+fn App.look_everywhere(mut s: App) {
+    if s.hunt.is_busy || s.hunt.has_spare || s.hunt.all || s.hunt.dir == s.home || !s.picker.shown.is_empty() || s.line.text.trim().is_empty() { return }
+    s.hunt.has_spare = true
+    s.hunt.is_busy = true
+    s.hunt.id += 1
+    s.wishes.push(.Find { job: .Files { id: s.hunt.id, dir: s.hunt.dir.clone(), all: true, is_home: false } })
+}
+
+/// The normal files first, and only without a match among them the others.
+fn App.search_files(mut s: App) {
+    if s.hunt.shows_spare {
+        std.mem.swap(mut s.picker, mut s.spare)
+        s.hunt.shows_spare = false
+    }
+    s.search_picker()
+    if !(s.dialog is .Pick { use } && use is .File) { return }
+    s.look_everywhere()
+    if s.hunt.has_spare && !s.hunt.is_busy && s.picker.shown.is_empty() {
+        std.mem.swap(mut s.picker, mut s.spare)
+        s.hunt.shows_spare = true
+        s.search_picker()
+    }
+}
+
+pub fn App.hunts(s: App) -> bool { if s.dialog is .Pick { use } { use is .File || use is .Text { .. } } else { false } }
+
+/// What stands in an empty list.
+pub fn App.pick_empty(s: App) -> str {
+    if !s.picker.shown.is_empty() { return "" }
+    if s.hunt.is_busy { return "Searching ..." }
+    if !s.finds_text() { "No files found" } else if s.line.text.trim().len() < 2 { "" } else { "No line has all of these words" }
+}
+
+/// The number at the field.
+pub fn App.pick_count(s: App) -> str {
+    if s.hunt.is_busy { return "…" }
+    if !s.finds_text() { return "${s.picker.shown.len()}/${s.picker.rows.len()}" }
+    let files = s.picker.rows.len().saturating_sub(s.hits)
+    if s.picker.rows.is_empty() { "" } else { "${s.hits}${if s.hits >= tang.finder.HITS_MAX { "+" } else { "" }} in $files" }
 }
 
 /// Leaves the picker, back to where it was opened.
@@ -179,14 +366,43 @@ fn App.leave_picker(mut s: App) {
 }
 
 fn App.confirm_picker(mut s: App) {
-    let path = s.picker.path()
+    let path = s.picked_path()
+    let line = if s.picker.row() is .Some(r) { r.line } else { 0 }
     let .Pick { use } = s.dialog else { return }
     if path.is_empty() { return }
     let was = use.clone()
     s.dialog = .Nothing
     match was {
-        .Open => s.wishes.push(.Show { path })
+        .Open | .File => s.wishes.push(.Show { path })
+        .Text { for_agents } => if for_agents { s.apps.agents.open_file(path, line) } else {
+            s.use_path(path)
+            s.apps.editor.show_line(path, line, s.words())
+            s.switch_to(.Editor)
+        }
         .Target { sources, is_copy } => s.open_transfer(sources, is_copy, path)
+    }
+}
+
+fn App.query_changed(mut s: App) {
+    if s.finds_text() { s.ask_hunt() } else { s.search_files() }
+}
+
+/// With Cmd.
+fn App.picker_command(mut s: App, ch: str) {
+    let hunts = s.hunts()
+    match ch {
+        "e" => { let text = s.picked_path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
+        "n" if hunts => {
+            s.hunt.all = !s.hunt.all
+            s.say(if s.hunt.all { "Hidden and ignored files are searched too" } else { "Without hidden and ignored files" })
+            s.ask_hunt()
+        }
+        "t" if hunts => {
+            s.hunt.dir = s.home.clone()
+            s.pick_title = if s.finds_text() { "Find text in ~" } else { "Find file in ~" }
+            s.ask_hunt()
+        }
+        _ => {}
     }
 }
 
@@ -194,12 +410,12 @@ fn App.picker_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     match key {
         .Enter => s.confirm_picker()
         .Escape => s.leave_picker()
-        .Up => { let at = s.picker.at.saturating_sub(1); s.pick_row(at) }
-        .Down => { let at = s.picker.at + 1; s.pick_row(at) }
+        .Up => { s.picker.move_by(-1); s.picked_row() }
+        .Down => { s.picker.move_by(1); s.picked_row() }
         _ => {
             let before = s.line.text.clone()
             s.line.key(key, mods)
-            if before != s.line.text { s.search_picker() }
+            if before != s.line.text { s.query_changed() }
         }
     }
 }
@@ -208,35 +424,27 @@ fn App.picker_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 fn App.settle_side(mut s: App, dt: f32) -> bool {
     let at = s.side_areas()
     let preview_h = s.side.preview_h()
-    if s.dialog is .Transfer { .. } {
+    if s.has_path() {
         let moved = s.side.files.settle(at.list, at.preview, preview_h, dt)
         s.side.inner.scroll = s.side.files.line * LINE
         return moved
     }
     let _ = s.side.files.settle(at.list, at.preview, preview_h, dt)
     s.side.inner.scroll = s.side.files.line * LINE
-    let most = std.f32.max(s.picker.shown.len().to_f32() * SIDE_ROW - at.list.h, 0.0)
-    let to = std.f32.max(std.f32.min((s.picker.at.to_f32() + 0.5) * SIDE_ROW - at.list.h / 2.0, most), 0.0)
-    if s.picker_free { to = std.f32.max(std.f32.min(s.picker.scroll, most), 0.0) }
-    let gap = to - s.picker.scroll
-    if gap == 0.0 { return false }
-    s.picker.scroll = if gap.abs() < 0.5 { to } else { s.picker.scroll + gap * (1.0 - std.f32.exp(-18.0 * std.f32.min(dt, 0.02))) }
-    true
+    s.picker.settle(at.list.h, dt)
 }
 
 pub fn picker_bar(s: App) -> Option<Bar> {
     let list = s.side_areas().list
-    bar(ui.Rect.new(list.x + list.w + 2.0, list.y, 6.0, list.h), s.picker.shown.len().to_f32() * SIDE_ROW, s.picker.scroll)
+    bar(ui.Rect.new(list.x + list.w + 2.0, list.y, 6.0, list.h), s.picker.height(), s.picker.scroll)
 }
 
 fn App.side_down(mut s: App, x: f32, y: f32, clicks: u32) {
     let at = s.side_areas()
     if !inside(at.list, x, y) { return }
     if s.dialog is .Pick { .. } {
-        let row = ((y - at.list.y + s.picker.scroll) / SIDE_ROW).to_u64()
-        if row >= s.picker.shown.len() { return }
-        s.pick_row(row)
-        s.picker_free = true
+        if !s.picker.click(y - at.list.y) { return }
+        s.picked_row()
         if clicks == 2 { s.confirm_picker() }
         return
     }
@@ -245,6 +453,10 @@ fn App.side_down(mut s: App, x: f32, y: f32, clicks: u32) {
     let row = s.side.files.row_at(below)
     s.side.files.pick(row)
     s.side.files.is_free = true
+    if s.dialog is .Jump {
+        if clicks == 2 { s.confirm_jump() }
+        return
+    }
     s.side_selected = true
     // A directory becomes the target, without going into it.
     if s.side.files.kind() == .Directory { s.line = Line.of("${s.side.files.path()}/") }
@@ -253,8 +465,7 @@ fn App.side_down(mut s: App, x: f32, y: f32, clicks: u32) {
 fn App.side_wheel(mut s: App, x: f32, y: f32, dy: f32) {
     let at = s.side_areas()
     if inside(at.preview, x, y) { s.side.files.line += dy / LINE } else if s.dialog is .Pick { .. } {
-        s.picker_free = true
-        s.picker.scroll += dy
+        s.picker.wheel(dy)
     } else {
         s.side.files.is_free = true
         s.side.files.scroll += dy
@@ -314,9 +525,8 @@ fn App.help_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 fn App.settle_help(mut s: App, dt: f32) -> bool {
     let most = std.f32.max(help_h(s.help()) - s.help_view().h, 0.0)
     s.help_to = std.f32.max(std.f32.min(s.help_to, most), 0.0)
-    let gap = s.help_to - s.help_scroll
-    if gap == 0.0 { return false }
-    s.help_scroll = if gap.abs() < 0.5 { s.help_to } else { s.help_scroll + gap * (1.0 - std.f32.exp(-18.0 * std.f32.min(dt, 0.02))) }
+    if s.help_to == s.help_scroll { return false }
+    s.help_scroll = tang.pick.glide(s.help_scroll, s.help_to, dt)
     true
 }
 
@@ -361,7 +571,7 @@ pub fn App.buttons(s: App) -> Option<(ui.Rect, ui.Rect, str)> {
 /// The mouse in a dialog. Beside it, the dialog is closed like with Escape.
 fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
     if !inside(s.dialog_box(), x, y) {
-        if s.dialog is .Transfer { .. } { s.dialog = .Nothing } else { s.dialog_key(.Escape, ui.Mods {}) }
+        if s.has_path() { s.dialog = .Nothing } else { s.dialog_key(.Escape, ui.Mods {}) }
         return
     }
     if s.has_side() {

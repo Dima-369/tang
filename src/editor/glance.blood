@@ -10,6 +10,45 @@ pub struct Glance {
     rows: Vec<u64> = []
     made_w: f32 = 0.0
     made_tab: f32 = 0.0
+    /// The line which was found with its words, the first one is 1.
+    aim_line: u64 = 0
+    aim_words: Vec<str> = []
+    aims: bool = false
+    /// Where the preview has to scroll to, the program takes it.
+    pub goes_to: Option<f32> = .None
+}
+
+/// Where the words are in this line.
+priv fn hits(text: tang.editor.buffer.Buffer, line: u64, words: Vec<str>) -> Vec<tang.editor.vim.Hit> {
+    let out: Vec<tang.editor.vim.Hit> = []
+    if line == 0 || line > text.lines() { return out }
+    let from = text.start_of(line - 1)
+    let low = std.text.ascii_lower_str(text.text(from, std.num.min(text.line_end(from), from + 20_000)))
+    for w in words {
+        let at: u64 = 0
+        while at + w.len() <= low.len() {
+            let k = at + (std.text.find(low[at..low.len()], w) catch { _ => break })
+            out.push(tang.editor.vim.Hit { from: from + k, to: from + k + w.len(), line: line - 1, begin: from })
+            at = k + w.len()
+        }
+    }
+    out
+}
+
+/// The first of them, else the start of the line.
+pub fn first_hit(text: tang.editor.buffer.Buffer, line: u64, words: Vec<str>) -> u64 {
+    let best: Option<u64> = .None
+    for h in hits(text, line, words) { if best is .None || h.from < (best ?? 0) { best = .Some(h.from) } }
+    best ?? text.start_of(line.saturating_sub(1))
+}
+
+/// Shows this line in the middle, with its words marked. Without a line nothing is marked.
+pub fn Glance.look_at(mut g: Glance, line: u64, words: Vec<str>) {
+    if g.aim_line == line && g.aim_words == words { return }
+    g.vim.marks = hits(g.vim.text, line, words)
+    g.aims = line > 0
+    g.aim_line = line
+    g.aim_words = words.clone()
 }
 
 pub fn Glance.of(path: str, data: [u8]) -> Glance {
@@ -29,7 +68,11 @@ pub fn area_of(preview: ui.Rect) -> ui.Rect {
 pub fn Glance.height(g: Glance) -> f32 { g.rows.len().to_f32() * tang.editor.vim.ROW + tang.editor.vim.PAD * 2.0 + EDGE * 2.0 }
 
 /// The rows are made again, because letters have another width.
-pub fn Glance.forget(mut g: Glance) { g.made_w = 0.0 }
+pub fn Glance.forget(mut g: Glance) {
+    g.made_w = 0.0
+    // The line may be at another row.
+    if !(g.goes_to is .None) { g.aims = true }
+}
 
 /// Scrolls to `line`, counted in rows.
 pub fn Glance.place(mut g: Glance, faces: tang.editor.vim.Faces, preview: ui.Rect, line: f32) {
@@ -43,7 +86,16 @@ pub fn Glance.place(mut g: Glance, faces: tang.editor.vim.Faces, preview: ui.Rec
         g.rows = move rows
     }
     let most = std.f32.max((g.height() - preview.h) / tang.editor.vim.ROW, 0.0)
-    let at = std.f32.max(std.f32.min(line, most), 0.0)
+    let to = line
+    if g.aims {
+        g.aims = false
+        let start = g.vim.text.start_of(g.aim_line - 1)
+        let k: u64 = 0
+        while k + 1 < g.rows.len() && g.rows[k + 1] <= start { k += 1 }
+        to = std.f32.max(std.f32.min(k.to_f32() - preview.h / tang.editor.vim.ROW / 2.0 + 1.0, most), 0.0)
+        g.goes_to = .Some(to)
+    }
+    let at = std.f32.max(std.f32.min(to, most), 0.0)
     let i = std.num.min(at.to_u64(), g.rows.len().saturating_sub(1))
     g.vim.top = if g.rows.is_empty() { 0 } else { g.rows[i] }
     g.vim.hidden = (at - i.to_f32()) * tang.editor.vim.ROW
