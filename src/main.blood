@@ -728,6 +728,9 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>
 priv fn fresh_term(sh: ui.Window) -> ui.terminal.PaneState needs { ui.WindowHost } {
     let term = ui.terminal.PaneState.new(30, 90, .Dark)
     term.set_metrics(metrics(sh), FONT_PT)
+    let none: Vec<ui.terminal.PaneAction> = []
+    term.feed(tang.agents.LOOK, 0, mut none)
+    term.feed(tang.agents.BRIGHT, 0, mut none)
     term
 }
 
@@ -827,6 +830,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: tan
     let frames: Vec<f32> = []
     let was_moving = false
     let rested = true
+    let was_typing = true
     let term_w: f32 = 0.0
     let term_h: f32 = 0.0
     loop {
@@ -893,6 +897,13 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: tan
                         lively = 30
                     }
                 }
+            }
+            let types = d.app.types_in_terminal && d.app.program() == .Terminal
+            if types != was_typing {
+                was_typing = types
+                let none: Vec<ui.terminal.PaneAction> = []
+                d.term.feed(if types { tang.agents.BRIGHT } else { tang.agents.DULL }, now, mut none)
+                changed = true
             }
             let (moved, lives) = run_term(mut d, mut shells[0], sh, mut room, now)
             changed = moved || changed
@@ -963,7 +974,6 @@ priv fn follow_sun(mut d: tang.paint.Desk, mut sh: ui.Window, settings: tang.set
     if is_light == d.app.look.is_light { return false }
     d.app.look.is_light = is_light
     let _ = sh.set_theme(if is_light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
-    d.term.set_theme(if is_light { ui.terminal.ThemeKind.Light } else { ui.terminal.ThemeKind.Dark })
     // They are drawn again in the other colors.
     for (_, image) in d.icons.entries() { sh.release_image(image) }
     d.icons.clear()
