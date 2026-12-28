@@ -292,28 +292,32 @@ uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap
     }
 }
 
-// A window without a frame gets no keys unless it says so.
-@interface FxBorderless : NSWindow
-@end
-@implementation FxBorderless
-- (BOOL)canBecomeKeyWindow { return YES; }
-- (BOOL)canBecomeMainWindow { return YES; }
-@end
+static __weak NSWindow *borderless;
+
+// A window without a frame gets no keys unless it says so. The class of the window can not be changed, AppKit observes it.
+static void allow_keys(SEL name) {
+    Method method = class_getInstanceMethod(NSWindow.class, name);
+    BOOL (*before)(id, SEL) = (BOOL(*)(id, SEL))method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^BOOL(NSWindow *window) {
+        return window == borderless || before(window, name);
+    }));
+}
 
 void fx_place_window(int32_t is_half) {
     @autoreleasepool {
-        for (NSWindow *window in NSApp.windows) {
-            if ([window isMemberOfClass:NSWindow.class] && (window.styleMask & NSWindowStyleMaskTitled)) {
-                object_setClass(window, FxBorderless.class);
-                window.styleMask = NSWindowStyleMaskBorderless | NSWindowStyleMaskMiniaturizable;
-                window.hasShadow = NO;
-                [window makeFirstResponder:window.contentView];
-                if (NSApp.isActive) [window makeKeyAndOrderFront:nil];
-            }
-            if (![window isKindOfClass:FxBorderless.class]) continue;
-            NSRect at = (window.screen ?: NSScreen.mainScreen).visibleFrame;
-            if (is_half) at.size.width = floor(at.size.width / 2);
-            [window setFrame:at display:YES];
+        if (!borderless) {
+            for (NSWindow *window in NSApp.windows) if (window.styleMask & NSWindowStyleMaskTitled) { borderless = window; break; }
+            if (!borderless) return;
+            allow_keys(@selector(canBecomeKeyWindow));
+            allow_keys(@selector(canBecomeMainWindow));
+            NSResponder *had_keys = borderless.firstResponder;
+            borderless.styleMask = NSWindowStyleMaskBorderless | NSWindowStyleMaskMiniaturizable;
+            borderless.hasShadow = NO;
+            [borderless makeFirstResponder:had_keys];
+            if (borderless.visible) [borderless makeKeyAndOrderFront:nil];
         }
+        NSRect at = (borderless.screen ?: NSScreen.mainScreen).visibleFrame;
+        if (is_half) at.size.width = floor(at.size.width / 2);
+        [borderless setFrame:at display:YES];
     }
 }
