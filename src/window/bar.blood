@@ -1,9 +1,11 @@
 /// The modeline of Kotlin Explorer, at the bottom of the window.
 namespace tang.bar
 
-pub const H: f32 = 30.0
-priv const GAP: f32 = 24.0
-priv const ICON: f32 = 15.0
+pub const H: f32 = 32.0
+priv const GAP: f32 = 22.0
+/// The title of a song and the counts.
+priv const FONT: ui.Font = ui.Font { size_pt: 16.0, face: tang.paint.TEXT }
+priv const ICON: f32 = 18.0
 priv const FUCHSIA: u32 = 0xED6AFF
 /// The colors are those of `tang.paint`.
 pub const HELP: str = "help D1D5DC"
@@ -19,10 +21,10 @@ pub fn place(item: Item, s: tang.app.App) -> ui.Rect {
     let y = h - H
     let sound = sound_w(s)
     match item {
-        .Moon => ui.Rect.new(w - 28.0, y, 20.0, H)
-        .Help => ui.Rect.new(w - 28.0 - GAP - ICON, y, ICON, H)
-        .Chess => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0, y, ICON, H)
-        .Agents => { let all = agents_w(s.apps.agents); ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0 - GAP - all, y, all, H) }
+        .Moon => ui.Rect.new(w - 32.0, y, 24.0, H)
+        .Help => ui.Rect.new(w - 32.0 - GAP - ICON, y, ICON, H)
+        .Chess => ui.Rect.new(w - 32.0 - (GAP + ICON) * 2.0, y, ICON, H)
+        .Agents => { let all = agents_w(s.apps.agents); ui.Rect.new(w - 32.0 - (GAP + ICON) * 2.0 - GAP - all, y, all, H) }
         // Only while there is something new. Without agents it is right beside the knight.
         .Feeds => { let left = (if agents_w(s.apps.agents) > 0.0 { place(.Agents, s) } else { place(.Chess, s) }).x - GAP; ui.Rect.new(left - ICON, y, if s.apps.feeds.has_new() { ICON } else { 0.0 }, H) }
         .Sound => ui.Rect.new(8.0, y, sound, H)
@@ -74,9 +76,9 @@ pub fn cut(text: str, most: u64) -> str {
 pub fn sound_icons(p: tang.sound.Player) -> Vec<(str, f32)> {
     let plays = p.state == .Playing
     let color = if plays { "ED6AFF" } else { "7D8086" }
-    let out: Vec<(str, f32)> = [(if !plays { "circle-pause $color" } else if p.is_quiet { "volume-1 $color" } else { "volume-2 $color" }, 18.0f32)]
-    if p.is_random { out.push(("shuffle $color", 14.0f32)) }
-    if p.loops { out.push(("refresh-cw $color", 16.0f32)) }
+    let out: Vec<(str, f32)> = [(if !plays { "circle-pause $color" } else if p.is_quiet { "volume-1 $color" } else { "volume-2 $color" }, 20.0f32)]
+    if p.is_random { out.push(("shuffle $color", 16.0f32)) }
+    if p.loops { out.push(("refresh-cw $color", 18.0f32)) }
     out
 }
 
@@ -113,17 +115,17 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App)
         let name = tang.files.last(s.sound.path)
         let end = std.text.rfind(name, ".") catch { _ => name.len() }
         let text = "${short(name[0..end].clone(), 45)}   ${tang.sound.clock(s.sound.at)} / ${tang.sound.clock(s.sound.all)}"
-        tang.paint.write(mut v, look, text, ui.Rect.new(x, y + 6.0, std.f32.max(8.0 + sound_w(s) - x, 1.0), 18.0), if s.sound.state == .Playing { FUCHSIA } else { tang.paint.DIM })
+        tang.paint.write(mut v, look, text, ui.Rect.new(x, y + 6.0, std.f32.max(8.0 + sound_w(s) - x, 1.0), 20.0), if s.sound.state == .Playing { FUCHSIA } else { tang.paint.DIM }, FONT)
     }
     if s.spotify.track() is .Some(t) {
         let at = place(.Spotify, s)
         let title = if t.artist.is_empty() { t.name.clone() } else { "${t.name} · ${t.artist}" }
         let text = "${short(title, 60)}   ${tang.sound.clock(s.spotify.place(s.now))} / ${tang.sound.clock(t.all)}"
-        tang.paint.write(mut v, look, text, ui.Rect.new(at.x + 24.0, y + 6.0, std.f32.max(at.w - 24.0, 1.0), 18.0), if t.is_playing { tang.paint.WHITE } else { tang.paint.DIM })
+        tang.paint.write(mut v, look, text, ui.Rect.new(at.x + 28.0, y + 6.0, std.f32.max(at.w - 28.0, 1.0), 20.0), if t.is_playing { tang.paint.WHITE } else { tang.paint.DIM }, FONT)
     }
     draw_agents(mut v, look, s.apps.agents, place(.Agents, s))
     let at = place(.Moon, s)
-    tang.paint.write(mut v, look, moon(s.today), ui.Rect.new(at.x, at.y + 6.0, at.w + 6.0, 18.0), tang.paint.WHITE)
+    tang.paint.write(mut v, look, moon(s.today), ui.Rect.new(at.x, at.y + 6.0, at.w + 6.0, 20.0), tang.paint.WHITE, ui.Font { size_pt: 16.0 })
 }
 
 @derive(Copy, Eq) pub enum Sign { Unread, Works, Background, Done }
@@ -140,15 +142,15 @@ pub fn signs(s: tang.agents.State) -> Vec<(Sign, u64)> {
     out
 }
 fn sign_w(sign: Sign, n: u64) -> f32 {
-    let icon: f32 = match sign { .Unread => 9.0, .Background => 15.0, _ => LOGO }
-    if n == 0 { icon } else { icon + 4.0 + "$n".len().to_f32() * 9.0 }
+    let icon: f32 = match sign { .Unread => 10.0, .Background => 17.0, _ => LOGO }
+    if n == 0 { icon } else { icon + 4.0 + "$n".len().to_f32() * 10.0 }
 }
 fn agents_w(s: tang.agents.State) -> f32 {
     let w: f32 = 0.0
     for (sign, n) in signs(s) { w += sign_w(sign, n) + (if w > 0.0 { 10.0 } else { 0.0 }) }
     w
 }
-priv const LOGO: f32 = 16.0
+priv const LOGO: f32 = 18.0
 priv const CLAUDE: str = "claude FE9A00"
 priv const CLAUDE_DONE: str = "claude 99A1AF"
 
@@ -156,11 +158,11 @@ fn draw_agents(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.agent
     let x = at.x
     for (sign, n) in signs(s) {
         let all = sign_w(sign, n)
-        let digits = "$n".len().to_f32() * 9.0
+        let digits = "$n".len().to_f32() * 10.0
         let color = if sign == .Background { tang.paint.DIM } else { tang.paint.AMBER }
-        if sign == .Unread { tang.paint.fill(mut v, look, ui.Rect.new(x, at.y + H / 2.0 - 4.5, 9.0, 9.0), color, 4.5) }
-        if sign == .Background { tang.paint.write(mut v, look, "⏳", ui.Rect.new(x, at.y + 7.0, 20.0, 18.0), color, ui.Font { size_pt: 12.0 }) }
-        if n > 0 { tang.paint.write(mut v, look, "$n", ui.Rect.new(x + all - digits, at.y + 6.0, digits + 6.0, 18.0), color) }
+        if sign == .Unread { tang.paint.fill(mut v, look, ui.Rect.new(x, at.y + H / 2.0 - 5.0, 10.0, 10.0), color, 5.0) }
+        if sign == .Background { tang.paint.write(mut v, look, "⏳", ui.Rect.new(x, at.y + 7.0, 22.0, 18.0), color, ui.Font { size_pt: 14.0 }) }
+        if n > 0 { tang.paint.write(mut v, look, "$n", ui.Rect.new(x + all - digits, at.y + 6.0, digits + 6.0, 20.0), color, FONT) }
         x += all + 10.0
     }
 }
@@ -170,7 +172,7 @@ pub fn draw_icons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: tang.pa
     let x: f32 = 8.0
     if d.app.spotify.track() is .Some(_) {
         let at = place(.Spotify, d.app)
-        tang.paint.icon(mut v, d, "bar-spotify", clip, ui.Rect.new(at.x, clip.y + (H - 18.0) / 2.0, 18.0, 18.0), logo(d.app.spotify))
+        tang.paint.icon(mut v, d, "bar-spotify", clip, ui.Rect.new(at.x, clip.y + (H - 20.0) / 2.0, 20.0, 20.0), logo(d.app.spotify))
     }
     for (key, side) in sound_icons(d.app.sound) {
         if !shows_sound(d.app) { break }
