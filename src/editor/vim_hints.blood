@@ -1,0 +1,67 @@
+/// The hints of `l`: keys on all places with a letter, to jump there.
+namespace tang.editor.vim
+
+const HINT_GAP: f32 = 24.0
+const HINTS: str = "cdeghjkmnopqrtuvx"
+
+fn Vim.end_jump(mut v: Vim) {
+    v.jump = .Off
+    v.targets.clear()
+}
+
+fn Vim.find_targets(mut v: Vim, faces: Faces, ch: str) {
+    let face = v.face(faces)
+    let wanted = std.text.lower(ch)
+    let (rows, first) = v.seen(faces)
+    let all: Vec<Target> = []
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let d = v.text.slice(r.from, r.to)
+        let x: f32 = 0.0
+        let last: f32 = -1.0e6
+        let k: u64 = 0
+        while k < d.len() {
+            let g = tang.editor.face.glyph_at(d, k)
+            let is_it = std.text.lower(std.text.from_utf8_lossy(d.view_of()[k..k + g.len])) == wanted
+            if is_it && x - last >= HINT_GAP {
+                all.push(Target { at: r.from + k, x, y: first + i.to_f32() * ROW })
+                last = x
+            }
+            x += face.width(g, x)
+            k += g.len
+        }
+    }
+    if all.is_empty() { v.end_jump(); v.say("No occurrences of '$ch' found", true) } else if all.len() == 1 {
+        let to = all[0].at
+        v.end_jump()
+        v.go(to)
+    } else {
+        v.targets = move all
+        v.jump = .Hint { typed: "" }
+    }
+}
+
+/// The keys of the hint `i` of `n`, none when there are too many.
+pub fn hint(i: u64, n: u64) -> str {
+    let k = HINTS.len()
+    if i >= k * k { return "" }
+    let last = HINTS[i % k..i % k + 1].clone()
+    if n <= k { last } else { "${HINTS[i / k..i / k + 1]}$last" }
+}
+
+fn Vim.pick_target(mut v: Vim, all: str) {
+    let typed = std.text.ascii_lower_str(all)
+    let is_start = false
+    for i in 0..v.targets.len() {
+        let keys = hint(i, v.targets.len())
+        if keys == typed {
+            let to = v.targets[i].at
+            v.end_jump()
+            v.go(to)
+            return
+        }
+        if keys.starts_with(typed) { is_start = true }
+    }
+    if !is_start { v.say("No such hint: $typed", true) }
+    v.jump = .Hint { typed: if is_start { typed } else { "" } }
+}

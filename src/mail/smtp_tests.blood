@@ -1,0 +1,36 @@
+namespace tang.mail.smtp_tests
+
+priv fn person(name: str, email: str) -> tang.mail.mime.Address { tang.mail.mime.Address { name: name.clone(), email: email.clone() } }
+
+test "a written mail can be read again" {
+    provide { tang.mail.net.Post } {
+        let text = "Grüße aus Köln, das ist eine lange Zeile mit Umlauten äöü und = Zeichen, die umgebrochen werden muss.\n.\n.punkt \nEnde"
+        let d = tang.mail.smtp.Draft {
+            from: person("Jörg", "a@example.org"), to: [person("Muster, Erika", "e@example.org"), person("", "x@example.org")], bcc: [person("", "secret@example.org")]
+            subject: "Übung mit einem wirklich langen Betreff, der über mehrere kodierte Wörter gehen muss 🎉", text: text.clone(), answers: "<1@x>", refs: ["<0@x>"]
+        }
+        let mail = tang.mail.smtp.mail(d, 1_800_000_000, "id@example.org")
+        assert !mail.contains("secret@")
+        for line in mail.split("\r\n") { assert line.len() <= 100 }
+        let data = std.bytes.of_str(mail)
+        let (heads, _) = tang.mail.mime.headers(data.view_of(), 0, data.len())
+        assert tang.mail.mime.words(tang.mail.mime.header(heads, "Subject")) == d.subject
+        let to = tang.mail.mime.addresses(tang.mail.mime.header(heads, "To"))
+        assert to.len() == 2 && to[0].name == "Muster, Erika" && to[1].email == "x@example.org"
+        assert tang.mail.mime.addresses(tang.mail.mime.header(heads, "From"))[0].name == "Jörg"
+        assert (tang.mail.mime.date(tang.mail.mime.header(heads, "Date")) ?? 0) == 1_800_000_000
+        assert tang.mail.mime.ids(tang.mail.mime.header(heads, "References")).len() == 2
+        assert tang.mail.mime.body(data.view_of()).plain.replace("\r\n", "\n").trim() == text
+        assert tang.mail.smtp.stuffed(mail).contains("\r\n..\r\n..punkt")
+    }
+}
+
+test "no line end gets into a header" {
+    let d = tang.mail.smtp.Draft { from: person("A\r\nBcc: x@y.z", "a@example.org"), to: [person("", "b@example.org")], subject: "Hi\r\nBcc: evil@example.org" }
+    assert !tang.mail.smtp.mail(d, 0, "i").contains("\nBcc:")
+}
+
+test "addresses" {
+    assert tang.mail.smtp.is_address("a.b+c@example.org")
+    for bad in ["", "a", "@b", "a@", "a@b>\r\nDATA", "a b@c", "ä@example.org"] { assert !tang.mail.smtp.is_address(bad) }
+}

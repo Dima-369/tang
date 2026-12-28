@@ -1,0 +1,221 @@
+/// What the keys do to the text and to the selection.
+namespace tang.editor.vim
+
+fn Vim.delete_all(mut v: Vim) {
+    v.begin()
+    v.change(0, v.text.len(), [])
+    v.go(0)
+}
+
+fn Vim.delete_left(mut v: Vim) {
+    if v.cursor == 0 || (v.is_one_line && v.text.byte(v.cursor - 1) == '\n') { return }
+    let from = tang.editor.words.left_of(v.text, v.cursor)
+    v.begin()
+    v.change(from, v.cursor, [])
+    v.go(from)
+}
+
+fn Vim.delete_right(mut v: Vim) {
+    if v.cursor >= v.text.len() || (v.is_one_line && v.text.byte(v.cursor) == '\n') { return }
+    v.begin()
+    v.change(v.cursor, tang.editor.words.right_of(v.text, v.cursor), [])
+    v.goal = .None
+}
+
+fn Vim.delete_word(mut v: Vim) {
+    let to = v.text.len()
+    if tang.editor.words.word_from(v.text, v.cursor) is .Some((_, end)) { to = end }
+    v.begin()
+    v.change(v.cursor, to, [])
+    v.goal = .None
+}
+
+fn Vim.delete_line(mut v: Vim) {
+    let from = v.text.line_begin(v.cursor)
+    let to = v.text.line_end(v.cursor)
+    v.begin()
+    if v.is_one_line || (from == 0 && to == v.text.len()) {
+        v.change(from, to, [])
+        v.go(from)
+    } else if to < v.text.len() {
+        v.change(from, to + 1, [])
+        v.go(from)
+    } else {
+        // The last line has no newline of its own, so the one before it goes.
+        v.change(from - 1, to, [])
+        v.go(v.text.len())
+    }
+}
+
+fn Vim.cut(mut v: Vim) {
+    let .Some((a, z)) = v.selection() else { return }
+    v.wants.push(.Copy { text: v.text.text(a, z), is_quiet: true })
+    v.begin()
+    v.change(a, z, [])
+    v.go(a)
+    v.to_normal()
+}
+
+/// The text of the clipboard, after `Want.Paste`.
+pub fn Vim.paste(mut v: Vim, faces: Faces, text: str) {
+    let (rev, cursor, mode) = (v.rev, v.cursor, v.mode)
+    let t = text.replace("\r\n", "\n").replace("\r", "\n")
+    if v.is_one_line {
+        while t.contains("\n\n") { t = t.replace("\n\n", "\n") }
+        t = t.replace("\n", " ")
+    }
+    let (a, z) = if v.pastes_over { v.selection() ?? (v.cursor, v.cursor) } else { (v.cursor, v.cursor) }
+    v.begin()
+    v.change(a, z, t[0..t.len()])
+    v.go(a + t.len())
+    if v.pastes_over { v.to_normal() }
+    v.pastes_over = false
+    v.settled(faces, rev, cursor, mode)
+}
+
+fn Vim.open_line(mut v: Vim, above: bool) {
+    if v.is_one_line { v.say("Newlines are disallowed", true); return }
+    let at = if above { v.text.line_begin(v.cursor) } else { v.text.line_end(v.cursor) }
+    v.begin()
+    v.change(at, at, b"\n")
+    v.go(if above { at } else { at + 1 })
+}
+
+fn Vim.duplicate(mut v: Vim) {
+    if v.is_one_line { v.say("Newlines are disallowed", true); return }
+    v.end_selection()
+    let from = v.text.line_begin(v.cursor)
+    let end = v.text.line_end(v.cursor)
+    let copy: Vec<u8> = ['\n']
+    v.text.read(from, end, mut copy)
+    v.begin()
+    v.change(end, end, copy)
+    v.go(v.cursor + copy.len())
+}
+
+/// The line goes to the end of the one before, with one space between.
+fn Vim.join_line(mut v: Vim) {
+    let from = v.text.line_begin(v.cursor)
+    if from == 0 || v.is_one_line { return }
+    v.end_selection()
+    let to = from
+    while v.text.byte(to) == ' ' || v.text.byte(to) == '\t' { to += 1 }
+    let a = from - 1
+    while a > 0 && (v.text.byte(a - 1) == ' ' || v.text.byte(a - 1) == '\t') { a -= 1 }
+    let is_empty = a == v.text.line_begin(a) || to == v.text.line_end(to)
+    v.begin()
+    let gap: Vec<u8> = if is_empty { [] } else { [' '] }
+    v.change(a, to, gap)
+    v.go(a)
+}
+
+fn Vim.shift_lines(mut v: Vim, down: bool) {
+    let a = std.num.min(v.cursor, if v.is_visual() { v.anchor } else { v.cursor })
+    let z = std.num.max(v.cursor, if v.is_visual() { v.anchor } else { v.cursor })
+    let from = v.text.line_begin(a)
+    let to = v.text.line_end(z)
+    if (down && to >= v.text.len()) || (!down && from == 0) { return }
+    v.begin()
+    let by: i64 = 0
+    if down {
+        let end = v.text.line_end(to + 1)
+        let line = v.text.slice(to + 1, end)
+        line.push('\n')
+        v.change(to, end, [])
+        v.change(from, from, line)
+        by = line.len().to_i64()
+    } else {
+        let start = v.text.line_begin(from - 1)
+        let line: Vec<u8> = ['\n']
+        v.text.read(start, from - 1, mut line)
+        v.change(to, to, line)
+        v.change(start, from, [])
+        by = -(line.len().to_i64())
+    }
+    v.anchor = (v.anchor.to_i64() + (if v.is_visual() { by } else { 0 })).to_u64()
+    v.go((v.cursor.to_i64() + by).to_u64())
+}
+
+fn swapped(text: str) -> str {
+    let out = ""
+    let d = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < d.len() {
+        let len: u64 = 1
+        while i + len < d.len() && (d[i + len] & 0xC0) == 0x80 { len += 1 }
+        let part = text[i..i + len].clone()
+        let up = std.text.upper(part)
+        // The large ß would be SS.
+        out = "$out${if up == part { std.text.lower(part) } else if std.text.char_count(up) > 1 { part } else { up }}"
+        i += len
+    }
+    out
+}
+
+fn Vim.swap_case(mut v: Vim) {
+    let is_visual = v.is_visual()
+    let (a, z) = v.selection() ?? (v.cursor, tang.editor.words.right_of(v.text, v.cursor))
+    if a == z { return }
+    let before = v.text.text(a, z)
+    let t = swapped(before)
+    if t != before {
+        v.begin()
+        v.change(a, z, t[0..t.len()])
+    }
+    if is_visual { v.to_normal() }
+    v.go(if is_visual { a } else { a + t.len() })
+}
+
+fn Vim.select(mut v: Vim, from: u64, last: u64) {
+    v.mode = .Visual
+    v.anchor = from
+    v.go(last)
+}
+
+/// The next larger part, `node` is the one of the code.
+pub fn Vim.expand(mut v: Vim, faces: Faces, node: Option<(u64, u64)>) {
+    let now = v.selection()
+    let next = tang.editor.words.expand(v.text, v.cursor, now, node)
+    let .Some((from, to)) = next else { return }
+    if v.grown.is_empty() { v.grown.push((v.cursor, v.cursor)) } else if now is .Some(old) { v.grown.push(old) }
+    let (a, z) = (from, tang.editor.words.left_of(v.text, to))
+    v.select(a, z)
+    v.grown_to = .Some((from, to))
+    v.follow(faces)
+}
+
+/// Back the way of `expand`, and from a selection made by hand to the next smaller part around the cursor.
+fn Vim.shrink(mut v: Vim) {
+    let .Some((from, to)) = v.selection() else { return }
+    if v.grown_to != .Some((from, to)) || v.grown.is_empty() { v.wants.push(.Inside { from, to }); return }
+    let last = try v.grown.pop()
+    let .Ok((a, z)) = last else { v.to_normal(); return }
+    if a == z { v.to_normal(); v.go(a) } else { v.select(a, tang.editor.words.left_of(v.text, z)); v.grown_to = .Some((a, z)) }
+}
+
+/// The largest step of `expand` from the cursor which is smaller than the selection. `nodes` are the parts of the code
+/// around the cursor, the smallest first.
+pub fn Vim.shrink_to(mut v: Vim, faces: Faces, nodes: Vec<(u64, u64)>) {
+    let .Some((from, to)) = v.selection() else { return }
+    let steps: Vec<(u64, u64)> = []
+    let now: Option<(u64, u64)> = .None
+    for _ in 0..MAX_PLACES {
+        let (a, z) = now ?? (v.cursor, v.cursor)
+        let node: Option<(u64, u64)> = .None
+        for n in nodes { if node is .None && n.0 <= a && n.1 >= z && n.1 - n.0 > z - a { node = .Some(n) } }
+        now = tang.editor.words.expand(v.text, v.cursor, now, node)
+        let .Some((c, d)) = now else { break }
+        if c <= from && d >= to { break }
+        if c >= from && d <= to { steps.push((c, d)) }
+    }
+    let cursor = v.cursor
+    v.grown.clear()
+    v.grown_to = .None
+    let last = try steps.pop()
+    let .Ok((a, z)) = last else { v.to_normal(); return }
+    v.grown = [(cursor, cursor)]
+    for step in steps { v.grown.push(step) }
+    v.select(a, tang.editor.words.left_of(v.text, z))
+    v.grown_to = .Some((a, z))
+    v.follow(faces)
+}

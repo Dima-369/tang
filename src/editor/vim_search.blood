@@ -1,0 +1,153 @@
+/// The search of `b` with its list over the text.
+namespace tang.editor.vim
+
+/// So much is searched per frame.
+const SEARCH_BYTES: u64 = 500_000
+const MAX_HITS: u64 = 100_000
+/// Shorter searches are not remembered.
+const LEAST_KEPT: u64 = 3
+
+/// From the start again, after the query changed.
+fn Search.restart(mut s: Search) {
+    s.hits.clear()
+    s.at = 0
+    s.done = 0
+    s.line = 0
+    s.is_chosen = false
+}
+
+fn Vim.search_again(mut v: Vim, faces: Faces) {
+    v.search.restart()
+    v.go(v.search.cursor)
+    let _ = v.search_on(faces)
+}
+
+fn Vim.search_letter(mut v: Vim, faces: Faces, ch: str) {
+    v.search.query.type_in(ch)
+    v.search.past = .None
+    v.search_again(faces)
+}
+
+/// The answer to `Want.Past`, `all` begins with the last one.
+pub fn Vim.put_search(mut v: Vim, faces: Faces, all: Vec<str>, older: bool) {
+    if !v.search.is_open || all.is_empty() { return }
+    let to: u64 = match v.search.past { .None => if older { 0 } else { return }, .Some(i) => if older { std.num.min(i + 1, all.len() - 1) } else { i.saturating_sub(1) } }
+    v.search.past = .Some(to)
+    v.search.query = tang.app.Line.of(all[to])
+    v.search_again(faces)
+}
+
+/// The answer to `Want.Field`.
+pub fn Vim.put_field(mut v: Vim, faces: Faces, line: tang.app.Line) {
+    if v.search.is_open {
+        v.search.query = line.clone()
+        v.search_again(faces)
+    } else if v.replace.is_open {
+        v.replace.is_fresh = false
+        if v.replace.in_with { v.replace.with = line.clone() } else { v.replace.query = line.clone() }
+        v.look_now()
+    }
+}
+
+fn Vim.search_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
+    let n = v.search.hits.len()
+    match key {
+        .Space => { v.search_letter(faces, " "); return }
+        .Escape | .Enter => {
+            if key is .Escape { v.go(v.search.cursor) } else if !v.search.query.text.is_empty() {
+                // The next hit behind the cursor may still be in the rest of a large text.
+                while !v.search.is_chosen && (v.search.hits.is_empty() || v.search.hits[v.search.at].to <= v.search.cursor) && v.search_on(faces) {}
+            }
+            v.search.is_open = false
+            let text = v.search.query.text.trim().clone()
+            if std.text.char_count(text) >= LEAST_KEPT { v.wants.push(.Searched { text }) }
+            return
+        }
+        .Up | .Down => if n > 0 {
+            v.search.at = if key is .Up { v.search.at.saturating_sub(1) } else { std.num.min(v.search.at + 1, n - 1) }
+            v.search.is_chosen = true
+            v.go(v.search.hits[v.search.at].from)
+        }
+        .F { n: 3 } => v.wants.push(.Field { title: "Search", line: v.search.query.clone() })
+        .Char { ch } if mods.cmd && ch == 'v' => v.wants.push(.Paste)
+        .Char { ch } if mods.cmd && (ch == 'u' || ch == '9') => v.switch_font()
+        .Char { ch } if mods.ctrl && !mods.cmd => if ch == 'c' || ch == 't' { v.wants.push(.Past { older: ch == 'c' }) }
+        _ => {
+            let before = v.search.query.text.clone()
+            v.search.query.key(key, mods)
+            if v.search.query.text != before { v.search.past = .None; v.search_again(faces) }
+        }
+    }
+}
+
+/// The clipboard into the field.
+pub fn Vim.paste_field(mut v: Vim, faces: Faces, text: str) {
+    let line = text.trim().replace("\n", " ")
+    if v.search.is_open { v.search_letter(faces, line) } else { v.replace_letter(line) }
+}
+
+/// Searches the next part of the text, so that a key never waits for a large one. True when something is new.
+fn Vim.search_on(mut v: Vim, faces: Faces) -> bool {
+    let end = v.text.len()
+    if !v.search.is_open || v.search.done >= end || v.search.hits.len() >= MAX_HITS { return false }
+    let from = v.search.done
+    let stop = if from + SEARCH_BYTES >= end { end } else { std.num.min(v.text.line_end(from + SEARCH_BYTES) + 1, end) }
+    let raw = v.text.slice(from, stop)
+    let words: Vec<Vec<u8>> = []
+    for w in v.search.query.text.split(" ") { if !w.is_empty() { words.push(tang.replace.lowered(w[0..w.len()])) } }
+    if words.is_empty() { v.all_lines(raw, from, stop); return true }
+    let data = tang.replace.lowered(raw)
+    // The rarest would be best, the longest is mostly that.
+    let first: u64 = 0
+    for i in 0..words.len() { if words[i].len() > words[first].len() { first = i } }
+    let counted: u64 = 0
+    let line = v.search.line
+    let i: u64 = 0
+    while tang.replace.find_in(data, words[first], i) is .Some(hit) {
+        line += std.bytes.count_byte(data.view_of()[counted..hit], '\n')
+        counted = hit
+        let begin = hit
+        while begin > 0 && data[begin - 1] != '\n' { begin -= 1 }
+        let stop_line = std.bytes.find_byte(data, hit, data.len(), '\n')
+        let row = data.view_of()[begin..stop_line]
+        let place: Option<(u64, u64)> = .None
+        let has_all = true
+        for w in words {
+            if tang.replace.find_in(row, w, 0) is .Some(k) {
+                let is_before = if place is .Some((p, _)) { k < p } else { true }
+                if is_before { place = .Some((k, k + w.len())) }
+            } else { has_all = false }
+        }
+        if has_all && place is .Some((a, z)) { v.search.hits.push(Hit { from: from + begin + a, to: from + begin + z, line, begin: from + begin }) }
+        i = stop_line
+    }
+    v.search.line = line + std.bytes.count_byte(data.view_of()[counted..], '\n')
+    v.search.done = stop
+    if !v.search.is_chosen && !v.search.hits.is_empty() {
+        let k: u64 = 0
+        while k + 1 < v.search.hits.len() && v.search.hits[k].to <= v.search.cursor { k += 1 }
+        v.search.at = k
+        let at = v.search.hits[k].from
+        if at != v.cursor {
+            v.go(at)
+            v.follow(faces)
+        }
+    }
+    true
+}
+
+/// The lines of this part which are not blank. The cursor stays, only its line is the chosen one.
+fn Vim.all_lines(mut v: Vim, d: Vec<u8>, from: u64, stop: u64) {
+    let i: u64 = 0
+    while i < d.len() {
+        let end = std.bytes.find_byte(d, i, d.len(), '\n')
+        let k = i
+        while k < end && (d[k] == ' ' || d[k] == '\t' || d[k] == '\r') { k += 1 }
+        if k < end { v.search.hits.push(Hit { from: from + i, to: from + i, line: v.search.line, begin: from + i }) }
+        if end < d.len() { v.search.line += 1 }
+        i = end + 1
+    }
+    v.search.done = stop
+    if v.search.is_chosen { return }
+    while v.search.at + 1 < v.search.hits.len() && v.search.hits[v.search.at + 1].begin <= v.search.cursor { v.search.at += 1 }
+}

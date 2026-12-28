@@ -1,0 +1,285 @@
+/// `~/.config/tang/settings.toml`: what belongs to one person, with passwords and API keys. Never in this repository.
+///
+/// Each version which could be read is kept in `backups` beside it. A value like "keychain:NAME" is read from the keychain.
+namespace tang.settings
+
+/// All settings with their explanation are in `src/settings/docs.blood`, the file has only what differs.
+pub const TEMPLATE: str = "# Only what you set yourself. Everything there is stands on the right, w goes there and Enter takes a setting over.\n"
+
+/// `kind` is inbox, trash, sent, all or folder.
+@derive(Eq)
+pub struct EmailFolder { pub name: str, pub kind: str = "folder", pub server: Vec<str> = [], pub is_synced: bool = false, pub is_new: bool = false, pub pill: str = "" }
+@derive(Eq)
+pub struct Email {
+    pub address: str = "", pub password: str = "", pub imap: str = "", pub smtp: str = "", pub user: str = "", pub name: str = "", pub imap_port: u32 = 993, pub smtp_port: u32 = 465
+    pub thread_senders: Vec<str> = []
+    pub folders: Vec<EmailFolder> = []
+}
+pub struct Agents { pub projects: Vec<str> = [], pub command: str = "claude" }
+pub struct Settings {
+    pub email: Email = Email {}
+    pub agents: Agents = Agents {}
+    pub engine: str = "/opt/homebrew/bin/stockfish"
+    pub tab_width: u64 = 4
+    /// Of DeepL, see `secret`.
+    pub deepl: str = ""
+    /// "auto", "light" or "dark".
+    pub mode: str = "auto"
+    pub latitude: f64 = 40.4168
+    pub longitude: f64 = -3.7038
+    pub has_menu_bar: bool = false
+}
+
+pub fn path(home: str) -> str { "${tang.store.dir(home)}/settings.toml" }
+
+struct Fault { line: u64, text: str }
+
+/// Reads the tables and remembers everything which is wrong. It never says a value, that could be a password.
+/// `nth` counts the tables of the same name, from 1.
+struct Reader { source: str, doc: toml.Value, table: str = "", nth: u64 = 1, faults: Vec<Fault> = [] }
+
+fn Reader.fault(mut r: Reader, key: str, text: str) {
+    r.faults.push(Fault { line: line_of(r.source, r.table, key, r.nth), text: text.clone() })
+}
+
+/// What is under a key of the table.
+fn Reader.at(r: Reader, key: str) -> Option<toml.Value> {
+    let .Some(t) = r.doc.get_table(r.table) else { return .None }
+    t.get(key)
+}
+
+fn Reader.open(mut r: Reader, table: str) {
+    r.table = table.clone()
+    if r.doc.get(table) is .Some(v) { if !(v is .Table(_)) { r.fault("", "$table must be a table, [$table]") } }
+}
+
+/// Any other key is a typing mistake.
+fn Reader.close(mut r: Reader) {
+    let .Some(t) = r.doc.get_table(r.table) else { return }
+    let known = keys_of(r.table)
+    if r.table == "email" { known.push("folder") }
+    if t is .Table(entries) {
+        for e in entries { if !known.contains(e.key) { r.fault(e.key, "${e.key} is unknown, there is ${std.text.join(known, ", ")}") } }
+    }
+}
+
+/// What the table of all settings says about a key.
+fn Reader.field(r: Reader, key: str) -> Field { field(r.table, key) ?? Field { table: r.table.clone(), key: key.clone(), kind: .Text, value: "", about: "" } }
+
+fn Reader.text(mut r: Reader, key: str) -> str {
+    let f = r.field(key)
+    let .Some(v) = r.at(key) else { return f.text() }
+    if v is .Str(s) {
+        if f.all.is_empty() || ", ${f.all},".contains(", $s,") { return s.clone() }
+    }
+    r.fault(key, "$key must be ${f.allowed()}")
+    f.text()
+}
+
+fn Reader.whole(mut r: Reader, key: str) -> i64 {
+    let f = r.field(key)
+    let other = std.text.parse_i64(f.value) catch { _ => 0 }
+    let .Some(v) = r.at(key) else { return other }
+    if v is .Int(n) { if n >= f.least && n <= f.most { return n } }
+    r.fault(key, "$key must be ${f.allowed()}")
+    other
+}
+
+/// Also without a decimal point.
+fn Reader.number(mut r: Reader, key: str) -> f64 {
+    let f = r.field(key)
+    let other = std.num.parse_f64(f.value) catch { _ => 0.0 }
+    let .Some(v) = r.at(key) else { return other }
+    let n: Option<f64> = match v { .Float(x) => .Some(x), .Int(k) => .Some(k.to_f64()), _ => .None }
+    if n is .Some(x) { if x >= -f.most.to_f64() && x <= f.most.to_f64() { return x } }
+    r.fault(key, "$key must be ${f.allowed()}")
+    other
+}
+
+fn Reader.texts(mut r: Reader, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(v) = r.at(key) else { return out }
+    if v is .Array(items) {
+        for x in items { if x is .Str(s) { out.push(s.clone()) } }
+        if out.len() == items.len() { return out }
+    }
+    r.fault(key, "$key must be ${r.field(key).allowed()}")
+    []
+}
+
+fn Reader.flag(mut r: Reader, key: str) -> bool {
+    let f = r.field(key)
+    let .Some(v) = r.at(key) else { return f.value == "true" }
+    if v is .Bool(b) { return b }
+    r.fault(key, "$key must be ${f.allowed()}")
+    false
+}
+
+/// The tables written as [[table.key]].
+fn Reader.tables(mut r: Reader, key: str) -> Vec<toml.Value> {
+    let out: Vec<toml.Value> = []
+    let .Some(v) = r.at(key) else { return out }
+    if v is .Array(items) {
+        for x in items { if x is .Table(_) { out.push(x.clone()) } }
+        if out.len() == items.len() { return out }
+    }
+    r.fault(key, "$key must be written as [[${r.table}.$key]]")
+    []
+}
+
+/// The line of a key, for the message.
+priv fn line_of(source: str, table: str, key: str, nth: u64) -> u64 {
+    let seen: u64 = 0
+    let inside = table.is_empty()
+    let n: u64 = 0
+    let head: u64 = 1
+    for l in source.split("\n") {
+        n += 1
+        let line = l.trim()
+        if line.starts_with("[") {
+            let is_it = line.starts_with("[$table]") || line.starts_with("[[$table]]")
+            if is_it { seen += 1 }
+            inside = is_it && seen == nth
+            if inside { head = n }
+        }
+        if !key.is_empty() && inside && (line.starts_with("$key ") || line.starts_with("$key=") || line.starts_with("\"$key\"")) { return n }
+        if key.is_empty() && line.starts_with(table) { return n }
+    }
+    head
+}
+
+/// Everything is checked: the types, the ranges, and that each key exists. The error is the first one in the file.
+pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
+    let r = Reader { source: source.clone(), doc: toml.parse(source)? }
+    if r.doc is .Table(entries) {
+        let names: Vec<str> = []
+        for e in entries { names.push(e.key.clone()) }
+        let known: Vec<str> = []
+        for t in TABLES { if !t.name.contains(".") { known.push(t.name.clone()) } }
+        for name in names {
+            r.table = name.clone()
+            if !known.contains(name) { r.fault("", "$name is unknown, there is ${std.text.join(known, ", ")}") }
+        }
+    }
+    let s = Settings {}
+    r.open("email")
+    s.email = Email {
+        address: r.text("address"), password: r.text("password"), imap: r.text("imap"), smtp: r.text("smtp"), user: r.text("user"), name: r.text("name")
+        imap_port: r.whole("imap_port").to_u32(), smtp_port: r.whole("smtp_port").to_u32(), thread_senders: r.texts("thread_senders")
+    }
+    let folders = r.tables("folder")
+    r.close()
+    for t in folders {
+        // Each one is read like a table of its own.
+        let one = Reader { source: source.clone(), nth: s.email.folders.len() + 1, doc: .Table { entries: [toml.Entry { key: "email.folder", value: t.clone() }] } }
+        one.open("email.folder")
+        let server = one.texts("server")
+        if server.is_empty() { one.fault("server", "server must name at least one folder, like [\"INBOX\"]") }
+        let name = one.text("name")
+        if name.is_empty() && !server.is_empty() { name = server[0].clone() }
+        s.email.folders.push(EmailFolder {
+            name, kind: one.text("kind")
+            is_synced: one.flag("sync"), is_new: one.flag("new"), pill: one.text("pill"), server
+        })
+        one.close()
+        for f in one.faults { r.faults.push(Fault { line: f.line, text: "${f.text} in [[email.folder]] ${s.email.folders.len()}" }) }
+    }
+    r.open("agents")
+    for dir in r.texts("projects") { s.agents.projects.push(if dir.starts_with("~/") { "$home${dir[1..dir.len()]}" } else { dir.clone() }) }
+    s.agents.command = r.text("command")
+    r.close()
+    r.open("chess")
+    s.engine = r.text("engine")
+    r.close()
+    r.open("look")
+    s.mode = r.text("mode")
+    s.latitude = r.number("latitude")
+    s.longitude = r.number("longitude")
+    s.has_menu_bar = r.flag("menu_bar_icons")
+    r.close()
+    r.open("editor")
+    s.tab_width = r.whole("tab_width").to_u64()
+    r.close()
+    r.open("api_keys")
+    s.deepl = r.text("deepl")
+    // Their names are free.
+    if r.doc.get_table("api_keys") is .Some(t) { if t is .Table(entries) { for e in entries { let _ = r.text(e.key) } } }
+    if !r.faults.is_empty() {
+        let first: u64 = 0
+        for i in 1..r.faults.len() { if r.faults[i].line < r.faults[first].line { first = i } }
+        let more = r.faults.len() - 1
+        fail toml.Error { line: r.faults[first].line, col: 1, offset: 0, msg: "${r.faults[first].text}${if more > 0 { " (and $more more)" } else { "" }}" }
+    }
+    s
+}
+
+/// Is this the file, also when it was opened where the link goes to?
+pub fn is_path(path: str) -> bool { path.ends_with("/tang/settings.toml") }
+
+/// What is wrong first in this text and where, for the editor. The place is in bytes.
+pub fn check(source: str) -> Option<(u64, str)> {
+    let .Err(e) = try parse(source, "") else { return .None }
+    let at: u64 = 0
+    for _ in 1..e.line { at = (std.text.find_from(source, "\n", at) catch { _ => source.len() - 1 }) + 1 }
+    let end = std.text.find_from(source, "\n", at) catch { _ => source.len() }
+    // Without a column it is the first letter of the line.
+    if e.col > 1 { at = std.num.min(at + e.col - 1, end) } else { while at < end && (source.byte(at) == ' ' || source.byte(at) == '\t') { at += 1 } }
+    .Some((at, "line ${e.line}: ${e.msg}"))
+}
+
+/// The value itself, or what the keychain has under its name. Never log the result.
+pub fn secret(value: str) -> str needs { tang.mac.Mac } {
+    if !value.starts_with("keychain:") { return value.clone() }
+    let name = value[9..value.len()].clone()
+    let out: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = {
+        let room: [u8] = out.slice_mut(0, out.len())
+        tang.mac.Mac.secret(name[0..name.len()], mut room)
+    }
+    std.text.from_utf8_lossy(out.view_of()[0..n])
+}
+
+/// Read again only after a change, also when the file is a link into the dotfiles.
+pub struct Source { changed: i64 = -1, pub error: str = "" }
+
+/// None when nothing has changed or the file is wrong, `error` then says why. Makes the file when there is none.
+pub fn Source.look(mut s: Source, home: str) -> Option<Settings> needs { std.sys.Fs, tang.mac.Mac } {
+    let file = path(home)
+    let there = std.sys.Fs.exists(file) catch { _ => true }
+    if !there { let _ = tang.store.save(file, TEMPLATE) }
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(file)) catch { _ => return .None }
+    if st.modified.ns == s.changed { return .None }
+    s.changed = st.modified.ns
+    s.error = ""
+    let source = std.text.from_utf8_lossy(std.sys.Fs.read(file) catch { _ => return .None })
+    let made = try parse(source, home)
+    match move made {
+        .Ok(x) => {
+            let copy = "${tang.store.dir(home)}/backups/settings-${st.modified.ns / 1_000_000_000}.toml"
+            if source != TEMPLATE && !(std.sys.Fs.exists(copy) catch { _ => true }) { let _ = tang.store.save(copy, source) }
+            .Some(move x)
+        }
+        .Err(e) => {
+            s.error = "settings.toml, line ${e.line}: ${e.msg}"
+            .None
+        }
+    }
+}
+
+/// What is set now.
+pub struct Live { pub now: Settings = Settings {}, pub deepl: str = "", source: Source = Source {}, looked: u64 = 0 }
+
+const LOOK_NS: u64 = 1_000_000_000
+
+/// In every round, but the file is only looked at once a second. Says what is wrong with it, else nothing.
+pub fn Live.serve(mut l: Live, home: str, now: u64) -> Option<str> needs { std.sys.Fs, std.sys.Env, tang.mac.Mac } {
+    if l.looked != 0 && now - l.looked <= LOOK_NS { return .None }
+    l.looked = now
+    if l.source.look(home) is .Some(next) {
+        l.now = move next
+        l.deepl = if l.now.deepl.is_empty() { std.sys.Env.var("DEEPL_API_KEY") ?? "" } else { secret(l.now.deepl) }
+        return .None
+    }
+    if l.deepl.is_empty() && l.now.deepl.is_empty() { l.deepl = std.sys.Env.var("DEEPL_API_KEY") ?? "" }
+    if l.source.error.is_empty() { .None } else { .Some(std.mem.replace(mut l.source.error, "")) }
+}

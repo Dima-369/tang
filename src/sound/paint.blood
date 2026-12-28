@@ -1,0 +1,141 @@
+/// Draws the player of the sounds and the dialogs of Spotify.
+namespace tang.paint
+
+/// At most 300 wide, a small cover is not made larger.
+fn cover_size(p: tang.shelf.Picture, area: ui.Rect) -> ui.Size {
+    if p.is_broken() { return ui.Size { w: 0.0, h: 0.0 } }
+    let w = std.f32.max(std.f32.min(std.f32.min(300.0, p.w.to_f32() / 2.0), area.w - 24.0), 1.0)
+    ui.Size { w, h: w * p.h.to_f32() / p.w.to_f32() }
+}
+
+pub fn cover_key(path: str) -> str { "cover\n$path" }
+
+fn draw_keys(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, w: f32, rows: Vec<(str, str)>) {
+    for k in 0..rows.len() {
+        let (key, text) = rows[k]
+        let at = y + k.to_f32() * 24.0
+        write(mut v, look, key, ui.Rect.new(x, at, 18.0, 18.0), AMBER, ui.Font { size_pt: 13.0, face: MONO })
+        write(mut v, look, text, ui.Rect.new(x + 20.0, at, w - 24.0, 18.0), INK)
+    }
+}
+
+/// The player of Space -.
+fn draw_sound(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
+    let s = d.app
+    let p = s.sound
+    let (at, pic) = s.sound_box()
+    shaded(mut v, look, "dialog") { mut v =>
+        fill(mut v, look, at, 0x18181B, 12.0)
+        frame(mut v, look, at, RIM, 1.0)
+        let y = at.y + 18.0
+        if !p.path.is_empty() {
+            write(mut v, look, tang.files.stem(tang.files.last(p.path)), ui.Rect.new(at.x + 20.0, y, at.w - 40.0, 22.0), WHITE, ui.Font { size_pt: 17.0, align: .Center })
+            write(mut v, look, "${tang.sound.clock(p.at)} / ${tang.sound.clock(p.all)}", ui.Rect.new(at.x + 20.0, y + 28.0, at.w - 40.0, 22.0), INK, ui.Font { size_pt: 16.0, align: .Center })
+            write(mut v, look, if p.all == 0 { "-%" } else { "${p.at * 100 / p.all}%" }, ui.Rect.new(at.x + 20.0, y + 50.0, at.w - 40.0, 22.0), INK, ui.Font { size_pt: 16.0, align: .Center })
+            y = pic.y + pic.h + 8.0
+            if p.cover_w == 0.0 {
+                y += 26.0
+                fill(mut v, look, ui.Rect.new(at.x + (at.w - 300.0) / 2.0, y, 300.0, 6.0), 0x4A4A4A, 3.0)
+                y += 14.0
+            }
+            write(mut v, look, tang.sound.fish(s.short(p.path)), ui.Rect.new(at.x + 20.0, y, at.w - 40.0, 22.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
+        }
+        let top = at.y + at.h - 186.0
+        let w = (at.w - 40.0) / 3.0
+        draw_keys(mut v, look, at.x + 20.0, top, w, [
+            ("␣", if p.state == .Playing { "Pause" } else { "Play" })
+            ("o", "Pick track in its directory")
+            ("r", "Play random track at random time")
+            ("x", "Stop playback")
+            ("q", "Stop playback and close")
+            ("z", "Show the directory of the track")
+        ])
+        draw_keys(mut v, look, at.x + 20.0 + w, top, w, [
+            ("a", if p.is_random { "Disable random track playing" } else { "Play random tracks non-stop" })
+            ("v", if p.is_quiet { "Change to normal volume" } else { "Change to quiet volume" })
+            ("l", if p.loops { "Disable track looping" } else { "Enable track looping" })
+        ])
+        draw_keys(mut v, look, at.x + 20.0 + w * 2.0, top, w, [
+            ("-", "Seek to random time")
+            ("0", "Seek to start")
+            ("9", "Seek to end")
+            ("n", "Seek forward")
+            ("h", "Seek backward")
+            ("c", "Seek forward more")
+            ("t", "Seek backward more")
+        ])
+        if !p.path.is_empty() {
+            let all = ui.Rect.new(0.0, 0.0, s.w, s.h)
+            if p.cover_w > 0.0 {
+                if d.photos.get(cover_key(p.path)) is .Some(c) { picture(mut v, "cover", all, pic, c.image) }
+            } else {
+                picture(mut v, "tile", all, pic, d.art.tile)
+                picture(mut v, "badge", all, ui.Rect.new(pic.x + pic.w - 42.0, pic.y + pic.h - 42.0, 52.0, 52.0), if p.state == .Playing { d.art.pause } else { d.art.play })
+                let w = 300.0 * p.part()
+                if w > 1.0 { picture(mut v, "bar", all, ui.Rect.new(at.x + (at.w - 300.0) / 2.0, pic.y + pic.h + 34.0, w, 6.0), d.art.bar) }
+            }
+        }
+    }
+}
+
+/// The dialog of the key -.
+fn draw_spotify(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
+    let s = d.app
+    let at = s.spotify_box()
+    let line = ui.Rect.new(at.x + 48.0, at.y + 16.0, at.w - 96.0, 24.0)
+    over_all(mut v, look, at) { mut v =>
+        let pic = s.spotify_cover()
+        if s.spotify.track() is .Some(t) {
+            write(mut v, look, t.name, line, WHITE, ui.Font { size_pt: 17.0, face: ui.FACE_BOLD, align: .Center })
+            write(mut v, look, "${t.artist}  ·  ${t.album}", ui.Rect.new(line.x, at.y + 46.0, line.w, 20.0), INK, ui.Font { size_pt: 15.0, align: .Center })
+            write(mut v, look, "${tang.sound.clock(s.spotify.place(s.now))} / ${tang.sound.clock(t.all)}${if t.is_playing { "" } else { "  (paused)" }}", ui.Rect.new(line.x, at.y + 72.0, line.w, 20.0), WHITE, ui.Font { size_pt: 15.0, align: .Center })
+            if !s.spotify.bridge.from.is_empty() { write(mut v, look, "Playing from ${s.spotify.bridge.from}", ui.Rect.new(line.x, at.y + 98.0, line.w, 18.0), INK, ui.Font { size_pt: 13.0, align: .Center }) }
+            fill(mut v, look, pic, 0x6A7282, 5.0)
+            if !s.spotify.bridge.is_connected { write(mut v, look, "Search and exclude need the Spicetify extension spicetify/tang-bridge.js, it is not connected", ui.Rect.new(at.x + 12.0, pic.y + pic.h + 8.0, at.w - 24.0, 18.0), RED, ui.Font { size_pt: 13.0, align: .Center }) }
+        } else {
+            let text = match s.spotify.now {
+                .Asking => "Asking Spotify…"
+                .Off => "Spotify is not running"
+                .Failed { error } => error.clone()
+                _ => "Spotify plays nothing"
+            }
+            write(mut v, look, text, ui.Rect.new(line.x, at.y + 28.0, line.w, 24.0), WHITE, ui.Font { size_pt: 17.0, align: .Center })
+        }
+        for (key, text, row) in s.spotify_rows() { draw_keys(mut v, look, row.x, row.y + 3.0, row.w, [(key.clone(), text.clone())]) }
+        let all = ui.Rect.new(0.0, 0.0, s.w, s.h)
+        if s.spotify.track() is .Some(t) {
+            let path = s.spotify.cover(t.art)
+            if !path.is_empty() && d.photos.get(cover_key(path)) is .Some(c) { if !c.is_broken() { picture(mut v, "cover", all, pic, c.image) } }
+        }
+        icon(mut v, d, "logo", all, ui.Rect.new(at.x + 12.0, at.y + 12.0, 28.0, 28.0), tang.bar.logo(s.spotify))
+    }
+}
+
+/// What was played before: the query, and below it what it plays.
+fn draw_play(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
+    let s = d.app
+    let at = s.play_place()
+    let l = s.top.picker
+    over_all(mut v, look, at.box) { mut v =>
+        draw_field(mut v, look, at.field, "Play on Spotify", s.top.line, "${l.shown.len()}/${l.rows.len()}", true)
+        draw_foot(mut v, look, at.box, [("⌘ d", "Remove from history"), ("⌘ ↵", "Accept with query")])
+        draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.list.x + at.list.w + 2.0, at.list.y, 6.0, at.list.h), l.height(), l.scroll))
+        cut(mut v, "plays", at.list) { mut v =>
+            let (first, last) = l.in_sight(at.list.h)
+            let all = ui.Rect.new(0.0, 0.0, at.list.w, at.list.h)
+            for k in first..last {
+                let r = l.rows[l.shown[k]]
+                let y = k.to_f32() * l.row_h - l.scroll
+                if k == l.at { fill(mut v, look, ui.Rect.new(0.0, y, at.list.w, l.row_h), SELECTED, 4.0) }
+                write(mut v, look, r.text, ui.Rect.new(60.0, y + 6.0, at.list.w - 70.0, 20.0), INK, NAME)
+                write(mut v, look, r.detail, ui.Rect.new(60.0, y + 27.0, at.list.w - 70.0, 20.0), DIM, NAME)
+            }
+            for k in first..last {
+                let .Some(e) = s.play_entry(k) else { continue }
+                let path = s.spotify.cover(e.imageUrl ?? "")
+                if path.is_empty() { continue }
+                if d.thumbs.get(cover_key(path)) is .Some(c) { if !c.is_broken() { picture(mut v, "cover$k", all, ui.Rect.new(10.0, k.to_f32() * l.row_h - l.scroll + 6.0, 40.0, 40.0), c.image) } }
+            }
+        }
+    }
+}

@@ -1,0 +1,524 @@
+/// The keys of the vim text input, as they are in Kotlin Explorer.
+namespace tang.editor.vim_tests
+
+priv fn faces() -> tang.editor.vim.Faces {
+    tang.editor.vim.Faces { text: tang.editor.face.Face.fixed(0, 10.0), mono: tang.editor.face.Face.fixed(4, 10.0) }
+}
+
+priv fn of(text: str) -> tang.editor.vim.Vim {
+    let v = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
+    v.set_area(faces(), ui.Rect.new(0.0, 0.0, 616.0, 416.0))
+    v
+}
+
+priv fn text(v: tang.editor.vim.Vim) -> str { v.text.text(0, v.text.len()) }
+
+priv fn hit(mut v: tang.editor.vim.Vim, key: ui.KeyIn, cmd: bool = false, shift: bool = false) {
+    let mods = ui.Mods {}
+    mods.cmd = cmd
+    mods.shift = shift
+    v.input(faces(), ui.InputEvent { kind: .Key { key, repeat: false }, x: 0.0, y: 0.0, mods, time_ns: 0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0) })
+}
+
+/// Types letters. `<e>` is Escape, `<n>` Enter, `<b>` Backspace, `<s>` Space, `<u> <d> <l> <r>` the arrows.
+priv fn keys(mut v: tang.editor.vim.Vim, all: str) {
+    let i: u64 = 0
+    while i < all.len() {
+        if all[i..].starts_with("<") && i + 3 <= all.len() {
+            match all[i + 1..i + 2] {
+                "e" => hit(mut v, .Escape)
+                "n" => hit(mut v, .Enter)
+                "b" => hit(mut v, .Backspace)
+                "s" => hit(mut v, .Space)
+                "u" => hit(mut v, .Up)
+                "d" => hit(mut v, .Down)
+                "l" => hit(mut v, .Left)
+                _ => hit(mut v, .Right)
+            }
+            i += 3
+            continue
+        }
+        let n = i + 1
+        while n < all.len() && !std.text.is_char_boundary(all, n) { n += 1 }
+        v.input(faces(), ui.InputEvent { kind: .Text { text: all[i..n].clone() }, x: 0.0, y: 0.0, mods: ui.Mods {}, time_ns: 0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0) })
+        i = n
+    }
+}
+
+priv fn copied(mut v: tang.editor.vim.Vim) -> str {
+    let out = ""
+    for w in std.mem.take(mut v.wants) { if w is .Copy { text, .. } { out = text.clone() } }
+    out
+}
+
+test "c t h n move, d s go to the ends of the line, and Space D and B to those of the text" {
+    let v = of("one two\nthree\n\nlast")
+    keys(mut v, "nnnnn")
+    assert v.cursor == 5
+    keys(mut v, "t")
+    assert v.cursor == 13
+    keys(mut v, "tt")
+    // The column comes back after the empty line.
+    assert v.cursor == 19
+    keys(mut v, "ccc")
+    assert v.cursor == 5
+    keys(mut v, "d")
+    assert v.cursor == 0
+    keys(mut v, "s")
+    assert v.cursor == 7
+    keys(mut v, "n")
+    assert v.cursor == 8
+    keys(mut v, "h")
+    assert v.cursor == 7
+    keys(mut v, "<s>b")
+    assert v.cursor == 19
+    keys(mut v, "<s>d")
+    assert v.cursor == 0
+}
+
+test "words with g and r stop at punctuation, 7 and 9 do not" {
+    let v = of("foo_bar(a) b\n\nnext")
+    keys(mut v, "r")
+    assert v.cursor == 3
+    keys(mut v, "r")
+    assert v.cursor == 4
+    keys(mut v, "9")
+    assert v.cursor == 11
+    keys(mut v, "r")
+    // The empty line is a word.
+    assert v.cursor == 13
+    keys(mut v, "r")
+    assert v.cursor == 14
+    keys(mut v, "g")
+    assert v.cursor == 13
+    keys(mut v, "7")
+    assert v.cursor == 11
+    keys(mut v, "7")
+    assert v.cursor == 0
+}
+
+test "u types, and f takes back each letter" {
+    let v = of("ab")
+    keys(mut v, "nuxy<e>")
+    assert text(v) == "axyb"
+    assert v.mode == .Normal
+    let typed = v.rev
+    keys(mut v, "f")
+    assert text(v) == "axb"
+    keys(mut v, "f")
+    assert text(v) == "ab"
+    assert v.rev == 0
+    assert v.cursor == 1
+    keys(mut v, "FF")
+    assert text(v) == "axyb"
+    assert v.rev == typed
+}
+
+test "q deletes the line, p to the end of the next word, e and [ one letter" {
+    let v = of("one two\nthree\nfour")
+    keys(mut v, "p")
+    assert text(v) == " two\nthree\nfour"
+    keys(mut v, "p")
+    assert text(v) == "\nthree\nfour"
+    keys(mut v, "q")
+    assert text(v) == "three\nfour"
+    keys(mut v, "tq")
+    assert text(v) == "three"
+    assert v.cursor == 5
+    keys(mut v, "e")
+    assert text(v) == "thre"
+    keys(mut v, "d(")
+    assert text(v) == "hre"
+    keys(mut v, "q")
+    assert text(v) == ""
+    keys(mut v, "fffffff")
+    assert text(v) == "one two\nthree\nfour"
+}
+
+test "y selects, j copies, k pastes over it and q cuts" {
+    let v = of("one two")
+    keys(mut v, "ynnj")
+    assert copied(mut v) == "one"
+    assert v.mode == .Normal
+    keys(mut v, "dynnk")
+    assert v.wants.len() == 1
+    v.paste(faces(), "1")
+    assert text(v) == "1 two"
+    assert v.mode == .Normal
+    keys(mut v, "dyq")
+    assert text(v) == " two"
+    assert copied(mut v) == "1"
+    keys(mut v, "f")
+    assert text(v) == "1 two"
+}
+
+test "Space V selects whole lines with their newline" {
+    let v = of("one\ntwo\nthree")
+    keys(mut v, "n<s>vtj")
+    assert copied(mut v) == "one\ntwo\n"
+    keys(mut v, "d<s>vq")
+    assert text(v) == "one\nthree"
+}
+
+test "O and o open a line, Space W H copies it and Space W J joins it" {
+    let v = of("one\ntwo")
+    keys(mut v, "o")
+    assert text(v) == "one\n\ntwo"
+    assert v.cursor == 4
+    assert v.mode == .Normal
+    keys(mut v, "fO")
+    assert text(v) == "\none\ntwo"
+    assert v.cursor == 0
+    keys(mut v, "f")
+    keys(mut v, "dn<s>wh")
+    assert text(v) == "one\none\ntwo"
+    assert v.cursor == 5
+    keys(mut v, "<s>wj")
+    assert text(v) == "one one\ntwo"
+}
+
+test "the arrows shift lines and go to the last changes" {
+    let v = of("one\ntwo\nthree")
+    keys(mut v, "n<d>")
+    assert text(v) == "two\none\nthree"
+    assert v.cursor == 5
+    keys(mut v, "<d>")
+    assert text(v) == "two\nthree\none"
+    keys(mut v, "<d><u><u>")
+    assert text(v) == "one\ntwo\nthree"
+    keys(mut v, "f")
+    assert text(v) == "two\none\nthree"
+    let w = of("a\nb\nc\nd")
+    keys(mut w, "e(ttt(")
+    assert w.cursor == 5
+    keys(mut w, "<l>")
+    assert w.cursor == 0
+    keys(mut w, "<r>")
+    assert w.cursor == 5
+}
+
+test "letters of several bytes stay whole" {
+    let v = of("äö👩‍💻ß")
+    keys(mut v, "nn")
+    assert v.cursor == 4
+    keys(mut v, "(")
+    assert text(v) == "äöß"
+    keys(mut v, "e")
+    assert text(v) == "äß"
+    keys(mut v, "dx")
+    assert text(v) == "Äß"
+    keys(mut v, "uñ<e>f")
+    assert text(v) == "Äß"
+    keys(mut v, "dyxf")
+    assert text(v) == "Äß"
+}
+
+test "x swaps the case and goes on" {
+    let v = of("abC")
+    keys(mut v, "xxx")
+    assert text(v) == "ABc"
+    assert v.cursor == 3
+    keys(mut v, "dynnx")
+    assert text(v) == "abC"
+    assert v.cursor == 0
+}
+
+test "i grows the selection and I goes back" {
+    let v = of("say (\"one two\") now. Then more.\n\nLast.")
+    keys(mut v, "rr")
+    keys(mut v, "nni")
+    assert v.selection() == .Some((6, 9))
+    keys(mut v, "i")
+    let (from, to) = v.selection() ?? (0, 0)
+    assert from == 0 && to > 14
+    keys(mut v, "I")
+    assert v.selection() == .Some((6, 9))
+    keys(mut v, "I")
+    assert v.mode == .Normal
+    assert v.cursor == 8
+    v.expand(faces(), .Some((5, 14)))
+    v.expand(faces(), .Some((5, 14)))
+    // Inside of the quotes first.
+    assert v.selection() == .Some((6, 13))
+    v.expand(faces(), .Some((5, 14)))
+    assert v.selection() == .Some((5, 14))
+}
+
+test "l jumps to a letter, with hints when there are more" {
+    let v = of("alpha beta gamma delta\nz")
+    keys(mut v, "lz")
+    assert v.cursor == 23
+    keys(mut v, "lb")
+    assert v.cursor == 6
+    keys(mut v, "lt")
+    assert v.targets.len() == 2
+    keys(mut v, "d")
+    assert v.targets.is_empty()
+    assert text(v) == "alpha beta gamma delta\nz"
+    assert v.cursor == 20
+    keys(mut v, "lq")
+    assert v.jump is .Off
+}
+
+test "b finds the lines with all words, Escape goes back and Enter stays" {
+    let v = of("red fish\nblue bird\nRed bird\nbird, not red")
+    keys(mut v, "bbird red")
+    assert v.search.hits.len() == 2
+    assert v.cursor == 19
+    hit(mut v, .Down)
+    assert v.cursor == 28
+    hit(mut v, .Escape)
+    assert v.cursor == 0
+    keys(mut v, "bblue<n>")
+    assert v.cursor == 9
+    assert v.mode == .Normal
+    assert !v.search.is_open
+}
+
+priv fn cmd(mut v: tang.editor.vim.Vim, ch: u8) { hit(mut v, .Char { ch: ch.to_u32() }, true) }
+
+test "Cmd R replaces all as one step" {
+    let v = of("cat Cat concat")
+    cmd(mut v, 'r')
+    keys(mut v, "cat")
+    assert v.replace.found.matches.len() == 3
+    assert v.replace.summary() == "3 matches · in 1 line"
+    cmd(mut v, 'e')
+    assert v.replace.found.matches.len() == 2
+    hit(mut v, .Tab)
+    keys(mut v, "dog<n>")
+    assert text(v) == "dog dog concat"
+    keys(mut v, "f")
+    assert text(v) == "cat Cat concat"
+    cmd(mut v, 'r')
+    keys(mut v, "cat")
+    hit(mut v, .Tab)
+    keys(mut v, "x")
+    hit(mut v, .Enter, false, true)
+    assert text(v) == "x Cat concat"
+    assert v.replace.found.matches.len() == 2
+    assert v.replace.is_open
+}
+
+test "Cmd R leaves out what is excluded, knows groups and begins with the last inputs" {
+    let v = of("a1 b2\nc3")
+    cmd(mut v, 'r')
+    cmd(mut v, 'r')
+    keys(mut v, r"(\w)(\d)")
+    hit(mut v, .Tab)
+    keys(mut v, "$$2$$1")
+    hit(mut v, .Down)
+    cmd(mut v, 'd')
+    assert v.replace.excluded.len() == 1
+    assert v.replace.at == 2
+    keys(mut v, "<n>")
+    assert text(v) == "1a b2\n3c"
+    let kept: Option<tang.editor.vim.Kept> = .None
+    for w in v.wants { if w is .Keep { kept: k } { kept = .Some(k.clone()) } }
+    let .Some(k) = kept else { assert false; return }
+    cmd(mut v, 'r')
+    v.remind(k)
+    assert v.replace.options.is_regex
+    assert v.replace.query.text == r"(\w)(\d)"
+    // The field is selected, so the first letter replaces it.
+    keys(mut v, "[")
+    assert v.replace.query.text == "["
+    assert v.replace.found.error.starts_with("Regex: ")
+    keys(mut v, "<n>")
+    assert v.replace.is_open
+}
+
+test "Cmd R in a selection stays there" {
+    let v = of("a a a\na a")
+    keys(mut v, "nnys")
+    cmd(mut v, 'r')
+    assert v.replace.scope == "the selection in line 1"
+    keys(mut v, "a")
+    hit(mut v, .Tab)
+    keys(mut v, "b<n>")
+    assert text(v) == "a b b\na a"
+}
+
+test "b without a query lists the lines, and has the last searches" {
+    let v = of("one\n\n  \ntwo\nthree")
+    keys(mut v, "ttttb")
+    assert v.search.hits.len() == 3
+    assert v.search.at == 2
+    hit(mut v, .Up)
+    keys(mut v, "<n>")
+    assert v.cursor == 8
+    keys(mut v, "bthree<n>")
+    assert v.wants[v.wants.len() - 1] == .Searched { text: "three" }
+    keys(mut v, "b")
+    v.put_search(faces(), ["three", "one"], true)
+    v.put_search(faces(), ["three", "one"], true)
+    assert v.search.query.text == "one"
+    v.put_search(faces(), ["three", "one"], false)
+    assert v.search.query.text == "three"
+}
+
+test "I makes a selection by hand smaller" {
+    let v = of("one two. Three four five. Six")
+    keys(mut v, "rrrysI")
+    assert v.wants[v.wants.len() - 1] == .Inside { from: 9, to: 29 }
+    v.shrink_to(faces(), [])
+    // The last word, the cursor is behind it.
+    assert v.selection() == .Some((26, 29))
+    let w = of("one two")
+    keys(mut w, "nnynI")
+    w.shrink_to(faces(), [])
+    assert w.mode == .Normal
+    assert w.cursor == 3
+}
+
+test "the emojis and the translation" {
+    let v = of("hallo welt\nzwei")
+    cmd(mut v, 'e')
+    v.sort_emojis(["sad"])
+    keys(mut v, "<n>")
+    assert text(v) == "😢hallo welt\nzwei"
+    keys(mut v, "f")
+    v.wants.clear()
+    keys(mut v, "a<n>")
+    assert v.wants[v.wants.len() - 1] == .Translate { text: "hallo welt", to_english: true }
+    v.translated(faces(), "hello world")
+    assert text(v) == "hello world\nzwei"
+    assert v.cursor == 11
+    keys(mut v, "aenglish to<n>")
+    keys(mut v, "hx")
+    v.translated(faces(), "late")
+    assert !text(v).contains("late")
+}
+
+test "x leaves signs and the ß, and is no edit then" {
+    let v = of("1ßa")
+    keys(mut v, "xx")
+    assert v.rev == 0
+    assert v.cursor == 3
+    keys(mut v, "x")
+    assert text(v) == "1ßA"
+}
+
+test "a key without a meaning ends the leader" {
+    let v = of("ab")
+    keys(mut v, "<s><r>")
+    assert v.leader is .Off
+    keys(mut v, "w")
+    assert v.wants == [tang.editor.vim.Want.Window { key: "w" }]
+}
+
+test "Cmd A while typing is replaced by the next letter" {
+    let v = of("old text")
+    keys(mut v, "u")
+    hit(mut v, .Char { ch: 'a' }, true)
+    keys(mut v, "new")
+    assert text(v) == "new"
+    assert v.mode == .Insert
+}
+
+test "a line of a field takes no newlines" {
+    let v = tang.editor.vim.Vim.typing("name")
+    v.is_one_line = true
+    v.types_enter = false
+    v.set_area(faces(), ui.Rect.new(0.0, 0.0, 616.0, 40.0))
+    hit(mut v, .Char { ch: 'v' }, true)
+    v.paste(faces(), "\n\na\r\nb")
+    assert text(v) == "name a b"
+    v.wants.clear()
+    keys(mut v, "<n>")
+    assert v.wants == [tang.editor.vim.Want.Enter]
+    v.wants.clear()
+    keys(mut v, "<e>")
+    // It began with typing, so there is no other mode to go back to.
+    assert v.wants == [tang.editor.vim.Want.Escape]
+}
+
+test "the row of the cursor stays in the middle, the wheel leaves it" {
+    let all = ""
+    for i in 0..200 { all.push("line $i\n") }
+    let v = of(all)
+    keys(mut v, "mm")
+    // 20 rows are seen, so the row 12 is not above the middle.
+    let (rows, y) = v.seen(faces())
+    assert v.slide > 0.0 || v.top > 0
+    while v.slide != 0.0 { let _ = v.tick(faces(), 0.02) }
+    let (after, first) = v.seen(faces())
+    assert v.text.line_of(after[0].from) == 2
+    assert first == -10.0
+    assert rows.len() > 0 && y <= 0.0
+    v.scroll(faces(), 400.0)
+    assert v.text.line_of(v.top) == 22
+    assert v.text.line_of(v.cursor) == 12
+    v.scroll(faces(), 1.0e6)
+    let (last, _) = v.seen(faces())
+    assert last[last.len() - 1].to == v.text.len()
+}
+
+test "a reload keeps the cursor and can be undone" {
+    let v = of("one\ntwo\nthree")
+    keys(mut v, "tt")
+    v.set_text(b"zero\none\ntwo\nthree")
+    assert v.cursor == 13
+    keys(mut v, "f")
+    assert text(v) == "one\ntwo\nthree"
+}
+
+test "Enter finds the hit in a large text which is not searched to its end yet" {
+    let v = of("here\n")
+    let line = b"nothing in this line\n"
+    let all: Vec<u8> = []
+    for _ in 0..100_000 { all.push_bytes(line) }
+    v.text.append(all)
+    v.text.append(b"here again")
+    let last = v.text.len() - 10
+    keys(mut v, "tbhere")
+    assert v.search.done < v.text.len()
+    keys(mut v, "<n>")
+    assert v.cursor == last
+}
+
+priv fn mouse(mut v: tang.editor.vim.Vim, kind: ui.InputKind, y: f32) {
+    v.input(faces(), ui.InputEvent { kind: kind.clone(), x: v.area.x + v.area.w + 4.0, y, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+}
+
+test "the scrollbar goes from edge to edge, and the mouse can hold it" {
+    let v = of("short")
+    v.set_area(faces(), ui.Rect.new(0.0, 0.0, 600.0, 400.0))
+    assert v.bar(faces()) is .None
+    let all = ""
+    for i in 0..1000 { all.push("line $i\n") }
+    v = of(all)
+    v.set_area(faces(), ui.Rect.new(0.0, 0.0, 600.0, 400.0))
+    let .Some(top) = v.bar(faces()) else { assert false; return }
+    assert top.thumb.y == top.track.y
+    v.show(faces(), v.text.len())
+    let .Some(end) = v.bar(faces()) else { assert false; return }
+    assert std.f32.abs(end.thumb.y + end.thumb.h - end.track.y - end.track.h) < 0.5
+    let cursor = v.cursor
+    mouse(mut v, .Down { clicks: 1, button: .Left }, end.thumb.y + 4.0)
+    assert v.is_dragging()
+    mouse(mut v, .Move, end.track.y + end.track.h / 2.0)
+    let line = v.text.line_of(v.top)
+    assert line > 430 && line < 570
+    mouse(mut v, .Move, -50.0)
+    assert v.top == 0 && v.cursor == cursor
+    mouse(mut v, .Up { button: .Left }, 0.0)
+    assert !v.is_dragging()
+}
+
+test "Cmd U and Cmd 9 switch the font of this text, also in the panels, and the field stays" {
+    let v = of("eins übel\nzwei\ndrei übel")
+    hit(mut v, .Char { ch: 'u' }, true)
+    assert v.is_mono && v.listed_texts().is_empty()
+    hit(mut v, .Char { ch: '9' }, true)
+    assert !v.is_mono
+    keys(mut v, "bübel")
+    hit(mut v, .Char { ch: 'u' }, true)
+    assert v.is_mono && v.search.is_open && v.search.query.text == "übel"
+    let all = v.listed_texts()
+    assert all.len() == 2 && std.text.from_utf8_lossy(all[1]) == "drei übel"
+    hit(mut v, .Escape)
+    hit(mut v, .Char { ch: 'r' }, true)
+    hit(mut v, .Char { ch: '9' }, true)
+    assert !v.is_mono && v.replace.is_open
+}

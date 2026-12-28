@@ -1,0 +1,38 @@
+namespace tang.mail.layout_tests
+
+/// Each letter is 10 wide, bold ones 12.
+pub fn tens() -> tang.mail.layout.Widths {
+    let w = tang.mail.layout.Widths.new()
+    for c: u32 in 32..0x180 { for f: u8 in 0..5 { w.put(f, c, if f == 1 { 12.0 } else { 10.0 }) } }
+    w.put(0, 0x4E2D, 20.0)
+    w
+}
+
+priv fn rows(text: str, max: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for (a, b) in tang.mail.layout.wrap(text, [tang.mail.layout.Span { to: text.len(), font: 0 }], max, tens()) { out.push(text[a..b].clone()) }
+    out
+}
+
+test "rows break at spaces, and in words which are too long" {
+    assert rows("one two three", 70.0) == ["one two ", "three"]
+    assert rows("abcdefghij", 40.0) == ["abcd", "efgh", "ij"]
+    assert rows("a bcdefgh", 40.0) == ["a ", "bcde", "fgh"]
+    assert rows("ab üü", 40.0) == ["ab ", "üü"]
+    assert rows("中中中", 45.0) == ["中中", "中"]
+    assert rows("", 40.0) == [""]
+}
+
+test "a page has the pieces of the links, and finds its rows" {
+    let d = tang.mail.html.read("<p>to <a href='https://x.org'>the shop</a> now</p><ul><li>a</ul>")
+    let p = tang.mail.layout.page(d, 80.0, tens())
+    assert p.rows.len() == 3
+    assert p.rows[0].pieces.len() == 2 && p.rows[0].pieces[1].x == 30.0 && p.rows[0].pieces[1].link == 1
+    assert p.rows[1].pieces[0].text == "shop" && p.rows[2].has_dot
+    assert p.first(0.0) == 0 && p.first(20.0) == 1 && p.first(1000.0) == 3
+}
+
+test "only letters which are not known are measured" {
+    let d = tang.mail.html.read("<p>añ<b>Ω</b>Ω</p>")
+    assert tang.mail.layout.missing(d, tens()).items_view() == [tang.mail.layout.letter(1, 0x3A9), tang.mail.layout.letter(0, 0x3A9)]
+}

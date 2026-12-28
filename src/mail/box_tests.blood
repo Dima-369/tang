@@ -1,0 +1,52 @@
+namespace tang.mail.box_tests
+
+priv fn mail(uid: u64, at: i64, subject: str, id: str = "", refs: Vec<str> = []) -> tang.mail.box.Mail {
+    tang.mail.box.Mail { folder: "INBOX", uid, at, subject: subject.clone(), id: id.clone(), refs: refs.clone(), from: [tang.mail.mime.Address { name: "Erika\tM", email: "e@example.org" }] }
+}
+
+test "what is written can be read again, the last line wins" {
+    let text = ""
+    text.push(tang.mail.box.line_of(mail(5, 10, "Grüße\nund\tmehr", "<a>", ["<b>", "<c>"])))
+    text.push(tang.mail.box.line_of(mail(3, 20, "zwei")))
+    text.push(tang.mail.box.flags_line(5, 5))
+    text.push(tang.mail.box.pending_line(tang.mail.box.Pending { deed: .Trash, uid: 3, target: "Trash" }))
+    text.push(tang.mail.box.pending_line(tang.mail.box.Pending { deed: .Seen, uid: 5 }))
+    text.push(tang.mail.box.done_line(.Seen, 5))
+    text.push(tang.mail.box.state_line(tang.mail.imap.Box { validity: 1, next: 6, exists: 2, modseq: 9 }, 77))
+    let b = tang.mail.box.read("INBOX", "${text}M\t9\tcut")
+    assert b.mails.len() == 2
+    assert b.mails[0].uid == 3
+    assert b.mails[1].subject == "Grüße und mehr"
+    assert b.mails[1].flags == 5
+    assert b.mails[1].refs.len() == 2
+    assert b.mails[1].from[0].name == "Erika M"
+    assert b.pending.len() == 1 && b.pending[0].uid == 3 && b.pending[0].target == "Trash"
+    assert b.updated == 77 && b.state.modseq == 9
+    let again = tang.mail.box.read("INBOX", "${b.written()}${tang.mail.box.gone_line(5)}")
+    assert again.mails.len() == 1 && again.find(3) is .Some(0) && again.find(5) is .None
+}
+
+test "answers are below the newest mail" {
+    let b = tang.mail.box.Box { name: "INBOX", mails: [mail(1, 10, "Tour", "<1>"), mail(2, 20, "Tour", "<2>", ["<1>"]), mail(3, 25, "Anderes", "<x>"), mail(4, 30, "Re: Tour", "<4>", ["<1>", "<2>"])] }
+    let rows = tang.mail.box.arranged([b], [0], std.Set.new<str>())
+    let text = ""
+    for r in rows { text.push("${r.at}${if r.is_reply { "r" } else { "" }}${if r.hides_subject { "h" } else { "" }} ") }
+    assert text == "3 1r 0r 2 "
+}
+
+test "dates" {
+    let day = std.time.days_from_civil(std.time.Date { year: 2026, month: 7, day: 12 })
+    assert tang.mail.box.date_short(day, 545, day) == "09:05"
+    assert tang.mail.box.date_short(day, 545, day + 1) == "Gestern"
+    assert tang.mail.box.date_short(day, 545, day + 9) == "12. Juli"
+    assert tang.mail.box.date_short(day, 545, day + 300) == "12. Juli 2026"
+    assert tang.mail.box.date_long(day, 545) == "12. Juli 2026 um 09:05"
+    assert tang.mail.box.relative(3, 0) == "jetzt"
+    assert tang.mail.box.relative(64, 0) == "vor 1 Minute"
+    assert tang.mail.box.relative(90_000, 1) == "gestern"
+}
+
+test "no name of a folder leaves the cache" {
+    assert tang.mail.box.safe("../a b/Ä") == "%2e.%2fa%20b%2f%c3%84"
+    assert tang.mail.box.safe("INBOX") == "INBOX"
+}

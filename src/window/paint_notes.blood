@@ -1,0 +1,76 @@
+/// Draws what is over everything: the keys after Space, the running work and the notifications.
+namespace tang.paint
+
+const TASK_W: f32 = 460.0
+
+fn task_h(t: tang.app.Task) -> f32 { 42.0 + t.lines.len().to_f32() * 18.0 + (if t.lines.is_empty() { 0.0f32 } else { 14.0f32 }) }
+
+/// Dark in both modes, like a terminal.
+fn draw_task(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: tang.app.Task, now: u64, w: f32) {
+    let dark = tang.look.Look { is_light: false, ..look }
+    let h = task_h(t)
+    cut_on(mut v, "task", ui.Rect.new(w - TASK_W - 12.0, 12.0, TASK_W, h), .Some(0x18181B)) { mut v =>
+        fill(mut v, dark, ui.Rect.new(0.0, 0.0, TASK_W, h), 0x18181B, 6.0)
+        write(mut v, dark, t.title, ui.Rect.new(14.0, 10.0, TASK_W - 100.0, 19.0), WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD })
+        write(mut v, dark, t.time(now), ui.Rect.new(TASK_W - 94.0, 10.0, 80.0, 19.0), DIM, ui.Font { size_pt: 13.0, align: .Right })
+        // The colors of Kotlin Explorer, they go through the line.
+        let part = TASK_W / 40.0
+        for i in 0..40u64 {
+            let x = i.to_f32() / 40.0 - t.sweep(now)
+            let near = 1.0 - (x - x.round()).abs() * 2.0
+            fill(mut v, dark, ui.Rect.new(i.to_f32() * part, 36.0, part + 0.5, 3.0), mix(0x7F22FE, 0xE12AFB, near * near))
+        }
+        for i in 0..t.lines.len() {
+            write(mut v, dark, t.lines[i], ui.Rect.new(14.0, 46.0 + i.to_f32() * 18.0, TASK_W - 28.0, 18.0), if i + 1 == t.lines.len() { INK } else { DIM }, ui.Font { size_pt: 13.0, face: TEXT })
+        }
+        frame(mut v, dark, ui.Rect.new(0.0, 0.0, TASK_W, h), 0x7F22FE, 1.5)
+    }
+}
+
+/// From the first color to the second.
+fn mix(a: u32, b: u32, by: f32) -> u32 {
+    let out: u32 = 0
+    for shift: u32 in [16u32, 8, 0] {
+        let x = ((a >> shift) & 0xFF).to_f32()
+        let y = ((b >> shift) & 0xFF).to_f32()
+        out |= (x + (y - x) * by + 0.5).to_u32() << shift
+    }
+    out
+}
+
+fn draw_pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
+    let leader = s.leader_text()
+    if leader.is_empty() && s.notes.is_empty() && s.task is .None { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("pill", ui.Box { h: .Fill, style: over }) { mut v =>
+        if !leader.is_empty() {
+            // As wide as its text.
+            let orange = ui.Color.from_rgb(0xF54900, 1.0)
+            let box = v.style(ui.Style { bg: .Some(orange), radius: 6.0, shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: 0.4 })
+            let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font { size_pt: 24.0, face: TEXT } })
+            v.col("leader", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 42.0 } }) { mut v =>
+                v.col("box", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 }, style: box }) { mut v => v.text("keys", leader, ink) }
+            }
+        }
+        if s.task is .Some(t) { draw_task(mut v, look, t, s.now, s.w) }
+        let (places, more) = s.note_places()
+        for k in 0..places.len() {
+            let n = s.notes[k]
+            let at = places[k]
+            let back: u32 = if n.is_error { RED } else { 0x364153 }
+            cut_on(mut v, "note$k", at, .Some(back), 5.0) { mut v =>
+                let own = tang.look.Look { is_light: false, ..look }
+                if n.lines.is_empty() { write(mut v, own, n.text, ui.Rect.new(8.0, 8.0, at.w - 16.0, 18.0), tang.look.ON, NAME) }
+                for i in 0..std.num.min(n.lines.len(), tang.app.NOTE_LINES) { write(mut v, own, n.lines[i], ui.Rect.new(8.0, 8.0 + i.to_f32() * 18.0, at.w - 16.0, 18.0), tang.look.ON, NAME) }
+            }
+        }
+        if s.notes.len() > places.len() {
+            let n = s.notes.len() - places.len()
+            cut(mut v, "more", more) { mut v =>
+                let at = ui.Rect.new((more.w - 150.0) / 2.0, 0.0, 150.0, 26.0)
+                fill_exact(mut v, at, 0xBEDBFF, 12.0)
+                write(mut v, tang.look.Look { is_light: true, ..look }, "+$n ${if n == 1 { "notification" } else { "notifications" }}", ui.Rect.new(at.x, 4.0, at.w, 18.0), WHITE, ui.Font { size_pt: 14.0, align: .Center })
+            }
+        }
+    }
+}

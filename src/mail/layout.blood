@@ -1,0 +1,165 @@
+/// Breaks a text into rows. Pure: the widths of the letters are measured once by the window and kept.
+namespace tang.mail.layout
+
+/// The fonts of a mail.
+pub const PLAIN: u8 = 0
+pub const BOLD: u8 = 1
+pub const TITLE: u8 = 2
+pub const SUBTITLE: u8 = 3
+pub const CODE: u8 = 4
+pub const FONTS: [ui.Font; 5] = [
+    ui.Font { size_pt: 14.0, face: tang.paint.TEXT }
+    ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }
+    ui.Font { size_pt: 18.0, face: ui.FACE_SEMIBOLD }
+    ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD }
+    ui.Font { size_pt: 12.0, face: ui.FACE_MONO }
+]
+const LOW: u64 = 0x180
+const INDENT: f32 = 18.0
+
+pub struct Widths {
+    /// By font and letter, below 0 when it was not measured.
+    low: Vec<f32>
+    more: std.Map<u64, f32>
+}
+
+pub fn Widths.new() -> Widths { Widths { low: Vec.filled(5 * LOW, -1.0f32), more: std.Map.new<u64, f32>() } }
+
+/// A font and a letter in one number.
+pub fn letter(font: u8, c: u32) -> u64 { font.to_u64() * 0x200000 + c.to_u64() }
+pub fn font_and_char(letter: u64) -> (u8, u32) { ((letter / 0x200000).to_u8(), (letter % 0x200000).to_u32()) }
+
+pub fn Widths.of(w: Widths, font: u8, c: u32) -> f32 {
+    if c.to_u64() < LOW { return w.low[font.to_u64() * LOW + c.to_u64()] }
+    w.more.get_cloned(letter(font, c)) ?? -1.0
+}
+pub fn Widths.put(mut w: Widths, font: u8, c: u32, width: f32) {
+    if c.to_u64() < LOW { w.low[font.to_u64() * LOW + c.to_u64()] = width } else { w.more.insert(letter(font, c), width) }
+}
+pub fn Widths.text(w: Widths, font: u8, text: str) -> f32 {
+    let sum: f32 = 0.0
+    for c in text.chars() { sum += std.f32.max(w.of(font, c), 0.0) }
+    sum
+}
+
+/// The letters which are not measured yet.
+pub fn Widths.missing(w: Widths, font: u8, text: str, mut out: std.Set<u64>) {
+    for c in text.chars() { if w.of(font, c) < 0.0 { let _ = out.insert(letter(font, c)) } }
+}
+
+/// The same font up to the byte `to`.
+@derive(Copy)
+pub struct Span { pub to: u64, pub font: u8 }
+
+priv fn is_wide(c: u32) -> bool { (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x20000 && c <= 0x3FFFF) }
+
+/// The begin and the end of each row. Breaks at spaces, and within a word only when it is longer than a row.
+pub fn wrap(text: str, spans: Vec<Span>, max: f32, w: Widths) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    // Where the row can end, 0 is nowhere.
+    let good: u64 = 0
+    let x: f32 = 0.0
+    let x_good: f32 = 0.0
+    let at: u64 = 0
+    let k: u64 = 0
+    for c in text.chars() {
+        while k + 1 < spans.len() && at >= spans[k].to { k += 1 }
+        let size: u64 = if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+        let wide = std.f32.max(w.of(spans[k].font, c), 0.0)
+        if is_wide(c) && at > start { good = at; x_good = x }
+        // A space may stand over the edge.
+        if x + wide > max && c != ' ' && at > start {
+            if good > start {
+                out.push((start, good))
+                start = good
+                x -= x_good
+            } else {
+                out.push((start, at))
+                start = at
+                x = 0.0
+            }
+            good = 0
+        }
+        x += wide
+        at += size
+        if c == ' ' || c == '-' || c == '/' { good = at; x_good = x }
+    }
+    if at > start || out.is_empty() { out.push((start, at)) }
+    out
+}
+
+pub struct Piece { pub x: f32, pub w: f32, pub text: str, pub font: u8, pub link: u64 }
+
+pub struct Row {
+    pub y: f32
+    pub h: f32
+    pub pieces: Vec<Piece> = []
+    pub kind: tang.mail.html.Kind = .Text
+    pub quote: u32 = 0
+    /// The first row of an item has the dot.
+    pub has_dot: bool = false
+}
+
+pub struct Page { pub rows: Vec<Row> = [], pub h: f32 = 0.0 }
+
+priv fn font_of(kind: tang.mail.html.Kind, is_bold: bool) -> u8 {
+    match kind { .Heading { level } => if level <= 2 { TITLE } else { SUBTITLE }, .Code => CODE, _ => if is_bold { BOLD } else { PLAIN } }
+}
+pub fn height(font: u8) -> f32 { match font { TITLE => 26.0, SUBTITLE => 24.0, CODE => 17.0, _ => 20.0 } }
+
+pub fn missing(doc: tang.mail.html.Doc, w: Widths) -> std.Set<u64> {
+    let out = std.Set.new<u64>()
+    for b in doc.blocks { for r in b.runs { w.missing(font_of(b.kind, r.is_bold), r.text, mut out) } }
+    out
+}
+
+pub fn page(doc: tang.mail.html.Doc, width: f32, w: Widths) -> Page {
+    let out = Page {}
+    let y: f32 = 0.0
+    for b in doc.blocks {
+        if !out.rows.is_empty() { y += if b.is_close { 2.0 } else { 12.0 } }
+        if b.kind == .Rule {
+            out.rows.push(Row { y, h: 9.0, kind: .Rule })
+            y += 9.0
+            continue
+        }
+        let left = b.indent.to_f32() * INDENT + b.quote.to_f32() * 14.0
+        if b.kind == .Item && b.indent == 0 { left += INDENT }
+        let text = ""
+        let spans: Vec<Span> = []
+        for r in b.runs { text.push(r.text); spans.push(Span { to: text.len(), font: font_of(b.kind, r.is_bold) }) }
+        let is_first = true
+        for (from, to) in wrap(text, spans, std.f32.max(width - left, 40.0), w) {
+            let row = Row { y, h: height(font_of(b.kind, false)), kind: b.kind, quote: b.quote, has_dot: is_first && b.kind == .Item }
+            is_first = false
+            let x = left
+            let begin: u64 = 0
+            for k in 0..spans.len() {
+                let a = std.num.max(from, begin)
+                let z = std.num.min(to, spans[k].to)
+                begin = spans[k].to
+                if a >= z { continue }
+                let piece = text[a..z].clone()
+                let wide = w.text(spans[k].font, piece)
+                row.pieces.push(Piece { x, w: wide, text: piece, font: spans[k].font, link: b.runs[k].link })
+                x += wide
+            }
+            y += row.h
+            out.rows.push(move row)
+        }
+    }
+    out.h = y
+    out
+}
+
+/// The first row which ends below `y`.
+pub fn Page.first(p: Page, y: f32) -> u64 {
+    let low: u64 = 0
+    let high = p.rows.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if p.rows[mid].y + p.rows[mid].h <= y { low = mid + 1 } else { high = mid }
+    }
+    low
+}

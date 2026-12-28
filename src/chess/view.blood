@@ -1,0 +1,574 @@
+/// Draws the Chess App. All paints of a group come before its children, so the pictures between the text are collected
+/// first and shown at the end.
+namespace tang.chess
+
+const LIGHT: u32 = 0xF0D9B5
+const DARK: u32 = 0xB58863
+const BETTER_TEXT: u32 = 0x51A2FF
+const NEXT_TEXT: u32 = 0x05DF72
+const BAR_BLACK: u32 = 0x403D39
+const BAR_WHITE: u32 = 0xF5F5F5
+const NOW: u32 = 0xFF9800
+
+/// A picture for a set of pixels, `key` is what it shows.
+pub struct Drawn { pub key: str, pub id: ui.ImageId, pub at: ui.Rect }
+
+/// The pictures, made by `src/chess/serve.blood`.
+pub struct Art {
+    /// By the number of the piece.
+    pub big: Vec<ui.ImageId> = []
+    pub small: Vec<ui.ImageId> = []
+    /// In the same places as `ICONS`.
+    pub icons: Vec<ui.ImageId> = []
+    pub glow: ui.ImageId = ui.ImageId.none()
+    /// `at` is on a board of 8 x 8.
+    pub arrows: Vec<Drawn> = []
+    pub graph: Vec<Drawn> = []
+}
+
+pub const ICONS: [str; 16] = ["white-flag", "plus", "arrow-up-down", "flag", "chart-line", "bookmark", "folder-open", "undo-2", "lightbulb", "star", "check", "arrow-left", "trophy", "handshake", "book-open", "cpu"]
+
+/// White, as they are on a colored box.
+pub fn is_on_color(icon: str) -> bool { match icon { "white-flag" | "star" | "check" | "trophy" | "handshake" => true, _ => false } }
+
+fn Art.icon(a: Art, name: str) -> ui.ImageId {
+    for i in 0..a.icons.len() { if ICONS[i] == name { return a.icons[i] } }
+    ui.ImageId.none()
+}
+
+priv fn piece_of(all: Vec<ui.ImageId>, piece: u8) -> ui.ImageId { if piece.to_u64() < all.len() { all[piece.to_u64()] } else { ui.ImageId.none() } }
+
+/// A picture for later.
+@derive(Copy) priv struct Pic { at: ui.Rect, id: ui.ImageId }
+
+priv fn linear(channel: f32) -> f32 { std.f32.pow(channel / 255.0, 2.2) }
+
+/// The window mixes colors as light, Kotlin Explorer mixes their numbers. This alpha looks the same over `ground`: the
+/// one of each part of the color, by how much it differs for the eye.
+pub fn alpha_over(color: u32, alpha: f32, ground: u32) -> f32 {
+    let sum: f32 = 0.0
+    let all: f32 = 0.0
+    for (shift, eye) in [(16u32, 0.3f32), (8u32, 0.6f32), (0u32, 0.1f32)] {
+        let (c, g) = ((color >> shift) & 255, (ground >> shift) & 255)
+        if c == g { continue }
+        let weight = eye * (if c > g { c - g } else { g - c }).to_f32()
+        let mixed = linear(g.to_f32() + (c.to_f32() - g.to_f32()) * alpha)
+        sum += weight * (mixed - linear(g.to_f32())) / (linear(c.to_f32()) - linear(g.to_f32()))
+        all += weight
+    }
+    if all > 0.0 { sum / all } else { alpha }
+}
+
+/// On the window.
+priv fn wash(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, alpha: f32, radius: f32) { tint(mut v, at, look.of(color), alpha_over(look.of(color), alpha, look.of(tang.paint.BG)), radius) }
+
+/// On the board, between its two colors.
+const WOOD: u32 = 0xD3B18C
+
+fn tint(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, alpha: f32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, alpha), radius }) }
+
+priv fn ring(mut v: ui.View<tang.app.Msg>, middle_x: f32, middle_y: f32, radius: f32, w: f32, color: u32, alpha: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(middle_x - radius, middle_y - radius, radius * 2.0, radius * 2.0), fill: ui.Color.clear(), radius, border_w: w, border_color: ui.Color.from_rgb(color, alpha_over(color, alpha, WOOD)) })
+}
+
+priv fn image(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, id: ui.ImageId) {
+    if id == ui.ImageId.none() || at.w <= 0.0 { return }
+    v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v => v.image("i", ui.Size { w: at.w, h: at.h }, id) }
+}
+
+priv fn show(mut v: ui.View<tang.app.Msg>, pics: Vec<Pic>) { for i in 0..pics.len() { image(mut v, "p$i", pics[i].at, pics[i].id) } }
+
+/// A group of its own, over everything before it.
+priv fn layer(mut v: ui.View<tang.app.Msg>, key: str, body: (mut ui.View<tang.app.Msg>) -> ()) { v.stack(key, ui.Box { h: .Fill }, body) }
+
+pub fn color_of(q: tang.chess.game.Quality) -> u32 { match q { .Best | .Good => 0x00A63E, .Inaccuracy => 0xD08700, .Mistake => 0xF54900, .Blunder => 0xE7000B } }
+
+// The text with the pieces as pictures.
+
+/// How much of a line a piece needs.
+const PIECE_EM: f32 = 1.35
+
+pub fn is_piece(c: u8) -> bool { c == 'K' || c == 'Q' || c == 'R' || c == 'B' || c == 'N' }
+
+/// The runs of text of a move, with nothing for each piece.
+pub fn runs_of(san: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..san.len() {
+        if !is_piece(san.byte(i)) { continue }
+        if i > from { out.push(san[from..i].clone()) }
+        out.push("")
+        from = i + 1
+    }
+    if from < san.len() { out.push(san[from..san.len()].clone()) }
+    out
+}
+
+@derive(Copy) priv struct Style { size: f32, color: u32, is_bold: bool = false }
+
+priv fn Style.font(s: Style) -> ui.Font { if s.is_bold { ui.Font { size_pt: s.size, face: ui.FACE_BOLD } } else { ui.Font { size_pt: s.size, face: tang.paint.TEXT } } }
+
+/// Text in one row. Returns where the next thing begins.
+priv fn word(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, x: f32, y: f32, end: f32, style: Style) -> f32 {
+    let font = style.font()
+    let w = v.measure_text(text, font)
+    tang.paint.write(mut v, look, text, ui.Rect.new(x, y + (22.0 - style.size * 1.3) / 2.0, std.f32.min(w + 2.0, end - x), style.size * 1.3), style.color, font)
+    x + w
+}
+
+/// A move like Nf3 with the piece of the board instead of its letter. The row is 22 high.
+priv fn san(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, art: Art, mut pics: Vec<Pic>, text: str, is_white: bool, x: f32, y: f32, end: f32, style: Style) -> f32 {
+    let at = x
+    let edge = style.size * PIECE_EM
+    let letter: u64 = 0
+    for run in runs_of(text) {
+        if !run.is_empty() {
+            at = word(mut v, look, run, at, y, end, style)
+            letter += run.len()
+            continue
+        }
+        let kind = match text.byte(letter) { 'K' => tang.chess.rules.KING, 'Q' => tang.chess.rules.QUEEN, 'R' => tang.chess.rules.ROOK, 'B' => tang.chess.rules.BISHOP, _ => tang.chess.rules.KNIGHT }
+        letter += 1
+        if at + edge <= end { pics.push(Pic { at: ui.Rect.new(at, y + (22.0 - edge) / 2.0, edge, edge), id: piece_of(art.small, if is_white { kind } else { kind + tang.chess.rules.BLACK }) }) }
+        at += edge
+    }
+    at
+}
+
+// The board.
+
+priv fn draw_squares(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect) {
+    let side = board.w / 8.0
+    let n = s.shown.len()
+    tint(mut v, board, DARK, 1.0)
+    for q in 0..64u8 {
+        let at = s.square_box(board, q)
+        if (tang.chess.rules.file(q) + tang.chess.rules.rank(q)) % 2 == 1 { tint(mut v, at, LIGHT, 1.0) }
+        if n > 0 { let m = s.shown.moves[n - 1]; if q == m.from || q == m.to { tint(mut v, at, 0x9BC700, alpha_over(0x9BC700, 0.41, WOOD)) } }
+        if !s.in_analysis && s.selected == .Some(q) { tint(mut v, at, 0x14551E, alpha_over(0x14551E, 0.5, WOOD)) }
+        if !s.in_analysis && s.hint == .Piece { if s.best() is .Some(m) { if m.from == q { tint(mut v, at, HINT, alpha_over(HINT, 0.25, WOOD)) } } }
+    }
+    let pad = side * 0.04
+    let font = ui.Font { size_pt: side * 0.17, face: ui.FACE_SEMIBOLD }
+    let below: u8 = if s.white_below() { 0 } else { 7 }
+    for i in 0..8u8 {
+        let f = tang.chess.rules.at(i, below)
+        let at = s.square_box(board, f)
+        let h = side * 0.23
+        tang.paint.write(mut v, look, tang.chess.rules.name(f)[0..1], ui.Rect.new(at.x + pad, at.y + side - h - pad / 2.0, side * 0.3, h), if (i + below) % 2 == 0 { LIGHT } else { DARK }, font)
+        let r = tang.chess.rules.at(7 - below, i)
+        let to = s.square_box(board, r)
+        tang.paint.write(mut v, look, tang.chess.rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { LIGHT } else { DARK }, ui.Font { align: .Right, ..font })
+    }
+}
+
+priv fn draw_pieces(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect) {
+    let b = s.shown.board()
+    if b.in_check() { image(mut v, "check", s.square_box(board, b.king(b.is_white)), s.art.glow) }
+    let held: Option<u8> = if s.dragged() is .Some(d) { .Some(d.from) } else { .None }
+    for q in 0..64u8 {
+        let p = b.piece(q)
+        if p == tang.chess.rules.NOTHING || held == .Some(q) { continue }
+        let moves = false
+        for g in s.glides { if g.to == q { moves = true } }
+        if !moves { image(mut v, "q$q", s.square_box(board, q), piece_of(s.art.big, p)) }
+    }
+    for (p, q) in s.leaving { image(mut v, "l$q", s.square_box(board, q), piece_of(s.art.big, p)) }
+    for g in s.glides {
+        let (from, to) = (s.square_box(board, g.from), s.square_box(board, g.to))
+        image(mut v, "g${g.to}", ui.Rect.new(from.x + (to.x - from.x) * s.part, from.y + (to.y - from.y) * s.part, to.w, to.h), piece_of(s.art.big, g.piece))
+    }
+}
+
+priv fn draw_marks(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect, has_keys: bool) {
+    let side = board.w / 8.0
+    if s.in_analysis { return }
+    for q in s.targets {
+        let at = s.square_box(board, q)
+        let (x, y) = (at.x + side / 2.0, at.y + side / 2.0)
+        if s.game.board().piece(q) == tang.chess.rules.NOTHING { tint(mut v, ui.Rect.new(x - side * 0.16, y - side * 0.16, side * 0.32, side * 0.32), 0x14551E, alpha_over(0x14551E, 0.5, WOOD), side * 0.16) } else { ring(mut v, x, y, side * 0.5, side * 0.08, 0x14551E, 0.5) }
+    }
+    if s.hint == .Piece { if s.best() is .Some(m) { let at = s.square_box(board, m.from); ring(mut v, at.x + side / 2.0, at.y + side / 2.0, side * 0.5, side * 0.08, HINT, 0.8) } }
+    let at = s.square_box(board, s.cursor)
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), border_w: side * 0.06, border_color: ui.Color.from_rgb(if has_keys { 0x3B82F6 } else { tang.paint.RIM }, 1.0) })
+}
+
+priv fn draw_arrow(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect, a: Arrow, id: str) {
+    let side = board.w / 8.0
+    let key = arrow_key(a, s.white_below(), 0)
+    for d in s.art.arrows {
+        if !d.key.starts_with(key) { continue }
+        let at = ui.Rect.new(board.x + d.at.x * side, board.y + d.at.y * side, d.at.w * side, d.at.h * side)
+        let faint = v.style(ui.Style { opacity: alpha_over(a.color, a.alpha, WOOD) })
+        v.stack(id, ui.Box { h: .Fill, style: faint }) { mut v => image(mut v, "a", at, d.id) }
+        return
+    }
+}
+
+/// The hints first, then the pieces they start at, then what the player has drawn.
+priv fn draw_arrows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect) {
+    let side = board.w / 8.0
+    let all = s.arrows()
+    for i in 0..all.len() { if !all[i].is_drawn { draw_arrow(mut v, look, s, board, all[i], "a$i") } }
+    let b = s.shown.board()
+    if s.part >= 1.0 { for i in 0..all.len() { if !all[i].is_drawn { image(mut v, "s$i", s.square_box(board, all[i].from), piece_of(s.art.big, b.piece(all[i].from))) } } }
+    layer(mut v, "circles") { mut v => for d in s.drawn() {
+        if d.from != d.to { continue }
+        let at = s.square_box(board, d.from)
+        ring(mut v, at.x + side / 2.0, at.y + side / 2.0, side * 0.46, side * 0.07, ink_color(d.ink), 0.8)
+    } }
+    for i in 0..all.len() { if all[i].is_drawn { draw_arrow(mut v, look, s, board, all[i], "a$i") } }
+}
+
+/// The key of the picture of an arrow, with the pixels of a square when they are known.
+pub fn arrow_key(a: Arrow, white_below: bool, side: u32) -> str { "${a.from} ${a.to} ${a.color} ${a.is_drawn} $white_below ${if side > 0 { "$side" } else { "" }}" }
+
+priv fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, bar: ui.Rect) {
+    tint(mut v, bar, BAR_BLACK, 1.0, 3.0)
+    let h = bar.h * s.bar
+    let low = s.white_below()
+    tint(mut v, ui.Rect.new(bar.x, if low { bar.y + bar.h - h } else { bar.y }, bar.w, h), BAR_WHITE, 1.0, 3.0)
+    tint(mut v, ui.Rect.new(bar.x, bar.y + bar.h / 2.0 - 1.0, bar.w, 2.0), NOW, 0.4)
+    let score = if s.in_analysis { if s.ply < s.scores.len() { Option.Some(s.scores[s.ply]) } else { Option<tang.chess.game.Score>.None } } else { s.score }
+    let .Some(x) = score else { return }
+    let is_ahead = tang.chess.game.chances(x) >= 0.0
+    let text = tang.chess.game.score_text(x, is_ahead)
+    let short = if text.starts_with("+") { text[1..text.len()].clone() } else { text }
+    tang.paint.write(mut v, look, short, ui.Rect.new(bar.x - 2.0, if is_ahead == low { bar.y + bar.h - 18.0 } else { bar.y + 4.0 }, bar.w + 4.0, 14.0), if is_ahead { BAR_BLACK } else { BAR_WHITE }, ui.Font { size_pt: 10.0, align: .Center })
+}
+
+// The panel of the game.
+
+priv fn draw_taken(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect, by_white: bool) {
+    let (kinds, ahead) = tang.chess.game.material_of(s.game.board(), by_white)
+    let n = kinds.len().to_f32()
+    let plus: f32 = if ahead > 0 { 28.0 } else { 0.0 }
+    // In the narrow row they lie over each other when there are many.
+    let step = std.f32.min(20.0, (at.w - plus - 20.0) / std.f32.max(n - 1.0, 1.0))
+    let x = at.x
+    for k in kinds {
+        pics.push(Pic { at: ui.Rect.new(x, at.y, 20.0, 20.0), id: piece_of(s.art.small, if by_white { k + tang.chess.rules.BLACK } else { k }) })
+        x += step
+    }
+    if ahead > 0 { tang.paint.write(mut v, look, "+$ahead", ui.Rect.new(if n > 0.0 { x - step + 24.0 } else { x }, at.y + 2.0, 40.0, 17.0), tang.paint.DIM) }
+}
+
+priv fn draw_status(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
+    let grey = Style { size: 14.0, color: tang.paint.DIM }
+    let end = at.x + at.w
+    if s.wants_threat && s.threat is .None { let _ = word(mut v, look, "Looking for the threat...", at.x, at.y, end, grey); return }
+    if s.threat is .Some(t) {
+        if t.san.is_empty() { let _ = word(mut v, look, "No threat found", at.x, at.y, end, grey); return }
+        if t.reason.is_empty() {
+            let x = word(mut v, look, "No direct threat, the best move would be ", at.x, at.y, end, grey)
+            let _ = san(mut v, look, s.art, mut pics, t.san, t.is_white, x, at.y, end, grey)
+            return
+        }
+        let red = Style { size: 14.0, color: 0xFF6467 }
+        let x = word(mut v, look, "Threat: ", at.x, at.y, end, red)
+        let after = san(mut v, look, s.art, mut pics, t.san, t.is_white, x, at.y, end, Style { is_bold: true, ..red })
+        let _ = word(mut v, look, ", ${t.reason}", after, at.y, end, red)
+        return
+    }
+    let _ = word(mut v, look, s.status(), at.x, at.y, end, grey)
+}
+
+priv fn draw_opening(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
+    if at.h <= 0.0 { return }
+    let end = at.x + at.w
+    let name = if !s.opening.is_empty() { s.opening.clone() } else if s.game.len() == 0 { "Starting position" } else { "No named opening" }
+    let _ = word(mut v, look, name, at.x, at.y, end, Style { size: 14.0, color: tang.paint.INK })
+    if !s.is_practice || s.is_over() || !s.engine.error.is_empty() { return }
+    let grey = Style { size: 14.0, color: tang.paint.DIM }
+    let white = s.game.board().is_white
+    let x = word(mut v, look, "Best ", at.x, at.y + 23.0, end, grey)
+    if s.best() is .Some(m) {
+        let after = san(mut v, look, s.art, mut pics, s.game.board().san(m), white, x, at.y + 23.0, end, Style { size: 14.0, color: tang.paint.INK, is_bold: true })
+        if s.score is .Some(e) { let _ = word(mut v, look, "  ${tang.chess.game.score_text(e, true)}", after, at.y + 23.0, end, grey) }
+    } else { let _ = word(mut v, look, "Stockfish is thinking...", x, at.y + 23.0, end, grey) }
+    if s.book.is_empty() { let _ = word(mut v, look, "Out of the book", at.x, at.y + 46.0, end, grey); return }
+    let b = word(mut v, look, "Book  ", at.x, at.y + 46.0, end, grey)
+    for m in s.book {
+        if b > end - 50.0 { break }
+        b = san(mut v, look, s.art, mut pics, m, white, b, at.y + 46.0, end, Style { size: 14.0, color: tang.paint.INK }) + 8.0
+    }
+}
+
+priv fn draw_buttons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
+    for i in 0..ACTIONS.len() {
+        let box = s.action_box(at, i)
+        let can = s.can(i)
+        let x = box.x + (box.w - 40.0) / 2.0
+        wash(mut v, look, ui.Rect.new(x, box.y, 40.0, 40.0), tang.paint.INK, if can { 0.1 } else { 0.03 }, 20.0)
+        if !at.is_narrow { tang.paint.write(mut v, look, ACTIONS[i].1, ui.Rect.new(box.x, box.y + 43.0, box.w, 14.0), if can { tang.paint.DIM } else { tang.paint.RIM }, ui.Font { size_pt: 10.0, align: .Center }) }
+        if can { pics.push(Pic { at: ui.Rect.new(x + 10.0, box.y + 10.0, 20.0, 20.0), id: s.art.icon(ACTIONS[i].0) }) }
+    }
+}
+
+priv fn badge(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, q: tang.chess.game.Quality, x: f32, y: f32) {
+    tint(mut v, ui.Rect.new(x, y, 26.0, 26.0), color_of(q), 1.0, 13.0)
+    if q.is_bad() { tang.paint.write(mut v, look, q.symbol(), ui.Rect.new(x, y + 5.0, 26.0, 17.0), tang.look.ON, ui.Font { size_pt: 13.0, face: ui.FACE_BOLD, align: .Center }) } else { pics.push(Pic { at: ui.Rect.new(x + 5.0, y + 5.0, 16.0, 16.0), id: s.art.icon(if q == .Best { "star" } else { "check" }) }) }
+}
+
+priv fn draw_feedback(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
+    let .Some(f) = s.feedback else { return }
+    let color = color_of(f.quality)
+    let end = at.x + at.w - 10.0
+    wash(mut v, look, at, color, 0.14, 10.0)
+    badge(mut v, look, s, mut pics, f.quality, at.x + 14.0, at.y + 19.0)
+    let top = if f.better.is_empty() { at.y + 21.0 } else { at.y + 10.0 }
+    let _ = word(mut v, look, f.quality.label(), at.x + 50.0, top, end, Style { size: 16.0, color, is_bold: true })
+    if f.better.is_empty() { return }
+    let x = word(mut v, look, if f.quality == .Good { "Also possible was " } else { "Better was " }, at.x + 50.0, top + 23.0, end, Style { size: 14.0, color: tang.paint.DIM })
+    let _ = san(mut v, look, s.art, mut pics, f.better, f.is_white, x, top + 23.0, end, Style { size: 14.0, color: if s.shows_better { BETTER_TEXT } else { tang.paint.INK }, is_bold: s.shows_better })
+}
+
+/// The moves of the game or the analysis. Inside, 0, 0 is the corner of the list.
+priv fn draw_moves(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, list: ui.Rect) {
+    let pics: Vec<Pic> = []
+    let at = Places { list: ui.Rect.new(0.0, 0.0, list.w, list.h), ..s.places(ui.Rect.new(0.0, 0.0, 10.0, 10.0)) }
+    let n = s.game.len()
+    let first = s.game.boards[0].number.to_u64()
+    for i in 0..n {
+        let box = s.cell(at, i)
+        if box.y + ROW < 0.0 || box.y > list.h { continue }
+        let k = i + s.offset_of()
+        let is_white = k % 2 == 0
+        if is_white || i == 0 { let _ = word(mut v, look, "${first + k / 2}.", 12.0, box.y + 2.0, 12.0 + NUMBER_W, Style { size: 14.0, color: tang.paint.DIM }) }
+        let color = tang.paint.INK
+        let symbol = ""
+        if s.in_analysis {
+            if s.ply == i + 1 { wash(mut v, look, box, 0x2B7FFF, 0.18, 4.0) }
+            if i < s.plies.len() { if s.plies[i].quality.is_bad() { color = color_of(s.plies[i].quality); symbol = s.plies[i].quality.symbol() } }
+        }
+        let text = s.game.names[i]
+        // The squares of all moves start in one column.
+        let x = box.x + 4.0 + (if is_piece(text.byte(0)) || text.starts_with("O") { 0.0f32 } else { 16.0 * PIECE_EM })
+        let after = san(mut v, look, s.art, mut pics, text, is_white, x, box.y + 2.0, box.x + box.w, Style { size: 16.0, color, is_bold: !s.in_analysis && i + 1 == n })
+        if !symbol.is_empty() { let _ = word(mut v, look, symbol, after, box.y + 2.0, box.x + box.w + 20.0, Style { size: 16.0, color, is_bold: true }) }
+    }
+    let all = ((n + s.offset_of() + 1) / 2).to_f32() * ROW + 24.0
+    if all > list.h { tint(mut v, ui.Rect.new(list.w - 8.0, 6.0 + s.list_y / all * (list.h - 12.0), 4.0, list.h / all * (list.h - 12.0)), tang.paint.RIM, 1.0, 2.0) }
+    show(mut v, pics)
+}
+
+priv fn draw_head(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
+    let edge: f32 = if at.is_narrow { 22.0 } else { 30.0 }
+    pics.push(Pic { at: ui.Rect.new(at.head.x, at.head.y + (at.head.h - edge) / 2.0, edge, edge), id: s.art.icon(if s.is_practice { "book-open" } else { "cpu" }) })
+    let _ = word(mut v, look, if s.is_practice { "Practice" } else { s.name() }, at.head.x + edge + 10.0, at.head.y + (at.head.h - 22.0) / 2.0, at.head.x + at.head.w, Style { size: if at.is_narrow { 16.0 } else { 18.0 }, color: tang.paint.INK, is_bold: true })
+}
+
+// The panel of the analysis.
+
+priv fn draw_table(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: ui.Rect) {
+    wash(mut v, look, at, tang.paint.INK, 0.04, 10.0)
+    let left = at.x + at.w - 12.0 - 46.0 * 5.0
+    let heads = ["Acc.", "?!", "?", "??", "ACPL"]
+    for i in 0..5u64 { tang.paint.write(mut v, look, heads[i], ui.Rect.new(left + i.to_f32() * 46.0, at.y + 9.0, 46.0, 16.0), tang.paint.DIM, ui.Font { size_pt: 12.0 }) }
+    for white in [true, false] {
+        let y = at.y + (if white { 29.0f32 } else { 53.0f32 })
+        let sum = tang.chess.game.summary_of(s.plies.view_of(), white)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x + 12.0, y + 5.0, 10.0, 10.0), fill: ui.Color.from_rgb(if white { 0xFFFFFF } else { 0x000000 }, 1.0), radius: 5.0, border_w: 1.0, border_color: ui.Color.from_rgb(0x888888, 0.6) })
+        tang.paint.write(mut v, look, if s.is_practice { if white { "White" } else { "Black" } } else if white == s.is_white { "You" } else { s.name() }, ui.Rect.new(at.x + 30.0, y, left - at.x - 34.0, 19.0), tang.paint.INK, tang.paint.NAME)
+        let cells = [(if sum.accuracy is .Some(a) { "$a%" } else { "–" }, tang.paint.INK), ("${sum.inaccuracies}", 0xD08700u32), ("${sum.mistakes}", 0xF54900u32), ("${sum.blunders}", 0xE7000Bu32), ("${sum.loss}", tang.paint.INK)]
+        for i in 0..5u64 { tang.paint.write(mut v, look, cells[i].0, ui.Rect.new(left + i.to_f32() * 46.0, y, 46.0, 19.0), cells[i].1, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }) }
+    }
+}
+
+priv fn capital(text: str) -> str { if text.is_empty() { "" } else { "${std.text.upper(text[0..1])}${text[1..text.len()]}" } }
+
+/// Like the comment of Lichess: the move, why, what was best, and the line which B or G plays on the board.
+priv fn draw_comment(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
+    let box = at.feedback
+    if s.ply == 0 { return }
+    let .Some(c) = s.comment else {
+        wash(mut v, look, box, tang.paint.INK, 0.04, 10.0)
+        let _ = word(mut v, look, "Stockfish has not reached this move yet (${s.scores.len()} / ${s.game.len() + 1})", box.x + 14.0, box.y + 10.0, box.x + box.w - 10.0, Style { size: 14.0, color: tang.paint.DIM })
+        return
+    }
+    if s.ply > s.plies.len() { return }
+    let q = s.plies[s.ply - 1].quality
+    let color = color_of(q)
+    let white = s.plies[s.ply - 1].is_white
+    let x = box.x + 50.0
+    let end = box.x + box.w - 10.0
+    let grey = Style { size: 14.0, color: tang.paint.DIM }
+    wash(mut v, look, box, color, 0.14, 10.0)
+    badge(mut v, look, s, mut pics, q, box.x + 14.0, box.y + 8.0)
+    let y = box.y + 8.0
+    let after = san(mut v, look, s.art, mut pics, s.game.names[s.ply - 1], white, x, y, end, Style { size: 16.0, color: tang.paint.INK, is_bold: true })
+    let _ = word(mut v, look, "  ${q.label()}", after, y, end, Style { size: 15.0, color, is_bold: true })
+    y += 24.0
+    // Against a good move it is no reason: the position was lost before.
+    let shows_reason = q.is_bad() || !(c.played.starts_with("loses") || c.played.starts_with("allows"))
+    if shows_reason && !c.played.is_empty() {
+        let _ = word(mut v, look, capital(c.played), x, y, end, Style { size: 14.0, color })
+        y += 22.0
+    }
+    if !c.better_line.is_empty() {
+        let b = word(mut v, look, "Best was ", x, y, end, grey)
+        b = san(mut v, look, s.art, mut pics, c.better_line[0], white, b, y, end, Style { size: 14.0, color: BETTER_TEXT, is_bold: true })
+        if !c.better.is_empty() { let _ = word(mut v, look, " · ${c.better}", b, y, end, grey) } else if shows_reason && !c.stops.is_empty() {
+            b = word(mut v, look, " · stops ", b, y, end, grey)
+            let _ = san(mut v, look, s.art, mut pics, c.stops, !white, b, y, end, grey)
+        }
+    }
+    let kind = s.shown_line()
+    let names = s.line_names()
+    if names.len() != s.widths.len() { return }
+    let first = if kind == .Better { white } else { !white }
+    let line_color = if kind == .Better { BETTER_TEXT } else { NEXT_TEXT }
+    let last: Option<u64> = .None
+    let boxes = s.line_boxes(at)
+    for k in 0..boxes.len() {
+        let (i, b) = boxes[k]
+        // The dots have the place of the move before or after them.
+        let is_dots = b.w == 16.0 && ((k == 0 && boxes.len() > 1 && boxes[1].0 > 0) || (k + 1 == boxes.len() && last is .Some(_) && last != .Some(names.len() - 1)))
+        if is_dots { let _ = word(mut v, look, "…", b.x, b.y, b.x + b.w, Style { size: 13.0, color: line_color }); continue }
+        last = .Some(i)
+        let is_now = if s.preview is .Some(p) { p.step == i + 1 } else { false }
+        if is_now { wash(mut v, look, b, 0x2B7FFF, 0.18, 4.0) }
+        let _ = san(mut v, look, s.art, mut pics, names[i], (i % 2 == 0) == first, b.x + 2.0, b.y, b.x + b.w + 4.0, Style { size: 13.0, color: line_color, is_bold: is_now })
+    }
+}
+
+priv fn draw_analysis(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
+    let y = at.head.y + 1.0
+    pics.push(Pic { at: ui.Rect.new(at.head.x, at.head.y + 2.0, 20.0, 20.0), id: s.art.icon("arrow-left") })
+    let x = word(mut v, look, "Analysis", at.head.x + 28.0, y, at.head.x + at.head.w, Style { size: 18.0, color: tang.paint.INK, is_bold: true })
+    let _ = word(mut v, look, if !s.engine.error.is_empty() { s.engine.error.clone() } else if s.scores.len() <= s.game.len() { "Stockfish ${s.scores.len()} / ${s.game.len() + 1}" } else { "Stockfish" }, x + 8.0, y, at.head.x + at.head.w, Style { size: 13.0, color: tang.paint.DIM })
+    if at.status.h > 0.0 { let _ = word(mut v, look, s.end_text(), at.status.x, at.status.y - 2.0, at.status.x + at.status.w, Style { size: 14.0, color: tang.paint.INK, is_bold: true }) }
+    tint(mut v, at.graph, 0x5A5652, 1.0, 8.0)
+    draw_table(mut v, look, s, at.table)
+    draw_comment(mut v, look, s, mut pics, at)
+}
+
+// Over everything.
+
+priv fn draw_banner(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect) {
+    let .Some(b) = s.banner else { return }
+    let age = s.now.saturating_sub(b.since)
+    let t = std.f32.min(age.to_f32() / SLIDE_NS.to_f32(), 1.0)
+    // It goes a little too far and comes back, like a spring.
+    let u = t - 1.0
+    let part = 1.0 + 2.7 * u * u * u + 1.7 * u * u
+    let gone = std.f32.min(age.saturating_sub(BANNER_NS).to_f32() / FADE_NS.to_f32(), 1.0)
+    let (color, icon) = match b.outcome { .Win => (0x00A63Eu32, "trophy"), .Loss => (0xE7000Bu32, "white-flag"), .Draw => (0x45556Cu32, "handshake") }
+    let font = ui.Font { size_pt: 20.0, face: ui.FACE_BOLD }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, opacity: std.f32.min(t * 2.0, 1.0 - gone) })
+    v.stack("banner", ui.Box { h: .Fill, style: over }) { mut v =>
+        let w = std.f32.min(v.measure_text(b.text, font) + 84.0, board.w)
+        let at = ui.Rect.new(board.x + (board.w - w) / 2.0, board.y + board.w * 0.06 - 54.0 * (1.0 - part), w, 54.0)
+        tint(mut v, at, color, 1.0, 16.0)
+        tang.paint.write(mut v, look, b.text, ui.Rect.new(at.x + 60.0, at.y + 14.0, w - 70.0, 27.0), tang.look.ON, font)
+        image(mut v, "icon", ui.Rect.new(at.x + 22.0, at.y + 14.0, 26.0, 26.0), s.art.icon(icon))
+    }
+}
+
+priv fn draw_picks(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, list: ui.Rect) {
+    let pics: Vec<Pic> = []
+    let all = s.found()
+    for k in 0..all.len() {
+        let y = k.to_f32() * PICK_H - s.list.scroll
+        if y + PICK_H < 0.0 || y > list.h { continue }
+        let p = s.saved[all[k]]
+        if k == s.list.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, list.w, PICK_H), tang.paint.SELECTED, 6.0) }
+        let small = ui.Rect.new(8.0, y + 6.0, THUMB, THUMB)
+        tint(mut v, small, DARK, 1.0)
+        let side = THUMB / 8.0
+        let b = p.board
+        for q in 0..64u8 {
+            let (f, r) = (tang.chess.rules.file(q), tang.chess.rules.rank(q))
+            let (column, row) = if p.is_white { (f, 7 - r) } else { (7 - f, r) }
+            let at = ui.Rect.new(small.x + column.to_f32() * side, small.y + row.to_f32() * side, side, side)
+            if (f + r) % 2 == 1 { tint(mut v, at, LIGHT, 1.0) }
+            if b.piece(q) != tang.chess.rules.NOTHING { pics.push(Pic { at, id: piece_of(s.art.big, b.piece(q)) }) }
+        }
+        tang.paint.write(mut v, look, p.note, ui.Rect.new(96.0, y + 20.0, list.w - 104.0, 20.0), tang.paint.WHITE, tang.paint.NAME)
+        let when = tang.paint.time(p.id.to_i64() * 1_000_000, s.offset)
+        tang.paint.write(mut v, look, "Move ${b.number} · you as ${if p.is_white { "White" } else { "Black" }} · $when", ui.Rect.new(96.0, y + 43.0, list.w - 104.0, 18.0), tang.paint.DIM)
+    }
+    show(mut v, pics)
+}
+
+priv fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, id: str) {
+    if s.dialog is .Nothing { return }
+    let box = s.dialog_box(area)
+    let (title, sub) = s.dialog_title()
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("chess-dialog$id", ui.Box { h: .Fill, style: over }) { mut v =>
+        tint(mut v, area, 0x000000, 0.5)
+        tang.paint.fill(mut v, look, box, tang.paint.BG, 8.0)
+        tang.paint.frame(mut v, look, box, tang.paint.RIM, 1.0)
+        let x = box.x + 20.0
+        tang.paint.write(mut v, look, title, ui.Rect.new(x, box.y + 14.0, box.w - 40.0, 21.0), tang.paint.WHITE, ui.Font { size_pt: 16.0 })
+        if s.dialog is .Save {
+            tang.paint.draw_field(mut v, look, ui.Rect.new(x, box.y + 50.0, box.w - 40.0, 46.0), sub, s.line, "", true)
+            tang.paint.draw_foot(mut v, look, box, [("↵", "Save"), ("⎋", "Dismiss")])
+            return
+        }
+        if s.dialog is .Load {
+            tang.paint.draw_field(mut v, look, ui.Rect.new(x, box.y + 46.0, box.w - 40.0, 46.0), "Search", s.line, "${s.found().len()} / ${s.saved.len()}", true)
+            tang.paint.draw_foot(mut v, look, box, [("↵", "Play on"), ("⌘ D", "Delete"), ("⎋", "Dismiss")])
+            let list = picks_box(box)
+            tang.paint.cut(mut v, "picks", list) { mut v => draw_picks(mut v, look, s, list) }
+            return
+        }
+        if !sub.is_empty() { tang.paint.write(mut v, look, sub, ui.Rect.new(x, box.y + 42.0, box.w - 40.0, 18.0), tang.paint.INK) }
+        let rows = s.choices()
+        let boxes = s.choice_boxes(box)
+        let last = ""
+        for i in 0..rows.len() {
+            let at = boxes[i]
+            if rows[i].group != last {
+                last = rows[i].group.clone()
+                tang.paint.write(mut v, look, last, ui.Rect.new(x, at.y - 20.0, box.w - 40.0, 16.0), tang.paint.DIM, ui.Font { size_pt: 12.0 })
+            }
+            let after = tang.paint.draw_key(mut v, look, x, at.y + 4.0, rows[i].key)
+            tang.paint.write(mut v, look, rows[i].text, ui.Rect.new(after + 6.0, at.y + 5.0, at.w - 50.0, 18.0), tang.paint.INK)
+        }
+    }
+}
+
+/// Paints have to come before all children. `id` is unique for the pane.
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) {
+    let at = s.places(area)
+    layer(mut v, "$id squares") { mut v => draw_squares(mut v, look, s, at.board); draw_bar(mut v, look, s, at.bar) }
+    layer(mut v, "$id pieces") { mut v => draw_pieces(mut v, look, s, at.board) }
+    layer(mut v, "$id marks") { mut v => draw_marks(mut v, look, s, at.board, has_keys) }
+    layer(mut v, "$id arrows") { mut v => draw_arrows(mut v, look, s, at.board) }
+    layer(mut v, "$id panel") { mut v =>
+        let pics: Vec<Pic> = []
+        if s.in_analysis { draw_analysis(mut v, look, s, mut pics, at) } else {
+            draw_head(mut v, look, s, mut pics, at)
+            draw_opening(mut v, look, s, mut pics, at.opening)
+            draw_taken(mut v, look, s, mut pics, at.taken, !s.is_white)
+            draw_taken(mut v, look, s, mut pics, at.own_taken, s.is_white)
+            draw_buttons(mut v, look, s, mut pics, at)
+            draw_status(mut v, look, s, mut pics, at.status)
+            draw_feedback(mut v, look, s, mut pics, at.feedback)
+        }
+        wash(mut v, look, at.list, tang.paint.INK, 0.04, 10.0)
+        show(mut v, pics)
+        if !s.in_analysis {
+            let faint = v.style(ui.Style { opacity: 0.35 })
+            v.stack("off", ui.Box { h: .Fill, style: faint }) { mut v =>
+                for i in 0..ACTIONS.len() {
+                    let box = s.action_box(at, i)
+                    if !s.can(i) { image(mut v, "$i", ui.Rect.new(box.x + (box.w - 20.0) / 2.0, box.y + 10.0, 20.0, 20.0), s.art.icon(ACTIONS[i].0)) }
+                }
+            }
+        }
+        if s.in_analysis { for g in s.art.graph { image(mut v, "graph", at.graph, g.id) } }
+    }
+    if s.in_analysis {
+        layer(mut v, "$id now") { mut v => tint(mut v, ui.Rect.new(at.graph.x + at.graph.w * s.ply.to_f32() / std.num.max(s.game.len(), 1).to_f32() - 1.0, at.graph.y, 2.0, at.graph.h), NOW, 1.0) }
+    }
+    if at.list.h > 0.0 { tang.paint.cut(mut v, "$id moves", at.list) { mut v => draw_moves(mut v, look, s, at.list) } }
+    if s.dragged() is .Some(d) {
+        let side = at.board.w / 8.0 * 1.15
+        image(mut v, "$id held", ui.Rect.new(d.x - side / 2.0, d.y - side / 2.0, side, side), piece_of(s.art.big, s.shown.board().piece(d.from)))
+    }
+    layer(mut v, "$id banner") { mut v => draw_banner(mut v, look, s, at.board) }
+    draw_dialog(mut v, look, s, area, id)
+}

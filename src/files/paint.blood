@@ -1,0 +1,222 @@
+/// Draws the file explorer: the list, the pictures and the preview.
+namespace tang.paint
+
+/// Changes with the file, so that an edited picture is read again.
+pub fn key_of(f: tang.app.Files, i: u64) -> str { "${tang.files.join(f.dir, f.all[i].name)}\n${f.all[i].modified}" }
+
+/// Where the picture is, how it is zoomed and moved.
+pub fn placed(box: ui.Rect, w: u32, h: u32, f: tang.app.Files) -> ui.Rect {
+    let by = std.f32.min(box.w / w.to_f32(), box.h / h.to_f32()) * f.zoom
+    let to_w = w.to_f32() * by
+    let to_h = h.to_f32() * by
+    ui.Rect.new(box.x + (box.w - to_w) / 2.0 + f.x * f.zoom, box.y + (box.h - to_h) / 2.0 + f.y * f.zoom, to_w, to_h)
+}
+
+/// How far the picture may be moved, so that a part of it always stays in the box.
+pub fn limits(box: ui.Rect, w: u32, h: u32, f: tang.app.Files) -> (f32, f32) {
+    let at = placed(box, w, h, f)
+    let x = (box.w + at.w) / 2.0 - std.f32.min(80.0, at.w)
+    let y = (box.h + at.h) / 2.0 - std.f32.min(80.0, at.h)
+    (std.f32.max(x, 0.0) / f.zoom, std.f32.max(y, 0.0) / f.zoom)
+}
+
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// "2026-12-27 14:05"
+fn time(ns: i64, offset: i64) -> str {
+    let t = std.time.at_offset(std.time.Timestamp { ns }, offset)
+    "${t.date.year}-${two(t.date.month.to_u64())}-${two(t.date.day.to_u64())} ${two(t.time.hour.to_u64())}:${two(t.time.minute.to_u64())}"
+}
+
+/// The first and the last entry which are seen.
+pub fn in_sight(f: tang.app.Files, list: ui.Rect) -> (u64, u64) {
+    let per_row = if f.thumbs == .Grid { f.columns } else { 1 }
+    let n = f.shown.len()
+    (std.num.min(f.row_at(f.scroll) * per_row, n), std.num.min((f.row_at(f.scroll + list.h) + 1) * per_row, n))
+}
+
+fn cell(f: tang.app.Files, list: ui.Rect, k: u64) -> ui.Rect {
+    let columns = if f.thumbs == .Grid { f.columns } else { 1 }
+    let w = list.w / columns.to_f32()
+    let top = f.top(k / columns)
+    ui.Rect.new(list.x + (k % columns).to_f32() * w, list.y + top - f.scroll, w, f.top(k / columns + 1) - top)
+}
+
+/// The square of a thumbnail in its row or cell.
+fn square(f: tang.app.Files, at: ui.Rect) -> ui.Rect {
+    let side = if f.thumbs == .Grid { tang.app.THUMB } else { tang.app.ROW_THUMB }
+    if f.thumbs == .Grid { ui.Rect.new(at.x + (at.w - side) / 2.0, at.y + 4.0, side, side) } else { ui.Rect.new(at.x + 6.0, at.y + 3.0, side, side) }
+}
+
+/// Where the icon and the name begin without a picture.
+fn indent(f: tang.app.Files) -> f32 { if f.thumbs == .List && f.has_thumbs { 44.0 } else { 6.0 } }
+
+/// Where the size or the time begins, and the name without them.
+fn info_left(f: tang.app.Files, e: tang.files.Entry) -> f32 { if f.thumbs == .List && e.kind.is_read() { 72.0 } else { indent(f) + 28.0 } }
+
+fn info_width(f: tang.app.Files) -> f32 { match f.sort { .Name => 0.0, .Size => 80.0, .Modified => 134.0 } }
+
+pub fn name_left(f: tang.app.Files, e: tang.files.Entry) -> f32 { info_left(f, e) + info_width(f) }
+
+/// The rows of a pane, or with `is_inner` of the directory in its preview.
+fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.app.Files, list: ui.Rect, has_keys: bool, is_inner: bool) {
+    let (first, last) = in_sight(f, list)
+    if f.shown.is_empty() && is_inner {
+        fill(mut v, look, ui.Rect.new(0.0, 0.0, list.w, 50.0), MARKED, 6.0)
+        write(mut v, look, "Directory is empty", ui.Rect.new(16.0, 15.0, list.w - 32.0, 20.0), INK, NAME)
+    } else if f.shown.is_empty() { write(mut v, look, if f.search.text.is_empty() { "Empty directory" } else { "Nothing found" }, ui.Rect.new(list.x + 8.0, list.y + 4.0, list.w, 18.0), DIM) }
+    for k in first..last {
+        let e = f.all[f.shown[k]]
+        let at = cell(f, list, k)
+        let marked = !is_inner && d.app.is_marked(tang.files.join(f.dir, e.name))
+        if k == f.at { fill(mut v, look, at, if has_keys { SELECTED } else { UNFOCUSED }, 4.0) } else if marked { fill(mut v, look, at, MARKED, 4.0) }
+        // Without the keys the other rows are weaker.
+        let ink = if k == f.at || !f.in_preview { INK } else { WEAK }
+        if f.thumbs != .No && e.kind.has_picture() && d.thumbs.get(key_of(f, f.shown[k])) is .Some(p) {
+            let box = square(f, at)
+            if p.is_broken() { write(mut v, look, "${std.text.ascii_upper_str(tang.files.extension(e.name))} broken", ui.Rect.new(box.x, box.y + box.h - 26.0, box.w, 16.0), AMBER, ui.Font { size_pt: 12.0, align: .Center }) }
+        }
+        if f.thumbs == .Grid {
+            write(mut v, look, e.name, ui.Rect.new(at.x + 6.0, at.y + tang.app.THUMB + 10.0, at.w - 12.0, 17.0), ink, ui.Font { size_pt: 11.5, align: .Center })
+            continue
+        }
+        let y = at.y + (at.h - 20.0) / 2.0
+        let info = match f.sort { .Name => "", .Size => if e.kind == .Directory { "" } else { tang.files.human(e.size) }, .Modified => time(e.modified, d.offset) }
+        if f.sort != .Name {
+            write(mut v, look, info, ui.Rect.new(at.x + info_left(f, e), y, info_width(f), 20.0), ink, NAME)
+        }
+        let x = at.x + name_left(f, e)
+        let w = at.x + at.w - x - 6.0
+        let rows = f.lines_at(f.shown[k])
+        if rows == 1 { write(mut v, look, e.name, ui.Rect.new(x, y, w, 20.0), ink, NAME) } else {
+            let first_y = at.y + (at.h - rows.to_f32() * tang.app.NAME_LINE) / 2.0
+            for n in 0..rows { write(mut v, look, f.broken[f.shown[k]][n], ui.Rect.new(x, first_y + n.to_f32() * tang.app.NAME_LINE, w, 20.0), ink, NAME) }
+        }
+    }
+}
+
+/// Fills the square, so what is too long is cut.
+fn thumb(mut v: ui.View<tang.app.Msg>, id: str, list: ui.Rect, box: ui.Rect, p: tang.shelf.Picture) {
+    let y = std.f32.max(box.y, list.y)
+    let clip = ui.Rect.new(box.x, y, box.w, std.f32.min(box.y + box.h, list.y + list.h) - y)
+    if clip.h <= 0.0 { return }
+    let by = std.f32.max(box.w / p.w.to_f32(), box.h / p.h.to_f32())
+    let w = p.w.to_f32() * by
+    let h = p.h.to_f32() * by
+    picture(mut v, id, clip, ui.Rect.new(box.x + (box.w - w) / 2.0, box.y + (box.h - h) / 2.0, w, h), p.image)
+}
+
+/// The pictures come after all painted rows.
+fn draw_thumbs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.app.Files, id: str, list: ui.Rect, is_inner: bool) {
+    let (first, last) = in_sight(f, list)
+    for k in first..last {
+        let e = f.all[f.shown[k]]
+        let at = cell(f, list, k)
+        let path = tang.files.join(f.dir, e.name)
+        let marked = !is_inner && d.app.is_marked(path)
+        let own = tang.icons.key_of(e)
+        if f.thumbs == .No || (f.thumbs == .List && !e.kind.is_read()) {
+            let wide = e.kind == .Directory || marked
+            let side: f32 = if wide { 18.0 } else { 16.0 }
+            icon(mut v, d, "icon$id-$k", list, ui.Rect.new(at.x + indent(f) + (if wide { 0.0 } else { 2.0 }), at.y + (at.h - side) / 2.0, side, side), if marked { tang.icons.MARK } else { own })
+            continue
+        }
+        let box = square(f, at)
+        let part = box.w / tang.app.THUMB
+        let cover = if e.kind.is_read() { d.thumbs.get(key_of(f, f.shown[k])) } else { Option<tang.shelf.Picture>.None }
+        let is_made = if cover is .Some(p) { !p.is_broken() } else { false }
+        if is_made { if cover is .Some(p) { thumb(mut v, "thumb$id-$k", list, box, p) } } else if e.kind == .Audio {
+            picture(mut v, "thumb$id-$k", list, ui.Rect.new(box.x + 13.0, box.y + 13.0, 64.0, 64.0), d.art.small_tile)
+        } else { icon(mut v, d, "thumb$id-$k", list, ui.Rect.new(box.x + 27.0 * part, box.y + 27.0 * part, 36.0 * part, 36.0 * part), "big $own") }
+        let corner = tang.icons.corner_of(e.name)
+        if is_made && !corner.is_empty() { icon(mut v, d, "corner$id-$k", list, ui.Rect.new(box.x + 62.0 * part, box.y + 62.0 * part, 28.0 * part, 28.0 * part), corner) }
+        if e.kind == .Audio {
+            let plays = d.app.sound.state == .Playing && d.app.sound.path == path
+            picture(mut v, "badge$id-$k", list, ui.Rect.new(box.x + 58.0 * part, box.y + 58.0 * part, 26.0 * part, 26.0 * part), if plays { d.art.pause } else { d.art.play })
+        }
+        if marked { icon(mut v, d, "mark$id-$k", list, ui.Rect.new(box.x - 2.0, box.y - 2.0, 26.0 * part, 26.0 * part), tang.icons.MARK) }
+    }
+}
+
+fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.app.Explorer, area: ui.Rect, has_keys: bool) {
+    let f = p.files
+    fill(mut v, look, area, DEEP, 6.0)
+    frame(mut v, look, area, if has_keys { BLUE } else { 0x333333 }, if has_keys { 2.0 } else { 1.0 })
+    let .Some(e) = f.entry() else { return }
+    let entry = f.all[e]
+    if entry.kind.has_picture() {
+        if d.photos.get(key_of(f, e)) is .Some(p) {
+            if p.is_broken() { write(mut v, look, "No picture", ui.Rect.new(area.x, area.y + area.h / 2.0 - 10.0, area.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center }) }
+        }
+        return
+    }
+    if entry.kind == .Audio {
+        let .Some(facts) = d.facts.get_cloned_str(key_of(f, e)) else { return }
+        let y = area.y + 12.0
+        if d.photos.get(key_of(f, e)) is .Some(p) { if !p.is_broken() { y += cover_size(p, area).h + 12.0 } }
+        for (name, value) in tang.sound.rows(entry.name, facts) {
+            write(mut v, look, name, ui.Rect.new(area.x + 12.0, y, 96.0, 17.0), DIM)
+            write(mut v, look, value, ui.Rect.new(area.x + 112.0, y, area.w - 124.0, 17.0), INK)
+            y += 29.0
+        }
+        return
+    }
+    draw_bar(mut v, look, tang.app.text_bar(p, area))
+}
+
+fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64) {
+    let all = d.app.files_rect(i)
+    let f = d.app.explorers[d.app.shown(i)].files
+    let (list, preview) = d.app.areas(i)
+    let x = all.x + tang.app.PAD
+    let mark = if d.app.marked.is_empty() { "" } else { "   ${d.app.marked.len()} marked" }
+    let sort = match f.sort { .Name => "", .Size => "   by size", .Modified => "   by time" }
+    let place = if f.shown.is_empty() { "" } else { "   ${f.at + 1}/${f.shown.len()}" }
+    write(mut v, look, "${d.app.short(f.dir)}$place$sort$mark", ui.Rect.new(x, all.y + 10.0, all.x + all.w - x - 12.0, 17.0), if i == d.app.active && d.app.in_file_list() { WHITE } else { DIM })
+    if list.y - all.y > 40.0 {
+        let field = ui.Rect.new(list.x, all.y + 34.0, all.w - tang.app.PAD * 2.0, 26.0)
+        fill(mut v, look, field, 0x18181B, 5.0)
+        if f.is_searching { frame(mut v, look, field, BLUE, 1.5) }
+        write(mut v, look, if f.is_searching { with_cursor(f.search) } else { f.search.text.clone() }, ui.Rect.new(field.x + 9.0, field.y + 4.0, field.w - 18.0, 17.0), WHITE)
+    }
+    draw_bar(mut v, look, tang.app.list_bar(f, list))
+    draw_preview(mut v, look, d, d.app.explorers[d.app.shown(i)], preview, f.in_preview && i == d.app.active)
+}
+
+fn draw_picture(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.app.Files, i: str, area: ui.Rect) {
+    let .Some(e) = f.entry() else { return }
+    if f.all[e].kind == .Audio {
+        if d.photos.get(key_of(f, e)) is .Some(p) {
+            let size = cover_size(p, area)
+            if !p.is_broken() { picture(mut v, "cover$i", tang.app.picture_box(area), ui.Rect.new(area.x + 12.0, area.y + 12.0, size.w, size.h), p.image) }
+        }
+        return
+    }
+    if !f.all[e].kind.has_picture() { return }
+    if d.photos.get(key_of(f, e)) is .Some(p) {
+        if !p.is_broken() { picture(mut v, "photo$i", tang.app.picture_box(area), placed(tang.app.picture_box(area), p.w, p.h, f), p.image) }
+    }
+}
+
+/// What is in the preview: a text, a directory or a picture.
+fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.app.Explorer, i: str, preview: ui.Rect) {
+    let f = p.files
+    if f.kind() == .Directory {
+        let text = tang.app.text_box(preview)
+        cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }
+        draw_thumbs(mut v, look, d, p.inner, "in$i", text, true)
+    } else if p.glance is .Some(g) {
+        tang.editor.paint.draw_vim(mut v, "glance$i", g.vim, d.app.apps.editor.faces, tang.editor.text_area(tang.editor.glance.area_of(preview), false), false)
+    }
+    draw_picture(mut v, look, d, f, i, preview)
+}
+
+fn draw_list_and_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64) {
+    let s = d.app
+    let (list, preview) = s.areas(i)
+    let f = s.explorers[s.shown(i)].files
+    let has_keys = i == s.active && s.in_file_list() && !f.in_preview
+    cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
+    draw_thumbs(mut v, look, d, f, "$i", list, false)
+    if s.edited(i) is .Some((path, area)) && s.apps.editor.is_ready(path, s.now) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.explorers[s.shown(i)], "$i", preview) }
+}

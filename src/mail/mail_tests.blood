@@ -1,0 +1,85 @@
+namespace tang.mail.tests
+
+const AREA: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1400.0, h: 860.0 }
+
+priv fn mail(uid: u64, subject: str, flags: u32) -> tang.mail.box.Mail {
+    tang.mail.box.Mail { folder: "INBOX", uid, flags, at: 1_800_000_000 + uid.to_i64(), subject: subject.clone(), from: [tang.mail.mime.Address { name: "Erika", email: "e@example.org" }] }
+}
+
+/// Three mails, the newest is the first of the list and all were read.
+priv fn state() -> tang.mail.State {
+    let s = tang.mail.State.new("/home/x")
+    let _ = s.set_account(tang.settings.Email {
+        address: "t@example.org", password: "p", imap: "i.example.org", smtp: "s.example.org"
+        folders: [tang.settings.EmailFolder { name: "Inbox", kind: "inbox", server: ["INBOX"], is_synced: true }, tang.settings.EmailFolder { name: "Trash", kind: "trash", server: ["Müll"] }]
+    })
+    let _ = s.hear(.Box { box: tang.mail.box.Box { name: "INBOX", mails: [mail(1, "Tee", tang.mail.imap.SEEN), mail(2, "Kaffee", tang.mail.imap.SEEN), mail(3, "Kuchen", tang.mail.imap.SEEN)] } })
+    s.jobs.clear()
+    s
+}
+
+priv fn key(mut s: tang.mail.State, k: ui.KeyIn, mods: ui.Mods) {
+    let _ = s.input(ui.InputEvent { kind: .Key { key: k, repeat: false }, x: 0.0, y: 0.0, rect: AREA, mods, time_ns: 0 }, AREA)
+}
+priv fn press(mut s: tang.mail.State, ch: str) {
+    let _ = s.input(ui.InputEvent { kind: .Text { text: ch.clone() }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 }, AREA)
+}
+priv fn enter(mut s: tang.mail.State) { key(mut s, .Enter, ui.Mods {}) }
+
+priv fn deeds(s: tang.mail.State) -> Vec<str> {
+    let out: Vec<str> = []
+    for j in s.jobs { if j is .Do { uid, target, .. } { out.push("$uid to $target") } }
+    out
+}
+
+priv fn sends(s: tang.mail.State) -> u64 {
+    let n: u64 = 0
+    for j in s.jobs { if j is .Send { .. } { n += 1 } }
+    n
+}
+
+test "without an account nothing is asked of a server" {
+    let s = tang.mail.State.new("/home/x")
+    let _ = s.set_account(tang.settings.Email {})
+    press(mut s, "+")
+    assert !s.has_account() && s.jobs.is_empty()
+}
+
+test "mails go to the trash only after the question" {
+    let s = state()
+    assert s.shown.len() == 3 && s.current() == "3@INBOX"
+    press(mut s, "d")
+    assert s.dialog is .Confirm { .. } && deeds(s).is_empty() && s.shown.len() == 3
+    enter(mut s)
+    assert deeds(s) == ["3 to M&APw-ll"] && s.shown.len() == 2 && s.current() == "2@INBOX"
+}
+
+test "marked mails go together" {
+    let s = state()
+    press(mut s, "y")
+    press(mut s, "y")
+    assert s.visible_marks().len() == 2
+    press(mut s, "d")
+    enter(mut s)
+    assert deeds(s).len() == 2 && s.shown.len() == 1 && s.visible_marks().is_empty()
+}
+
+test "a mail is sent only after the question" {
+    let s = state()
+    press(mut s, "n")
+    assert s.dialog is .Write
+    let _ = s.type_in("a@example.org")
+    for _ in 0..3 { key(mut s, .Tab, ui.Mods {}) }
+    let _ = s.type_in("Hallo")
+    key(mut s, .Enter, ui.Mods { cmd: true })
+    assert s.dialog is .Confirm { .. }
+    assert sends(s) == 0
+    enter(mut s)
+    assert sends(s) == 1
+}
+
+test "people of a line" {
+    let all = tang.mail.people("\"Muster, Erika\" <e@example.org>, b@example.org; ") ?? []
+    assert all.len() == 2 && all[0].email == "e@example.org" && all[1].email == "b@example.org"
+    assert tang.mail.people("e@example.org, nobody") is .None
+}

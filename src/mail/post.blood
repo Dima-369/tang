@@ -1,0 +1,634 @@
+/// The two threads of the mail app: one speaks with the servers, the other reads mails from the disk, so a slow server
+/// never delays what is there already. They get jobs and answer with news, the main loop never waits for them.
+namespace tang.mail.post
+
+const NS: u64 = 1_000_000_000
+/// The connection stays open so long without a job.
+const IDLE_NS: u64 = 300 * NS
+/// A connection which has rested so long is tried before it is used.
+const OLD_NS: u64 = 45 * NS
+const BATCH: u64 = 50
+/// How many of the newest mails are read ahead, each at most so large.
+const AHEAD: u64 = 300
+const AHEAD_SIZE: u64 = 3_000_000
+/// How many flags are asked when the server can not say what has changed.
+const FLAGS: u64 = 1_000
+
+@derive(Eq)
+pub struct Account { pub email: tang.settings.Email, pub dir: str }
+
+/// For the thread of the servers.
+pub enum Job {
+    Account { of: Account }
+    Sync { folders: Vec<str>, is_asked: bool }
+    Body { folder: str, uid: u64 }
+    Do { deed: tang.mail.box.Deed, folder: str, uid: u64, target: str }
+    Send { draft: tang.mail.smtp.Draft, sent: str, folder: str, uid: u64 }
+    Login
+    /// All mails of the folder which are not on the disk yet.
+    All { folder: str }
+    /// Out of the cache, the server keeps it.
+    Forget { folder: str, uid: u64 }
+}
+
+/// For the thread of the disk.
+pub enum Errand {
+    Read { dir: str, folder: str, uid: u64 }
+    /// All files of the mail into a new directory in Downloads.
+    Save { dir: str, folder: str, uid: u64, home: str, subject: str }
+    /// The HTML with its pictures in one file, for a browser.
+    Page { dir: str, folder: str, uid: u64 }
+    /// The text in a file for the editor.
+    Text { dir: str, text: str }
+    /// In the browser.
+    Link { url: str }
+}
+
+pub struct Shown {
+    pub folder: str
+    pub uid: u64
+    pub doc: tang.mail.html.Doc = tang.mail.html.Doc {}
+    pub plain: str = ""
+    pub html: str = ""
+    pub files: Vec<tang.mail.mime.File> = []
+}
+
+pub enum News {
+    Folders { all: Vec<tang.mail.imap.Folder> }
+    /// All what the disk knows of a folder.
+    Box { box: tang.mail.box.Box }
+    More { folder: str, mails: Vec<tang.mail.box.Mail> }
+    Flags { folder: str, flags: Vec<(u64, u32)> }
+    Gone { folder: str, uids: Vec<u64> }
+    Updated { folder: str, at: i64 }
+    Busy { is_on: bool }
+    /// The mail is on the disk now, or `why` not.
+    Body { folder: str, uid: u64, why: str }
+    Done { deed: tang.mail.box.Deed, folder: str, uid: u64, target: str, why: str, was_gone: bool }
+    Sent { why: str }
+    Shown { of: Shown }
+    /// It is not on the disk.
+    Missing { folder: str, uid: u64 }
+    Saved { path: str, count: u64 }
+    Text { path: str }
+    Say { text: str, is_error: bool }
+}
+
+pub fn box_dir(dir: str, folder: str) -> str { "$dir/${tang.mail.box.safe(folder)}" }
+priv fn mail_path(dir: str, folder: str, uid: u64) -> str { "${box_dir(dir, folder)}/$uid.eml" }
+
+priv struct Known {
+    name: str
+    state: tang.mail.imap.Box
+    flags: std.Map<u64, u32>
+    seen: Vec<u64>
+}
+
+priv struct Net {
+    account: Account = Account { email: tang.settings.Email {}, dir: "" }
+    imap: tang.mail.imap.Imap = tang.mail.imap.none()
+    used: u64 = 0
+    boxes: Vec<Known> = []
+    queue: Vec<Job> = []
+    /// What is read ahead.
+    todo: Vec<(str, u64)> = []
+    is_closed: bool = false
+    /// Not again and again with a wrong password, some servers lock the account.
+    refused: str = ""
+    /// The last trouble, a lost network is not told every two minutes.
+    told: str = ""
+}
+
+priv fn Known.put(mut k: Known, uid: u64, flags: u32) { k.flags.insert(uid, flags) }
+
+priv fn index(n: Net, folder: str) -> str { "${box_dir(n.account.dir, folder)}/index" }
+priv fn Net.note(n: Net, folder: str, text: str) needs { tang.mail.net.Post } { let _ = tang.mail.net.append(index(n, folder), text) }
+
+priv fn read_all(path: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(path) catch { _ => [] } }
+
+priv fn say(out: std.sync.Sink<News>, move x: News) { let _ = out.send(move x) }
+
+/// What the disk knows. Read from there when the folder is used for the first time.
+priv fn Net.open_box(mut n: Net, folder: str, out: std.sync.Sink<News>) -> u64 needs { std.sys.Fs, tang.mail.net.Post } {
+    for i in 0..n.boxes.len() { if n.boxes[i].name == folder { return i } }
+    let path = index(n, folder)
+    let text = std.text.from_utf8_lossy(read_all(path))
+    let box = tang.mail.box.read(folder, text)
+    let flags = std.Map.new<u64, u32>()
+    for m in box.mails { flags.insert(m.uid, m.flags) }
+    let seen: Vec<u64> = []
+    for p in box.pending { if p.deed == .Seen { seen.push(p.uid) } else { n.queue.push(.Do { deed: p.deed, folder: folder.clone(), uid: p.uid, target: p.target.clone() }) } }
+    // Mostly old flags, they are thrown away now and then.
+    let whole = box.written()
+    if text.len() > whole.len() * 3 / 2 + 20_000 { let _ = tang.mail.net.save(path, whole[0..whole.len()]) }
+    n.boxes.push(Known { name: folder.clone(), state: box.state, flags, seen })
+    say(out, .Box { box: move box })
+    n.boxes.len() - 1
+}
+
+/// Takes what waits, without waiting.
+priv fn Net.collect(mut n: Net, jobs: std.sync.Receiver<Job>) needs { tang.mail.net.Post } {
+    loop {
+        match jobs.try_recv() {
+            .Ok(j) => n.take(move j)
+            .Err(_) => break
+        }
+    }
+    if jobs.is_closed() { n.is_closed = true }
+}
+
+/// What someone did is on the disk before the server knows it, so it is not lost when the app quits.
+priv fn Net.take(mut n: Net, move j: Job) needs { tang.mail.net.Post } {
+    if j is .Do { deed, folder, uid, target } { n.note(folder, tang.mail.box.pending_line(tang.mail.box.Pending { deed: deed, uid: uid, target: target.clone() })) }
+    n.queue.push(move j)
+}
+
+/// Waits, but not when the app quits.
+priv fn Net.pause(mut n: Net, jobs: std.sync.Receiver<Job>, ns: u64) needs { std.sys.Clock, tang.mail.net.Post } {
+    let until = std.sys.Clock.now() + ns
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until || n.is_closed { return }
+        match jobs.recv_timeout(until - now) {
+            .Ok(j) => n.take(move j)
+            .Err(_) => {}
+        }
+        if jobs.is_closed() { n.is_closed = true }
+    }
+}
+
+/// Opens the connection when there is none.
+priv fn Net.connect(mut n: Net) needs { std.sys.Clock, tang.mail.net.Post } fails { tang.mail.wire.Fail } {
+    if n.is_closed { fail tang.mail.wire.Fail { msg: "tang quits", is_lost: true } }
+    let now = std.sys.Clock.now()
+    if n.imap.is_open() {
+        let alive = now - n.used < OLD_NS || n.imap.is_alive()
+        n.used = now
+        if alive { return }
+        n.imap.drop()
+    }
+    if !n.refused.is_empty() { fail tang.mail.wire.Fail { msg: n.refused.clone(), is_login: true } }
+    let password = tang.mail.net.secret(n.account.email.password)
+    if password.is_empty() { fail tang.mail.wire.Fail { msg: "The keychain has no password with this name", is_login: true } }
+    let made = try tang.mail.imap.login(n.account.email.imap, n.account.email.imap_port, n.user(), password)
+    match move made {
+        .Ok(i) => n.imap = move i
+        .Err(f) => {
+            if f.is_login { n.refused = f.msg.clone() }
+            fail tang.mail.wire.Fail { msg: f.msg.clone(), is_login: f.is_login, is_lost: f.is_lost }
+        }
+    }
+    n.used = std.sys.Clock.now()
+}
+priv fn Net.user(n: Net) -> str { if n.account.email.user.is_empty() { n.account.email.address.clone() } else { n.account.email.user.clone() } }
+
+/// After an error: a lost connection is thrown away.
+priv fn Net.failed(mut n: Net, e: tang.mail.wire.Fail) needs { tang.mail.net.Post } { if e.is_lost { n.imap.drop() } }
+
+priv fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+/// The time on the clock of the wall.
+priv fn placed(mut m: tang.mail.box.Mail) needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: m.at * 1_000_000_000 }
+    let here = std.time.local(t) catch { _ => std.time.utc(t) }
+    m.day = std.time.days_from_civil(here.date)
+    m.minute = here.time.hour.to_i64() * 60 + here.time.minute.to_i64()
+}
+
+/// The folder has other numbers than the cache, so all of it is thrown away.
+priv fn Net.wipe(mut n: Net, k: u64, out: std.sync.Sink<News>) needs { std.sys.Fs, tang.mail.net.Post } {
+    let name = n.boxes[k].name.clone()
+    let _ = try std.sys.Fs.remove_tree(box_dir(n.account.dir, name))
+    n.boxes[k] = Known { name: name.clone(), state: tang.mail.imap.Box {}, flags: std.Map.new<u64, u32>(), seen: [] }
+    say(out, .Box { box: tang.mail.box.Box { name } })
+}
+
+priv fn Net.forget(mut n: Net, k: u64, uids: Vec<u64>, out: std.sync.Sink<News>) needs { std.sys.Fs, tang.mail.net.Post } {
+    if uids.is_empty() { return }
+    let name = n.boxes[k].name.clone()
+    let lines = ""
+    for u in uids {
+        lines.push(tang.mail.box.gone_line(u))
+        let _ = n.boxes[k].flags.remove(u)
+        let _ = try std.sys.Fs.remove(mail_path(n.account.dir, name, u))
+    }
+    n.note(name, lines)
+    say(out, .Gone { folder: name, uids: uids.clone() })
+}
+
+/// Only what is new or has changed is asked.
+priv fn Net.sync(mut n: Net, folder: str, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } fails { tang.mail.wire.Fail } {
+    let k = n.open_box(folder, out)
+    n.connect()?
+    n.imap.select(folder, false, true)?
+    let box = n.imap.box
+    if n.boxes[k].state.validity != 0 && n.boxes[k].state.validity != box.validity { n.wipe(k, out) }
+    let is_first = n.boxes[k].state.validity == 0
+    if box.modseq == 0 || box != n.boxes[k].state {
+        let there = n.imap.uids()?
+        let all = std.Set.new<u64>()
+        let fresh: Vec<u64> = []
+        for u in there {
+            let _ = all.insert(u)
+            if !n.boxes[k].flags.contains(u) { fresh.push(u) }
+        }
+        let gone: Vec<u64> = []
+        for (u, _) in n.boxes[k].flags.entries() { if !all.contains(u) { gone.push(u) } }
+        n.forget(k, gone, out)
+        there.sort_by({ (a: u64, b: u64) -> std.Ordering => a.cmp(b) })
+        if fresh.len() < there.len() {
+            let from = if box.modseq > 0 { 1 } else { there[there.len().saturating_sub(FLAGS)] }
+            let news: Vec<(u64, u32)> = []
+            let lines = ""
+            for g in n.imap.flags(from, if box.modseq > 0 { n.boxes[k].state.modseq } else { 0 })? {
+                let now = g.flags ?? 0
+                let before = n.boxes[k].flags.get(g.uid) catch { _ => continue }
+                if before == now { continue }
+                n.boxes[k].flags.insert(g.uid, now)
+                lines.push(tang.mail.box.flags_line(g.uid, now))
+                news.push((g.uid, now))
+            }
+            if !news.is_empty() {
+                n.note(folder, lines)
+                say(out, .Flags { folder: folder.clone(), flags: news })
+            }
+        }
+        // The newest first.
+        fresh.sort_by({ (a: u64, b: u64) -> std.Ordering => b.cmp(a) })
+        // The numbers only mean something with the mark of the folder, so it is written before the first mail.
+        if is_first {
+            n.boxes[k].state = tang.mail.imap.Box { validity: box.validity }
+            n.note(folder, tang.mail.box.state_line(n.boxes[k].state, 0))
+        }
+        let at: u64 = 0
+        while at < fresh.len() {
+            let some = fresh[at..std.num.min(at + BATCH, fresh.len())].to_vec()
+            at += BATCH
+            let mails: Vec<tang.mail.box.Mail> = []
+            let lines = ""
+            let heads = n.imap.heads(some)?
+            // The server sends the oldest first, what is read ahead begins with the newest.
+            heads.sort_by({ (a: tang.mail.imap.Got, b: tang.mail.imap.Got) -> std.Ordering => b.uid.cmp(a.uid) })
+            for g in heads {
+                if g.head.is_empty() || all.contains(g.uid) == false { continue }
+                let m = tang.mail.box.mail_of(folder, g)
+                placed(mut m)
+                lines.push(tang.mail.box.line_of(m))
+                n.boxes[k].flags.insert(m.uid, m.flags)
+                if m.size < AHEAD_SIZE && n.todo.len() < 2 * AHEAD && at <= AHEAD { n.todo.push((folder.clone(), m.uid)) }
+                mails.push(move m)
+            }
+            n.note(folder, lines)
+            say(out, .More { folder: folder.clone(), mails: move mails })
+            n.used = std.sys.Clock.now()
+            // What someone waits for comes first.
+            n.collect(jobs)
+            n.urgent(jobs, out)
+            if n.is_closed { return }
+            n.connect()?
+            n.imap.select(folder, false)?
+            if n.imap.box.validity != box.validity { fail tang.mail.wire.Fail { msg: "The folder has changed", is_lost: true } }
+        }
+        n.boxes[k].state = box
+    }
+    let now = seconds()
+    n.note(folder, tang.mail.box.state_line(n.boxes[k].state, now))
+    say(out, .Updated { folder: folder.clone(), at: now })
+    n.replay_seen(k, out)?
+}
+
+/// Tells the server about mails which were read while it was not there.
+priv fn Net.replay_seen(mut n: Net, k: u64, out: std.sync.Sink<News>) needs { tang.mail.net.Post } fails { tang.mail.wire.Fail } {
+    let uids: Vec<u64> = std.mem.replace(mut n.boxes[k].seen, [])
+    for u in uids {
+        let folder = n.boxes[k].name.clone()
+        n.imap.select(folder, true)?
+        n.imap.mark([u], "\\Seen", true)?
+        n.did_see(k, u, out)
+    }
+}
+priv fn Net.did_see(mut n: Net, k: u64, uid: u64, out: std.sync.Sink<News>) needs { tang.mail.net.Post } {
+    let folder = n.boxes[k].name.clone()
+    let flags = (n.boxes[k].flags.get(uid) ?? 0) | tang.mail.imap.SEEN
+    n.boxes[k].flags.insert(uid, flags)
+    n.note(folder, "${tang.mail.box.flags_line(uid, flags)}${tang.mail.box.done_line(.Seen, uid)}")
+    say(out, .Done { deed: .Seen, folder, uid, target: "", why: "", was_gone: false })
+}
+
+/// Does all which waits, but no sync.
+priv fn Net.urgent(mut n: Net, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } {
+    loop {
+        // A mail someone looks at is before all others.
+        let at = n.queue.len()
+        for i in 0..n.queue.len() { if at == n.queue.len() && n.queue[i] is .Body { .. } { at = i } }
+        for i in 0..n.queue.len() { if at == n.queue.len() && !(n.queue[i] is .Sync { .. }) && !(n.queue[i] is .Account { .. }) && !(n.queue[i] is .All { .. }) { at = i } }
+        if at == n.queue.len() || n.is_closed { return }
+        // An answer below a new account is for that one.
+        for i in 0..at { if n.queue[i] is .Account { .. } { return } }
+        let .Ok(j) = move (try n.queue.remove(at)) else { return }
+        match move j {
+            .Body { folder, uid } => {
+                let why = ""
+                let done = try n.fetch(folder, uid)
+                if done is .Err(e) {
+                    // It may only have been closed since the last time.
+                    n.failed(e)
+                    why = e.msg.clone()
+                    if e.is_lost { if (try n.fetch(folder, uid)) is .Ok(_) { why = "" } }
+                }
+                say(out, .Body { folder, uid, why })
+            }
+            .Do { deed, folder, uid, target } => n.deed(deed, folder, uid, target, jobs, out)
+            .Send { draft, sent, folder, uid } => n.send(draft, sent, folder, uid, out)
+            .Forget { folder, uid } => {
+                let k = n.open_box(folder, out)
+                n.forget(k, [uid], out)
+                // So that the next sync looks at all numbers.
+                n.boxes[k].state.exists = 0
+            }
+            .Login => {
+                n.imap.close()
+                n.refused = ""
+                let done = try n.connect()
+                match move done {
+                    .Ok(_) => say(out, .Say { text: "Login successful", is_error: false })
+                    .Err(e) => say(out, .Say { text: trouble(e, n.user()), is_error: true })
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// All mails which are not on the disk yet, they are read while nothing else has to be done.
+priv fn Net.all(mut n: Net, folder: str, out: std.sync.Sink<News>) needs { std.sys.Fs, tang.mail.net.Post } {
+    let k = n.open_box(folder, out)
+    let uids: Vec<u64> = []
+    for (u, _) in n.boxes[k].flags.entries() { uids.push(u) }
+    uids.sort_by({ (a: u64, b: u64) -> std.Ordering => b.cmp(a) })
+    for u in uids { if !(std.sys.Fs.exists(mail_path(n.account.dir, folder, u)) catch { _ => true }) { n.todo.push((folder.clone(), u)) } }
+    say(out, .Say { text: if n.todo.is_empty() { "All emails are downloaded" } else { "Downloading ${n.todo.len()} emails in the background" }, is_error: false })
+}
+
+priv fn trouble(e: tang.mail.wire.Fail, user: str) -> str { if e.is_login { "Email login failed for $user: ${e.msg}" } else { "Email connection failed: ${e.msg}" } }
+
+priv fn Net.fetch(mut n: Net, folder: str, uid: u64) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } fails { tang.mail.wire.Fail } {
+    let path = mail_path(n.account.dir, folder, uid)
+    if std.sys.Fs.exists(path) catch { _ => false } { return }
+    n.connect()?
+    n.imap.select(folder, false)?
+    n.same(folder)?
+    let .Some(data) = n.imap.body(uid)? else { fail tang.mail.wire.Fail { msg: "The mail is not on the server any more" } }
+    if !tang.mail.net.save(path, data.view_of()) { fail tang.mail.wire.Fail { msg: "Can not write to ${n.account.dir}" } }
+}
+
+/// A number only belongs to the mail while the folder has the same mark. Else another mail would be moved.
+priv fn Net.same(n: Net, folder: str) fails { tang.mail.wire.Fail } {
+    for b in n.boxes { if b.name == folder && b.state.validity != 0 && b.state.validity != n.imap.box.validity { fail tang.mail.wire.Fail { msg: "The folder has changed on the server, reload it" } } }
+}
+
+/// False when the mail was gone already.
+priv fn Net.try_deed(mut n: Net, deed: tang.mail.box.Deed, folder: str, uid: u64, target: str) -> bool needs { std.sys.Clock, tang.mail.net.Post } fails { tang.mail.wire.Fail } {
+    n.connect()?
+    n.imap.select(folder, true)?
+    n.same(folder)?
+    if deed == .Seen {
+        n.imap.mark([uid], "\\Seen", true)?
+        return true
+    }
+    let made = try n.imap.move_to(uid, target)
+    if made is .Err(e) {
+        if e.is_lost || !e.msg.contains("TRYCREATE") { fail tang.mail.wire.Fail { msg: e.msg.clone(), is_lost: e.is_lost } }
+        n.imap.create(target)?
+        return n.imap.move_to(uid, target)?
+    }
+    if made is .Ok(there) { there } else { false }
+}
+
+priv fn Net.deed(mut n: Net, deed: tang.mail.box.Deed, folder: str, uid: u64, target: str, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } {
+    let k = n.open_box(folder, out)
+    let why = ""
+    let was_there = true
+    for step in 1..=4u64 {
+        why = ""
+        match try n.try_deed(deed, folder, uid, target) {
+            .Ok(there) => { was_there = there; break }
+            .Err(e) => {
+                why = if e.is_login { trouble(e, n.user()) } else { e.msg.clone() }
+                n.failed(e)
+                // It is done at the next start.
+                if n.is_closed { return }
+                if !e.is_lost { break }
+            }
+        }
+        if deed == .Seen {
+            // Nobody has to know, the next sync says it.
+            n.boxes[k].seen.push(uid)
+            return
+        }
+        if step == 4 { break }
+        say(out, .Say { text: "$why. Retrying... ($step/3)", is_error: true })
+        n.pause(jobs, NS * (1u64 << (step - 1).to_u32()))
+        if n.is_closed { return }
+    }
+    n.used = std.sys.Clock.now()
+    if deed == .Seen && why.is_empty() { n.did_see(k, uid, out); return }
+    n.note(folder, tang.mail.box.done_line(deed, uid))
+    if deed == .Seen { return }
+    if why.is_empty() { n.forget(k, [uid], out) }
+    say(out, .Done { deed, folder: folder.clone(), uid, target: target.clone(), why, was_gone: !was_there })
+}
+
+priv fn Net.send(mut n: Net, d: tang.mail.smtp.Draft, sent: str, folder: str, uid: u64, out: std.sync.Sink<News>) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } {
+    let host = std.text.rfind(d.from.email, "@") catch { _ => 0 }
+    let id = "${tang.mail.net.uuid()}@${d.from.email[host + 1..d.from.email.len()]}"
+    let mail = tang.mail.smtp.mail(d, seconds(), id)
+    let password = tang.mail.net.secret(n.account.email.password)
+    let done = try tang.mail.smtp.send(n.account.email.smtp, n.account.email.smtp_port, n.user(), password, d, mail)
+    if done is .Err(e) {
+        say(out, .Sent { why: if e.is_login { "Login failed: ${e.msg}" } else { e.msg.clone() } })
+        return
+    }
+    say(out, .Sent { why: "" })
+    // It is sent, so an error here is only told.
+    let after = try n.after_send(sent, mail, folder, uid, out)
+    if after is .Err(e) {
+        n.failed(e)
+        say(out, .Say { text: "The mail is sent, but not in the folder for sent mails: ${e.msg}", is_error: true })
+    }
+}
+
+priv fn Net.after_send(mut n: Net, sent: str, mail: str, folder: str, uid: u64, out: std.sync.Sink<News>) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } fails { tang.mail.wire.Fail } {
+    n.connect()?
+    if !sent.is_empty() { n.imap.append(sent, mail[0..mail.len()])? }
+    if uid == 0 { return }
+    n.imap.select(folder, true)?
+    n.same(folder)?
+    n.imap.mark([uid], "\\Answered", true)?
+    let k = n.open_box(folder, out)
+    let flags = (n.boxes[k].flags.get(uid) ?? 0) | tang.mail.imap.ANSWERED
+    n.boxes[k].flags.insert(uid, flags)
+    n.note(folder, tang.mail.box.flags_line(uid, flags))
+    say(out, .Flags { folder: folder.clone(), flags: [(uid, flags)] })
+}
+
+priv fn Net.names(mut n: Net, out: std.sync.Sink<News>) needs { std.sys.Clock, tang.mail.net.Post } fails { tang.mail.wire.Fail } {
+    n.connect()?
+    let all = n.imap.folders()?
+    let text = ""
+    for f in all { text.push("${f.name}\t${f.flags}\n") }
+    let _ = tang.mail.net.save("${n.account.dir}/folders", text[0..text.len()])
+    say(out, .Folders { all })
+}
+
+/// Runs until the jobs are closed.
+pub fn serve_net(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } {
+    let n = Net {}
+    loop {
+        n.collect(jobs)
+        n.urgent(jobs, out)
+        if n.is_closed { break }
+        if !n.queue.is_empty() {
+            let .Ok(j) = move (try n.queue.remove(0)) else { continue }
+            match move j {
+                .Account { of } => {
+                    n.imap.close()
+                    // What waits behind it is for the new account.
+                    let rest: Vec<Job> = std.mem.replace(mut n.queue, [])
+                    n = Net { account: of, queue: move rest }
+                    let all: Vec<tang.mail.imap.Folder> = []
+                    for line in std.text.from_utf8_lossy(read_all("${n.account.dir}/folders")).split("\n") {
+                        let f = line.split("\t")
+                        if f.len() == 2 { all.push(tang.mail.imap.Folder { name: f[0].clone(), flags: f[1].clone() }) }
+                    }
+                    if !all.is_empty() { say(out, .Folders { all }) }
+                }
+                .Sync { folders, is_asked } => n.sync_all(folders, is_asked, jobs, out)
+                .All { folder } => n.all(folder, out)
+                _ => {}
+            }
+            continue
+        }
+        if !n.todo.is_empty() && n.imap.is_open() {
+            let (folder, uid) = n.todo[0].clone()
+            let _ = try n.todo.remove(0)
+            if (try n.fetch(folder, uid)) is .Err(e) { n.failed(e); if e.is_lost { n.todo.clear() } }
+            continue
+        }
+        match jobs.recv_timeout(IDLE_NS) {
+            .Ok(j) => n.take(move j)
+            .Err(_) => if jobs.is_closed() { n.is_closed = true } else { n.imap.close() }
+        }
+        if n.is_closed { break }
+    }
+    n.imap.drop()
+}
+
+priv fn Net.sync_all(mut n: Net, folders: Vec<str>, is_asked: bool, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } {
+    // The disk first, it does not need the server.
+    for f in folders { let _ = n.open_box(f, out) }
+    if is_asked { n.refused = "" }
+    say(out, .Busy { is_on: true })
+    let why = ""
+    if folders.is_empty() || is_asked { if (try n.names(out)) is .Err(e) { n.failed(e); why = trouble(e, n.user()) } }
+    for f in folders {
+        if !why.is_empty() || n.is_closed { break }
+        if (try n.sync(f, jobs, out)) is .Err(e) {
+            n.failed(e)
+            // Without a connection the others fail too, but one folder may only be missing.
+            if e.is_lost || e.is_login { why = trouble(e, n.user()) } else { say(out, .Say { text: "${tang.mail.imap.shown_name(f)}: ${e.msg}", is_error: true }) }
+        }
+    }
+    say(out, .Busy { is_on: false })
+    if !why.is_empty() && !n.is_closed && (is_asked || why != n.told) { say(out, .Say { text: why.clone(), is_error: true }) }
+    n.told = why
+}
+
+// The disk.
+
+priv fn free_dir(home: str, subject: str) -> str needs { std.sys.Fs } {
+    let name = ""
+    for c in subject.chars() { if name.len() < 80 { std.text.push_scalar(mut name, if c < 32 || c == '/' || c == ':' || c == 127 { 32 } else { c }) } }
+    name = name.trim()
+    while name.starts_with(".") { name = name[1..name.len()].clone() }
+    if name.is_empty() { name = "Email" }
+    let path = "$home/Downloads/$name"
+    let k: u64 = 2
+    while std.sys.Fs.exists(path) catch { _ => false } {
+        path = "$home/Downloads/$name $k"
+        k += 1
+    }
+    path
+}
+
+priv fn save_files(data: [u8], home: str, subject: str) -> (str, u64) needs { std.sys.Fs, tang.mail.net.Post } fails { std.sys.IoError } {
+    let all = tang.mail.mime.parts(data)
+    let body = tang.mail.mime.body(data)
+    if body.files.is_empty() { return ("", 0) }
+    let dir = free_dir(home, subject)
+    std.sys.Fs.create_dir_mode(dir, 0o755)?
+    let used = std.Set.new<str>()
+    for f in body.files {
+        let clean = ""
+        for c in f.name.chars() { std.text.push_scalar(mut clean, if c < 32 || c == '/' || c == 127 { '_' } else { c }) }
+        while clean.starts_with(".") { clean = clean[1..clean.len()].clone() }
+        if clean.is_empty() { clean = "attachment" }
+        let name = clean.clone()
+        let k: u64 = 2
+        // The disk does not know large and small letters apart.
+        while used.contains(std.text.ascii_lower_str(name)) { name = "$k $clean"; k += 1 }
+        let _ = used.insert(std.text.ascii_lower_str(name))
+        std.sys.Fs.write("$dir/$name", tang.mail.mime.content(data, all[f.part]))?
+    }
+    (dir, body.files.len())
+}
+
+/// The pictures of the mail itself are put into the HTML.
+priv fn page_of(data: [u8]) -> str needs { tang.mail.net.Post } {
+    let all = tang.mail.mime.parts(data)
+    let body = tang.mail.mime.body(data)
+    let out = body.html.clone()
+    for f in body.files {
+        if f.cid.is_empty() || !out.contains("cid:${f.cid}") { continue }
+        out = out.replace("cid:${f.cid}", "data:${f.kind};base64,${tang.mail.wire.based(tang.mail.mime.content(data, all[f.part]).view_of())}")
+    }
+    // It is UTF-8 now, whatever the page says.
+    "<!DOCTYPE html><meta charset=\"utf-8\">$out"
+}
+
+pub fn serve_disk(jobs: std.sync.Receiver<Errand>, out: std.sync.Sink<News>) needs { std.sys.Fs, tang.mail.net.Post } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        match move job {
+            .Read { dir, folder, uid } => {
+                let data = std.sys.Fs.read(mail_path(dir, folder, uid)) catch {
+                    _ => {
+                        say(out, .Missing { folder, uid })
+                        continue
+                    }
+                }
+                let b = tang.mail.mime.body(data.view_of())
+                let doc = if b.html.is_empty() { tang.mail.html.plain(b.plain.trim()) } else { tang.mail.html.read(b.html) }
+                say(out, .Shown { of: Shown { folder, uid, doc, plain: b.plain.clone(), html: b.html.clone(), files: b.files.clone() } })
+            }
+            .Save { dir, folder, uid, home, subject } => {
+                let data = std.sys.Fs.read(mail_path(dir, folder, uid)) catch { _ => [] }
+                match try save_files(data.view_of(), home, subject) {
+                    .Ok((path, count)) => say(out, .Saved { path: path.clone(), count })
+                    .Err(_) => say(out, .Say { text: "Failed to write attachments to Downloads", is_error: true })
+                }
+            }
+            .Page { dir, folder, uid } => {
+                let data = std.sys.Fs.read(mail_path(dir, folder, uid)) catch { _ => [] }
+                let page = page_of(data.view_of())
+                let path = "$dir/open.html"
+                if tang.mail.net.save(path, page[0..page.len()]) { let _ = tang.mail.net.Post.link(path[0..path.len()], 1) } else { say(out, .Say { text: "Can not write $path", is_error: true }) }
+            }
+            .Text { dir, text } => {
+                let path = "$dir/email.txt"
+                if tang.mail.net.save(path, text[0..text.len()]) { say(out, .Text { path }) } else { say(out, .Say { text: "Can not write $path", is_error: true }) }
+            }
+            .Link { url } => if tang.mail.net.Post.link(url[0..url.len()], 0) == 0 { say(out, .Say { text: "No app opens $url", is_error: true }) }
+        }
+    }
+}

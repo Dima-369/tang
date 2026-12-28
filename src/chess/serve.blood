@@ -1,0 +1,336 @@
+/// What the Chess App needs from the system: Stockfish, Maia, the files in `~/.config/tang/chess` and the pictures. Called
+/// in every round of the main loop, so nothing here waits.
+namespace tang.chess.serve
+
+/// Without the app for so long, the engines give their memory back.
+const ENGINE_NS: u64 = 60_000_000_000
+/// For the pictures and the evaluations of the last time, in each round.
+const SLICE_NS: u64 = 1_500_000
+/// The file of the evaluations is cut to the newer half when it has more.
+const MOST_BYTES: u64 = 900_000
+/// Of a square, so an arrow is sharp on every board.
+const ARROW_PX: u32 = 100
+
+const JUDGE: u32 = 0
+const OPPONENT: u32 = 1
+
+/// One of the two processes. `elo` is the level of the network it was started with.
+priv struct Runner { which: u32, is_running: bool = false, elo: u32 = 0 }
+
+pub struct Chess {
+    is_loaded: bool = false
+    /// The evaluations of the last time which are not read yet.
+    left: str = ""
+    at: u64 = 0
+    seen: u64 = 0
+    judge: Runner = Runner { which: JUDGE }
+    opponent: Runner = Runner { which: OPPONENT }
+    /// What an engine says, reused.
+    room: Vec<u8> = []
+    was_shown: bool = false
+}
+
+pub fn Chess.new() -> Chess { Chess {} }
+
+priv fn dir(home: str) -> str { "${tang.store.dir(home)}/chess" }
+
+priv fn keep(path: str, text: str, at_end: bool) needs { tang.chess.native.Chess } {
+    tang.chess.native.Chess.keep(path[0..path.len()], text[0..text.len()], if at_end { 1 } else { 0 })
+}
+
+// The files.
+
+priv fn load(mut c: Chess, mut s: tang.chess.State) needs { std.sys.Fs, tang.chess.native.Chess } {
+    c.is_loaded = true
+    let at = dir(s.home)
+    for line in tang.store.lines("$at/positions") { if tang.chess.files.saved_of(line) is .Some(p) { s.saved.push(move p) } }
+    tang.chess.files.restore(mut s, tang.store.lines("$at/game"))
+    let data = std.sys.Fs.read("$at/evaluations") catch { _ => return }
+    c.left = std.text.from_utf8_lossy(data)
+    if c.left.len() > MOST_BYTES {
+        let half = std.text.floor_char_boundary(c.left, c.left.len() / 2)
+        let end = half + (std.text.find(c.left[half..c.left.len()], "\n") catch { _ => 0 }) + 1
+        c.left = c.left[end..c.left.len()].clone()
+        keep("$at/evaluations", c.left, false)
+    }
+}
+
+/// True while there is more.
+priv fn read_evals(mut c: Chess, mut s: tang.chess.State, until: u64) -> bool needs { std.sys.Clock } {
+    if c.left.is_empty() { return false }
+    while std.sys.Clock.now() < until {
+        for _ in 0..20 {
+            let end = c.at + (std.text.find(c.left[c.at..c.left.len()], "\n") catch { _ => c.left.len() - c.at })
+            let line = c.left[c.at..end].clone()
+            if tang.chess.engine.read(line) is .Some((key, e)) { s.evals.insert(key, e) }
+            c.at = end + 1
+            if c.at >= c.left.len() {
+                c.left = ""
+                s.refresh()
+                return false
+            }
+        }
+    }
+    true
+}
+
+priv fn save(mut s: tang.chess.State) needs { tang.chess.native.Chess } {
+    let at = dir(s.home)
+    if s.game_changed { keep("$at/game", tang.chess.files.written(s), false) }
+    if s.saved_changed {
+        let all = ""
+        for p in s.saved { all.push(tang.chess.files.line_of(p)) }
+        keep("$at/positions", all, false)
+    }
+    if !s.to_keep.is_empty() { keep("$at/evaluations", s.to_keep, true) }
+    s.game_changed = false
+    s.saved_changed = false
+    s.to_keep = ""
+}
+
+// The pictures.
+
+priv fn uploaded(mut sh: ui.Window, text: str, w: u32, h: u32) -> ui.ImageId needs { ui.WindowHost, tang.mac.Pictures } {
+    let .Some(m) = tang.mac.svg_of(text, w, h) else { return ui.ImageId.none() }
+    sh.upload_image(m.pixels.view_of(), w.to_u64(), h.to_u64())
+}
+
+/// The icons are drawn again in the color of the mode.
+pub fn show_look(mut s: tang.chess.State, mut sh: ui.Window, look: tang.look.Look) needs { ui.WindowHost } {
+    s.look = look
+    for icon in std.mem.replace(mut s.art.icons, []) { sh.release_image(icon) }
+    s.is_loading = true
+}
+
+/// True while there is more.
+priv fn make_pictures(mut s: tang.chess.State, mut sh: ui.Window, until: u64) -> bool needs { std.sys.Clock, ui.WindowHost, tang.mac.Pictures } {
+    while std.sys.Clock.now() < until {
+        if s.art.big.len() < 15 {
+            let p = s.art.big.len().to_u8()
+            let is_one = tang.chess.rules.kind(p) != 0 && tang.chess.rules.kind(p) < 7
+            s.art.big.push(if is_one { uploaded(mut sh, tang.chess.pieces.piece_svg(p), 224, 224) } else { ui.ImageId.none() })
+        } else if s.art.small.len() < 15 {
+            let p = s.art.small.len().to_u8()
+            let is_one = tang.chess.rules.kind(p) != 0 && tang.chess.rules.kind(p) < 7
+            s.art.small.push(if is_one { uploaded(mut sh, tang.chess.pieces.small_svg(p), 56, 56) } else { ui.ImageId.none() })
+        } else if s.art.icons.len() < tang.chess.ICONS.len() {
+            let name = tang.chess.ICONS[s.art.icons.len()]
+            let color = if s.look.is_light && !tang.chess.is_on_color(name) { "000000" } else { "FFFFFF" }
+            s.art.icons.push(uploaded(mut sh, tang.chess.pieces.icon_svg(name, color), 60, 60))
+        } else if s.art.glow == ui.ImageId.none() {
+            s.art.glow = uploaded(mut sh, tang.chess.pieces.CHECK_SVG, 100, 100)
+            return false
+        } else { return false }
+    }
+    true
+}
+
+/// Only what is seen is kept. True when something is new.
+priv fn draw_arrows(mut s: tang.chess.State, mut sh: ui.Window) -> bool needs { ui.WindowHost, tang.mac.Pictures } {
+    let all = s.arrows()
+    let keys: Vec<str> = []
+    for a in all { keys.push(tang.chess.arrow_key(a, s.white_below(), ARROW_PX)) }
+    let next: Vec<tang.chess.Drawn> = []
+    let is_new = false
+    for d in std.mem.replace(mut s.art.arrows, []) { if keys.contains(d.key) { next.push(tang.chess.Drawn { key: d.key.clone(), id: d.id, at: d.at }) } else { sh.release_image(d.id) } }
+    for i in 0..all.len() {
+        let has = false
+        for d in next { if d.key == keys[i] { has = true } }
+        if has { continue }
+        let (text, at) = s.arrow_svg(all[i])
+        next.push(tang.chess.Drawn { key: keys[i].clone(), id: uploaded(mut sh, text, (at.w * ARROW_PX.to_f32()).to_u32(), (at.h * ARROW_PX.to_f32()).to_u32()), at })
+        is_new = true
+    }
+    s.art.arrows = move next
+    is_new
+}
+
+priv fn draw_graph(mut s: tang.chess.State, mut sh: ui.Window, area: ui.Rect) -> bool needs { ui.WindowHost, tang.mac.Pictures } {
+    let at = s.places(area).graph
+    let key = if s.in_analysis { "${s.game.keys[s.game.len()]} ${s.game.len()} ${s.scores.len()} ${at.w}" } else { "" }
+    if s.art.graph.len() > 0 { if s.art.graph[0].key == key { return false } }
+    if s.art.graph.is_empty() && key.is_empty() { return false }
+    for d in std.mem.replace(mut s.art.graph, []) { sh.release_image(d.id) }
+    if key.is_empty() { return true }
+    s.art.graph.push(tang.chess.Drawn { key, id: uploaded(mut sh, s.graph_svg(at.w, at.h), (at.w * 2.0).to_u32(), (at.h * 2.0).to_u32()), at })
+    true
+}
+
+priv fn measure(mut s: tang.chess.State, sh: ui.Window) needs { ui.WindowHost } {
+    s.widths.clear()
+    for name in s.line_names() {
+        let w: f32 = 5.0
+        // As wide as with the bold font, so nothing moves when it is the current one.
+        for run in tang.chess.runs_of(name) { w += if run.is_empty() { 13.0 * tang.chess.PIECE_EM } else { sh.measure_text(run, 13.0, ui.FACE_BOLD, "") } }
+        s.widths.push(w)
+    }
+}
+
+/// After leaving the book it stays the opening the game came from.
+priv fn find_opening(mut s: tang.chess.State) needs { tang.chess.native.Chess } {
+    s.opening = ""
+    s.book.clear()
+    if s.in_analysis { return }
+    for i in 0..s.game.len() + 1 {
+        if tang.chess.native.opening_of(s.game.keys[s.game.len() - i]) is .Some((code, name)) {
+            s.opening = "$code  $name"
+            break
+        }
+    }
+    if !s.is_practice { return }
+    let b = s.game.board()
+    for m in b.legal() { if tang.chess.native.opening_of(b.after(m).key()) is .Some(_) { s.book.push(b.san(m)) } }
+    s.book.sort()
+}
+
+// The engines.
+
+priv fn lc0() -> Option<str> needs { std.sys.Fs } {
+    for path in ["/opt/homebrew/bin/lc0", "/usr/local/bin/lc0"] { if is_there(path) { return .Some(path.clone()) } }
+    .None
+}
+
+/// Also over a link, as those of Homebrew.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// The own file, else the one Kotlin Explorer has downloaded, which is only read.
+priv fn weights(home: str, elo: u32) -> Option<str> needs { std.sys.Fs } {
+    for at in [dir(home), "$home/Developer/kotlin-emacs/composeApp/cache/chess"] { if is_there("$at/maia-$elo.pb.gz") { return .Some("$at/maia-$elo.pb.gz") } }
+    .None
+}
+
+priv fn look_for_maia(mut s: tang.chess.State) needs { std.sys.Fs } {
+    let has_lc0 = lc0() is .Some(_)
+    for i in 0..tang.chess.engine.MAIA.len() {
+        let elo = tang.chess.engine.MAIA[i]
+        s.missing[i] = if !has_lc0 { "lc0 is missing: brew install lc0" } else if weights(s.home, elo) is .Some(_) { "" } else { "The weights are missing in ~/.config/tang/chess/maia-$elo.pb.gz" }
+    }
+}
+
+priv fn Runner.stop(mut r: Runner) needs { tang.chess.native.Chess } {
+    tang.chess.native.Chess.stop(r.which)
+    r.is_running = false
+}
+
+/// Reads what the engine has written. True when something has to be drawn.
+priv fn Runner.hear(mut r: Runner, mut e: tang.chess.engine.Engine, mut room: Vec<u8>, name: str, now: u64) -> bool needs { tang.chess.native.Chess } {
+    if !r.is_running { return false }
+    if room.is_empty() { room = Vec.filled(65_536, 0u8) }
+    let n = {
+        let out: [u8] = room.slice_mut(0, room.len())
+        tang.chess.native.Chess.read(r.which, mut out)
+    }
+    if n > 0 { e.feed(std.text.from_utf8_lossy(room.view_of()[0..n.to_u64()])) }
+    let error = if n < 0 { "$name has ended" } else if !e.complaint.is_empty() { "$name: ${e.complaint}" } else if e.hangs(now) { "$name does not answer" } else { return n > 0 && e.found is .Some(_) }
+    r.stop()
+    e.ended(error)
+    true
+}
+
+priv fn Runner.tell(mut r: Runner, mut e: tang.chess.engine.Engine, wanted: Option<tang.chess.engine.Search>, now: u64) needs { tang.chess.native.Chess } {
+    if !r.is_running { return }
+    e.want(wanted, now)
+    if e.out.is_empty() { return }
+    let text = std.mem.replace(mut e.out, "")
+    let _ = tang.chess.native.Chess.send(r.which, text[0..text.len()])
+}
+
+/// An engine nobody needs any more ends, it starts again with the next search.
+priv fn Runner.rest(mut r: Runner, mut e: tang.chess.engine.Engine) needs { tang.chess.native.Chess } {
+    if !r.is_running || e.is_busy() { return }
+    r.stop()
+    e = tang.chess.engine.Engine.new()
+}
+
+priv fn run_judge(mut c: Chess, mut s: tang.chess.State, path: str, now: u64) -> bool needs { tang.chess.native.Chess } {
+    if !c.judge.is_running {
+        if !c.was_shown || !s.engine.error.is_empty() || s.wanted() is .None { return false }
+        if tang.chess.native.Chess.start(JUDGE, path[0..path.len()], ""[0..0]) != 1 {
+            s.engine.ended("Stockfish is missing: brew install stockfish")
+            return true
+        }
+        c.judge.is_running = true
+        // Like Kotlin Explorer: two are left for everything else.
+        s.engine.started(std.num.clamp(tang.chess.native.Chess.cores().saturating_sub(2), 1, 4), now)
+    }
+    let changed = c.judge.hear(mut s.engine, mut c.room, "Stockfish", now)
+    let found = std.mem.replace(mut s.engine.found, Option<tang.chess.engine.Found>.None)
+    if move found is .Some(f) { s.take(move f) }
+    c.judge.tell(mut s.engine, if c.was_shown { s.wanted() } else { Option<tang.chess.engine.Search>.None }, now)
+    changed
+}
+
+/// lc0 with the network of the level which is played, another level needs a new one.
+priv fn run_maia(mut c: Chess, mut s: tang.chess.State, now: u64) -> bool needs { std.sys.Fs, tang.chess.native.Chess } {
+    let wanted = if c.was_shown && s.why_not_maia(s.level).is_empty() { s.wanted_answer() } else { Option<tang.chess.engine.Search>.None }
+    if wanted is .Some(w) {
+        if c.opponent.is_running && c.opponent.elo != w.elo {
+            c.opponent.stop()
+            s.maia = tang.chess.engine.Engine.new()
+        }
+        if !c.opponent.is_running {
+            let program = lc0() ?? ""
+            let option = "--weights=${weights(s.home, w.elo) ?? ""}"
+            if tang.chess.native.Chess.start(OPPONENT, program[0..program.len()], option[0..option.len()]) != 1 {
+                s.maia.ended("lc0 does not start")
+                return true
+            }
+            c.opponent.is_running = true
+            c.opponent.elo = w.elo
+            s.maia.started_maia(now)
+        }
+    }
+    let changed = c.opponent.hear(mut s.maia, mut c.room, "Maia", now)
+    let found = std.mem.replace(mut s.maia.found, Option<tang.chess.engine.Found>.None)
+    let has_answer = found is .Some(_)
+    if move found is .Some(f) { s.take(move f) }
+    c.opponent.tell(mut s.maia, if has_answer { Option<tang.chess.engine.Search>.None } else { wanted }, now)
+    changed
+}
+
+/// `areas` are the panes which show the app. True when something has to be drawn.
+pub fn Chess.serve(mut c: Chess, mut s: tang.chess.State, mut sh: ui.Window, areas: Vec<ui.Rect>, path: str, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, tang.mac.Pictures, tang.chess.native.Chess } {
+    let opens = !areas.is_empty() && !c.was_shown
+    c.was_shown = !areas.is_empty()
+    if !c.was_shown && !c.is_loaded { return false }
+    let changed = false
+    if c.was_shown {
+        c.seen = now
+        s.wall = std.time.wall_ns().to_u64() / 1_000_000
+        if !c.is_loaded { load(mut c, mut s); changed = true }
+        // Perhaps something was installed since.
+        if opens || s.game_changed { look_for_maia(mut s) }
+        let until = std.sys.Clock.now() + SLICE_NS
+        // Also after the last of them.
+        changed = s.is_loading || changed
+        s.is_loading = make_pictures(mut s, mut sh, until) || read_evals(mut c, mut s, until)
+        if s.wants_paste {
+            s.wants_paste = false
+            let text = sh.clipboard_read() ?? ""
+            if s.takes_text() { s.type_in(text.replace("\n", " ")) } else { s.paste(text) }
+            changed = true
+        }
+        if s.shown_changed {
+            s.shown_changed = false
+            find_opening(mut s)
+            measure(mut s, sh)
+            changed = true
+        }
+        changed = draw_arrows(mut s, mut sh) || draw_graph(mut s, mut sh, areas[0]) || s.is_loading || changed
+    }
+    changed = run_maia(mut c, mut s, now) || changed
+    changed = run_judge(mut c, mut s, path, now) || changed
+    if !c.was_shown && now.saturating_sub(c.seen) > ENGINE_NS {
+        c.judge.rest(mut s.engine)
+        c.opponent.rest(mut s.maia)
+    }
+    save(mut s)
+    changed
+}
+
+/// At the end of tang. The last files are written before it goes.
+pub fn stop() needs { tang.chess.native.Chess } {
+    tang.chess.native.Chess.stop(JUDGE)
+    tang.chess.native.Chess.stop(OPPONENT)
+    tang.chess.native.Chess.keep_all()
+}

@@ -1,0 +1,77 @@
+namespace tang.chess.engine_tests
+
+priv fn judge(key: str) -> tang.chess.engine.Search { tang.chess.engine.Search { key: key.clone(), position: "startpos", is_white: false } }
+
+priv fn ready() -> tang.chess.engine.Engine {
+    let e = tang.chess.engine.Engine.new()
+    e.started(4, 1)
+    assert e.out.starts_with("uci\nsetoption name Threads value 4\nsetoption name Hash value 128\n")
+    e.feed("id name Stockfish\nuciok\nread")
+    assert e.phase == .Starts
+    e.feed("yok\n")
+    assert e.phase == .Rests
+    e.out = ""
+    e
+}
+
+test "it searches, and the score is turned to the side of White" {
+    let e = ready()
+    e.want(.Some(judge("a")), 1)
+    assert e.out == "position startpos\ngo nodes 1500000\n" && e.is_busy()
+    e.feed("info depth 9 score cp 35 nodes 100 pv e7e5  g1f3\ninfo depth 10 score cp 90 lowerbound nodes 200 pv e7e5\nbestmove e7e5 ponder g1f3\n")
+    assert e.phase == .Rests && e.found is .Some(_)
+    if e.found is .Some(f) {
+        assert f.search.key == "a" && f.eval.score == (tang.chess.game.Score.Pawns { cp: -35 })
+        assert f.eval.line.len() == 2 && f.eval.line[1].uci() == "g1f3"
+    }
+}
+
+test "another position stops the search, and its late answer does not count" {
+    let e = ready()
+    e.want(.Some(judge("a")), 1)
+    e.out = ""
+    e.want(.Some(judge("a")), 2)
+    assert e.out == ""
+    e.want(.Some(judge("b")), 3)
+    assert e.out == "stop\n" && e.phase == .Stops
+    e.out = ""
+    e.feed("info depth 1 score cp 1 pv e7e5\nbestmove e7e5\n")
+    assert e.found is .None && e.phase == .Rests
+    e.want(.Some(judge("b")), 4)
+    e.want(.None, 5)
+    assert e.out.ends_with("stop\n")
+}
+
+test "a weaker engine is only told once, and the judge is strong again" {
+    let e = ready()
+    let weak = tang.chess.engine.Search { key: "m", position: "startpos", is_white: true, elo: 1500 }
+    e.want(.Some(weak), 1)
+    assert e.out == "setoption name UCI_LimitStrength value true\nsetoption name UCI_Elo value 1500\nposition startpos\ngo movetime 300\n"
+    e.feed("bestmove e2e4\n")
+    e.out = ""
+    e.want(.Some(judge("a")), 1)
+    assert e.out.starts_with("setoption name UCI_LimitStrength value false\n")
+    assert !e.hangs(2) && e.hangs(61_000_000_000)
+}
+
+test "evaluations are written and read again" {
+    let e = tang.chess.game.Eval { score: .Mate { n: -3 }, line: tang.chess.engine.line_of("pv e2e4 e7e8q") }
+    let line = tang.chess.engine.written("8/8 w - -", e)
+    assert line == "8/8 w - -\tmate -3\te2e4 e7e8q\n"
+    let again = tang.chess.engine.read(line.trim())
+    assert again is .Some(_)
+    if again is .Some(x) { assert x.0 == "8/8 w - -" && x.1 == e }
+    assert tang.chess.engine.read("broken") is .None
+}
+
+test "Maia gets no options and does not search, and says when its file is broken" {
+    let e = tang.chess.engine.Engine.new()
+    e.started_maia(1)
+    assert e.out == "uci\nisready\n"
+    e.feed("uciok\nreadyok\n")
+    e.out = ""
+    e.want(.Some(tang.chess.engine.Search { key: "answer", position: "startpos", is_white: true, elo: 1100, is_maia: true }), 2)
+    assert e.out == "position startpos\ngo nodes 1\n"
+    e.feed("error The file is truncated.\n")
+    assert e.complaint == "The file is truncated."
+}

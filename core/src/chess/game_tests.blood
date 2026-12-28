@@ -1,0 +1,103 @@
+namespace tang.chess.game_tests
+
+priv fn game(moves: str) -> tang.chess.game.Game { tang.chess.game.Game.of("", moves) ?? tang.chess.game.Game.new() }
+priv fn pawns(cp: i32) -> tang.chess.game.Score { .Pawns { cp } }
+priv fn mate(n: i32) -> tang.chess.game.Score { .Mate { n } }
+priv fn uci(text: str) -> tang.chess.rules.Move { tang.chess.rules.move_of(text) ?? tang.chess.rules.Move { from: 0, to: 0 } }
+
+test "a game keeps the names of its moves and can be cut" {
+    let g = game("e2e4 e7e5 g1f3 b8c6 f1b5")
+    assert std.text.join(g.names, " ") == "e4 e5 Nf3 Nc6 Bb5"
+    g.cut(2)
+    assert g.len() == 2 && g.board().is_white && g.uci(2) == "e2e4 e7e5"
+    assert !g.play(uci("e4e5")) && g.len() == 2
+    assert tang.chess.game.Game.of("", "e2e4 e2e4") is .None
+    let b = g.branch(1, [uci("c7c5"), uci("g1f3")])
+    assert b.uci(3) == "e2e4 c7c5 g1f3" && g.len() == 2
+}
+
+test "the fools mate ends the game" {
+    let g = game("f2f3 e7e5 g2g4 d8h4")
+    let end = g.end(4)
+    assert end is .Some(.Mate)
+    assert g.last_score(4) is .Some(.Mate { n: -1 })
+    assert tang.chess.game.end_text(.Mate, true, "Stockfish") == "Stockfish wins by checkmate"
+    // Who mates has not lost anything.
+    assert tang.chess.game.quality_of(mate(-1), mate(-1), false, false) == .Good
+}
+
+test "the third time of a position and 50 quiet moves are a draw" {
+    let g = game("g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1")
+    assert g.end(7) is .None
+    let _ = g.play(uci("f6g8"))
+    assert g.end(8) is .Some(.Repetition)
+    let quiet = tang.chess.game.Game.of("4k3/7r/8/8/8/8/R7/4K3 w - - 99 80", "") ?? tang.chess.game.Game.new()
+    assert quiet.end(0) is .None
+    assert quiet.play(uci("a2a3")) && quiet.end(1) is .Some(.Fifty)
+}
+
+test "dropping a piece is a blunder and a small loss is good" {
+    assert tang.chess.game.quality_of(pawns(20), pawns(-400), true, false) == .Blunder
+    assert tang.chess.game.quality_of(pawns(20), pawns(0), true, false) == .Good
+    assert tang.chess.game.quality_of(pawns(20), pawns(-400), false, false) == .Good
+    assert tang.chess.game.quality_of(pawns(20), pawns(-400), true, true) == .Best
+    assert tang.chess.game.accuracy_of(pawns(30), pawns(25), true) > 97.0
+}
+
+test "the texts of the scores" {
+    assert tang.chess.game.score_text(pawns(-120), false) == "+1.2"
+    assert tang.chess.game.score_text(pawns(-120), true) == "-1.2"
+    assert tang.chess.game.score_text(pawns(-4), true) == "+0.0"
+    assert tang.chess.game.score_text(pawns(35), true) == "+0.4"
+    assert tang.chess.game.score_text(mate(3), false) == "#-3"
+}
+
+test "a dropped queen is a blunder with a low accuracy" {
+    let g = game("e2e4 e7e5 d1h5 g7g6")
+    let scores = [pawns(20), pawns(30), pawns(30), pawns(-20), pawns(900)]
+    let best = [uci("e2e4"), uci("e7e5"), uci("g1f3"), uci("b8c6")]
+    let plies: Vec<tang.chess.game.Ply> = []
+    for i in 0..4u64 { plies.push(tang.chess.game.ply_of(g.moves[i], i % 2 == 0, scores[i], scores[i + 1], .Some(best[i]))) }
+    assert plies[2].quality == .Good && plies[3].quality == .Blunder
+    let white = tang.chess.game.summary_of(plies.view_of(), true)
+    let black = tang.chess.game.summary_of(plies.view_of(), false)
+    assert black.blunders == 1 && (black.accuracy ?? 100) < (white.accuracy ?? 0)
+}
+
+test "the taken pieces and who is ahead" {
+    let g = game("e2e4 d7d5 e4d5 d8d5 b1c3 d5e4 c3e4")
+    let (white, ahead) = tang.chess.game.material_of(g.board(), true)
+    assert white.len() == 2 && white[0] == tang.chess.rules.QUEEN && white[1] == tang.chess.rules.PAWN && ahead == 9
+    let (black, behind) = tang.chess.game.material_of(g.board(), false)
+    assert black.len() == 1 && behind == 0
+}
+
+test "a bishop reaches its diagonal with up" {
+    let b = game("d2d3 a7a6").board()
+    let targets = b.targets(2)
+    targets.push(2)
+    assert tang.chess.game.next_square(2, targets.view_of(), 0, 1) is .Some(11)
+    assert tang.chess.game.next_square(11, targets.view_of(), 0, 1) is .Some(20)
+    assert tang.chess.game.next_square(11, targets.view_of(), 0, -1) is .Some(2)
+}
+
+test "a PGN is written and read again" {
+    let g = game("e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5c6 d7c6 e1g1 g8f6 f3e5 f6e4 f1e1 d8d4")
+    let text = g.pgn("Me", "Stockfish", "2026.12.27", "*")
+    assert text.contains("[White \"Me\"]") && text.contains("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O")
+    for l in text.split("\n") { assert l.len() <= 80 }
+    let again = tang.chess.game.game_of_pgn(text) catch { _ => tang.chess.game.Game.new() }
+    assert again.uci(again.len()) == g.uci(g.len())
+}
+
+test "comments, variations and marks of a PGN are left out" {
+    let text = "[Event \"x\"]\n\n1. e4 {good. (really)} e5 $$1 2. Nf3! (2. f4 exf4 (2... d5) 3. Nf3) 2... Nc6 ; the rest\n3.Bb5 1-0"
+    let g = tang.chess.game.game_of_pgn(text) catch { _ => tang.chess.game.Game.new() }
+    assert g.uci(g.len()) == "e2e4 e7e5 g1f3 b8c6 f1b5"
+    let from = tang.chess.game.game_of_pgn("[FEN \"4k3/8/8/8/8/8/4P3/4K3 b - - 0 10\"]\n\n10... Kd7 11. e4 *") catch { _ => tang.chess.game.Game.new() }
+    assert from.uci(from.len()) == "e8d7 e2e4" && !from.is_standard()
+    assert from.pgn("a", "b", "c", "*").contains("10... Kd7 11. e4 *")
+    let wrong = (try tang.chess.game.game_of_pgn("1. e4 e4")).is_err()
+    let empty = (try tang.chess.game.game_of_pgn("hello world")).is_err()
+    assert wrong && empty
+}

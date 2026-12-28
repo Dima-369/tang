@@ -1,0 +1,319 @@
+/// The talk with the extension in the Spotify app (`spicetify/tang-bridge.js`): it searches, plays, excludes tracks and
+/// has the lyrics. It needs neither the Web API nor Spotify in front. Pure, `src/spotify/run.blood` has the connection.
+namespace tang.spotify
+
+const WAIT: u64 = 10_000_000_000
+const HISTORY: u64 = 300
+const MISSING: str = "The extension spicetify/tang-bridge.js is not connected"
+
+/// What the search of Spotify found for a query. The names are those of the files of Kotlin Explorer.
+@derive(std.Json, Eq)
+pub struct Entry {
+    @std.Json(default: true) pub query: str,
+    pub type: str,
+    pub name: str,
+    @std.Json(default: true, omit_empty: true) pub subtitle: Option<str>,
+    pub uri: str,
+    @std.Json(default: true, omit_empty: true) pub imageUrl: Option<str>,
+}
+
+/// A track which the extension skips wherever it comes.
+@derive(std.Json, Eq)
+pub struct Blocked { pub name: str, pub artist: str, pub uri: str, pub blockedOn: str }
+
+@derive(std.Json)
+struct Request {
+    id: u64,
+    cmd: str,
+    @std.Json(omit_empty: true) query: str,
+    @std.Json(omit_empty: true) uri: str,
+    @std.Json(omit_empty: true) uris: Option<Vec<str>>,
+}
+
+@derive(std.Json)
+struct LyricsLine { @std.Json(default: true) startTimeMs: u64, @std.Json(default: true) words: str }
+
+/// One for all commands, only the fields of the command are set. `event` comes without a request.
+@derive(std.Json)
+struct Reply {
+    @std.Json(default: true) id: u64,
+    @std.Json(default: true) ok: bool,
+    @std.Json(default: true) event: Option<str>,
+    @std.Json(default: true) error: Option<str>,
+    @std.Json(default: true) items: Option<Vec<Entry>>,
+    @std.Json(default: true) uri: Option<str>,
+    @std.Json(default: true) name: Option<str>,
+    @std.Json(default: true) artist: Option<str>,
+    @std.Json(default: true) contextUri: Option<str>,
+    @std.Json(default: true) contextName: Option<str>,
+    @std.Json(default: true) provider: Option<str>,
+    @std.Json(default: true) syncType: Option<str>,
+    @std.Json(default: true) lines: Option<Vec<LyricsLine>>,
+}
+
+@derive(Eq)
+enum Need {
+    Context
+    Lyrics { uri: str, title: str }
+    Search { query: str }
+    Play { entry: Entry }
+    Exclude
+    Include { track: Blocked }
+    /// `done` is said when the extension has the list, `half` when only the file has it.
+    SetBlocked { done: str, half: str }
+}
+
+struct Asked { id: u64, need: Need, until: u64 }
+
+/// What `src/spotify/run.blood` does with an answer.
+@derive(Eq)
+pub enum Effect {
+    Say { text: str, is_error: bool }
+    Read
+    Lyrics { title: str, hint: str, text: str, at: u64 }
+    /// The history has changed and is saved.
+    Keep
+    Block { track: Blocked }
+    Unblock { track: Blocked }
+}
+
+pub struct Bridge {
+    pub is_connected: bool = false
+    /// Messages for the extension.
+    pub sends: Vec<str> = []
+    pub effects: Vec<Effect> = []
+    asked: Vec<Asked> = []
+    ids: u64 = 0
+    /// What the track plays from, like "Playlist · Best of".
+    pub from: str = ""
+    from_kind: str = ""
+    /// For U.
+    pub excluded: Option<Blocked> = .None
+    /// For the date of a blocked track, like 2026-12-28.
+    pub today: str = ""
+}
+
+fn State.effect(mut s: State, move e: Effect) { s.bridge.effects.push(move e) }
+fn State.fail(mut s: State, text: str) { s.effect(.Say { text: text.clone(), is_error: true }) }
+
+/// False when nobody is there who could answer.
+fn State.request(mut s: State, need: Need, now: u64, uris: Option<Vec<str>> = .None) -> bool {
+    if !s.bridge.is_connected { return false }
+    s.bridge.ids += 1
+    let id = s.bridge.ids
+    let (cmd, query, uri) = match need {
+        .Context => ("context", "", "")
+        .Lyrics { uri, .. } => ("lyrics", "", uri.clone())
+        .Search { query } => ("search", query.clone(), "")
+        .Play { entry } => ("play", "", entry.uri.clone())
+        .Exclude => ("excludeCurrentAndSkip", "", "")
+        .Include { track } => ("includeInTasteProfile", "", track.uri.clone())
+        .SetBlocked { .. } => ("setBlocked", "", "")
+    }
+    s.bridge.sends.push(std.json.encode(Request { id, cmd, query, uri, uris: uris.clone() }))
+    s.bridge.asked.push(Asked { id, need: need.clone(), until: now + WAIT })
+    true
+}
+
+pub fn State.search(mut s: State, query: str, now: u64) {
+    let q = query.trim().clone()
+    if q.is_empty() { return }
+    if !s.request(.Search { query: q }, now) { s.fail("Spotify search failed: $MISSING") }
+}
+
+pub fn State.play(mut s: State, entry: Entry, now: u64) {
+    if !s.request(.Play { entry: entry.clone() }, now) { s.fail("Spotify failed to play ${entry.name}: $MISSING") }
+}
+
+/// Like "Exclude from your taste profile" in the menu of the track, which is no block, so it is blocked too.
+pub fn State.exclude(mut s: State, now: u64) {
+    if !s.request(.Exclude, now) { s.fail("Spotify failed to exclude the track: $MISSING") }
+}
+
+pub fn State.undo(mut s: State, now: u64) {
+    // Taken at once, so that a second U does not do it again.
+    let .Some(track) = std.mem.replace(mut s.bridge.excluded, .None) else { s.fail("Nothing was excluded"); return }
+    if !s.request(.Include { track: track.clone() }, now) {
+        s.bridge.excluded = .Some(track)
+        s.fail("Spotify failed to include the track again: $MISSING")
+    }
+}
+
+pub fn State.ask_lyrics(mut s: State, now: u64) {
+    let uri = if s.track() is .Some(t) { t.uri.clone() } else { "" }
+    if !uri.starts_with("spotify:track:") { s.fail("Spotify plays no track"); return }
+    // Pressed again while they load.
+    for a in s.bridge.asked { if a.need is .Lyrics { .. } { return } }
+    let title = if s.track() is .Some(t) { "${t.name} · ${t.artist}" } else { "" }
+    if !s.request(.Lyrics { uri, title }, now) { s.fail("Spotify failed to load the lyrics: $MISSING") }
+}
+
+pub fn State.ask_context(mut s: State, now: u64) { if s.track() is .None || !s.request(.Context, now) { s.bridge.from = ""; s.bridge.from_kind = "" } }
+
+pub fn State.set_blocked(mut s: State, uris: Vec<str>, done: str, half: str, now: u64) {
+    if !s.request(.SetBlocked { done: done.clone(), half: half.clone() }, now, .Some(uris.clone())) && !half.is_empty() { s.fail("$half: Spotify did not get it until it connects again") }
+}
+
+/// The extension came or went.
+pub fn State.connect(mut s: State, is_connected: bool) {
+    s.bridge.is_connected = is_connected
+    let lost = std.mem.replace(mut s.bridge.asked, [])
+    s.bridge.sends.clear()
+    for a in lost { s.failed(a.need, "Spotify closed the connection") }
+    s.effect(.Read)
+}
+
+/// True while an answer is awaited. What takes too long has failed.
+pub fn State.is_waiting(mut s: State, now: u64) -> bool {
+    if s.bridge.asked.is_empty() { return false }
+    let left: Vec<Asked> = []
+    let late: Vec<Need> = []
+    for a in std.mem.replace(mut s.bridge.asked, []) { if now > a.until { late.push(a.need.clone()) } else { left.push(Asked { id: a.id, need: a.need.clone(), until: a.until }) } }
+    s.bridge.asked = move left
+    for need in late { s.failed(need, "Spotify did not answer within 10 seconds") }
+    true
+}
+
+fn State.failed(mut s: State, need: Need, why: str) {
+    match need {
+        .Context => { s.bridge.from = ""; s.bridge.from_kind = "" }
+        .Lyrics { .. } => s.fail("Spotify failed to load the lyrics: $why")
+        .Search { .. } => s.fail("Spotify search failed: $why")
+        .Play { entry } => s.fail("Spotify failed to play ${entry.name}: $why")
+        .Exclude => s.fail("Spotify failed to exclude the track: $why")
+        .Include { track } => { s.bridge.excluded = .Some(track.clone()); s.fail("Spotify failed to include the track again: $why") }
+        .SetBlocked { half, .. } => if !half.is_empty() { s.fail("$half: Spotify did not get it until it connects again") }
+    }
+}
+
+/// A message of the extension.
+pub fn State.heard(mut s: State, text: str, now: u64) {
+    let r = std.json.decode<Reply>(text) catch { _ => return }
+    if r.event is .Some(_) { s.effect(.Read); return }
+    let found: Option<Need> = .None
+    let left: Vec<Asked> = []
+    for a in std.mem.replace(mut s.bridge.asked, []) { if a.id == r.id { found = .Some(a.need.clone()) } else { left.push(Asked { id: a.id, need: a.need.clone(), until: a.until }) } }
+    s.bridge.asked = move left
+    let .Some(need) = found else { return }
+    if !r.ok { s.failed(need, r.error ?? "Spotify failed without a message"); return }
+    match need {
+        .Context => if s.track() is .Some(t) {
+            let (kind, name) = playing_from(r.contextUri ?? "", r.contextName ?? "", r.provider ?? "", t.artist, t.album)
+            s.bridge.from = if kind.is_empty() || name.is_empty() { "$kind$name" } else { "$kind · $name" }
+            s.bridge.from_kind = kind
+        }
+        .Search { query } => {
+            let all: Vec<Entry> = r.items.clone() ?? []
+            if all.is_empty() { s.fail("Nothing found on Spotify: $query"); return }
+            // The first one is its "Top result".
+            s.play(Entry { query, type: all[0].type.clone(), name: all[0].name.clone(), subtitle: all[0].subtitle.clone(), uri: all[0].uri.clone(), imageUrl: all[0].imageUrl.clone() }, now)
+        }
+        .Play { entry } => {
+            s.history = remembered(s.history, entry)
+            s.effect(.Keep)
+            s.effect(.Say { text: played(entry), is_error: false })
+            s.effect(.Read)
+        }
+        .Exclude => {
+            let uri = r.uri ?? ""
+            if uri.is_empty() { s.fail("Spotify did not say which track it excluded"); return }
+            let track = Blocked { name: r.name ?? "", artist: r.artist ?? "", uri, blockedOn: s.bridge.today.clone() }
+            s.bridge.excluded = .Some(track.clone())
+            s.effect(.Block { track })
+            s.effect(.Read)
+        }
+        .Include { track } => s.effect(.Unblock { track })
+        .SetBlocked { done, .. } => if !done.is_empty() { s.effect(.Say { text: done, is_error: false }) }
+        .Lyrics { uri, title } => {
+            let lines: Vec<LyricsLine> = r.lines.clone() ?? []
+            if lines.is_empty() { s.effect(.Say { text: "No lyrics for $title", is_error: false }); return }
+            // The track may be another one by now.
+            let is_same = if s.track() is .Some(t) { t.uri == uri } else { false }
+            let (text, at) = lyrics(lines, (r.syncType ?? "") == "LINE_SYNCED", if is_same { s.place(now) } else { 0 })
+            s.effect(.Lyrics { title, hint: if r.provider is .Some(p) { "Lyrics from $p" } else { "Lyrics" }, text, at })
+        }
+    }
+}
+
+/// Each line with its time in front, and where the one begins which is sung at `place`. A line without words is a pause.
+fn lyrics(lines: Vec<LyricsLine>, has_times: bool, place: u64) -> (str, u64) {
+    let out = ""
+    let at: u64 = 0
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if i > 0 { out.push("\n") }
+        if has_times && l.startTimeMs <= place { at = out.len() }
+        let words = if l.words.trim().is_empty() { "♪" } else { l.words.clone() }
+        if has_times {
+            let sec = l.startTimeMs / 1_000
+            out.push("${sec / 60}:${if sec % 60 < 10 { "0" } else { "" }}${sec % 60}  $words")
+        } else { out.push(words) }
+    }
+    (out, at)
+}
+
+/// The kind and the name of what plays, like ("Playlist", "Best of").
+pub fn playing_from(uri: str, name: str, provider: str, artist: str, album: str) -> (str, str) {
+    if provider.starts_with("autoplay") { return ("Autoplay", "") }
+    if provider == "queue" { return ("Queue", "") }
+    if uri.is_empty() { return ("", "") }
+    let kind = if uri.starts_with("spotify:album:") { "Album" } else if uri.starts_with("spotify:artist:") || uri.contains(":artist_") { "Artist" } else if uri.contains(":playlist:") { "Playlist" } else if uri.starts_with("spotify:track:") { "Track" } else if uri.contains(":collection") { "Liked Songs" } else if uri.starts_with("spotify:station:") { "Radio" } else { "" }
+    let shown = if !name.trim().is_empty() { name.clone() } else if kind == "Album" { album.clone() } else if kind == "Artist" { artist.clone() } else { "" }
+    (kind, if std.text.eq_fold(shown, kind) { "" } else { shown })
+}
+
+/// Says what shuffle changes: it only orders an album, an artist or a playlist.
+pub fn State.shuffle_text(s: State) -> str {
+    if s.track() is .Some(t) { if t.shuffles { return "Disable shuffle" } }
+    match s.bridge.from_kind {
+        "" => "Enable shuffle"
+        "Liked Songs" => "Shuffle Liked Songs"
+        "Album" | "Artist" | "Playlist" => "Shuffle this ${std.text.lower(s.bridge.from_kind)}"
+        "Track" => "Shuffle (no effect on one track)"
+        "Radio" => "Shuffle (no effect on a radio)"
+        "Queue" => "Shuffle (no effect on the queue)"
+        _ => "Shuffle (no effect on ${s.bridge.from_kind})"
+    }
+}
+
+// What was played before.
+
+pub fn State.forget(mut s: State, entry: Entry) {
+    s.history = forgotten(s.history, entry)
+    s.effect(.Keep)
+}
+
+/// "Track · Song · Band"
+pub fn played(e: Entry) -> str {
+    let by = e.subtitle ?? ""
+    if by.trim().is_empty() { "${e.type} · ${e.name}" } else { "${e.type} · ${e.name} · $by" }
+}
+
+priv fn key_of(query: str) -> str { std.text.lower(query.trim()) }
+
+/// The entry comes first, one with the same query goes.
+pub fn remembered(all: Vec<Entry>, entry: Entry) -> Vec<Entry> {
+    let out: Vec<Entry> = [entry.clone()]
+    for e in forgotten(all, entry) { if out.len() < HISTORY { out.push(e.clone()) } }
+    out
+}
+
+pub fn forgotten(all: Vec<Entry>, entry: Entry) -> Vec<Entry> { [e.clone() for e in all if key_of(e.query) != key_of(entry.query)] }
+
+pub fn history_of(text: str) -> Vec<Entry> { std.json.decode<Vec<Entry>>(text) catch { _ => [] } }
+pub fn history_text(all: Vec<Entry>) -> str { std.json.encode(all) }
+
+/// None when the file has a mistake, it may be edited by hand, so it is not written over then.
+pub fn blocked_of(text: str) -> Option<Vec<Blocked>> {
+    if text.trim().is_empty() { return .Some([]) }
+    let all = std.json.decode<Vec<Blocked>>(text) catch { _ => return .None }
+    .Some(all)
+}
+
+/// One track per line, so that grep shows all of it.
+pub fn blocked_text(all: Vec<Blocked>) -> str {
+    if all.is_empty() { return "[]\n" }
+    let lines: Vec<str> = []
+    for t in all { lines.push("  ${std.json.encode(t)}") }
+    "[\n${std.text.join(lines, ",\n")}\n]\n"
+}

@@ -1,0 +1,224 @@
+/// The part of the agents app which reaches the system: the terminals, the two threads and what is saved.
+namespace tang.agents
+
+const SAVE_NS: u64 = 2_000_000_000
+
+/// A client of tmux in its terminal. The session goes on without it.
+struct Link { id: str, session: ui.terminal.LocalSession, wake: Option<ui.FdWake>, said_end: bool }
+
+pub struct Engine {
+    home: str
+    socket: str
+    tmux: str
+    shell: str
+    asks_tmux: tang.worker.Lane<tang.agents.work.Job>
+    asks_git: tang.worker.Lane<tang.agents.work.Job>
+    done: std.sync.Channel<tang.agents.work.Done>
+    links: Vec<Link>
+    room: std.bytes.Bytes
+    saved_at: u64
+    wanted: str
+}
+
+/// `TANG_TMUX` is another server of tmux, for tests.
+pub fn Engine.open(home: str) -> Engine needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, tang.agents.work.Native } {
+    let socket = std.sys.Env.var("TANG_TMUX") ?? "tang"
+    let done = std.sync.Channel.unbounded<tang.agents.work.Done>()
+    let asks_tmux = tang.worker.Lane.new<tang.agents.work.Job>()
+    let asks_git = tang.worker.Lane.new<tang.agents.work.Job>()
+    asks_tmux.add(std.sys.Thread.spawn(asks_tmux.ends(done, (socket.clone(), home.clone())), { move e => tang.agents.work.worker(e.jobs, e.done, e.with.0, e.with.1); e.close() }))
+    asks_git.add(std.sys.Thread.spawn(asks_git.ends(done, (socket.clone(), home.clone())), { move e => tang.agents.work.worker(e.jobs, e.done, e.with.0, e.with.1); e.close() }))
+    Engine { home: home.clone(), socket, tmux: tang.agents.work.tmux_path(), shell: std.sys.Env.var("SHELL") ?? "/bin/zsh", asks_tmux: move asks_tmux, asks_git: move asks_git, done: move done, links: [], room: std.bytes.Bytes.new(), saved_at: 0, wanted: "" }
+}
+
+priv fn file(home: str) -> str { "${tang.store.dir(home)}/agents" }
+priv fn conf(home: str) -> str { "${tang.store.dir(home)}/tmux.conf" }
+
+priv fn load(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui.Window) needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac, ui.WindowHost } {
+    let _ = tang.store.save(conf(e.home), tang.agents.work.TMUX_CONF)
+    let base = ui.terminal.CellMetrics.default_mono()
+    let w = sh.measure_text("MMMMMMMMMM", FONT_PT, tang.paint.TERM, "") / 10.0
+    let m = ui.terminal.CellMetrics { cell_w: if w > 2.0 { w } else { base.cell_w }, scale_factor: 2.0, ..base }
+    if sh.font_metrics(FONT_PT, tang.paint.TERM) is .Some(f) { if f.valid() { m = ui.terminal.CellMetrics { cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..m } } }
+    s.metrics = .Some(m)
+    s.cell_w = sh.measure_text("MMMMMMMMMM", CODE_PT, tang.paint.MONO, "") / 10.0
+    s.stamp = (std.time.wall_ns() / 1_000_000).to_u64()
+    s.load(tang.store.lines(file(e.home)), settings.projects)
+    // A directory which is gone starts in the project again.
+    for d in 0..s.desks.len() {
+        for t in 0..s.desks[d].tabs.len() {
+            let .Files { id, dir, .. } = s.desks[d].tabs[t].kind else { continue }
+            let there = std.sys.Fs.exists(dir) catch { _ => false }
+            let kind = TabKind.Files { id: id.clone(), dir: s.desks[d].dir.clone(), name: "" }
+            if !there { s.desks[d].tabs[t].kind = kind }
+        }
+    }
+    e.wanted = std.text.join(settings.projects, "\n")
+}
+
+priv fn keep(mut s: State, mut e: Engine, now: u64) needs { std.sys.Fs, tang.mac.Mac } {
+    if !s.is_dirty { return }
+    s.is_dirty = false
+    e.saved_at = now
+    let _ = tang.store.save(file(e.home), std.text.join(s.saved(), "\n"))
+}
+
+/// Without them tmux asks the screen for its size, which still has an old one in the first moment.
+priv fn pixels(s: State, size: vt.GridSize) -> Option<vt.PixelSize> {
+    let m = s.metrics?
+    .Some(vt.PixelSize { width: (size.cols.to_f32() * m.cell_w * 2.0).to_u32(), height: (size.rows.to_f32() * m.cell_h * 2.0).to_u32() })
+}
+
+priv fn connect(mut s: State, i: u64, mut e: Engine) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
+    let .Some(size) = s.terms[i].size else { return }
+    let id = s.terms[i].id.clone()
+    let dir = s.dir()
+    let program: Vec<str> = tang.agents.threads.command_of(e.shell, "")
+    if s.thread_at(id) is .Some(t) {
+        dir = s.threads[t].dir.clone()
+        // tmux only takes the program when there is no such session.
+        program = if s.threads[t].is_new { tang.agents.threads.command_of(e.shell, s.command) } else { tang.agents.threads.paused(e.shell, s.command, s.threads[t]) }
+    } else { for d in s.desks { for x in d.tabs { if x.kind is .Term { id: own } { if own == id { dir = d.dir.clone() } } } } }
+    if !(std.sys.Fs.exists(dir) catch { _ => false }) {
+        s.terms[i].note = "$dir is gone"
+        return
+    }
+    let args: Vec<str> = ["-u", "-L", e.socket.clone(), "-f", conf(e.home), "new-session", "-A", "-s", id.clone(), "-c", dir.clone(), "/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE"]
+    for p in program { args.push(p.clone()) }
+    let made = try ui.terminal.LocalSession.spawn_with_env(e.tmux, args, dir, size, [], .None, ["TMUX", "TMUX_PANE"])
+    match move made {
+        .Ok(session) => {
+            let _ = try session.resize(size, pixels(s, size))
+            e.links.push(Link { id, session: move session, wake: .None, said_end: false })
+        }
+        .Err(_) => s.terms[i].note = "tmux does not start, Enter tries it again"
+    }
+}
+
+/// The bytes of a terminal to its screen and what was typed to its program. True when something is to be drawn.
+priv fn pump(mut s: State, i: u64, mut e: Engine, k: u64, is_seen: bool, now: u64) -> (bool, bool) needs { pty.PtySys, std.os.Libc } {
+    let any = false
+    let lives = true
+    // At most 1 MB per round, so that the window stays quick.
+    for _ in 0..16 {
+        e.room.clear()
+        let got = e.links[k].session.poll_read(mut e.room) catch { _ => ui.terminal.PollRead.Eof }
+        if got is .Eof { lives = false }
+        if e.room.len() == 0 { break }
+        e.links[k].said_end = e.room.len() < 4_096 && std.text.from_utf8_lossy(e.room.view_of()).contains("[exited]")
+        let actions: Vec<ui.terminal.PaneAction> = []
+        if is_seen { s.terms[i].pane.feed(e.room.view_of(), now, mut actions) } else { s.terms[i].pane.feed_deferred(e.room.view_of(), now, mut actions) }
+        s.act(i, move actions)
+        any = is_seen
+    }
+    if s.terms[i].resized {
+        s.terms[i].resized = false
+        if s.terms[i].size is .Some(size) { let _ = try e.links[k].session.resize(size, pixels(s, size)) }
+    }
+    if s.terms[i].out.len() > 0 {
+        let _ = e.links[k].session.send(s.terms[i].out.view_of()) catch { _ => 0 }
+        s.terms[i].out.clear()
+    }
+    if e.links[k].session.has_pending_tx() { let _ = try e.links[k].session.flush_tx() }
+    (any, lives)
+}
+
+priv fn cut_off(mut e: Engine, k: u64) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if e.links.try_remove(k) is .Some(link) {
+        let Link { session, wake, .. } = move link
+        if wake is .Some(x) { let last = x; last.close() }
+        let _ = session.kill_and_close()
+    }
+}
+
+/// Every round of the main loop. It never waits. True when something has to be drawn.
+pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui.Window, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac, tang.agents.work.Native, ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if !s.is_open { return false }
+    let any = false
+    s.command = settings.command.clone()
+    if !s.is_loaded { load(mut s, mut e, settings, sh); any = true }
+    let wanted = std.text.join(settings.projects, "\n")
+    if wanted != e.wanted { e.wanted = wanted; s.want(settings.projects); any = true }
+
+    let flags: Vec<u8> = Vec.filled(256, 0u8)
+    let n = {
+        let room: [u8] = flags.slice_mut(0, 256)
+        tang.agents.work.Native.changed(mut room)
+    }
+    for i in 0..std.num.min(n, s.projects.len()) { if flags[i] == 1 { s.changed_in(i) } }
+
+    loop {
+        let got = e.done.try_recv()
+        let .Ok(x) = move got else { break }
+        any = s.take(x) || any
+    }
+    s.plan(now)
+    for wish in std.mem.replace(mut s.wishes, []) {
+        match wish {
+            .Work { job } => {
+                let is_tmux = job is .Poll || job is .Kill { .. } || job is .Cancel { .. } || job is .Compacted { .. }
+                if is_tmux { e.asks_tmux.ask(job.clone()) } else { e.asks_git.ask(job.clone()) }
+            }
+            .Paste { term } => if s.term_at(term) is .Some(i) { s.give(i, .Paste(sh.clipboard_read() ?? "")) }
+            .PasteLine => s.paste_line(sh.clipboard_read() ?? "")
+            .Watch => {
+                let dirs = std.text.join([p.dir.clone() for p in s.projects], "\n")
+                tang.agents.work.Native.watch(dirs[0..dirs.len()])
+            }
+        }
+        any = true
+    }
+
+    // Closed threads, and those which were not shown for long.
+    let k: u64 = 0
+    while k < e.links.len() { if s.term_at(e.links[k].id) is .None { cut_off(mut e, k) } else { k += 1 } }
+    let is_shown = now.saturating_sub(s.shown_at) < 100_000_000
+    let seen = s.seen_terms()
+    let gone: Vec<(str, bool)> = []
+    for i in 0..s.terms.len() {
+        let id = s.terms[i].id.clone()
+        let link: Option<u64> = .None
+        for k in 0..e.links.len() { if e.links[k].id == id { link = .Some(k) } }
+        let .Some(k) = link else {
+            if s.terms[i].note.is_empty() { connect(mut s, i, mut e); any = true }
+            continue
+        }
+        let is_seen = false
+        for (x, _) in seen { is_seen = is_seen || (is_shown && x == id) }
+        let (moved, lives) = pump(mut s, i, mut e, k, is_seen, now)
+        any = any || moved
+        if !lives { gone.push((id.clone(), e.links[k].said_end)); continue }
+        // Only what is seen wakes the app.
+        if is_seen {
+            if e.links[k].wake is .None { if e.links[k].session.wait_handle().as_raw_fd() is .Some(fd) { e.links[k].wake = sh.watch_fd(fd) } }
+            if e.links[k].wake is .Some(x) { let _ = x.rearm() }
+        } else if std.mem.replace(mut e.links[k].wake, .None) is .Some(x) { let last = x; last.close() }
+    }
+    for (id, by_program) in gone {
+        s.ended(id, by_program)
+        for k in 0..e.links.len() { if e.links[k].id == id { cut_off(mut e, k); break } }
+        any = true
+    }
+    if now.saturating_sub(e.saved_at) > SAVE_NS { keep(mut s, mut e, now) }
+    any
+}
+
+/// The threads run on in tmux.
+pub fn Engine.stop(move e: Engine, mut s: State) needs { std.sys.Threads, std.sys.Fs, tang.mac.Mac, ui.WindowHost, pty.PtySys, std.os.Libc } {
+    // The cursors have moved since the last time.
+    s.is_dirty = true
+    keep(mut s, mut e, 0)
+    while !e.links.is_empty() { cut_off(mut e, 0) }
+    let Engine { asks_tmux, asks_git, done, links, .. } = move e
+    for l in move links {
+        let Link { session, .. } = move l
+        let _ = session.kill_and_close()
+    }
+    // Closed before anybody waits, so that a long answer does not hold up the end.
+    std.sync.Channel.close(done)
+    asks_tmux.close()
+    asks_git.close()
+    asks_tmux.stop()
+    asks_git.stop()
+    std.sync.Channel.release(move done)
+}

@@ -1,4 +1,4 @@
-// Spicetify extension for the Spotify dialog of tang (the - key), see src/spotify_run.blood.
+// Spicetify extension for the Spotify dialog of tang (the - key), see src/spotify/run.blood.
 //
 // It connects to tang on this Mac and answers its commands with the search of the app itself, so it needs no Web API
 // (which needs Spotify Premium) and Spotify never comes to the front.
@@ -12,7 +12,7 @@
         return;
     }
 
-    // Also in src/spotify_run.blood.
+    // Also in src/spotify/run.blood.
     const Url = "ws://127.0.0.1:5077/spotify";
     const ReconnectMillis = 3000;
     const TopResults = 10;

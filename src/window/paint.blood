@@ -1,0 +1,321 @@
+/// Draws the state, with the colors of the dark mode of Kotlin Explorer. `tang.look` makes the light ones of them.
+namespace tang.paint
+
+const BG: u32 = 0x262626
+const DEEP: u32 = 0x171717
+const INK: u32 = 0xD1D5DC
+const WHITE: u32 = 0xFFFFFF
+const DIM: u32 = 0x99A1AF
+const RIM: u32 = 0x4A5565
+const SELECTED: u32 = 0x1C398E
+const UNFOCUSED: u32 = 0x364153
+const BLUE: u32 = 0x155DFC
+/// Around the active pane.
+const MARK: u32 = 0x3B82F6
+const MARKED: u32 = 0x9F2D00
+const ORANGE: u32 = 0xF54900
+const AMBER: u32 = 0xFE9A00
+const RED: u32 = 0xE7000B
+const GREEN: u32 = 0x05DF72
+
+const WEAK: u32 = 0x8D9096
+/// Kotlin Explorer draws letters bolder than macOS does, this weight is the nearest to it.
+pub const TEXT: u8 = ui.FACE_MEDIUM
+pub const NAME: ui.Font = ui.Font { size_pt: 14.0, face: TEXT }
+pub const MONO: u8 = ui.FACE_MONO
+/// The slot for the font of the terminals.
+pub const TERM: u8 = 26
+/// The mark of a search with its text, the light mode knows them by these numbers.
+const FOUND: u32 = 0x9F2D01
+const FOUND_INK: u32 = 0xF3F4F7
+
+pub fn use_font(mut t: ui.terminal.PaneState) {
+    t.mono_face = TERM
+    t.bold_face = TERM
+    t.italic_face = TERM
+    t.bold_italic_face = TERM
+}
+
+/// All that is on the screen.
+pub struct Desk {
+    pub app: tang.app.App
+    pub photos: tang.shelf.Shelf
+    pub thumbs: tang.shelf.Shelf
+    pub term: ui.terminal.PaneState
+    /// Seconds between the clock on the wall and UTC.
+    pub offset: i64 = 0
+    pub art: Art = Art {}
+    /// By the key of `tang.icons`.
+    pub icons: std.Map<str, ui.ImageId> = std.Map.new<str, ui.ImageId>()
+    pub mode: tang.look.Mode = tang.look.Mode {}
+    pub facts: std.Map<str, tang.sound.Facts> = std.Map.new<str, tang.sound.Facts>()
+}
+
+/// The drawings of the player.
+@derive(Copy)
+pub struct Art {
+    pub tile: ui.ImageId = ui.ImageId.none()
+    pub small_tile: ui.ImageId = ui.ImageId.none()
+    pub play: ui.ImageId = ui.ImageId.none()
+    pub pause: ui.ImageId = ui.ImageId.none()
+    pub bar: ui.ImageId = ui.ImageId.none()
+}
+
+/// For the mode of now, `c` is the color of the dark one.
+fn rgb(look: tang.look.Look, c: u32) -> ui.Color { ui.Color.from_rgb(look.of(c), 1.0) }
+/// The same in both modes.
+fn fill_exact(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, 1.0), radius }) }
+fn fill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(look, color), radius }) }
+fn frame(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, w: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: 6.0, border_w: w, border_color: rgb(look, color) })
+}
+fn write(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, at: ui.Rect, color: u32, font: ui.Font = ui.Font { size_pt: 13.0 }) {
+    let shown = if font.face == ui.FACE_REGULAR && !font.explicit_face { ui.Font { face: TEXT, ..font } } else { font }
+    if at.w > 1.0 { let _ = v.paint_text(text, ui.PaintText { at, color: rgb(look, color), font: shown }) }
+}
+
+/// A picture which may reach over the edges of `clip`: it hangs on the right and lower end of boxes which end where it ends.
+fn picture(mut v: ui.View<tang.app.Msg>, key: str, clip: ui.Rect, at: ui.Rect, image: ui.ImageId) {
+    let right = at.x + at.w - clip.x
+    let bottom = at.y + at.h - clip.y
+    if right <= 0.0 || bottom <= 0.0 || at.x > clip.x + clip.w || at.y > clip.y + clip.h { return }
+    let cut = v.style(ui.Style { clip_children: true })
+    v.col(key, ui.Box { pad: ui.Insets { left: clip.x, top: clip.y } }) { mut v =>
+        v.stack("clip", ui.Box { w: .Fixed { pt: clip.w }, h: .Fixed { pt: clip.h }, style: cut }) { mut v =>
+            v.row("down", ui.Box { w: .Fixed { pt: right }, h: .Fixed { pt: bottom }, align: .End, justify: .End }) { mut v =>
+                v.image("image", ui.Size { w: at.w, h: at.h }, image)
+            }
+        }
+    }
+}
+
+/// Paints which are cut at the edges of `at`. Inside, 0, 0 is its corner.
+fn cut(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, body: (mut ui.View<tang.app.Msg>) -> ()) { cut_on(mut v, key, at, .None, body) }
+
+/// The same on a ground of another brightness than the window, like a terminal in the light mode: the letters are drawn
+/// for the ground which Blood knows, see `shaded`. The color is the same in both modes.
+fn cut_on(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, ground: Option<u32>, radius: f32 = 0.0, body: (mut ui.View<tang.app.Msg>) -> ()) {
+    let bg: Option<ui.Color> = if ground is .Some(c) { .Some(ui.Color.from_rgb(c, 1.0)) } else { .None }
+    let style = v.style(ui.Style { clip_children: true, bg, radius })
+    v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
+        v.stack("clip", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h }, style }) { mut v =>
+            v.stack("all", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h } }, body)
+        }
+    }
+}
+
+fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, bar: Option<tang.app.Bar>) {
+    if bar is .Some(b) {
+        fill(mut v, look, b.track, 0x2E2E2E, 3.0)
+        fill(mut v, look, b.thumb, 0x6B6B6B, 3.0)
+    }
+}
+
+fn icon(mut v: ui.View<tang.app.Msg>, d: Desk, id: str, clip: ui.Rect, at: ui.Rect, key: str) {
+    if d.icons.get_cloned_str(key) is .Some(image) { picture(mut v, id, clip, at, image) }
+}
+
+fn with_cursor(l: tang.app.Line) -> str { "${l.text[0..l.at]}▏${l.text[l.at..l.text.len()]}" }
+
+/// Darkens all behind the dialog and draws its box.
+fn over_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, body: (mut ui.View<tang.app.Msg>) -> ()) {
+    shaded(mut v, look, "dialog") { mut v =>
+        fill(mut v, look, box, BG, 8.0)
+        frame(mut v, look, box, RIM, 1.0)
+        v.stack("in", ui.Box { h: .Fill }, body)
+    }
+}
+
+/// Darkens what is below. Blood draws letters by the brightness of the box around them: were the shade that box, all
+/// texts of a light dialog would be drawn for a dark ground, which makes them thin. So it is an own box behind them.
+fn shaded(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, key: str, body: (mut ui.View<tang.app.Msg>) -> ()) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let shade = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
+    v.stack(key, ui.Box { h: .Fill, style: over }) { mut v =>
+        v.stack("shade", ui.Box { h: .Fill, style: shade }) { _ => }
+        v.stack("over", ui.Box { h: .Fill, style: over }, body)
+    }
+}
+
+/// The field of Kotlin Explorer: a small label, the text and a line below.
+fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, label: str, line: tang.app.Line, count: str, has_keys: bool) {
+    let blue: u32 = 0x51A2FF
+    write(mut v, look, label, ui.Rect.new(at.x, at.y - 1.0, at.w, 18.0), if has_keys { blue } else { DIM })
+    write(mut v, look, if has_keys { with_cursor(line) } else { line.text.clone() }, ui.Rect.new(at.x, at.y + 20.0, at.w - 110.0, 20.0), INK, NAME)
+    write(mut v, look, count, ui.Rect.new(at.x + at.w - 104.0, at.y + 20.0, 104.0, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Right })
+    fill(mut v, look, ui.Rect.new(at.x, at.y + 44.0, at.w, 2.0), if has_keys { blue } else { RIM })
+}
+
+/// A key like on the keyboard. Returns where the next thing begins.
+fn draw_key(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, key: str) -> f32 {
+    fill(mut v, look, ui.Rect.new(x, y, 20.0, 20.0), 0xE5E7EB, 5.0)
+    write(mut v, look, key, ui.Rect.new(x, y + 1.0, 20.0, 18.0), 0x000000, ui.Font { size_pt: 14.0, align: .Center })
+    x + 24.0
+}
+
+/// The keys which jump to a place, `x` and `y` are the corner of the text there and `h` its line.
+pub struct Tag { pub keys: str, pub x: f32, pub y: f32, pub h: f32 }
+
+const TAG_FONT: ui.Font = ui.Font { size_pt: 17.6, face: ui.FACE_BOLD, letter_spacing: 0.65 }
+
+/// The amber tags of Kotlin Explorer, the same in both modes. The first `typed` letters are pressed already and fade.
+/// `mono` is the slot of the font in a text of code. It has no bold letters, so they are drawn twice.
+fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.Size, mono: Option<u8> = .None) {
+    let font = if mono is .Some(slot) { ui.Font { face: slot, explicit_face: true, ..TAG_FONT } } else { TAG_FONT }
+    let ink: u32 = 0x422006
+    // Texts are above all paints of their group, so tags which overlap are in groups above each other.
+    let boxes: Vec<ui.Rect> = []
+    let layers: Vec<u64> = []
+    let last: u64 = 0
+    for i in 0..tags.len() {
+        let t = tags[i]
+        let w = v.measure_text(std.text.ascii_upper_str(t.keys), font) - (if t.keys.is_empty() { 0.0f32 } else { 0.65f32 })
+        let at = ui.Rect.new(t.x - 5.0, t.y + (t.h - 22.0) / 2.0, w + 10.0, 22.0)
+        let layer: u64 = 0
+        if i > 0 {
+            let b = boxes[i - 1]
+            if at.x < b.x + b.w + 1.0 && b.x < at.x + at.w && at.y < b.y + b.h && b.y < at.y + at.h { layer = layers[i - 1] + 1 }
+        }
+        last = std.num.max(last, layer)
+        boxes.push(at)
+        layers.push(layer)
+    }
+    for layer in 0..last + 1 {
+        cut(mut v, "tags$layer", ui.Rect.new(0.0, 0.0, area.w, area.h)) { mut v =>
+            for i in 0..tags.len() {
+                if layers[i] != layer || tags[i].keys.is_empty() { continue }
+                let at = boxes[i]
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x, at.y + 1.0, at.w, at.h), fill: ui.Color.from_rgb(0x000000, 0.28), radius: 5.0 })
+                let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(0xF9CB4F, 1.0), radius: 5.0, border_w: 1.0, border_color: ui.Color.from_rgb(0xDD9C35, 1.0) })
+                let keys = std.text.ascii_upper_str(tags[i].keys)
+                let n = std.num.min(typed, keys.len())
+                let x = at.x + 5.0
+                for (part, alpha) in [(keys[0..n].clone(), 0.35f32), (keys[n..keys.len()].clone(), 1.0f32)] {
+                    if part.is_empty() { continue }
+                    let w = v.measure_text(part, font)
+                    let color = ui.Color.from_rgb(ink, alpha)
+                    let _ = v.paint_text(part, ui.PaintText { at: ui.Rect.new(x, at.y + 0.5, w + 6.0, 21.0), color, font })
+                    if mono is .Some(_) { let _ = v.paint_text(part, ui.PaintText { at: ui.Rect.new(x + 0.5, at.y + 0.5, w + 6.0, 21.0), color, font }) }
+                    x += w
+                }
+            }
+        }
+    }
+}
+
+/// The keys at the bottom right of a dialog. The widths are guessed, so they go from left to right.
+fn draw_foot(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, keys: Vec<(str, str)>) {
+    let w: f32 = 0.0
+    for (key, text) in keys { w += key.split(" ").len().to_f32() * 24.0 + text.len().to_f32() * 7.4 + 16.0 }
+    let x = box.x + box.w - w - 4.0
+    let y = box.y + box.h - 31.0
+    for (key, text) in keys {
+        for k in key.split(" ") { x = draw_key(mut v, look, x, y, k) }
+        let room = text.len().to_f32() * 7.4 + 16.0
+        write(mut v, look, text, ui.Rect.new(x, y + 1.0, room, 18.0), INK)
+        x += room
+    }
+}
+
+/// The rows of a picker, 0, 0 is the corner of its list.
+fn draw_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.pick.List, size: ui.Size) {
+    let (first, last) = l.in_sight(size.h)
+    for k in first..last {
+        let r = l.rows[l.shown[k]]
+        let y = k.to_f32() * l.row_h - l.scroll
+        if k == l.at && !r.is_head { fill(mut v, look, ui.Rect.new(0.0, y, size.w, l.row_h), SELECTED, 4.0) }
+        let at = y + (l.row_h - 20.0) / 2.0
+        if r.is_head { write(mut v, look, r.text, ui.Rect.new(10.0, at, size.w - 20.0, 20.0), 0x51A2FF, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }); continue }
+        if l.label_w > 0.0 { write(mut v, look, r.label, ui.Rect.new(0.0, at + 1.0, l.label_w - 10.0, 20.0), DIM, ui.Font { size_pt: 13.0, align: .Right }) }
+        let x = std.f32.max(l.label_w, 10.0)
+        let room = if r.detail.is_empty() { 0.0f32 } else { std.f32.min(v.measure_text(r.detail, ui.Font { size_pt: 13.0, face: TEXT }) + 16.0, size.w * 0.55) }
+        write(mut v, look, r.text, ui.Rect.new(x, at, size.w - x - room - 8.0, 20.0), INK, NAME)
+        write(mut v, look, r.detail, ui.Rect.new(size.w - room - 2.0, at + 1.0, room - 6.0, 20.0), DIM, ui.Font { size_pt: 13.0, align: .Right })
+    }
+}
+
+pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
+    let s = d.app
+    let look = s.look
+    let page = v.style(ui.Style { bg: .Some(rgb(look, BG)), clip_children: true })
+    v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
+        tang.bar.draw(mut v, look, s)
+        for i in 0..s.panes.len() {
+            let at = s.pane_rect(i)
+            if at.x > 0.0 { fill(mut v, look, ui.Rect.new(at.x - 0.5, at.y, 1.0, at.h), RIM) }
+            if at.y > 0.0 { fill(mut v, look, ui.Rect.new(at.x, at.y - 0.5, at.w, 1.0), RIM) }
+            if s.panes[i].program == .Files { draw_files(mut v, look, d, i) } else if s.has_app(i) {
+                let all = s.pane_rect(i)
+                let title = if s.panes[i].program == .Editor { if s.apps.editor.takes_text() { s.short(s.apps.editor.shown) } else { "No file. Enter on a text in the file explorer edits it." } } else { tang.frame.title(s.panes[i].program) }
+                if s.panes[i].program == .Editor && s.apps.editor.has_guide() {
+                    for (path, at) in s.apps.editor.parts(s.app_area(i)) {
+                        let is_guide = path == tang.settings.GUIDE
+                        let has_keys = i == s.active && is_guide == s.apps.editor.in_guide
+                        write(mut v, look, if is_guide { "All settings, only to read   w other side   ↵ take over" } else { "$title   w all settings   ␣ s save" }, ui.Rect.new(at.x + 4.0, all.y + 10.0, at.w - 4.0, 17.0), if has_keys { WHITE } else { DIM })
+                    }
+                    continue
+                }
+                write(mut v, look, title, ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
+            } else {
+                let all = s.pane_rect(i)
+                let hint = if i == s.active && s.types_in_terminal { "esc leaves it, cmd f goes to the files" } else { "enter types, space for the apps" }
+                write(mut v, look, "Terminal   $hint", ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
+                if i == s.active { frame(mut v, look, ui.Rect.new(all.x + 4.0, all.y + 32.0, all.w - 8.0, all.h - 36.0), if s.types_in_terminal { BLUE } else { RIM }, if s.types_in_terminal { 2.0 } else { 1.0 }) }
+            }
+        }
+        tang.bar.draw_icons(mut v, look, d)
+        for i in 0..s.panes.len() {
+            if s.panes[i].program == .Files {
+                draw_list_and_preview(mut v, look, d, i)
+            } else if s.has_app(i) {
+                // In its own group, else what it paints is lost behind the children before it.
+                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i") }
+                if s.has_files(i) {
+                    cut(mut v, "guest$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v =>
+                        let back = s.in_file_list() && i == s.active
+                        fill(mut v, look, s.files_rect(i), if back || look.is_light { BG } else { 0x33262A })
+                        draw_files(mut v, look, d, i)
+                        draw_list_and_preview(mut v, look, d, i)
+                    }
+                    if i == s.active && s.top.dialog is .Nothing { cut(mut v, "over$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.agents.draw_over(mut v, look, s.apps.agents) } }
+                }
+            } else {
+                let at = term_box(s, i)
+                v.col("term", ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
+                    v.stack("inner", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h } }) { mut v => ui.terminal.view_pane(d.term, mut v) }
+                }
+            }
+        }
+        // In a group of its own, so that it is above the panes. Two of them need only a bar.
+        if s.panes.len() > 1 {
+            cut(mut v, "active", s.pane_mark()) { mut v =>
+                let at = s.pane_mark()
+                if s.panes.len() == 2 { fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } else { frame(mut v, look, ui.Rect.new(1.0, 1.0, at.w - 2.0, at.h - 2.0), MARK, 3.0) }
+            }
+        }
+        let is_page_below = !s.page_on_top()
+        if is_page_below { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
+        if s.top.dialog is .Sound { draw_sound(mut v, look, d) } else if s.sees_spotify() {
+            // What was opened from it is above it.
+            cut(mut v, "spotify", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_spotify(mut v, look, d) }
+            if s.top.dialog is .Play { cut(mut v, "play", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_play(mut v, look, d) } } else { draw_dialog(mut v, look, s) }
+        } else if s.top.has_side() { draw_side(mut v, look, d, s.top, true) } else {
+            if s.sees_below() { cut(mut v, "below", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_side(mut v, look, d, s.below[s.below.len() - 1], false) } }
+            draw_dialog(mut v, look, s)
+        }
+        if !is_page_below { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "") }
+        draw_pill(mut v, look, s)
+    }
+    v.on_input() { move e =>
+        match e.kind {
+            .Text { .. } | .Key { .. } | .KeyUp { .. } | .Down { .. } | .Up { .. } | .Cancel | .Wheel { .. } | .Blur => ui.Reply<tang.app.Msg>.Send(tang.app.Msg.Input { ev: e.clone() })
+            .Move if s.is_dragging() || s.has_app(s.active) => ui.Reply<tang.app.Msg>.Send(tang.app.Msg.Input { ev: e.clone() })
+            _ => .Pass
+        }
+    }
+}
+
+pub fn term_box(s: tang.app.App, i: u64) -> ui.Rect {
+    let all = s.pane_rect(i)
+    ui.Rect.new(all.x + 7.0, all.y + 35.0, all.w - 14.0, std.f32.max(all.h - 42.0, 1.0))
+}

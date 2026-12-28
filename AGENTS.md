@@ -6,21 +6,28 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 ## Rules
 
 - Plain names, short sentences in comments, comments only for what the code does not say. No dead code, no unused options.
-- `src/app.blood` and all states are pure: no I/O. The system is reached in `src/main.blood`, `serve`, or on a thread.
+- `src/window/app.blood` and all states are pure: no I/O. The system is reached in `src/main.blood`, `serve`, or on a thread.
 - The main loop must never wait: files over 1 MB, network, processes and anything over 4 ms belong on a thread or a native queue.
 - An idle app needs no CPU: `rest()` is long when nothing moves, and `tick` is only true when something changed.
 - Passwords and keys come from `tang.settings`, never into the repository, a log, a notification, a test or a picture.
 - The accounts are the real ones: tests never send, delete, mark as read or log in anywhere. Use a fake server or a file.
 - After each change: `just lint` (`blood check` and `blood lint`) and `just test`, then `just build`. `silent_catch` is allowed in `blood-lint.json`:
   a file which is missing is often no failure. Say it where the user would miss something.
-- What has to survive a restart belongs in `src/session.blood`, except agents and chess, which keep their own files. Never restart the app of the user.
-- Try it in the real app without a window, see `src/script.blood`. Use another home, so the history of the user stays:
+- What has to survive a restart belongs in `src/window/session.blood`, except agents and chess, which keep their own files. Never restart the app of the user.
+- Try it in the real app without a window, see `src/system/script.blood`. Use another home, so the history of the user stays:
   `HOME=/some/test/home ./tang --headless-daemon --script FILE DIR`, then look at the pictures.
+
+## Folders
+
+Each app has a folder in `src`: `files`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`. `window` has the panes, the dialogs, the keys of all apps and
+`frame`, `pictures` what is decoded and kept on the GPU, `settings` the file of the user, `system` all else from macOS (threads, shell, menu bar, saving).
+`core/src` has the same folders for what needs neither a window nor C. A file is named without its folder: `tang.mail.post` is `src/mail/post.blood`,
+its tests are beside it.
 
 ## Where what is
 
-- `app.blood` has the state and the input. Its parts are `files_list` (`Files`, `Explorer` and `Pane`), `files_do` (what is done with files), `panes`, `mouse`,
-  `player`, `transfer`, `hunt` (the searches), `help`, `dialogs` and `window_keys`. All are the namespace `tang.app`.
+- `window/app.blood` has the state and the input. Its parts are `files/list` (`Files`, `Explorer` and `Pane`), `files/do` (what is done with files), `panes`, `files/mouse`,
+  `sound/player`, `transfer`, `hunt` (the searches), `help`, `dialogs` and `keys`. All are the namespace `tang.app`.
 - A dialog is a `Layer` (`layer.blood`) with its own field, list and preview. `s.open(...)` puts it above the one which is open, `s.close()` takes only
   that one away, `s.close_all()` all. Answers which come later find their layer by an ID, never by "the open one".
 - Each file explorer is an `Explorer` with an ID in `App.explorers` (`explorers.blood`), a pane or a tab of the agents (Cmd O) only shows one.
@@ -28,28 +35,28 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
   where they are, never `program == .Files`.
 - Notifications are a list (`notes.blood`), `s.say(text, is_error)` adds one, the same text again only stays longer.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
-- Slow work is behind a `tang.worker.Lane` (`src/worker.blood`): a queue with its threads. Never start a thread in another way.
+- Slow work is behind a `tang.worker.Lane` (`src/system/worker.blood`): a queue with its threads. Never start a thread in another way.
 - The icons in the menu bar of macOS are in `tray.blood` (`look.menu_bar_icons`, off by default): `tip` says whether one is there, `click` what it does.
 - `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
 - The preview of a text and the editor share how rows are placed (`editor/vim.blood`), so Enter and Escape move nothing. A test holds that.
-- The text input: `editor/vim.blood` (state and movements), `vim_keys`, `vim_replace` (Cmd R, the pure part is `core/src/replace.blood`), `vim_menu` (lists over the text),
+- The text input: `editor/vim.blood` (state and movements), `vim_edit`, `vim_search`, `vim_hints`, `vim_keys`, `vim_replace` (Cmd R, the pure part is `core/src/replace.blood`), `vim_menu` (lists over the text),
   `translate` (DeepL on a thread, tests use `TANG_DEEPL_URL`). What it can not do itself is a `Want`, `host.blood` does it.
-- Spotify: `core/src/spotify.blood` (what plays, the AppleScript) and `spotify_bridge.blood` (the talk with the extension) are pure, `src/spotify_run.blood`
+- Spotify: `core/src/spotify/spotify.blood` (what plays, the AppleScript) and `bridge.blood` (the talk with the extension) are pure, `src/spotify/run.blood`
   has the threads, the socket (`native/spotify.m`, port 5077) and the files in `~/.config/tang/spotify`. `spicetify/tang-bridge.js` is installed with
   `just spotify`, also after a change. For tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
-- The mail app is split the same way: `mail` (state and input), `mail_keys`, `mail_sheet`, `mail_ask`, `mail_letter`, `mail_folders`.
+- The mail app is split the same way: `mail` (state and input), `keys`, `sheet`, `ask`, `letter`, `folders`.
 
 ## An app beside the files
 
-`src/frame.blood` connects it: `State.new`, `takes_text`, `input` (returns `Ask`s), `tick`, `rest`, `KEYS` and `draw`.
-Its I/O is a part of its own beside it (`chess_serve`, `mail_run`, `agents_serve`), with one call in `serve` of `src/main.blood`.
+`src/window/frame.blood` connects it: `State.new`, `takes_text`, `input` (returns `Ask`s), `tick`, `rest`, `KEYS` and `draw`.
+Its I/O is a part of its own beside it (`chess/serve`, `mail/run`, `agents/serve`), with one call in `serve` of `src/main.blood`.
 
 ## The main loop
 
 `run` in `main.blood` only calls the parts in their order. A part has `start`, `serve` (in every round, never waits, true when something has to be
 drawn), `rest` (so many ms it can wait, `tang.app.LONG` when it needs nothing) and `stop`. A new part goes into the list of the rests, there is no other
-place which decides how long the window sleeps. The parts of the window: `pictures`, `shell`, `files_run` (lists, previews, moving), `sound_run`,
-`keep` (what is saved), `settings` (`Live`), `folders`, `finder`, `spotify_run`, `tray` and `editor/host`.
+place which decides how long the window sleeps. The parts of the window: `pictures`, `shell`, `files/run` (lists, previews, moving), `sound/run`,
+`keep` (what is saved), `settings` (`Live`), `folders`, `finder`, `spotify/run`, `tray` and `editor/host`.
 
 ## Blood
 
@@ -70,18 +77,18 @@ place which decides how long the window sleeps. The parts of the window: `pictur
 
 - Write the colors of the dark mode, `look` makes the light ones of them (`core/src/look.blood`), so give it to all which draws.
   White on a colored box is `tang.look.ON`, `fill_exact` is the same in both modes.
-- Tailwind colors, consts in `src/paint.blood` with `fill`, `write`, `frame`, `cut`, `picture`, `draw_field`, `draw_key`, `draw_foot`, `draw_bar`, `over_all`.
+- Tailwind colors, consts in `src/window/paint.blood` with `fill`, `write`, `frame`, `cut`, `picture`, `draw_field`, `draw_key`, `draw_foot`, `draw_bar`, `over_all`.
 - In one group all paints come before all children (`cut`, `picture`), else they are not seen. Texts are above, pictures above rects.
 - Blood draws letters thicker or thinner by the brightness of the nearest box with a `bg`. So a dialog is in `shaded`, and what is dark in the
   light mode is in `cut_on` with its color. Else its texts are too thin.
 - `cut` clips and has its own 0, 0. Keys of children are unique in the window.
-- No gradients and no curves: draw them natively as a picture (`fx_drawing`, `fx_svg` in `native/`). Icons are Lucide shapes in `src/icons.blood`.
+- No gradients and no curves: draw them natively as a picture (`fx_drawing`, `fx_svg` in `native/`). Icons are Lucide shapes in `src/pictures/icons.blood`.
 - `ui.Font { size_pt, face, align }` with `ui.FACE_MONO`, `FACE_BOLD`, `FACE_SEMIBOLD`. Names are 14 pt, texts 13, code 11.5.
 - Text is measured in `main.blood` with `sh.measure_text`, not while drawing. Mono text needs only one width.
 - At most 256 pictures are on the GPU, 200 of them are thumbnails.
 - Movements glide: `x += (to - x) * (1 - exp(-18 * min(dt, 0.02)))`.
-- Settings: a new key is one `Field` in `src/settings_docs.blood` with its type, default, limits and text. The check of the file and the explanation beside it (Space H S) both come from there. It is read through `Reader` in `src/settings.blood`. A wrong type, a value out of range or an unknown key is an error with its line, then the last good settings stay. A message never holds a value, it could be a password.
+- Settings: a new key is one `Field` in `src/settings/docs.blood` with its type, default, limits and text. The check of the file and the explanation beside it (Space H S) both come from there. It is read through `Reader` in `src/settings/settings.blood`. A wrong type, a value out of range or an unknown key is an error with its line, then the last good settings stay. A message never holds a value, it could be a password.
 - Each app is drawn in its own group (`group$i` in `paint.draw`), its paints would be lost behind the icons of the bar otherwise.
-- Keys are tables of `tang.keys.Key` (`core/src/keys.blood`): the key, its text for the help and what it does as an enum of the app, `match` over it has the code. Never compare a key by hand when a table can have it, and never write a help text elsewhere. `src/window_keys.blood` has those of the window and after Space.
+- Keys are tables of `tang.keys.Key` (`core/src/keys.blood`): the key, its text for the help and what it does as an enum of the app, `match` over it has the code. Never compare a key by hand when a table can have it, and never write a help text elsewhere. `src/window/keys.blood` has those of the window and after Space.
 - What needs neither the window nor C belongs into `core`, its tests are kept and take no time.
 - A list to pick from is a `tang.pick.List` (`core/src/pick.blood`), drawn with `tang.paint.draw_rows`, in an app with `tang.pick_view` which also has the question with its button and the mouse. All movements of lists use `tang.pick.glide`.

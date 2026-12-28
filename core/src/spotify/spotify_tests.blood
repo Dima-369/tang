@@ -1,0 +1,125 @@
+namespace tang.spotify.tests
+
+const S: u64 = 1_000_000_000
+
+priv fn playing(at: str = "61500") -> tang.spotify.State {
+    let s = tang.spotify.State {}
+    s.take("playing\u{1E}Song\u{1E}Band\u{1E}Album\u{1E}spotify:track:1\u{1E}https://i.scdn.co/image/ab12\u{1E}200000\u{1E}$at\u{1E}false\n", 10 * S)
+    s
+}
+
+test "the answer of Spotify is read, and the track goes on alone" {
+    let s = playing()
+    let .Some(t) = s.track() else { assert false; return }
+    assert (t.name, t.artist, t.album) == ("Song", "Band", "Album")
+    assert t.is_playing && !t.shuffles
+    assert s.place(12 * S) == 63_500 && s.rest(12 * S) == .Some(500u64)
+    assert s.place(1_000 * S) == 200_000
+    s.take("NOT_RUNNING\n", 0)
+    assert s.now is .Off && s.track() is .None && s.rest(0) is .None
+    s.take("stopped", 0)
+    assert s.now is .Stopped
+    s.take("what", 0)
+    assert s.now is .Failed(_)
+}
+
+test "a command is shown before Spotify has answered" {
+    let s = playing()
+    s.tell(.Seek { seconds: -30 }, 10 * S)
+    s.tell(.Seek { seconds: -30 }, 10 * S)
+    assert s.place(10 * S) == 1_500
+    s.tell(.Seek { seconds: -30 }, 10 * S)
+    assert s.place(10 * S) == 0
+    s.tell(.Seek { seconds: 900 }, 10 * S)
+    assert s.place(10 * S) == 199_000
+    s.tell(.Toggle, 10 * S)
+    assert s.place(20 * S) == 199_000 && s.rest(20 * S) is .None
+    assert s.commands.len() == 5
+}
+
+test "only covers of Spotify are loaded" {
+    assert tang.spotify.cover_name("https://i.scdn.co/image/ab12") == .Some("i_scdn_co_image_ab12")
+    assert tang.spotify.cover_name("https://i.scdn.co/../x") == .Some("i_scdn_co____x")
+    assert tang.spotify.cover_name("http://i.scdn.co/ab12") is .None
+    assert tang.spotify.cover_name("https://other.example/i.scdn.co/ab12") is .None
+}
+
+priv fn said(mut s: tang.spotify.State) -> str {
+    let out = ""
+    for e in std.mem.replace(mut s.bridge.effects, []) { if e is .Say { text, .. } { out.push("$text;") } }
+    out
+}
+
+test "a query plays its top result and is remembered" {
+    let s = playing()
+    s.search("chill", 0)
+    assert said(mut s).starts_with("Spotify search failed")
+    s.connect(true)
+    s.search(" chill ", 0)
+    assert s.bridge.sends == ["{\"id\":1,\"cmd\":\"search\",\"query\":\"chill\"}"]
+    s.heard("{\"id\":1,\"ok\":true,\"items\":[{\"type\":\"Playlist\",\"name\":\"Chill\",\"subtitle\":null,\"uri\":\"spotify:playlist:9\"}]}", 0)
+    assert s.bridge.sends[1].contains("spotify:playlist:9")
+    s.bridge.effects.clear()
+    s.heard("{\"id\":2,\"ok\":true}", 0)
+    assert s.bridge.effects[0] == .Keep && s.history.len() == 1
+    let entry = s.history[0].clone()
+    assert entry.query == "chill" && entry.type == "Playlist"
+    assert said(mut s) == "Playlist · Chill;"
+    let all = tang.spotify.remembered(tang.spotify.remembered([], entry), tang.spotify.Entry { query: "CHILL", type: "Track", name: "x", subtitle: .None, uri: "u", imageUrl: .None })
+    assert all.len() == 1 && all[0].name == "x"
+    assert tang.spotify.history_of(tang.spotify.history_text(all)) == all
+}
+
+test "a track is excluded once, comes back once, and a lost connection fails what waits" {
+    let s = playing()
+    s.connect(true)
+    s.exclude(0)
+    s.heard("{\"id\":1,\"ok\":true,\"uri\":\"spotify:track:1\",\"name\":\"Song\",\"artist\":\"Band\"}", 0)
+    assert s.bridge.excluded is .Some(_)
+    s.undo(0)
+    assert s.bridge.excluded is .None
+    s.undo(0)
+    assert said(mut s) == "Nothing was excluded;"
+    s.heard("{\"id\":2,\"ok\":false,\"error\":\"no\"}", 0)
+    assert s.bridge.excluded is .Some(_) && said(mut s) == "Spotify failed to include the track again: no;"
+    s.search("x", 0)
+    s.connect(false)
+    assert said(mut s) == "Spotify search failed: Spotify closed the connection;"
+    s.connect(true)
+    s.search("x", 0)
+    assert s.is_waiting(5 * S) && s.is_waiting(11 * S) && !s.is_waiting(11 * S)
+}
+
+test "the lyrics have their times and begin at the line which is sung" {
+    let s = playing()
+    s.connect(true)
+    s.bridge.effects.clear()
+    s.ask_lyrics(10 * S)
+    s.ask_lyrics(10 * S)
+    assert s.bridge.sends.len() == 1
+    s.heard("{\"id\":1,\"ok\":true,\"syncType\":\"LINE_SYNCED\",\"provider\":\"M\",\"lines\":[{\"startTimeMs\":500,\"words\":\"a\"},{\"startTimeMs\":61000,\"words\":\"\"},{\"startTimeMs\":70000,\"words\":\"b\"}]}", 10 * S)
+    let .Lyrics { title, hint, text, at } = s.bridge.effects[0] else { assert false; return }
+    assert title == "Song · Band" && hint == "Lyrics from M"
+    assert text == "0:00  a\n1:01  ♪\n1:10  b" && at == 8
+}
+
+test "what plays has its kind, and shuffle says what it changes" {
+    assert tang.spotify.playing_from("spotify:playlist:1", "Best", "context", "", "") == ("Playlist", "Best")
+    assert tang.spotify.playing_from("spotify:list:x:artist_1", "", "context", "Band", "") == ("Artist", "Band")
+    assert tang.spotify.playing_from("spotify:user:me:collection", "Liked Songs", "context", "", "") == ("Liked Songs", "")
+    assert tang.spotify.playing_from("spotify:album:1", "", "autoplay", "", "x") == ("Autoplay", "")
+    let s = playing()
+    assert s.shuffle_text() == "Enable shuffle"
+    s.connect(true)
+    s.ask_context(0)
+    s.heard("{\"id\":1,\"ok\":true,\"contextUri\":\"spotify:album:1\",\"contextName\":null,\"provider\":\"context\"}", 0)
+    assert s.bridge.from == "Album · Album" || s.bridge.from == "Album"
+    assert s.shuffle_text() == "Shuffle this album"
+}
+
+test "the blocked tracks are one per line, and a file with a mistake stays" {
+    let t = tang.spotify.Blocked { name: "a", artist: "", uri: "u", blockedOn: "2026-12-28" }
+    let text = tang.spotify.blocked_text([t.clone(), t.clone()])
+    assert text.contains(",\n") && tang.spotify.blocked_of(text) == .Some([t.clone(), t.clone()])
+    assert tang.spotify.blocked_of("[{") is .None && tang.spotify.blocked_of("") == .Some([])
+}

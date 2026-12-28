@@ -1,0 +1,165 @@
+/// Speaks UCI with Stockfish, which judges, and lc0 with the network of Maia, which plays. Pure: what it has to be told is in `out`, what it says goes to `feed`.
+namespace tang.chess.engine
+
+/// Of Kotlin Explorer: 1 to 2 seconds with four threads, for the game and the analysis alike.
+const NODES: u64 = 1_500_000
+const HASH_MB: u64 = 128
+/// Without an answer for so long the engine is broken.
+const LONGEST_NS: u64 = 60_000_000_000
+
+/// Each trained on Lichess games of players of that rating, from github.com/CSSLab/maia-chess.
+pub const MAIA: [u32; 9] = [1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900]
+
+/// Without Maia: what Stockfish calls its strength, its weakest is 1320.
+pub const LEVELS: [u32; 9] = [1320, 1400, 1500, 1600, 1700, 1800, 1900, 2200, 2600]
+
+/// `position` is like "startpos moves e2e4". With an `elo` it is the move of an opponent, else it judges.
+@derive(Eq)
+pub struct Search { pub key: str, pub position: str, pub is_white: bool, pub elo: u32 = 0, pub is_maia: bool = false }
+
+@derive(Copy, Eq, Show) pub enum Phase { Off, Starts, Rests, Searches, Stops }
+
+pub struct Found { pub search: Search, pub eval: tang.chess.game.Eval }
+
+pub struct Engine {
+    pub phase: Phase = .Off
+    pub out: str = ""
+    pub found: Option<Found> = .None
+    /// It does not start or has ended, so it is not tried again and again.
+    pub error: str = ""
+    /// What it says instead of an answer, like lc0 with a broken file.
+    pub complaint: str = ""
+    priv now: Option<Search> = .None
+    priv since: u64 = 0
+    /// The strength it was told last.
+    priv elo: u32 = 0
+    priv score: Option<tang.chess.game.Score> = .None
+    priv line: Vec<tang.chess.rules.Move> = []
+    /// The start of a line which has not come whole.
+    priv part: str = ""
+}
+
+pub fn Engine.new() -> Engine { Engine {} }
+
+pub fn Engine.is_busy(e: Engine) -> bool { e.phase == .Starts || e.phase == .Searches || e.phase == .Stops }
+
+priv fn Engine.say(mut e: Engine, line: str) { e.out.push("$line\n") }
+
+/// lc0 has just started, it needs no options.
+pub fn Engine.started_maia(mut e: Engine, now: u64) {
+    e = Engine { phase: .Starts, since: now }
+    e.say("uci")
+    e.say("isready")
+}
+
+/// Stockfish has just started.
+pub fn Engine.started(mut e: Engine, threads: u32, now: u64) {
+    e = Engine { phase: .Starts, since: now }
+    e.say("uci")
+    e.say("setoption name Threads value $threads")
+    e.say("setoption name Hash value $HASH_MB")
+    e.say("isready")
+}
+
+pub fn Engine.ended(mut e: Engine, error: str) { e = Engine { error: error.clone() } }
+
+/// What it should do now. Another search than before stops the old one first.
+pub fn Engine.want(mut e: Engine, next: Option<Search>, now: u64) {
+    match e.phase {
+        .Rests => if next is .Some(s) { e.go(s, now) }
+        .Searches => if next != e.now {
+            e.say("stop")
+            e.phase = .Stops
+        }
+        _ => {}
+    }
+}
+
+priv fn Engine.go(mut e: Engine, s: Search, now: u64) {
+    // Maia picks the move of its network without a search, like the bots on Lichess.
+    if !s.is_maia && s.elo != e.elo {
+        e.say("setoption name UCI_LimitStrength value ${s.elo > 0}")
+        if s.elo > 0 { e.say("setoption name UCI_Elo value ${s.elo}") }
+        e.elo = s.elo
+    }
+    e.say("position ${s.position}")
+    e.say(if s.is_maia { "go nodes 1" } else if s.elo > 0 { "go movetime 300" } else { "go nodes $NODES" })
+    e.phase = .Searches
+    e.since = now
+    e.score = .None
+    e.line = []
+    e.now = .Some(Search { key: s.key.clone(), position: s.position.clone(), is_white: s.is_white, elo: s.elo, is_maia: s.is_maia })
+}
+
+pub fn Engine.hangs(e: Engine, now: u64) -> bool { e.is_busy() && now.saturating_sub(e.since) > LONGEST_NS }
+
+pub fn Engine.feed(mut e: Engine, text: str) {
+    e.part.push(text)
+    let lines = std.mem.replace(mut e.part, "").split("\n")
+    let last = lines.len() - 1
+    for i in 0..last { e.hear(lines[i].trim()) }
+    e.part = lines[last].clone()
+}
+
+priv fn Engine.hear(mut e: Engine, line: str) {
+    if line.starts_with("error ") { e.complaint = line[6..line.len()].clone() }
+    if line == "readyok" && e.phase == .Starts { e.phase = .Rests } else if line.starts_with("info ") && !line.starts_with("info string") && e.phase == .Searches {
+        let is_white = if e.now is .Some(s) { s.is_white } else { true }
+        if score_of(line, is_white) is .Some(x) {
+            e.score = .Some(x)
+            let moves = line_of(line)
+            if moves.len() > 0 { e.line = moves }
+        }
+    } else if line.starts_with("bestmove") {
+        let was = e.phase
+        e.phase = .Rests
+        let done = std.mem.replace(mut e.now, Option<Search>.None)
+        if was != .Searches { return }
+        let words = line.split(" ")
+        let best = if words.len() > 1 { tang.chess.rules.move_of(words[1]) } else { Option<tang.chess.rules.Move>.None }
+        let moves = std.mem.replace(mut e.line, [])
+        if best is .Some(b) { if moves.is_empty() || moves[0] != b { moves = [b] } } else { moves = [] }
+        if move done is .Some(search) { e.found = .Some(Found { search, eval: tang.chess.game.Eval { score: e.score ?? .Pawns { cp: 0 }, line: moves } }) }
+    }
+}
+
+/// UCI gives it from the side which moves. A bound is no score yet.
+pub fn score_of(line: str, is_white: bool) -> Option<tang.chess.game.Score> {
+    let words = line.split(" ")
+    let sign: i32 = if is_white { 1 } else { -1 }
+    if words.contains("lowerbound") || words.contains("upperbound") { return .None }
+    for i in 0..words.len().saturating_sub(2) {
+        if words[i] != "score" { continue }
+        let n = (std.num.parse_i64(words[i + 2]) catch { _ => return .None }).to_i32() * sign
+        return match words[i + 1] { "cp" => .Some(.Pawns { cp: n }), "mate" => .Some(.Mate { n }), _ => .None }
+    }
+    .None
+}
+
+/// The moves after "pv", as many as someone reads.
+pub fn line_of(line: str) -> Vec<tang.chess.rules.Move> {
+    let out: Vec<tang.chess.rules.Move> = []
+    let is_on = false
+    for w in line.split(" ") {
+        if is_on && out.len() < tang.chess.reasons.MOST_PLIES { if tang.chess.rules.move_of(w) is .Some(m) { out.push(m) } }
+        if w == "pv" { is_on = true }
+    }
+    out
+}
+
+// The evaluations between two starts, one line for each position.
+
+/// "key TAB cp 30 TAB e2e4 e7e5"
+pub fn written(key: str, e: tang.chess.game.Eval) -> str {
+    let score = match e.score { .Pawns { cp } => "cp $cp", .Mate { n } => "mate $n" }
+    let moves: Vec<str> = []
+    for m in e.line { moves.push(m.uci()) }
+    "$key\t$score\t${std.text.join(moves, " ")}\n"
+}
+
+pub fn read(line: str) -> Option<(str, tang.chess.game.Eval)> {
+    let parts = line.split("\t")
+    if parts.len() != 3 { return .None }
+    let score = score_of("score ${parts[1]}", true)?
+    .Some((parts[0].clone(), tang.chess.game.Eval { score, line: line_of("pv ${parts[2]}") }))
+}

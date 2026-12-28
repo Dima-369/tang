@@ -34,7 +34,7 @@ The scrollbars can be dragged, or clicked beside the thumb.
 ## Tests
 
 `just test` tests the state, `just lint` checks and lints, `just` lists all. The tests are for the state, the drawing and the pictures. The real app can also run without a window, with real
-drawing on the GPU: `src/script.blood` has the words of a script.
+drawing on the GPU: `src/system/script.blood` has the words of a script.
 
 ```sh
 echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/try
@@ -43,19 +43,19 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
 
 ## How it works
 
-- `src/app.blood` is the state and what each key does to it, without any I/O. It asks in `wishes`, which `src/main.blood` fulfils with the parts beside it.
-- `src/photo.blood` decodes on four threads: the selected picture, its neighbours, and two for thumbnails.
+- `src/window/app.blood` is the state and what each key does to it, without any I/O. It asks in `wishes`, which `src/main.blood` fulfils with the parts beside it.
+- `src/pictures/photo.blood` decodes on four threads: the selected picture, its neighbours, and two for thumbnails.
   JPEG, PNG, WebP, GIF and BMP are decoded by Blood, everything else (HEIC, PDF, video, Office) by macOS over `native/mac.m`.
 - A picture is read as large as it is on the screen. Zooming in reads it twice, four times ... as large, up to all its pixels.
-- `src/sound.blood` and `native/sound.m`: macOS reads and plays the sounds, on a queue of its own.
-- `src/icons.blood` has the icons of the files, from [Lucide](https://lucide.dev) (`LICENSE-lucide`).
-- `src/shelf.blood` keeps the textures and releases the ones not used for longest.
+- `src/sound/sound.blood` and `native/sound.m`: macOS reads and plays the sounds, on a queue of its own.
+- `src/pictures/icons.blood` has the icons of the files, from [Lucide](https://lucide.dev) (`LICENSE-lucide`).
+- `src/pictures/shelf.blood` keeps the textures and releases the ones not used for longest.
 - The Chess App (Space k) plays with Maia, `brew install lc0`, and Stockfish judges, `brew install stockfish`. The networks of Maia are
   `maia-1100.pb.gz` to `maia-1900.pb.gz` in `~/.config/tang/chess/`, else in the cache of Kotlin Explorer. Without them Stockfish plays.
-  `core/src/chess_rules.blood` has the rules, `chess_reasons` the explanations, `chess_engine` speaks UCI, `chess.blood` is the state, and
-  `chess_serve` with `native/chess.m` runs both engines, which end a minute after the app was shown last. The pieces are the
+  `core/src/chess/rules.blood` has the rules, `reasons` the explanations, `engine` speaks UCI, `src/chess/chess.blood` is the state, and
+  `serve` with `native/chess.m` runs both engines, which end a minute after the app was shown last. The pieces are the
   cburnett set and the names of the openings are from Lichess (`LICENSE-cburnett`).
-- `src/editor/vim.blood` is a text with the keys of the vim input of Kotlin Explorer, `src/editor.blood` the files which are
+- `src/editor/vim.blood` is a text with the keys of the vim input of Kotlin Explorer, `src/editor/editor.blood` the files which are
   edited. A text is in chunks and only the rows on the screen are wrapped and colored, so its size does not matter.
   `src/editor/disk.blood` reads and writes in a thread, `native/syntax.c` colors with tree-sitter in another one.
 - The terminal is `ui.terminal` of Blood with the login shell.

@@ -1,0 +1,234 @@
+/// Reads and controls the Spotify app. AppleScript takes about 0.1 s, so it runs on a thread. Spotify and its extension
+/// say when something has changed, so nobody asks all the time.
+namespace tang.spotify.run
+
+pub extern service Native {
+    fn listen() -> i32 = "fx_spotify_listen"
+    fn news() -> i32 = "fx_spotify_news"
+    fn serve(port: u32) = "fx_spotify_serve"
+    fn connected() -> u32 = "fx_spotify_connected"
+    fn send(text: [u8]) = "fx_spotify_send"
+    fn take(mut out: [u8]) -> u64 = "fx_spotify_take"
+    fn stop() = "fx_spotify_stop"
+}
+
+/// Also in `spicetify/tang-bridge.js`.
+const PORT: u32 = 5077
+const MS: u64 = 1_000_000
+/// Several changes come at once, like another track which also starts.
+const TOGETHER: u64 = 150 * MS
+/// Spotify needs a moment until it says what a command has changed.
+const AFTER: u64 = 400 * MS
+/// Without the extension a jump within the track is only seen by asking.
+const OPEN_AGAIN: u64 = 1_000 * MS
+/// In case a message was lost.
+const AGAIN: u64 = 60_000 * MS
+const TIMEOUT: u64 = 10_000 * MS
+
+enum Job { Read, Tell { command: tang.spotify.Command }, Cover { url: str, path: str } }
+enum Done { State { text: str, error: str }, Told { error: str }, Cover { path: str } }
+
+pub linear struct Runner {
+    jobs: tang.worker.Lane<Job>
+    /// Slow pictures must not hold up a key.
+    pictures: tang.worker.Lane<Job>
+    done: std.sync.Channel<Done>
+    /// With the history and the blocked tracks.
+    dir: str
+    wake: Option<ui.FdWake>
+    open: u64
+    is_reading: bool
+    read_at: u64
+    /// When to read again, 0 is not planned.
+    next: u64
+    /// The covers which were asked for.
+    asked: Vec<str>
+    link: u32
+    room: Vec<u8>
+}
+
+/// For tests: `TANG_OSASCRIPT` is another program, `TANG_SPOTIFY_PORT` another port. Without a window nobody listens
+/// else, so that a test does not take the extension away from the app of the user.
+pub fn Runner.start(mut s: tang.app.App, sh: ui.Window, is_test: bool) -> Runner needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Env, ui.WindowHost, Native } {
+    let done = std.sync.Channel.unbounded<Done>()
+    let tool = std.sys.Env.var("TANG_OSASCRIPT") ?? "/usr/bin/osascript"
+    let jobs = tang.worker.Lane.new<Job>()
+    let pictures = tang.worker.Lane.new<Job>()
+    jobs.add(std.sys.Thread.spawn(jobs.ends(done, tool.clone()), { move e => worker(e.jobs, e.done, e.with); e.close() }))
+    pictures.add(std.sys.Thread.spawn(pictures.ends(done, tool.clone()), { move e => worker(e.jobs, e.done, e.with); e.close() }))
+    let fd = Native.listen()
+    let port = if std.sys.Env.var("TANG_SPOTIFY_PORT") is .Some(p) { (std.text.parse_u64(p) catch { _ => 0 }).to_u32() } else if is_test { 0u32 } else { PORT }
+    if port != 0 { Native.serve(port) }
+    s.spotify.dir = "${s.home}/Library/Caches/tang/spotify"
+    let dir = "${tang.store.dir(s.home)}/spotify"
+    let data: Vec<u8> = std.sys.Fs.read("$dir/history.json") catch { _ => [] }
+    s.spotify.history = tang.spotify.history_of(std.text.from_utf8_lossy(data))
+    Runner { jobs: move jobs, pictures: move pictures, done: move done, dir, wake: if fd >= 0 { sh.watch_fd(fd) } else { Option<ui.FdWake>.None }, open: 0, is_reading: false, read_at: 0, next: 1, asked: [], link: 0, room: Vec.filled(65_536, 0u8) }
+}
+
+pub fn Runner.stop(move r: Runner) needs { ui.WindowHost, Native } {
+    Native.stop()
+    let Runner { jobs, pictures, done, wake, .. } = move r
+    if wake is .Some(x) { let last = x; last.close() }
+    jobs.close()
+    pictures.close()
+    jobs.stop()
+    pictures.stop()
+    std.sync.Channel.release(move done)
+}
+
+/// True when something has to be drawn.
+pub fn Runner.serve(mut r: Runner, mut s: tang.app.App) -> bool needs { std.sys.Fs, ui.WindowHost, tang.mac.Mac, Native } {
+    let any = false
+    let now = s.now
+    if Native.news() == 1 { r.next = now + TOGETHER }
+    if r.wake is .Some(w) { let _ = w.rearm() }
+    any = r.talk(mut s) || any
+    for command in std.mem.replace(mut s.spotify.commands, []) { r.ask(.Tell { command }) }
+    loop {
+        let got = r.done.try_recv()
+        let .Ok(x) = move got else { break }
+        r.open = r.open.saturating_sub(1)
+        any = true
+        match x {
+            .State { text, error } => {
+                r.is_reading = false
+                r.read_at = now
+                // What was told meanwhile is newer.
+                if r.next == 0 {
+                    if error.is_empty() { s.spotify.take(text, now) } else { s.spotify.now = .Failed { error: error.clone() } }
+                    s.spotify.ask_context(now)
+                }
+            }
+            .Told { error } => {
+                r.next = now + AFTER
+                if !error.is_empty() { s.say("Spotify command failed: $error", true) }
+            }
+            .Cover { path } => if !path.is_empty() { s.spotify.covers.push(path.clone()) }
+        }
+    }
+    let again = if s.sees_spotify() && r.link == 0 { OPEN_AGAIN } else { AGAIN }
+    if r.next == 0 && now - r.read_at > again { r.next = now }
+    if r.next != 0 && now >= r.next && !r.is_reading {
+        r.next = 0
+        r.is_reading = true
+        r.ask(.Read)
+    }
+    for url in s.spotify_covers() { r.want_cover(mut s, url) }
+    any
+}
+
+/// With the extension.
+priv fn Runner.talk(mut r: Runner, mut s: tang.app.App) -> bool needs { std.sys.Fs, tang.mac.Mac, Native } {
+    let any = false
+    let now = s.now
+    let link = Native.connected()
+    if link != r.link {
+        r.link = link
+        any = true
+        s.spotify.connect(link != 0)
+        // The extension keeps them too, but the file may have been edited. One with a mistake would empty its list.
+        if link != 0 { if r.blocked() is .Some(all) { s.spotify.set_blocked([t.uri.clone() for t in all], "", "", now) } }
+    }
+    loop {
+        let n = {
+            let out: [u8] = r.room.slice_mut(0, r.room.len())
+            Native.take(mut out)
+        }
+        if n == 0 { break }
+        if n > r.room.len() { r.room = Vec.filled(n, 0u8); continue }
+        s.spotify.heard(std.text.from_utf8_lossy(r.room[0..n]), now)
+        any = true
+    }
+    let _ = s.spotify.is_waiting(now)
+    for e in std.mem.replace(mut s.spotify.bridge.effects, []) {
+        any = true
+        match e {
+            .Say { text, is_error } => s.say(text, is_error)
+            .Read => r.next = now + TOGETHER
+            .Lyrics { title, hint, text, at } => s.apps.editor.open_shown(title, hint, text, at)
+            .Keep => if !tang.store.save("${r.dir}/history.json", tang.spotify.history_text(s.spotify.history)) { s.say("Failed to save the Spotify history", true) }
+            .Block { track } => r.change(mut s, track, true)
+            .Unblock { track } => r.change(mut s, track, false)
+        }
+    }
+    for text in std.mem.replace(mut s.spotify.bridge.sends, []) { Native.send(text[0..text.len()]) }
+    any
+}
+
+/// None when the file has a mistake.
+priv fn Runner.blocked(r: Runner) -> Option<Vec<tang.spotify.Blocked>> needs { std.sys.Fs } {
+    let path = "${r.dir}/blocked.json"
+    if !(std.sys.Fs.exists(path) catch { _ => false }) { return .Some([]) }
+    let data = std.sys.Fs.read(path) catch { _ => return .None }
+    tang.spotify.blocked_of(std.text.from_utf8_lossy(data))
+}
+
+/// First into the file, then to the extension.
+priv fn Runner.change(mut r: Runner, mut s: tang.app.App, track: tang.spotify.Blocked, is_blocked: bool) needs { std.sys.Fs, tang.mac.Mac } {
+    let half = if is_blocked { "Excluded from taste profile, but not blocked" } else { "Included in taste profile again, but not unblocked" }
+    let .Some(all) = r.blocked() else { s.say("$half: spotify/blocked.json has a mistake and was not changed", true); return }
+    let next: Vec<tang.spotify.Blocked> = if is_blocked { [track.clone()] } else { [] }
+    for t in all { if t.uri != track.uri { next.push(t.clone()) } }
+    if !tang.store.save("${r.dir}/blocked.json", tang.spotify.blocked_text(next)) { s.say("$half: spotify/blocked.json can not be written", true); return }
+    let done = if is_blocked { "Blocked and excluded from taste profile: ${track.name}" } else { "Unblocked and included in taste profile again: ${track.name}" }
+    s.spotify.set_blocked([t.uri.clone() for t in next], done, half, s.now)
+}
+
+priv fn Runner.ask(mut r: Runner, move job: Job) {
+    r.open += 1
+    if job is .Cover { .. } { r.pictures.ask(move job) } else { r.jobs.ask(move job) }
+}
+
+priv fn Runner.want_cover(mut r: Runner, mut s: tang.app.App, url: str) needs { std.sys.Fs } {
+    let .Some(name) = tang.spotify.cover_name(url) else { return }
+    let path = "${s.spotify.dir}/$name"
+    if r.asked.contains(path) { return }
+    r.asked.push(path.clone())
+    if std.sys.Fs.exists(path) catch { _ => false } { s.spotify.covers.push(path) } else { r.ask(.Cover { url: url.clone(), path }) }
+}
+
+/// The longest pause in ms until `serve` has to be called.
+pub fn Runner.rest(r: Runner, s: tang.app.App) -> u64 {
+    let ms = if r.open > 0 { 16 } else { s.spotify.rest(s.now) ?? 2_000 }
+    if r.next > 0 && !r.is_reading { std.num.min(ms, r.next.saturating_sub(s.now) / MS + 1) } else { ms }
+}
+
+priv fn run(tool: str, args: Vec<str>) -> std.Result<str, str> needs { std.sys.Process } {
+    let cmd = std.sys.command(tool)
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.timeout_ns = TIMEOUT
+    let out = std.sys.Process.run_status(cmd) catch { _ => return .Err("it does not answer") }
+    if out.status is .Code { code } && code == 0 { .Ok(out.stdout) } else { .Err(out.stderr.trim().clone()) }
+}
+
+priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tool: str) needs { std.sys.Process, std.sys.Fs } {
+    let waiting: Option<Job> = .None
+    loop {
+        let job: Job = if std.mem.replace(mut waiting, .None) is .Some(j) { j } else { jobs.recv() catch { _ => return } }
+        // A held key asks faster than Spotify jumps, so its jumps are one.
+        while job is .Tell { command: .Seek { seconds } } {
+            let sum = seconds
+            let next = jobs.try_recv()
+            let .Ok(x) = move next else { break }
+            if x is .Tell { command: .Seek { seconds: more } } { job = .Tell { command: .Seek { seconds: sum + more } } } else { waiting = .Some(x); break }
+        }
+        let done: Done = match job {
+            .Read => match run(tool, ["-e", tang.spotify.READ]) {
+                .Ok(text) => .State { text, error: "" }
+                .Err(error) => .State { text: "", error }
+            }
+            .Tell { command } => match run(tool, ["-e", tang.spotify.script(command)]) {
+                .Ok(_) => .Told { error: "" }
+                .Err(error) => .Told { error }
+            }
+            .Cover { url, path } => {
+                let part = "$path.part"
+                let got = run("/usr/bin/curl", ["-sf", "--proto", "=https", "--max-time", "8", "--max-filesize", "5000000", "--create-dirs", "-o", part.clone(), url])
+                let ok = got is .Ok(_) && (try std.sys.Fs.rename(part, path)) is .Ok(_)
+                .Cover { path: if ok { path.clone() } else { "" } }
+            }
+        }
+        if out.send(move done) is .Err(_) { return }
+    }
+}

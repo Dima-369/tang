@@ -1,0 +1,228 @@
+/// Files which are edited: where the keys go, saving and what happens when the disk has another version.
+namespace tang.editor.file_tests
+
+priv fn app() -> tang.app.App {
+    let s = tang.app.App.new("/home", "/home/a", "")
+    s.wishes.clear()
+    s.explorers[s.shown(0)].files.fill([tang.files.Entry { name: "one.txt", kind: .Text }, tang.files.Entry { name: "two.txt", kind: .Text }])
+    s
+}
+
+priv fn send(mut s: tang.app.App, kind: ui.InputKind) {
+    s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+}
+priv fn text(mut s: tang.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
+priv fn key(mut s: tang.app.App, k: ui.KeyIn) { send(mut s, .Key { key: k, repeat: false }) }
+
+priv fn stamp(n: u64) -> tang.editor.disk.Stamp { tang.editor.disk.Stamp { modified: 1, len: n, inode: n } }
+
+/// As if the thread had read it.
+priv fn answer(mut s: tang.app.App, path: str, content: str, n: u64) {
+    s.apps.editor.jobs.clear()
+    let file = tang.editor.disk.understand("x", std.bytes.of_str(content), stamp(n))
+    if move file is .Ok(f) { s.apps.editor.take(.Loaded { path: path.clone(), file: f }) } else { assert false }
+}
+
+priv fn content(s: tang.app.App, i: u64) -> str { s.apps.editor.docs[i].vim.text.text(0, s.apps.editor.docs[i].vim.text.len()) }
+
+test "enter edits the text in the preview, there the keys are for it, escape goes back" {
+    let s = app()
+    key(mut s, .Enter)
+    assert s.apps.editor.jobs.len() == 1
+    answer(mut s, "/home/a/one.txt", "abc", 1)
+    text(mut s, "u2w")
+    assert content(s, 0) == "2wabc"
+    assert s.panes.len() == 1
+    key(mut s, .Escape)
+    key(mut s, .Escape)
+    assert s.apps.editor.docs[0].question == .Discard
+    key(mut s, .Enter)
+    let _ = s.tick(1, 0.01)
+    assert s.apps.editor.docs.is_empty()
+    text(mut s, "t")
+    assert s.explorers[s.shown(0)].files.at == 1
+}
+
+test "the preview and the editor show the same rows, whoever comes after the other" {
+    let s = app()
+    let all = ""
+    for i in 0..400 { all.push("line $i\n") }
+    let (_, preview) = s.areas(0)
+    let g = tang.editor.glance.Glance.of("one.txt", std.bytes.of_str(all))
+    g.place(s.apps.editor.faces, preview, 100.5)
+    let (top, hidden) = (g.vim.top, g.vim.hidden)
+    s.explorers[s.shown(0)].glance = .Some(move g)
+    key(mut s, .Enter)
+    let _ = s.tick(1, 0.01)
+    answer(mut s, "/home/a/one.txt", all, 1)
+    let d = s.apps.editor.docs[0]
+    // The first row is cut, so the cursor is in the one below it.
+    assert d.vim.top == top && d.vim.hidden == hidden && d.vim.text.line_of(d.vim.cursor) == 101
+    assert s.apps.editor.is_ready("/home/a/one.txt", 2)
+    key(mut s, .Escape)
+    let _ = s.tick(3, 0.01)
+    assert s.explorers[s.shown(0)].files.want_from == .Some((top, hidden))
+    if s.explorers[s.shown(0)].glance is .Some(g) { assert g.line_at(top, hidden) == 100.5 } else { assert false }
+}
+
+test "Ask.Edit opens the file in the text editor, closing it shows the app before" {
+    let s = app()
+    s.do_ask(.Edit { path: "/x/y.rs" })
+    assert s.program() == .Editor
+    answer(mut s, "/x/y.rs", "fn a() {}", 1)
+    assert s.apps.editor.docs[0].vim.language == "rust"
+    text(mut s, "ux")
+    key(mut s, .Escape)
+    key(mut s, .Space)
+    text(mut s, "s")
+    let is_save = s.apps.editor.jobs[s.apps.editor.jobs.len() - 1] is .Save { .. }
+    assert is_save
+    s.apps.editor.take(.Saved { path: "/x/y.rs", rev: s.apps.editor.docs[0].vim.rev, stamp: stamp(2), base: [] })
+    assert s.apps.editor.unsaved().is_empty()
+    key(mut s, .Enter)
+    let _ = s.tick(1, 0.01)
+    assert s.program() == .Files
+}
+
+test "edits stay when another file is selected, and quitting asks" {
+    let s = app()
+    key(mut s, .Enter)
+    answer(mut s, "/home/a/one.txt", "abc", 1)
+    text(mut s, "(")
+    s.explorers[s.shown(0)].files.in_preview = false
+    text(mut s, "t")
+    let _ = s.tick(1, 0.01)
+    assert s.apps.editor.unsaved() == ["/home/a/one.txt"]
+    assert !s.apps.editor.may_quit()
+    key(mut s, .Escape)
+    assert !s.page_on_top()
+}
+
+test "a file which changed on the disk is read again only without edits" {
+    let s = app()
+    let path = "/home/a/one.txt"
+    key(mut s, .Enter)
+    answer(mut s, path, "abc", 1)
+    s.apps.editor.take(.Looked { path: path.clone(), stamp: .Some(stamp(1)) })
+    assert s.apps.editor.jobs.is_empty()
+    s.apps.editor.take(.Looked { path: path.clone(), stamp: .Some(stamp(2)) })
+    assert s.apps.editor.jobs[0] is .Load { .. }
+    answer(mut s, path, "disk", 2)
+    assert content(s, 0) == "disk" && s.apps.editor.unsaved().is_empty()
+    text(mut s, "(")
+    s.apps.editor.take(.Looked { path: path.clone(), stamp: .Some(stamp(3)) })
+    assert s.apps.editor.docs[0].side == .Changed
+    assert content(s, 0) == "isk"
+    s.apps.editor.jobs.clear()
+    key(mut s, .Space)
+    text(mut s, "s")
+    // It asks instead of writing.
+    assert s.apps.editor.jobs.is_empty()
+    text(mut s, "o")
+    answer(mut s, path, "newer", 3)
+    assert content(s, 0) == "newer"
+    text(mut s, "f")
+    assert content(s, 0) == "isk"
+}
+
+test "F3 edits a field in the vim dialog, enter takes it back" {
+    let s = app()
+    text(mut s, "u")
+    assert s.top.dialog is .Rename { .. }
+    key(mut s, .F { n: 3 })
+    assert s.page_on_top()
+    text(mut s, "dux")
+    key(mut s, .Escape)
+    key(mut s, .Enter)
+    assert !s.page_on_top()
+    assert s.top.line.text == "xone.txt" && s.top.line.at == 1
+    assert s.top.dialog is .Rename { .. }
+}
+
+test "binary files and other encodings are refused, line endings are remembered" {
+    assert tang.editor.disk.understand("x", [1u8, 0, 2], stamp(1)) is .Err(_)
+    assert tang.editor.disk.understand("x", [0xE4u8, 'a'], stamp(1)) is .Err(_)
+    if tang.editor.disk.understand("x", b"a\r\nb\r\n".to_vec(), stamp(1)) is .Ok(f) { assert f.is_crlf && f.text.text(0, 9) == "a\nb\n" } else { assert false }
+    if tang.editor.disk.understand("x", b"a\r\nb\n".to_vec(), stamp(1)) is .Ok(f) { assert !f.is_crlf && f.text.len() == 5 } else { assert false }
+}
+
+test "saving keeps the mode and the line endings, and never writes over another version" {
+    provide { std.sys.Host, tang.editor.disk.Native } {
+        std.test.with_temp_dir("tang-") { dir =>
+            let path = "$dir/a.txt"
+            std.sys.Fs.write(path, std.bytes.of_str("a\r\nö\r\n"))?
+            std.sys.Process.run_status(std.sys.Command { program: "/bin/chmod", args: ["750", path.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 })?
+            let known = Option<tang.editor.disk.Stamp>.None
+            if tang.editor.disk.work(.Load { path: path.clone() }, dir) is .Loaded { file, .. } {
+                known = .Some(file.stamp)
+                let text = file.text.clone()
+                text.replace(0, 1, b"new\nline")
+                assert tang.editor.disk.work(.Save { path: path.clone(), rev: 1, text, is_crlf: file.is_crlf, known }, dir) is .Saved { .. }
+            } else { assert false }
+            assert std.sys.Fs.read(path)? == std.bytes.of_str("new\r\nline\r\nö\r\n")
+            assert std.sys.Fs.stat(path)?.mode & 0o777u16 == 0o750u16
+            // Now the disk has another version than `known`.
+            let other = tang.editor.buffer.Buffer.from_bytes(b"lost?")
+            assert tang.editor.disk.work(.Save { path: path.clone(), rev: 2, text: other, is_crlf: false, known }, dir) is .Looked { .. }
+            assert std.sys.Fs.read(path)?.len() == 15
+            assert std.sys.Fs.list(dir)?.len() == 1
+        }?
+    }
+}
+
+test "wrong settings are not saved, the cursor goes to the first error" {
+    let s = app()
+    let path = tang.settings.path("/home")
+    s.do_ask(.Edit { path: path.clone() })
+    answer(mut s, path, "[editor]\ntab_width = 4\n", 1)
+    s.apps.editor.jobs.clear()
+    text(mut s, "tdu0")
+    key(mut s, .Escape)
+    text(mut s, "c")
+    key(mut s, .Space)
+    text(mut s, "s")
+    assert s.apps.editor.jobs.is_empty() && s.notes[0].is_error && s.notes[0].text.starts_with("Not saved, line 2: 0tab_width is unknown")
+    assert s.apps.editor.docs[0].vim.cursor == 9
+    // Enter does not close it either.
+    key(mut s, .Enter)
+    key(mut s, .Enter)
+    assert s.apps.editor.jobs.is_empty() && s.apps.editor.unsaved().len() == 1
+    text(mut s, "(")
+    key(mut s, .Space)
+    text(mut s, "s")
+    // Without the zero it is the text of the disk again, but an edited one.
+    assert s.apps.editor.jobs.len() == 1
+}
+
+test "beside the settings is the explanation, w goes there and enter takes one over" {
+    let s = app()
+    let path = tang.settings.path("/home")
+    s.do_ask(.Edit { path: path.clone() })
+    answer(mut s, path, "[look]\nmode = \"dark\"\n", 1)
+    let _ = s.tick(1_000_000_000, 0.016)
+    assert s.apps.editor.has_guide() && s.panes.len() == 1
+    text(mut s, "w")
+    assert s.apps.editor.in_guide
+    // Nothing is typed there.
+    text(mut s, "x")
+    text(mut s, "o")
+    let .Some(g) = s.apps.editor.find(tang.settings.GUIDE) else { assert false; return }
+    assert content(s, g) == tang.settings.docs() && s.apps.editor.unsaved().is_empty()
+    let to = std.text.find(tang.settings.docs(), "tab_width")?
+    s.apps.editor.docs[g].vim.cursor = to
+    key(mut s, .Enter)
+    assert !s.apps.editor.in_guide
+    assert content(s, 0) == "[look]\nmode = \"dark\"\n\n[editor]\ntab_width = 4\n"
+    text(mut s, "ww")
+    assert !s.apps.editor.in_guide
+    let (left, right) = { let p = s.apps.editor.parts(s.app_area(0)); (p[0].1, p[1].1) }
+    s.input(ui.InputEvent { kind: .Down { clicks: 1, button: .Left }, x: right.x + 90.0, y: right.y + 40.0, rect: left, mods: ui.Mods {}, time_ns: 0 })
+    assert s.apps.editor.in_guide
+    text(mut s, "w")
+    // Both go together.
+    s.apps.editor.docs[0].vim.wants.clear()
+    key(mut s, .Escape)
+    key(mut s, .Enter)
+    let _ = s.tick(2_000_000_000, 0.016)
+    assert s.apps.editor.docs.is_empty()
+}

@@ -1,0 +1,241 @@
+/// A list of files with its search and its preview, and where its rows are. It is in the panes and in the dialogs.
+namespace tang.app
+
+pub const PAD: f32 = 8.0
+/// A row without a picture, and one with it.
+pub const ROW: f32 = 24.0
+pub const THUMB_ROW: f32 = 64.0
+/// In the list, `THUMB` is the one of the grid.
+pub const ROW_THUMB: f32 = 58.0
+pub const THUMB: f32 = 90.0
+pub const CELL_H: f32 = 122.0
+pub const LINE: f32 = 20.0
+/// One line of a name.
+pub const NAME_LINE: f32 = 18.0
+@derive(Copy, Eq, Show) pub enum Thumbs { No, List, Grid }
+
+pub struct Files {
+    pub dir: str
+    pub all: Vec<tang.files.Entry> = []
+    /// The lines of each name in `all` which is too long for one, else nothing.
+    pub broken: Vec<Vec<str>> = []
+    /// For which place the names were broken.
+    pub broken_for: str = ""
+    /// The entries which match the search.
+    pub shown: Vec<u64> = []
+    pub at: u64 = 0
+    /// Selected after the next listing.
+    pub want: str = ""
+    pub scroll: f32 = 0.0
+    /// Scrolled by hand, so the list does not follow the selected entry until a key moves it.
+    pub is_free: bool = false
+    /// Other rows than before, so the list is at its place at once instead of gliding there.
+    is_new: bool = true
+    pub search: Line = Line {}
+    pub is_searching: bool = false
+    pub shows_hidden: bool = false
+    pub sort: tang.files.Sort = .Name
+    pub thumbs: Thumbs = .List
+    before_grid: Thumbs = .List
+    /// Where each row begins, and the end of the last one. The grid does not need it.
+    tops: Vec<f32> = []
+    /// Some row has a picture, so the names of the others are moved to the same place.
+    pub has_thumbs: bool = false
+    /// The preview has the keys.
+    pub in_preview: bool = false
+    pub is_wide: bool = false
+    pub zoom: f32 = 1.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// The first line of a text in the preview.
+    pub line: f32 = 0.0
+    /// The line after the text was read, from the last start.
+    pub want_line: f32 = 0.0
+    /// Or the first row on the screen as the editor had it, and how much of it is hidden.
+    pub want_from: Option<(u64, f32)> = .None
+    pub lines_of: str = ""
+    pub columns: u64 = 1
+}
+
+pub fn Files.new(dir: str, want: str) -> Files { Files { dir: dir.clone(), want: want.clone() } }
+
+/// A new pane shows the same place.
+fn Files.twin(f: Files) -> Files {
+    Files { dir: f.dir.clone(), want: f.name(), sort: f.sort, thumbs: f.thumbs, shows_hidden: f.shows_hidden }
+}
+
+pub fn Files.entry(f: Files) -> Option<u64> { if f.at < f.shown.len() { .Some(f.shown[f.at]) } else { .None } }
+pub fn Files.name(f: Files) -> str { if f.entry() is .Some(i) { f.all[i].name.clone() } else { "" } }
+pub fn Files.path(f: Files) -> str { if f.entry() is .Some(i) { tang.files.join(f.dir, f.all[i].name) } else { "" } }
+pub fn Files.kind(f: Files) -> tang.files.Kind { if f.entry() is .Some(i) { f.all[i].kind } else { .Other } }
+
+fn Files.reset_view(mut f: Files) {
+    f.zoom = 1.0
+    f.x = 0.0
+    f.y = 0.0
+    f.line = 0.0
+}
+
+fn Files.pick(mut f: Files, at: u64) {
+    if at != f.at { f.reset_view() }
+    f.at = at
+    f.is_free = false
+}
+
+/// Shows what matches, and keeps the selected entry when it is still there.
+pub fn Files.refresh(mut f: Files, name: str) {
+    let shown: Vec<u64> = []
+    let found: Option<u64> = .None
+    for i in 0..f.all.len() {
+        if !tang.files.matches(f.all[i].name, f.search.text) { continue }
+        if f.all[i].name == name { found = .Some(shown.len()) }
+        shown.push(i)
+    }
+    f.shown = shown
+    f.measure()
+    let last = f.shown.len().saturating_sub(1)
+    if found is .Some(i) { f.at = i } else { f.pick(std.num.min(f.at, last)) }
+}
+
+/// How many lines the name has.
+pub fn Files.lines_at(f: Files, i: u64) -> u64 { if i < f.broken.len() { std.num.max(f.broken[i].len(), 1) } else { 1 } }
+
+pub fn Files.measure(mut f: Files) {
+    let tops: Vec<f32> = []
+    let y: f32 = 0.0
+    f.has_thumbs = false
+    for i in f.shown {
+        tops.push(y)
+        let has = f.all[i].kind.is_read()
+        if has { f.has_thumbs = true }
+        let base = if has && f.thumbs == .List { THUMB_ROW } else { ROW }
+        y += std.f32.max(base, f.lines_at(i).to_f32() * NAME_LINE + 6.0)
+    }
+    tops.push(y)
+    f.tops = tops
+}
+
+/// Entries which are sorted already, the first one is selected.
+pub fn Files.show(mut f: Files, dir: str, move all: Vec<tang.files.Entry>) {
+    f.dir = dir.clone()
+    f.all = move all
+    f.broken.clear()
+    f.at = 0
+    f.is_new = true
+    f.reset_view()
+    f.refresh("")
+    f.is_free = false
+}
+
+/// The new entries of the directory.
+pub fn Files.fill(mut f: Files, move all: Vec<tang.files.Entry>) {
+    if !f.want.is_empty() { f.is_free = false }
+    if f.all.is_empty() { f.is_new = true }
+    let name = if f.want.is_empty() { f.name() } else { std.mem.replace(mut f.want, "") }
+    f.all = move all
+    f.broken.clear()
+    f.broken_for = ""
+    tang.files.sorted(mut f.all, f.sort)
+    f.refresh(name)
+}
+
+fn Files.move_by(mut f: Files, by: i64) {
+    if f.shown.is_empty() { return }
+    let to = std.num.max(f.at.to_i64() + by, 0).to_u64()
+    f.pick(std.num.min(to, f.shown.len() - 1))
+}
+
+/// A list of files with what its preview shows: `inner` is the directory in it, when one is selected.
+/// It does not know where it is seen, see `src/files/explorers.blood`.
+pub struct Explorer { pub id: str = "", pub files: Files, pub inner: Files = Files.new("", ""), pub glance: Option<tang.editor.glance.Glance> = .None }
+
+/// `own` is its own file explorer, and `last` the one which was seen in it before.
+pub struct Pane { pub program: Program = .Files, pub own: str = "", last: str = "" }
+
+/// The height of all what the preview can scroll.
+pub fn Explorer.preview_h(p: Explorer) -> f32 { if p.files.kind() == .Directory { p.inner.whole() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 } }
+
+/// The part of the preview for a picture, below its name.
+pub fn picture_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 1.0, area.y + 1.0, area.w - 2.0, std.f32.max(area.h - 2.0, 1.0)) }
+
+fn Files.per_row(f: Files) -> u64 { if f.thumbs == .Grid { f.columns } else { 1 } }
+
+/// The top of the row, counted from the first one. In the grid a row has several entries.
+pub fn Files.top(f: Files, row: u64) -> f32 {
+    match f.thumbs {
+        .Grid => row.to_f32() * CELL_H
+        _ => if row < f.tops.len() { f.tops[row] } else { 0.0 }
+    }
+}
+
+/// The row at this place, the last one below all.
+pub fn Files.row_at(f: Files, y: f32) -> u64 {
+    let rows = (f.shown.len() + f.per_row() - 1) / f.per_row()
+    let low: u64 = 0
+    let high = rows
+    while low + 1 < high {
+        let mid = (low + high) / 2
+        if f.top(mid) <= y { low = mid } else { high = mid }
+    }
+    low
+}
+
+pub fn text_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 12.0, area.y + 8.0, area.w - 26.0, std.f32.max(area.h - 16.0, 1.0)) }
+
+/// The height of all rows.
+fn Files.whole(f: Files) -> f32 {
+    f.top((f.shown.len() + f.per_row() - 1) / f.per_row())
+}
+
+/// `most` is how far it can be scrolled.
+@derive(Copy)
+pub struct Bar { pub track: ui.Rect, pub thumb: ui.Rect, pub most: f32 }
+
+fn bar(track: ui.Rect, whole: f32, at: f32) -> Option<Bar> {
+    let most = whole - track.h
+    if most < 1.0 { return .None }
+    let h = std.f32.min(std.f32.max(track.h * track.h / whole, 32.0), track.h)
+    let y = track.y + (track.h - h) * std.f32.min(at / most, 1.0)
+    .Some(Bar { track, thumb: ui.Rect.new(track.x, y, track.w, h), most })
+}
+
+/// The scrollbar at the left of the list.
+pub fn list_bar(f: Files, list: ui.Rect) -> Option<Bar> {
+    bar(ui.Rect.new(list.x - 9.0, list.y, 6.0, list.h), f.whole(), f.scroll)
+}
+
+/// The scrollbar of a directory in the preview. A text has the one of the editor.
+pub fn text_bar(p: Explorer, area: ui.Rect) -> Option<Bar> {
+    if p.files.kind() != .Directory { return .None }
+    let text = text_box(area)
+    bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h() - 16.0, p.files.line * LINE)
+}
+
+/// The list glides to the selected entry, and nothing leaves its range.
+fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, dt: f32) -> bool {
+    let last = std.f32.max((preview_h - preview.h) / LINE, 0.0)
+    f.line = std.f32.max(std.f32.min(f.line, last), 0.0)
+    f.columns = std.num.max((list.w / (THUMB + 14.0)).to_u64(), 1)
+    let most = std.f32.max(f.whole() - list.h, 0.0)
+    if f.is_free {
+        let to = std.f32.max(std.f32.min(f.scroll, most), 0.0)
+        let moved = to != f.scroll
+        f.scroll = to
+        return moved
+    }
+    let row = f.at / f.per_row()
+    let middle = (f.top(row) + f.top(row + 1) - list.h) / 2.0
+    let to = std.f32.max(std.f32.min(middle, most), 0.0)
+    let gap = to - f.scroll
+    if f.is_new && !f.shown.is_empty() {
+        f.is_new = false
+        f.scroll = to
+        return true
+    }
+    if gap == 0.0 { return false }
+    // A far jump starts near its end, so that no long directory flies by.
+    let far = list.h * 1.5
+    if gap.abs() > far { f.scroll = if gap > 0.0 { to - far } else { to + far } }
+    f.scroll = tang.pick.glide(f.scroll, to, dt)
+    true
+}

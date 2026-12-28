@@ -1,0 +1,378 @@
+/// Draws the mail app like Kotlin Explorer. Pure.
+namespace tang.mail.view
+
+const LINK: u32 = 0x51A2FF
+const YELLOW: u32 = 0xFDC700
+
+/// The icons in `State.icons`, then come the steps of the turning one.
+pub const CLIP: u64 = 0
+pub const CLIP_YELLOW: u64 = 1
+pub const CLIP_DIM: u64 = 2
+pub const TRASH: u64 = 3
+pub const TURN: u64 = 4
+pub const TURNS: u64 = 12
+
+/// From Lucide (ISC License, lucide.dev).
+pub fn svg(k: u64) -> str {
+    let clip = "<path d='m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551'/>"
+    let trash = "<path d='M10 11v6M14 11v6M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'/>"
+    let turn = "<g transform='rotate(${(k.saturating_sub(TURN)) * 360 / TURNS} 12 12)'><path d='M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8'/><path d='M21 3v5h-5'/><path d='M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16'/><path d='M8 16H3v5'/></g>"
+    let (color, shape) = match k { CLIP => ("D1D5DC", clip), CLIP_YELLOW => ("FDC700", clip), CLIP_DIM => ("99A1AF", clip), TRASH => ("FFFFFF", trash), _ => ("D1D5DC", turn) }
+    "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#$color' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>$shape</svg>"
+}
+
+/// 60 % of a color over the background.
+priv fn faded(c: u32) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] {
+        let a = (c >> shift) & 255
+        let b = (tang.paint.BG >> shift) & 255
+        out |= ((a * 6 + b * 4) / 10) << shift
+    }
+    out
+}
+
+priv fn part(n: f32, hue: f32) -> u32 {
+    let k = (n + hue / 30.0) % 12.0
+    ((0.5 - 0.25 * std.f32.max(-1.0, std.f32.min(std.f32.min(k - 3.0, 9.0 - k), 1.0))) * 255.0 + 0.5).to_u32()
+}
+
+/// The color of a name, always the same one: its hash as the hue, with half of the saturation and light.
+pub fn color_of(name: str) -> u32 {
+    let hash: u32 = 0
+    for c in name.chars() {
+        let units: Vec<u32> = if c >= 0x10000 { [0xD800 + (c - 0x10000) / 1024, 0xDC00 + (c - 0x10000) % 1024] } else { [c] }
+        for u in units { hash = ((hash.to_u64() * 31 + u.to_u64()) % 4_294_967_296).to_u32() }
+    }
+    let value: i64 = if hash >= 0x80000000 { hash.to_i64() - 4_294_967_296 } else { hash.to_i64() }
+    // Kotlin rounds it to 24 bits before it takes the rest.
+    let hue = value.to_f32() % 360.0
+    if hue < 0.0 { hue += 360.0 }
+    part(0.0, hue) * 65_536 + part(8.0, hue) * 256 + part(4.0, hue)
+}
+
+priv fn first_letter(name: str) -> str {
+    for c in name.chars() {
+        let one = ""
+        std.text.push_scalar(mut one, c)
+        return std.text.upper(one)
+    }
+    ""
+}
+
+/// As much of the text as there is room, with dots when it is cut.
+priv fn fit(w: tang.mail.layout.Widths, font: u8, text: str, room: f32) -> str {
+    let sum: f32 = 0.0
+    let at: u64 = 0
+    let fits: u64 = 0
+    for c in text.chars() {
+        let one = w.of(font, c)
+        sum += if one < 0.0 { 8.0 } else { one }
+        if sum > room { return "${text[0..fits]}…" }
+        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+        if sum <= room - 12.0 { fits = at }
+    }
+    text.clone()
+}
+
+/// The text with what is searched on orange.
+priv fn hits(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, text: str, x: f32, y: f32, w: f32, font: u8, color: u32) {
+    let shown = fit(s.widths, font, text, w)
+    let face = tang.mail.layout.FONTS[font.to_u64()]
+    let h = tang.mail.layout.height(font)
+    tang.paint.write(mut v, look, shown, ui.Rect.new(x, y, w + 4.0, h), color, face)
+    if s.search.text.is_empty() { return }
+    for t in tang.search.terms(s.search.text) {
+        if t.is_excluded || t.text.is_empty() { continue }
+        let at = std.text.find_fold_from(shown, t.text, 0) catch { _ => continue }
+        let end = std.num.min(at + t.text.len(), shown.len())
+        if !std.text.is_char_boundary(shown, at) || !std.text.is_char_boundary(shown, end) { continue }
+        let piece = shown[at..end].clone()
+        let from = x + s.widths.text(font, shown[0..at].clone())
+        let wide = s.widths.text(font, piece)
+        tang.paint.fill(mut v, look, ui.Rect.new(from, y, wide, h - 1.0), tang.paint.MARKED, 2.0)
+        tang.paint.write(mut v, look, piece, ui.Rect.new(from, y, wide + 4.0, h), 0xF3F4F6, face)
+    }
+}
+
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, area: ui.Rect, has_keys: bool, id: str) {
+    // In a child of its own: what is painted after the children of another pane is not seen.
+    tang.paint.cut(mut v, "${id}all", area) { mut v => draw_all(mut v, look, s, ui.Rect.new(0.0, 0.0, area.w, area.h), has_keys, id) }
+    if s.has_account() { draw_dialog(mut v, look, s, area, has_keys) }
+}
+
+priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, area: ui.Rect, has_keys: bool, id: str) {
+    if !s.has_account() { draw_welcome(mut v, look, s, area); return }
+    let list = s.list_box(area)
+    let preview = s.preview_box(area)
+    let x = area.x + 12.0
+    let w = area.w - 24.0
+    let third = w / 3.0
+    let address_w = s.widths.text(tang.mail.layout.TITLE, s.email.address)
+    let from = x + (w - address_w - 30.0) / 2.0
+    tang.paint.write(mut v, look, s.email.address, ui.Rect.new(from, area.y + 10.0, address_w + 8.0, 24.0), tang.paint.INK, ui.Font { size_pt: 18.0, face: ui.FACE_SEMIBOLD })
+    let y = area.y + 38.0
+    let kind = if s.kind < s.kinds.len() { s.kinds[s.kind].name.clone() } else { "" }
+    tang.paint.write(mut v, look, kind, ui.Rect.new(x, y + 20.0, third - 12.0, 20.0), tang.paint.INK, tang.paint.NAME)
+    let marks = s.visible_marks()
+    let all = s.rows.len()
+    let count = if !marks.is_empty() { "${marks.len()} / ${s.shown.len()}" } else if s.shown.len() != all || !s.search.text.is_empty() { "${s.shown.len()} / $all" } else { "$all" }
+    tang.paint.draw_field(mut v, look, ui.Rect.new(x + third, y, third, 46.0), "Suche", s.search, count, has_keys && s.is_searching)
+    let when = updated(s)
+    let right = x + w
+    if when.is_empty() { tang.paint.write(mut v, look, "Reload for latest emails", ui.Rect.new(right - 190.0, y + 20.0, 190.0, 20.0), tang.paint.AMBER, ui.Font { size_pt: 14.0, align: .Right }) } else { tang.paint.write(mut v, look, when, ui.Rect.new(right - 190.0, y + 20.0, 190.0, 20.0), tang.paint.INK, ui.Font { size_pt: 14.0, align: .Right }) }
+    if !marks.is_empty() {
+        let text = "${marks.len()} selected"
+        let wide = s.widths.text(tang.mail.layout.PLAIN, text) + 10.0
+        let at = right - (if when.is_empty() { 170.0 } else { s.widths.text(tang.mail.layout.PLAIN, when) }) - 24.0 - wide
+        tang.paint.fill(mut v, look, ui.Rect.new(at, y + 18.0, wide, 24.0), tang.paint.MARKED, 5.0)
+        tang.paint.write(mut v, look, text, ui.Rect.new(at + 4.0, y + 20.0, wide, 20.0), tang.paint.WHITE, tang.paint.NAME)
+    }
+    if s.shown.is_empty() {
+        let text = if !s.search.text.is_empty() { "No emails found" } else if s.is_busy { "Loading emails..." } else { "No emails" }
+        tang.paint.write(mut v, look, text, ui.Rect.new(list.x, list.y + 20.0, list.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+        let y = list.y + 56.0
+        for (a, b) in rows_of(s.problem, list.w - 40.0, s.widths) {
+            tang.paint.write(mut v, look, s.problem[a..b].clone(), ui.Rect.new(list.x + 20.0, y, list.w - 36.0, 20.0), 0xFF6467, tang.paint.NAME)
+            y += 20.0
+        }
+    } else {
+        if !s.sheet.words.is_empty() { tang.paint.frame(mut v, look, preview, if s.in_preview { tang.paint.BLUE } else { tang.paint.BG }, 2.0) }
+        tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(list.x - 9.0, list.y, 6.0, list.h), s.tops[s.tops.len() - 1], s.scroll))
+        tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(preview.x + preview.w - 9.0, preview.y + 4.0, 6.0, preview.h - 8.0), s.sheet.h, s.y))
+    }
+
+    // The children.
+    let step = TURN + std.num.min((s.turn * TURNS.to_f32()).to_u64(), TURNS - 1)
+    if step < s.icons.len() {
+        let at = ui.Rect.new(from + address_w + 12.0, area.y + 13.0, 18.0, 18.0)
+        tang.paint.picture(mut v, "${id}turn", at, at, s.icons[step])
+    }
+    if s.shown.is_empty() { return }
+    tang.paint.cut(mut v, "${id}list", list) { mut v => draw_list(mut v, look, s, list) }
+    tang.paint.cut(mut v, "${id}mail", ui.Rect.new(preview.x + 2.0, preview.y + 2.0, preview.w - 12.0, preview.h - 4.0)) { mut v => draw_mail(mut v, look, s, preview.w - 12.0, preview.h - 4.0) }
+}
+
+/// When the server was asked the last time for all which is shown.
+pub fn updated(s: tang.mail.State) -> str {
+    let last: i64 = 0
+    for f in s.servers() {
+        for b in s.boxes { if b.name == f && b.updated > 0 && (last == 0 || b.updated < last) { last = b.updated } }
+    }
+    if last == 0 { return "" }
+    // The day of it is not known, two days are never "yesterday".
+    let gone = s.wall - last
+    tang.mail.box.relative(gone, if gone < 86_400 { 0 } else { gone / 86_400 })
+}
+
+priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, list: ui.Rect) {
+    let icons: Vec<(f32, f32, f32, u64)> = []
+    let first: u64 = 0
+    let last = s.shown.len()
+    // The first card which is seen.
+    while first < last {
+        let mid = (first + last) / 2
+        if s.tops[mid + 1] <= s.scroll { first = mid + 1 } else { last = mid }
+    }
+    let trash = ""
+    for k in s.kinds { if k.kind == "trash" { trash = k.server[0].clone() } }
+    for k in first..s.shown.len() {
+        let y = s.tops[k] - s.scroll
+        if y >= list.h { break }
+        let h = s.tops[k + 1] - s.tops[k]
+        let row = s.row(k)
+        let m = s.mail(k)
+        let is_selected = k == s.at
+        let is_marked = s.marks.contains(m.key())
+        let x: f32 = if row.is_reply { 33.0 } else { 0.0 }
+        let back = if is_selected { if s.in_preview { tang.paint.UNFOCUSED } else { tang.paint.SELECTED } } else if is_marked { tang.paint.MARKED } else { tang.paint.BG }
+        let is_faded = s.in_preview && !is_selected
+        if back != tang.paint.BG { tang.paint.fill(mut v, look, ui.Rect.new(x, y, list.w - x, h), if is_faded { faded(back) } else { back }, 5.0) }
+        let sender = m.sender()
+        let size: f32 = if row.hides_subject { 30.0 } else { 40.0 }
+        let cx = x + 12.0 + (if row.hides_subject { 12.0 } else { 20.0 })
+        let circle = ui.Rect.new(cx - size / 2.0, y + (h - size) / 2.0, size, size)
+        let own = if is_marked { tang.paint.WHITE } else { color_of(if sender.is_empty() { " " } else { sender.clone() }) }
+        tang.paint.fill(mut v, look, circle, if is_faded { faded(own) } else { own }, size / 2.0)
+        let letter = if is_marked { "✓" } else if sender.is_empty() { "" } else { first_letter(sender) }
+        let ink = if is_marked { tang.paint.MARKED } else { tang.look.ON }
+        tang.paint.write(mut v, look, letter, ui.Rect.new(circle.x, circle.y + (size - 26.0) / 2.0, size, 26.0), if is_faded { faded(ink) } else { ink }, ui.Font { size_pt: 20.0, align: .Center })
+        let is_trashed = !trash.is_empty() && m.folder == trash
+        let color = if is_trashed { tang.paint.DIM } else if m.is_seen() { tang.paint.INK } else { YELLOW }
+        if is_faded { color = faded(color) }
+        let font = if m.is_seen() { tang.mail.layout.PLAIN } else { tang.mail.layout.BOLD }
+        let left = x + (if row.hides_subject { 48.0 } else { 64.0 })
+        let right = list.w - 8.0
+        let date = tang.mail.box.date_short(m.day, m.minute, s.today)
+        let date_w = s.widths.text(tang.mail.layout.PLAIN, date) + 4.0
+        let small = ui.Font { size_pt: 12.0, align: .Right, face: if m.is_seen() { 0u8 } else { ui.FACE_SEMIBOLD } }
+        tang.paint.write(mut v, look, date, ui.Rect.new(right - date_w, y + 13.0, date_w, 18.0), color, small)
+        let taken = date_w + 12.0
+        if m.files > 0 {
+            icons.push((right - date_w - 13.0, y + 15.0, 13.0, if is_trashed { CLIP_DIM } else if m.is_seen() { CLIP } else { CLIP_YELLOW }))
+            taken += 19.0
+        }
+        if is_trashed {
+            icons.push((left, y + 13.0, 18.0, TRASH))
+            left += 26.0
+        }
+        hits(mut v, look, s, sender, left, y + 12.0, right - left - taken, font, color)
+        if is_trashed { left -= 26.0 }
+        if row.hides_subject { continue }
+        hits(mut v, look, s, m.title(), left, y + 36.0, right - left, font, color)
+        let px = left
+        for (text, pill) in s.pills(m) {
+            let wide = s.widths.text(tang.mail.layout.PLAIN, text) + 12.0
+            tang.paint.fill(mut v, look, ui.Rect.new(px, y + 60.0, wide, 26.0), if is_faded { faded(pill) } else { pill }, 5.0)
+            tang.paint.write(mut v, look, text, ui.Rect.new(px + 6.0, y + 63.0, wide, 20.0), tang.look.ON, tang.paint.NAME)
+            px += wide + 12.0
+        }
+    }
+    let clip = ui.Rect.new(0.0, 0.0, list.w, list.h)
+    for i in 0..icons.len() {
+        let (x, y, size, which) = icons[i]
+        // A picture can not begin above its box.
+        if which < s.icons.len() && y >= 0.0 { tang.paint.picture(mut v, "icon$i", clip, ui.Rect.new(x, y, size, size), s.icons[which]) }
+    }
+}
+
+priv fn draw_mail(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, w: f32, h: f32) {
+    let sheet = s.sheet
+    if sheet.words.is_empty() { return }
+    let dy = -s.y
+    let m = s.mail(s.at)
+    for f in sheet.frames { if f.y + dy < h && f.y + f.h + dy > 0.0 { tang.paint.frame(mut v, look, ui.Rect.new(f.x, f.y + dy, f.w, f.h), tang.paint.RIM, 1.0) } }
+    for word in sheet.words {
+        let y = word.y + dy
+        if y > h || y < -30.0 { continue }
+        // The empty one is behind the date.
+        let text = if word.text.is_empty() { " · ${tang.mail.box.relative(s.wall - m.at, s.today - m.day)}" } else { word.text.clone() }
+        if word.font == tang.mail.layout.TITLE { hits(mut v, look, s, text, word.x, y, word.w, word.font, word.color) } else { tang.paint.write(mut v, look, text, ui.Rect.new(word.x, y, word.w + 4.0, 22.0), word.color, tang.mail.layout.FONTS[word.font.to_u64()]) }
+    }
+    tang.paint.fill(mut v, look, ui.Rect.new(12.0, sheet.line + dy, w - 24.0, 1.0), tang.paint.RIM)
+    let top = sheet.body + dy
+    if s.body is .None {
+        let text = if !s.trouble.is_empty() { "Failed to load the email: ${s.trouble}" } else if s.is_fetching { "Loading..." } else { "" }
+        tang.paint.write(mut v, look, text, ui.Rect.new(20.0, top, w - 40.0, 22.0), if s.trouble.is_empty() { tang.paint.DIM } else { 0xFF6467 }, tang.paint.NAME)
+        return
+    }
+    for i in sheet.page.first(-top)..sheet.page.rows.len() {
+        let r = sheet.page.rows[i]
+        let y = top + r.y
+        if y >= h { break }
+        for q in 0..r.quote { tang.paint.fill(mut v, look, ui.Rect.new(20.0 + q.to_f32() * 14.0, y, 2.0, r.h), tang.paint.RIM) }
+        if r.kind == .Rule { tang.paint.fill(mut v, look, ui.Rect.new(20.0, y + 4.0, std.f32.min(w - 40.0, 680.0), 1.0), tang.paint.RIM); continue }
+        if r.has_dot && !r.pieces.is_empty() { tang.paint.write(mut v, look, "•", ui.Rect.new(20.0 + r.pieces[0].x - 14.0, y, 14.0, r.h), tang.paint.INK, tang.paint.NAME) }
+        for p in r.pieces {
+            let color = if p.link > 0 { LINK } else if r.quote > 0 || r.kind == .Image { tang.paint.DIM } else { tang.paint.INK }
+            tang.paint.write(mut v, look, p.text, ui.Rect.new(20.0 + p.x, y, p.w + 6.0, r.h), color, tang.mail.layout.FONTS[p.font.to_u64()])
+        }
+    }
+    if s.hints is .On { typed } {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: ui.Color.from_rgb(0x000000, if look.is_light { 0.25 } else { 0.3 }) })
+        let tags = [tang.paint.Tag { keys: t.0.clone(), x: t.1, y: t.2, h: 19.0 } for t in s.link_tags() if t.0.starts_with(typed)]
+        tang.paint.draw_tags(mut v, tags, typed.len(), ui.Size { w, h })
+    }
+}
+
+priv fn draw_welcome(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, area: ui.Rect) {
+    let w = std.f32.min(area.w - 48.0, 640.0)
+    let x = area.x + (area.w - w) / 2.0
+    let y = area.y + 90.0
+    tang.paint.write(mut v, look, "Your mails can be here", ui.Rect.new(x, y, w, 28.0), tang.paint.INK, ui.Font { size_pt: 20.0, face: ui.FACE_SEMIBOLD })
+    y += 40.0
+    let missing: Vec<str> = []
+    if s.email.address.is_empty() { missing.push("address") }
+    if s.email.password.is_empty() { missing.push("password") }
+    if s.email.imap.is_empty() { missing.push("imap") }
+    tang.paint.write(mut v, look, "Press Space H S and enter this below [email]. Missing: ${std.text.join(missing, ", ")}", ui.Rect.new(x, y, w, 20.0), tang.paint.INK, tang.paint.NAME)
+    y += 32.0
+    let mono = ui.Font { size_pt: 13.0, face: tang.paint.MONO }
+    let rows: [(str, str); 4] = [("address = \"you@example.org\"", "")
+        ("password = \"keychain:NAME\"", "or the password itself, Gmail needs an app password")
+        ("imap = \"imap.example.org\"", "port 993")
+        ("smtp = \"smtp.example.org\"", "only to send, port 465")]
+    tang.paint.fill(mut v, look, ui.Rect.new(x, y, w, 116.0), tang.paint.DEEP, 6.0)
+    y += 12.0
+    for (text, note) in rows {
+        tang.paint.write(mut v, look, text, ui.Rect.new(x + 14.0, y, 270.0, 20.0), tang.paint.AMBER, mono)
+        tang.paint.write(mut v, look, note, ui.Rect.new(x + 280.0, y, w - 290.0, 20.0), tang.paint.DIM)
+        y += 24.0
+    }
+    y += 22.0
+    for text in ["The file is read again as soon as it is saved, then the mails come by themselves.", "For the keychain run this once in a terminal, it asks for the password:"] {
+        tang.paint.write(mut v, look, text, ui.Rect.new(x, y, w, 20.0), tang.paint.INK, tang.paint.NAME)
+        y += 24.0
+    }
+    tang.paint.write(mut v, look, "security add-generic-password -s NAME -a \"$$USER\" -w", ui.Rect.new(x, y + 4.0, w, 20.0), tang.paint.AMBER, mono)
+}
+
+// The dialogs.
+
+priv fn button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, text: str) {
+    tang.paint.write(mut v, look, "Cancel  esc", ui.Rect.new(box.x + box.w - 290.0, box.y + box.h - 41.0, 120.0, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+    let at = ui.Rect.new(box.x + box.w - 166.0, box.y + box.h - 48.0, 150.0, 34.0)
+    tang.paint.fill(mut v, look, at, tang.paint.BLUE, 5.0)
+    tang.paint.write(mut v, look, "$text  ⏎", ui.Rect.new(at.x, at.y + 7.0, at.w, 20.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
+}
+
+priv fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, area: ui.Rect, has_keys: bool) {
+    // The dialogs of the window have the same place.
+    if !has_keys { return }
+    match s.dialog {
+        .Nothing => {}
+        .Confirm { title, sub, button, .. } => tang.pick_view.draw_confirm(mut v, look, area, title, [fit(s.widths, tang.mail.layout.PLAIN, line, tang.pick_view.confirm_box(area, 0).w - 40.0) for line in sub], button)
+        .Choose { title, .. } => tang.pick_view.draw(mut v, look, title, s.pick, s.list, tang.pick_view.place(area))
+        .Write => draw_letter(mut v, look, s, area)
+    }
+}
+
+priv fn draw_letter(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, area: ui.Rect) {
+    let l = s.letter
+    let w = std.f32.min(area.w - 24.0, 820.0)
+    let h = std.f32.max(area.h - 24.0, 200.0)
+    let box = ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + 8.0, w, h)
+    tang.paint.over_all(mut v, look, box) { mut v =>
+        let x = box.x + 20.0
+        let wide = w - 40.0
+        let has = !l.is_sending
+        tang.paint.write(mut v, look, "Email from ${s.email.address}", ui.Rect.new(x, box.y + 12.0, wide, 22.0), tang.paint.WHITE, ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD })
+        tang.paint.draw_field(mut v, look, ui.Rect.new(x, box.y + 44.0, wide, 46.0), "To", l.to, "", has && l.field == 0)
+        tang.paint.draw_field(mut v, look, ui.Rect.new(x, box.y + 98.0, wide, 46.0), "CC", l.cc, "", has && l.field == 1)
+        tang.paint.draw_field(mut v, look, ui.Rect.new(x, box.y + 152.0, wide, 46.0), "Subject", l.subject, "", has && l.field == 2)
+        let inner = ui.Rect.new(x, box.y + 212.0, wide, h - 212.0 - 46.0)
+        tang.paint.frame(mut v, look, inner, if has && l.field == 3 { tang.paint.BLUE } else { tang.paint.RIM }, 1.0)
+        let rows = rows_of(l.text.text, wide - 20.0, s.widths)
+        let at: u64 = 0
+        for k in 0..rows.len() { if rows[k].0 <= l.text.at { at = k } }
+        let room = std.num.max(((inner.h - 12.0) / 20.0).to_u64(), 1)
+        // The row with the cursor is always seen.
+        let first = if at + 2 > room { at + 2 - room } else { 0 }
+        let y = inner.y + 6.0
+        for k in first..std.num.min(first + room, rows.len()) {
+            let (from, to) = rows[k]
+            let line = l.text.text[from..to].clone()
+            tang.paint.write(mut v, look, line, ui.Rect.new(inner.x + 10.0, y, wide - 14.0, 20.0), if line.starts_with(">") { tang.paint.DIM } else { tang.paint.INK }, tang.paint.NAME)
+            if k == at && has && l.field == 3 {
+                let end = std.num.min(std.num.max(l.text.at, from), to)
+                tang.paint.fill(mut v, look, ui.Rect.new(inner.x + 10.0 + s.widths.text(tang.mail.layout.PLAIN, l.text.text[from..end].clone()), y + 1.0, 1.5, 18.0), LINK)
+            }
+            y += 20.0
+        }
+        let text = if l.is_sending { "Sending..." } else if !l.why.is_empty() { fit(s.widths, tang.mail.layout.PLAIN, "Not sent. ${l.why}", wide - 20.0) } else { "tab next field    f3 vim    cmd enter sends after a question    esc discards" }
+        tang.paint.write(mut v, look, text, ui.Rect.new(x, box.y + h - 32.0, wide, 20.0), if l.is_sending { tang.paint.AMBER } else if l.why.is_empty() { tang.paint.DIM } else { 0xFF6467 }, tang.paint.NAME)
+    }
+}
+
+/// Where each row begins and ends, also the empty ones.
+pub fn rows_of(text: str, w: f32, widths: tang.mail.layout.Widths) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for line in text.split("\n") {
+        if line.is_empty() { out.push((from, from)) } else {
+            for (a, b) in tang.mail.layout.wrap(line, [tang.mail.layout.Span { to: line.len(), font: tang.mail.layout.PLAIN }], w, widths) { out.push((from + a, from + b)) }
+        }
+        from += line.len() + 1
+    }
+    out
+}
