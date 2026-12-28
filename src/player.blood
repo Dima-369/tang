@@ -1,0 +1,83 @@
+/// The keys and the box of the player.
+namespace tang.app
+
+/// Enter on a sound.
+fn App.play(mut s: App, path: str) {
+    if s.sound.path != path { s.wishes.push(.Play { path: path.clone(), permille: 0 }) } else if s.sound.state == .Paused {
+        s.wishes.push(.TogglePlay)
+        s.say("Resumed")
+    } else { s.say("Already playing") }
+}
+
+fn App.toggle_play(mut s: App) { if !s.sound.path.is_empty() { s.wishes.push(.TogglePlay) } }
+
+fn App.seek_by(mut s: App, ms: i64) {
+    if s.sound.path.is_empty() { return }
+    // The next press counts from here, the player answers later.
+    s.sound.at = std.num.min(std.num.max(s.sound.at.to_i64() + ms, 0).to_u64(), s.sound.all)
+    s.wishes.push(.Seek { ms: s.sound.at })
+}
+
+/// The directory of the track, with the track selected.
+fn App.show_track(mut s: App) {
+    s.close()
+    if s.sound.path.is_empty() { return }
+    let path = s.sound.path.clone()
+    s.show_dir(tang.files.parent(path) ?? "/", tang.files.last(path))
+}
+
+pub fn App.forget_track(mut s: App) {
+    s.sound = tang.sound.Player { is_quiet: s.sound.is_quiet }
+}
+
+/// The keys of Space -, as in Kotlin Explorer.
+fn App.sound_key(mut s: App, key: str) {
+    let has_track = !s.sound.path.is_empty()
+    match key {
+        "-" | "=" | "0" | "9" if !has_track => s.say("No track is playing", true)
+        "-" | "=" => s.wishes.push(.SeekRandom)
+        "0" => {
+            s.wishes.push(.Seek { ms: 0 })
+            s.close()
+        }
+        "9" => s.wishes.push(.Seek { ms: s.sound.all })
+        "h" => s.seek_by(-5_000)
+        "n" => s.seek_by(5_000)
+        "t" => s.seek_by(-60_000)
+        "c" => s.seek_by(60_000)
+        "a" => s.sound.is_random = !s.sound.is_random
+        "l" => s.sound.loops = !s.sound.loops
+        "v" => {
+            s.sound.is_quiet = !s.sound.is_quiet
+            s.wishes.push(.Volume)
+            s.say(if s.sound.is_quiet { "Quiet volume" } else { "Normal volume" })
+        }
+        "x" | "q" => {
+            s.wishes.push(.StopPlay)
+            s.forget_track()
+            if key == "q" { s.close() }
+        }
+        "r" => {
+            s.wishes.push(.PlayRandom)
+            s.close()
+        }
+        "z" => s.show_track()
+        "o" => {
+            s.show_track()
+            if s.program() == .Files { s.panes[s.active].files.is_searching = true }
+        }
+        _ => {}
+    }
+}
+
+/// The box of the player, and its cover or its tile.
+pub fn App.sound_box(s: App) -> (ui.Rect, ui.Rect) {
+    let w = std.f32.min(std.f32.max(s.w / 2.0, 780.0), s.w - 40.0)
+    let (pic_w, pic_h) = if s.sound.path.is_empty() { (0.0f32, 0.0f32) } else if s.sound.cover_w > 0.0 {
+        let by = std.f32.min((w - 40.0) / s.sound.cover_w, s.h / 2.5 / s.sound.cover_h)
+        (s.sound.cover_w * by, s.sound.cover_h * by)
+    } else { (150.0f32, 150.0f32) }
+    let h = 208.0 + (if s.sound.path.is_empty() { 0.0 } else { 122.0 + pic_h + (if s.sound.cover_w > 0.0 { 0.0 } else { 62.0 }) })
+    let box = ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.0, 6.0), w, h)
+    (box, ui.Rect.new(box.x + (w - pic_w) / 2.0, box.y + (if s.sound.cover_w > 0.0 { 96.0 } else { 118.0 }), pic_w, pic_h))
+}

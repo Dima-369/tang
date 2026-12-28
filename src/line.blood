@@ -1,0 +1,35 @@
+/// One line of text with a cursor, for all fields.
+namespace tang.app
+
+/// One line of text with a cursor.
+@derive(Eq)
+pub struct Line { pub text: str = "", pub at: u64 = 0 }
+
+pub fn Line.of(text: str) -> Line { Line { text: text.clone(), at: text.len() } }
+
+pub fn Line.type_in(mut l: Line, text: str) {
+    l.text = "${l.text[0..l.at]}$text${l.text[l.at..l.text.len()]}"
+    l.at += text.len()
+}
+
+pub fn Line.key(mut l: Line, key: ui.KeyIn, mods: ui.Mods) {
+    let n = l.text.len()
+    let before = if l.at == 0 || mods.cmd { 0 } else { std.text.floor_char_boundary(l.text, l.at - 1) }
+    match key {
+        .Space => l.type_in(" ")
+        .Left => l.at = before
+        .Right => {
+            if mods.cmd { l.at = n } else if l.at < n {
+                l.at += 1
+                while l.at < n && !std.text.is_char_boundary(l.text, l.at) { l.at += 1 }
+            }
+        }
+        .Home => l.at = 0
+        .End => l.at = n
+        .Backspace => {
+            l.text = "${l.text[0..before]}${l.text[l.at..n]}"
+            l.at = before
+        }
+        _ => {}
+    }
+}

@@ -8,7 +8,6 @@ const FONT_PT: f32 = 13.0
 const TEXT_MAX: u64 = 262_144
 /// The history is saved at most this often.
 const KEEP_NS: u64 = 5_000_000_000
-const LOOK_NS: u64 = 2_000_000_000
 const MAX_THUMB_JOBS: u64 = 6
 const BROWSER: str = "Developer/bbrowser/bbrowser"
 
@@ -141,11 +140,6 @@ priv fn list(mut s: tang.app.App, i: u64) needs { std.sys.Fs } {
 }
 
 priv fn list_all(mut s: tang.app.App) needs { std.sys.Fs } { for i in 0..s.panes.len() { list(mut s, i) } }
-
-priv fn changed_at(dir: str) -> i64 needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat(dir) catch { _ => return 0 }
-    st.modified.ns
-}
 
 /// Moves on to a neighbour, never over a file which is there.
 priv fn rename(mut s: tang.app.App, from: str, to: str) needs { std.sys.Fs } {
@@ -852,7 +846,7 @@ priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.ap
 /// How it was started.
 priv struct Start { root: str = "", is_again: bool = false, goes_on: bool = true, times_frames: bool = false }
 
-priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "tang", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -886,6 +880,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let editor = tang.editor.host.Host.start()
     let moving = Moving {}
     let finder = tang.finder.Finder.start()
+    let folders = tang.folders.Folders.start(sh)
     let links = tang.mail_run.Links.new()
     let source = tang.settings.Source {}
     let settings = tang.settings.Settings {}
@@ -912,8 +907,6 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let text = ui.OutlineText {}
     let page = ui.key("page")
     let before = std.sys.Clock.now()
-    let looked = before
-    let times: Vec<i64> = []
     let lively: u64 = 30
     let frames: Vec<f32> = []
     let was_moving = false
@@ -1015,15 +1008,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
                 changed = true
             } else if wake is .Some(x) { let _ = x.rearm() }
         }
-        if now - looked > LOOK_NS {
-            looked = now
-            let next: Vec<i64> = []
-            for p in d.app.panes { next.push(changed_at(p.files.dir)) }
-            if next.len() == times.len() {
-                for i in 0..next.len() { if next[i] != times[i] { list(mut d.app, i); changed = true } }
-            }
-            times = next
-        }
+        for i in folders.look([p.files.dir.clone() for p in d.app.panes], now) { list(mut d.app, i); changed = true }
         if changed { w.invalidate() }
         let kind = w.step_host_with(d, mut sh, tang.paint.draw)
         if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
@@ -1033,6 +1018,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         for p in d.app.panes { wait = std.num.min(wait, d.app.apps.rest(p.program)) }
         wait = std.num.min(wait, d.app.apps.editor.rest())
         if d.app.top.hunt.is_busy || (d.app.sees_below() && d.app.below[d.app.below.len() - 1].hunt.is_busy) { wait = std.num.min(wait, 12) }
+        if folders.waits() { wait = std.num.min(wait, 50) }
         if editor.waits { wait = std.num.min(wait, 8) }
         if script.is_on() { wait = std.num.min(wait, script.rest(now)) }
         rested = wait > 12
@@ -1048,6 +1034,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     tang.editor.host.rescue(d.app.apps.editor, home)
     editor.stop()
     finder.stop()
+    folders.stop()
     if wake is .Some(x) { let last = x; last.close() }
     let last_dir = d.app.panes[d.app.active].files.dir.clone()
     let last_name = d.app.panes[d.app.active].files.name()
@@ -1105,7 +1092,7 @@ priv fn areas_of(s: tang.app.App, p: tang.app.Program) -> Vec<ui.Rect> {
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()

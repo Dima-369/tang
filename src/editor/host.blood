@@ -109,6 +109,14 @@ pub fn Host.show_glances(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
         let (_, preview) = app.areas(i)
         let line = app.panes[i].files.line
         if app.panes[i].program == .Files { changed = h.show_glance(mut app.panes[i].glance, mut s, preview, line, (0, []), mut none, mut now, mut sh) || changed }
+        let from = app.panes[i].files.want_from
+        if from is .Some((top, hidden)) && app.panes[i].glance is .Some(g) {
+            app.panes[i].files.want_from = .None
+            app.panes[i].files.line = g.line_at(top, hidden)
+            let line = app.panes[i].files.line
+            let _ = h.show_glance(mut app.panes[i].glance, mut s, preview, line, (0, []), mut none, mut now, mut sh)
+            changed = true
+        }
     }
     if app.top.has_side() {
         let at = app.side_areas(app.top).preview

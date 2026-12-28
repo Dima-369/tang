@@ -393,8 +393,7 @@ fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: t
         cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }
         draw_thumbs(mut v, look, d, p.inner, "in$i", text, true)
     } else if p.glance is .Some(g) {
-        tang.editor.paint.draw_vim(mut v, "glance$i", g.vim, d.app.apps.editor.faces, tang.editor.glance.area_of(preview), false)
-        cut(mut v, "bar$i", preview) { mut v => draw_bar(mut v, tang.look.Look {}, tang.app.text_bar(p, ui.Rect.new(0.0, 0.0, preview.w, preview.h))) }
+        tang.editor.paint.draw_vim(mut v, "glance$i", g.vim, d.app.apps.editor.faces, tang.editor.text_area(tang.editor.glance.area_of(preview), false), false)
     }
     draw_picture(mut v, look, d, f, i, preview)
 }
@@ -739,7 +738,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 let has_keys = i == s.active && !f.in_preview
                 cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
                 draw_thumbs(mut v, look, d, f, "$i", list, false)
-                if s.edited(i) is .Some((path, area)) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.panes[i], "$i", preview) }
+                if s.edited(i) is .Some((path, area)) && s.apps.editor.is_ready(path, s.now) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.panes[i], "$i", preview) }
             } else if s.has_app(i) {
                 // In its own group, else what it paints is lost behind the children before it.
                 cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i") }

@@ -85,6 +85,8 @@ pub struct Vim {
     pub has_numbers: bool = false
     /// Only to look at, so it has no cursor.
     pub is_glance: bool = false
+    /// The first colors are there.
+    pub has_colors: bool = false
     /// Newlines become spaces, and Enter is not typed.
     pub is_one_line: bool = false
     /// What a search in the files has found here.
@@ -200,6 +202,7 @@ priv fn shifted(spans: Vec<Span>, m: Moved) -> Vec<Span> {
 
 /// The colors of the text after `known` edits.
 pub fn Vim.set_colors(mut v: Vim, move spans: Vec<Span>, known: u64) {
+    v.has_colors = true
     let first = v.sent - v.unseen.len()
     let left: Vec<Moved> = []
     for i in 0..v.unseen.len() { if first + i >= known { left.push(v.unseen[i]) } }
@@ -372,6 +375,34 @@ pub fn Vim.scroll(mut v: Vim, faces: Faces, dy: f32) {
     v.is_free = true
 }
 
+/// The same rows on the screen as another view of this text had. The cursor stays when it is on it.
+pub fn Vim.look_from(mut v: Vim, faces: Faces, top: u64, hidden: f32) {
+    v.top = tang.editor.rows.near(v.text, v.face(faces), v.w(), std.num.min(top, v.text.len()), 0, 0).rows[0].from
+    v.hidden = hidden
+    v.slide = 0.0
+    v.is_free = true
+    if v.sees_cursor(faces) { return }
+    let (rows, first) = v.seen(faces)
+    let is_cut = first < 0.0 && rows.len() > 1
+    v.cursor = if is_cut { rows[1].from } else { rows[0].from }
+}
+
+/// Whether it would be there with the start of the text at the top.
+pub fn Vim.sees_from_top(v: Vim, faces: Faces) -> bool {
+    let n = tang.editor.rows.near(v.text, v.face(faces), v.w(), 0, 0, (v.area.h / ROW).to_u64())
+    v.cursor < n.rows[n.rows.len() - 1].from
+}
+
+/// The row of the cursor is on the screen, as a whole.
+pub fn Vim.sees_cursor(v: Vim, faces: Faces) -> bool {
+    let (rows, first) = v.seen(faces)
+    for i in 0..rows.len() {
+        let y = first + i.to_f32() * ROW
+        if y >= -0.5 && y + ROW <= v.area.h + 0.5 && v.cursor >= rows[i].from && (v.cursor < rows[i].to || i + 1 == rows.len() || v.cursor < rows[i + 1].from) { return true }
+    }
+    false
+}
+
 /// The rows on the screen with the y of the first one.
 pub fn Vim.seen(v: Vim, faces: Faces) -> (Vec<tang.editor.rows.Row>, f32) {
     let face = v.face(faces)
@@ -440,7 +471,7 @@ priv fn Vim.spans(v: Vim, faces: Faces) -> (f64, f64, f64) {
 
 /// `area` is that of the text with its room. None when all of it is on the screen.
 pub fn Vim.bar(v: Vim, faces: Faces) -> Option<tang.app.Bar> {
-    if v.is_glance || v.is_one_line || v.area.h < 60.0 { return .None }
+    if v.is_one_line || v.area.h < 60.0 { return .None }
     let (above, seen, all) = v.spans(faces)
     let left = all - above - seen
     if above <= 0.0 && left <= 0.001 { return .None }
@@ -465,6 +496,11 @@ priv fn Vim.drag_bar(mut v: Vim, faces: Faces, y: f32) {
     let .Some(grab) = v.grab else { return }
     let .Some(b) = v.bar(faces) else { return }
     let part = std.f32.max(std.f32.min((y - grab - b.track.y) / std.f32.max(b.most, 1.0), 1.0), 0.0)
+    v.go_to_part(faces, part)
+}
+
+/// How far the thumb of the scrollbar is on its way.
+pub fn Vim.go_to_part(mut v: Vim, faces: Faces, part: f32) {
     v.slide = 0.0
     v.is_free = true
     v.hidden = 0.0

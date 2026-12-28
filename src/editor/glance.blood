@@ -74,9 +74,16 @@ pub fn Glance.forget(mut g: Glance) {
     if !(g.goes_to is .None) { g.aims = true }
 }
 
+/// The row at this place in the text, which `hidden` moves up.
+pub fn Glance.line_at(g: Glance, top: u64, hidden: f32) -> f32 {
+    let k: u64 = 0
+    while k + 1 < g.rows.len() && g.rows[k + 1] <= top { k += 1 }
+    k.to_f32() + hidden / tang.editor.vim.ROW
+}
+
 /// Scrolls to `line`, counted in rows.
 pub fn Glance.place(mut g: Glance, faces: tang.editor.vim.Faces, preview: ui.Rect, line: f32) {
-    g.vim.set_area(faces, area_of(preview))
+    g.vim.set_area(faces, tang.editor.text_area(area_of(preview), false))
     if g.made_w != g.vim.area.w || g.made_tab != faces.text.tab {
         g.made_w = g.vim.area.w
         g.made_tab = faces.text.tab

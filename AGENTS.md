@@ -17,6 +17,16 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 - Try it in the real app without a window, see `src/script.blood`. Use another home, so the history of the user stays:
   `HOME=/some/test/home ./tang --headless-daemon --script FILE DIR`, then look at the pictures.
 
+## Where what is
+
+- `app.blood` has the state and the input. Its parts are `files_list` (`Files` and `Pane`), `files_do` (what is done with files), `panes`, `mouse`,
+  `player`, `transfer`, `hunt` (the searches), `help`, `dialogs` and `window_keys`. All are the namespace `tang.app`.
+- A dialog is a `Layer` (`layer.blood`) with its own field, list and preview. `s.open(...)` puts it above the one which is open, `s.close()` takes only
+  that one away, `s.close_all()` all. Answers which come later find their layer by an ID, never by "the open one".
+- `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
+- The preview of a text and the editor share how rows are placed (`editor/vim.blood`), so Enter and Escape move nothing. A test holds that.
+- The mail app is split the same way: `mail` (state and input), `mail_keys`, `mail_sheet`, `mail_ask`, `mail_letter`, `mail_folders`.
+
 ## An app beside the files
 
 `src/frame.blood` connects it: `State.new`, `takes_text`, `input` (returns `Ask`s), `tick`, `rest`, `KEYS` and `draw`.

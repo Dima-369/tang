@@ -43,6 +43,28 @@ test "enter edits the text in the preview, there the keys are for it, escape goe
     assert s.panes[0].files.at == 1
 }
 
+test "the preview and the editor show the same rows, whoever comes after the other" {
+    let s = app()
+    let all = ""
+    for i in 0..400 { all.push("line $i\n") }
+    let (_, preview) = s.areas(0)
+    let g = tang.editor.glance.Glance.of("one.txt", std.bytes.of_str(all))
+    g.place(s.apps.editor.faces, preview, 100.5)
+    let (top, hidden) = (g.vim.top, g.vim.hidden)
+    s.panes[0].glance = .Some(move g)
+    key(mut s, .Enter)
+    let _ = s.tick(1, 0.01)
+    answer(mut s, "/home/a/one.txt", all, 1)
+    let d = s.apps.editor.docs[0]
+    // The first row is cut, so the cursor is in the one below it.
+    assert d.vim.top == top && d.vim.hidden == hidden && d.vim.text.line_of(d.vim.cursor) == 101
+    assert s.apps.editor.is_ready("/home/a/one.txt", 2)
+    key(mut s, .Escape)
+    let _ = s.tick(3, 0.01)
+    assert s.panes[0].files.want_from == .Some((top, hidden))
+    if s.panes[0].glance is .Some(g) { assert g.line_at(top, hidden) == 100.5 } else { assert false }
+}
+
 test "Ask.Edit opens the file in the text editor, closing it shows the app before" {
     let s = app()
     s.do_ask(.Edit { path: "/x/y.rs" })

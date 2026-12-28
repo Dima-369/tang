@@ -3,6 +3,7 @@
 namespace tang.editor
 
 const LOOK_NS: u64 = 1_000_000_000
+const COLORS_NS: u64 = 300_000_000
 const NEVER: u64 = 0xFFFF_FFFF_FFFF_FFFF
 /// Above it a text has no colors, the thread would take too long and too much memory for them.
 const MAX_COLORED: u64 = 12_000_000
@@ -31,10 +32,18 @@ pub struct Doc {
     saved_rev: u64 = 0
     is_saving: bool = false
     closes: bool = false
+    /// Where it is in the window.
+    box: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    /// The first row on the screen and how much of it is hidden, as the preview had it.
+    from: Option<(u64, f32)> = .None
+    /// Since when it can be drawn.
+    since: u64 = 0
     /// The version of the disk is wanted, although there are edits.
     takes_disk: bool = false
 }
 
+/// Read and with colors, so that nothing flashes when it takes the place of the preview. Large files get them later.
+pub fn Doc.is_ready(d: Doc, now: u64) -> bool { !d.is_loading && (d.vim.has_colors || d.vim.language.is_empty() || (d.since != 0 && now - d.since > COLORS_NS)) }
 pub fn Doc.is_edited(d: Doc) -> bool { !d.is_loading && d.vim.rev != d.saved_rev }
 pub fn Doc.name(d: Doc) -> str { tang.files.last(d.path) }
 
@@ -73,6 +82,8 @@ pub struct State {
     pub asks: Vec<tang.frame.Ask> = []
     /// Where the cursor was, by the path.
     places: std.Map<str, u64> = std.Map.new<str, u64>()
+    /// The one which was closed last, with its first row on the screen and how much of it was hidden.
+    pub left: Option<(str, u64, f32)> = .None
     looked_at: u64 = 0
     /// The line and the words in it, for a file which is still read.
     goes_to: Option<(str, u64, Vec<str>)> = .None
@@ -134,6 +145,16 @@ pub fn State.open(mut s: State, path: str) {
     s.jobs.push(.Load { path: path.clone() })
 }
 
+pub fn State.is_ready(s: State, path: str, now: u64) -> bool { if s.find(path) is .Some(i) { s.docs[i].is_ready(now) || s.docs[i].question != .Nothing } else { false } }
+
+/// From the preview: the same rows stay on the screen.
+pub fn State.open_from(mut s: State, path: str, top: u64, hidden: f32) {
+    if s.find(path) is .Some(_) { return }
+    s.open(path)
+    let i = s.docs.len() - 1
+    s.docs[i].from = .Some((top, hidden))
+}
+
 pub fn State.show(mut s: State, path: str) {
     s.open(path)
     s.shown = path.clone()
@@ -161,6 +182,10 @@ priv fn State.close(mut s: State, path: str) {
     let .Ok(d) = try s.docs.remove(i) else { return }
     if d.vim.syntax != 0 { s.closed.push(d.vim.syntax) }
     if !d.is_loading { s.places.insert(path.clone(), d.vim.cursor) }
+    if !d.is_loading {
+        let (rows, first) = d.vim.seen(s.faces)
+        s.left = .Some((path.clone(), rows[0].from, -first))
+    }
     if s.shown == path { s.shown = "" }
 }
 
@@ -377,7 +402,14 @@ priv fn State.loaded(mut s: State, path: str, move file: tang.editor.disk.Loaded
         s.docs[i].vim = tang.editor.vim.Vim.of(move file.text)
         s.docs[i].vim.has_numbers = true
         if is_small { s.docs[i].vim.language = language }
-        s.docs[i].vim.show(s.faces, s.places.get(path) ?? 0)
+        let at = s.places.get(path) ?? 0
+        let from = s.docs[i].from
+        if from is .Some((top, hidden)) {
+            s.docs[i].vim.set_area(s.faces, s.docs[i].box)
+            s.docs[i].vim.cursor = std.num.min(at, s.docs[i].vim.text.len())
+            // A preview which nobody has scrolled goes on where the cursor was.
+            if (top == 0 && hidden == 0.0 && at > 0 && !s.docs[i].vim.sees_from_top(s.faces)) || s.docs[i].box.h < 60.0 { s.docs[i].vim.show(s.faces, at) } else { s.docs[i].vim.look_from(s.faces, top, hidden) }
+        } else { s.docs[i].vim.show(s.faces, at) }
     }
     s.docs[i].takes_disk = false
     s.docs[i].saved_rev = s.docs[i].vim.rev
@@ -530,13 +562,21 @@ pub fn State.tick(mut s: State, _now: u64, _dt: f32, area: ui.Rect) -> bool {
 }
 
 pub fn State.place(mut s: State, path: str, area: ui.Rect) {
-    if s.find(path) is .Some(i) { s.docs[i].vim.set_area(s.faces, text_area(area, s.docs[i].side != .Same)) }
+    let .Some(i) = s.find(path) else { return }
+    s.docs[i].box = text_area(area, s.docs[i].side != .Same)
+    s.docs[i].vim.set_area(s.faces, s.docs[i].box)
 }
 
 /// All texts, `w` and `h` are the size of the window.
 pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
     let any = false
-    for i in 0..s.docs.len() { any = s.docs[i].vim.tick(s.faces, dt) || any }
+    for i in 0..s.docs.len() {
+        any = s.docs[i].vim.tick(s.faces, dt) || any
+        if !s.docs[i].is_ready(now) {
+            if !s.docs[i].is_loading && s.docs[i].since == 0 { s.docs[i].since = now }
+            any = true
+        }
+    }
     for i in 0..s.pages.len() {
         s.pages[i].vim.set_area(s.faces, page_text(page_box(i, s.pages[i].purpose, w, h)))
         any = s.pages[i].vim.tick(s.faces, dt) || any

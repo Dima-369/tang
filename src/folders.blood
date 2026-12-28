@@ -1,0 +1,86 @@
+/// The directories of the panes. macOS tells at once when one changed, so the window can sleep until then.
+namespace tang.folders
+
+pub extern service Native {
+    fn open() -> i32 = "fx_folders_open"
+    fn watch(slot: u32, path: [u8]) -> i32 = "fx_folder_watch"
+    fn changed(mut gone: u32) -> u32 = "fx_folders_changed"
+}
+
+/// How often one is looked at which macOS says nothing about, like on a server.
+const LOOK_NS: u64 = 2_000_000_000
+/// While many files change, the list is not read more often.
+const PAUSE_NS: u64 = 150_000_000
+
+struct Folder {
+    path: str = ""
+    is_watched: bool = false
+    /// When it was changed, for one which is not watched.
+    time: i64 = 0
+    has_news: bool = false
+}
+
+pub struct Folders {
+    all: Vec<Folder> = []
+    wake: Option<ui.FdWake> = .None
+    fd: i32 = -1
+    looked: u64 = 0
+    told: u64 = 0
+}
+
+pub fn Folders.start(sh: ui.Window) -> Folders needs { Native, ui.WindowHost } {
+    let f = Folders { fd: Native.open() }
+    f.wake = sh.watch_fd(f.fd)
+    f
+}
+
+/// Which of these directories have to be listed again.
+pub fn Folders.look(mut f: Folders, paths: Vec<str>, now: u64) -> Vec<u64> needs { Native, std.sys.Fs, ui.WindowHost } {
+    while f.all.len() > paths.len() {
+        let _ = Native.watch((f.all.len() - 1).to_u32(), [])
+        let _ = f.all.pop() catch { _ => Folder {} }
+    }
+    for i in 0..paths.len() {
+        if i == f.all.len() { f.all.push(Folder {}) }
+        if f.all[i].path != paths[i] { f.all[i] = watched(i, paths[i]) }
+    }
+    let gone: u32 = 0
+    let news = Native.changed(mut gone)
+    if news != 0 {
+        if f.wake is .Some(w) { let _ = w.rearm() }
+        for i in 0..f.all.len() {
+            if (news >> i.to_u32()) & 1 == 1 { f.all[i].has_news = true }
+            // One with the same name can come back.
+            if (gone >> i.to_u32()) & 1 == 1 { f.all[i].is_watched = false; f.all[i].time = 0 }
+        }
+    }
+    if now - f.looked > LOOK_NS {
+        f.looked = now
+        for i in 0..f.all.len() {
+            if f.all[i].is_watched { continue }
+            let was = f.all[i].time
+            let next = watched(i, f.all[i].path)
+            next.has_news = f.all[i].has_news || next.time != was
+            f.all[i] = move next
+        }
+    }
+    let out: Vec<u64> = []
+    if !f.waits() || now - f.told < PAUSE_NS { return out }
+    f.told = now
+    for i in 0..f.all.len() { if f.all[i].has_news { f.all[i].has_news = false; out.push(i) } }
+    out
+}
+
+/// Something changed which was not told yet.
+pub fn Folders.waits(f: Folders) -> bool {
+    for x in f.all { if x.has_news { return true } }
+    false
+}
+
+pub fn Folders.stop(mut f: Folders) needs { ui.WindowHost } { if f.wake is .Some(w) { let last = w; last.close() } }
+
+priv fn watched(i: u64, path: str) -> Folder needs { Native, std.sys.Fs } {
+    let is_watched = Native.watch(i.to_u32(), path[0..path.len()]) == 1
+    let time = { let st = std.sys.Fs.stat(path) catch { _ => return Folder { path: path.clone(), is_watched } }; st.modified.ns }
+    Folder { path: path.clone(), is_watched, time }
+}

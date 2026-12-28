@@ -1,148 +1,5 @@
-/// The dialogs with a list and a preview: move, copy and the recent paths. And the help.
+/// The keys, the mouse and the boxes of the open dialog, and the list to pick from. What is open is in `src/layer.blood`.
 namespace tang.app
-
-// Move and copy.
-
-/// R and S. With `smart` the target is the other pane, else this directory.
-fn App.ask_transfer(mut s: App, is_copy: bool, smart: bool) {
-    let dir = s.panes[s.active].files.dir.clone()
-    let sources: Vec<str> = []
-    for p in s.marked { if (tang.files.parent(p) ?? "") == dir { sources.push(p.clone()) } }
-    if sources.is_empty() && !s.panes[s.active].files.path().is_empty() { sources.push(s.panes[s.active].files.path()) }
-    if sources.is_empty() {
-        s.say("No file selected or marked to ${if is_copy { "copy" } else { "move" }}", true)
-        return
-    }
-    let others: Vec<str> = []
-    for i in 0..s.panes.len() {
-        let there = s.panes[i].files.dir.clone()
-        if smart && i != s.active && s.panes[i].program == .Files && there != dir && !others.contains(there) { others.push(there) }
-    }
-    if others.len() >= 2 {
-        s.open_transfer(sources, is_copy, dir)
-        s.open_picker("Select target directory to ${if is_copy { "copy" } else { "move" }} to", others, .Target)
-        return
-    }
-    s.open_transfer(sources, is_copy, if others.len() == 1 { others[0].clone() } else { dir })
-}
-
-fn App.open_transfer(mut s: App, sources: Vec<str>, is_copy: bool, dir: str) {
-    s.open(.Transfer { sources: sources.clone(), is_copy })
-    s.top.side = Pane { files: Files.new(dir, "") }
-    s.set_target(if dir == "/" { "/" } else { "$dir/" })
-}
-
-/// The path in the field, from now on its directory is shown.
-fn App.set_target(mut s: App, path: str) {
-    s.top.line = Line.of(s.short(path))
-    s.target_changed()
-}
-
-fn App.target_changed(mut s: App) {
-    s.top.side_selected = false
-    let is_jump = s.top.dialog is .Jump
-    let only_dirs = if s.top.dialog is .Transfer { sources, .. } { sources.len() > 1 } else { false }
-    s.wishes.push(.SideList { depth: s.below.len(), path: s.full(s.top.line.text), only_dirs, is_jump })
-}
-
-/// The whole path of `~/Downloads`.
-pub fn App.full(s: App, typed: str) -> str {
-    let t = typed.trim()
-    if t == "~" { s.home.clone() } else if t.starts_with("~/") { "${s.home}${t[1..t.len()]}" } else { t.clone() }
-}
-
-/// The directory or the file of the list goes into the field.
-fn App.take_side(mut s: App) {
-    let path = s.top.side.files.path()
-    if path.is_empty() { return }
-    if s.top.side.files.kind() == .Directory { s.set_target("$path/") } else {
-        s.top.line = Line.of(s.short(path))
-        s.top.side_selected = false
-    }
-}
-
-fn App.confirm_transfer(mut s: App) {
-    let .Transfer { sources, is_copy } = s.top.dialog else { return }
-    let (from, copies) = (sources.clone(), is_copy)
-    let target = if s.top.side_selected && s.top.side.files.kind() == .Directory { "${s.top.side.files.path()}/" } else { s.full(s.top.line.text) }
-    if target.is_empty() || !target.starts_with("/") {
-        s.say(if target.is_empty() { "Target path cannot be empty" } else { "The target needs a full path" }, true)
-        return
-    }
-    s.wishes.push(.Transfer { sources: from, target, is_copy: copies, overwrites: false })
-}
-
-fn App.transfer_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
-    match key {
-        .Enter => s.confirm_transfer()
-        .Escape => if s.top.side_selected {
-            s.top.side_selected = false
-            s.top.side.files.pick(0)
-        } else { s.close() }
-        .Up => if s.top.side_selected { if s.top.side.files.at > 0 { s.top.side.files.move_by(-1) } else { s.top.side_selected = false } }
-        .Down => if s.top.side_selected { s.top.side.files.move_by(1) } else if !s.top.side.files.shown.is_empty() { s.top.side_selected = true }
-        .Tab => s.take_side()
-        .Right => if s.top.line.at < s.top.line.text.len() { s.top.line.key(key, mods) } else { s.take_side() }
-        .Left | .Backspace => {
-            s.path_back(key, mods)
-        }
-        _ => {
-            s.top.line.key(key, mods)
-            if key is .Space { s.target_changed() }
-        }
-    }
-}
-
-/// Left behind a slash, or Backspace at the start: the directory above.
-fn App.path_back(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
-    let at_slash = s.top.line.at > 0 && s.top.line.text.byte(s.top.line.at - 1) == '/' && s.top.line.at == s.top.line.text.len()
-    if (key is .Left && at_slash) || (key is .Backspace && s.top.line.at == 0) {
-        let dir = s.top.side.files.dir.clone()
-        if tang.files.parent(dir) is .Some(up) { s.set_target(if up == "/" { "/" } else { "$up/" }) }
-        return
-    }
-    s.top.line.key(key, mods)
-    if key is .Backspace { s.target_changed() }
-}
-
-// Jump to a file by its path.
-
-fn App.open_jump(mut s: App) {
-    let dir = s.panes[s.active].files.dir.clone()
-    s.open(.Jump)
-    s.top.side = Pane { files: Files.new(dir, "") }
-    s.set_target(if dir == "/" { "/" } else { "$dir/" })
-}
-
-fn App.confirm_jump(mut s: App) {
-    let path = s.top.side.files.path()
-    // Also what is hidden or was typed as a whole.
-    if path.is_empty() { path = s.full(s.top.line.text) }
-    s.close()
-    s.wishes.push(.Show { path })
-}
-
-fn App.jump_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
-    let n = s.top.side.files.shown.len()
-    match key {
-        .Enter => s.confirm_jump()
-        .Escape => s.close()
-        // From the first to the last and back.
-        .Up => if s.top.side.files.at == 0 { s.top.side.files.pick(n.saturating_sub(1)) } else { s.top.side.files.move_by(-1) }
-        .Down => if s.top.side.files.at + 1 >= n { s.top.side.files.pick(0) } else { s.top.side.files.move_by(1) }
-        .Tab => s.take_side()
-        .Right => if s.top.line.at < s.top.line.text.len() { s.top.line.key(key, mods) } else { s.take_side() }
-        .Left | .Backspace => s.path_back(key, mods)
-        _ => {
-            let before = s.top.line.text.clone()
-            s.top.line.key(key, mods)
-            if before != s.top.line.text { s.target_changed() }
-        }
-    }
-}
-
-/// So many searches are kept.
-const SEARCHES: u64 = 100
 
 // The picker.
 
@@ -157,17 +14,6 @@ fn App.offer(mut s: App, move rows: Vec<tang.pick.Row>) {
     if s.top.dialog is .Pick { use } && use is .Text { .. } { l.label_w = 56.0 }
     s.top.picker = move l
     s.search_picker()
-}
-
-fn Layer.finds_text(l: Layer) -> bool { if l.dialog is .Pick { use } { use is .Text { .. } } else { false } }
-
-/// The words of the search, for ripgrep and for the marks in the preview.
-pub fn Layer.words(l: Layer) -> Vec<str> {
-    let out: Vec<str> = []
-    let typed = l.line.text.clone()
-    if l.hunt.is_exact && l.finds_text() { return if typed.is_empty() { [] } else { [typed] } }
-    for w in std.text.lower(typed).split(" ") { if !w.is_empty() { out.push(w.clone()) } }
-    out
 }
 
 fn App.search_picker(mut s: App) {
@@ -192,135 +38,6 @@ pub fn Layer.picked_path(l: Layer) -> str {
 
 // The search below a directory.
 
-priv fn Layer.finds_files(l: Layer) -> bool { l.dialog is .Pick { use } && use is .File }
-
-/// Below the shown directory, from other apps below home.
-fn App.find_file(mut s: App) {
-    let dir = if s.program() == .Files { s.panes[s.active].files.dir.clone() } else { s.home.clone() }
-    s.open_hunt(dir, .File, tang.finder.Shows { hidden: s.program() == .Files && s.panes[s.active].files.shows_hidden })
-}
-
-fn App.find_text(mut s: App) {
-    let for_agents = s.program() == .Agents
-    let dir = if for_agents { s.apps.agents.dir() } else if s.program() == .Files { s.panes[s.active].files.dir.clone() } else { "" }
-    if dir.is_empty() { s.say("The search in files starts in the file explorer or in a project of the agents", true); return }
-    s.open_hunt(dir, .Text { for_agents }, tang.finder.Shows {})
-}
-
-fn App.open_hunt(mut s: App, dir: str, use: PickUse, shows: tang.finder.Shows) {
-    s.open_picker("${if use is .File { "Find file in" } else { "Find text in" }} ${s.short(dir)}", [], use)
-    s.top.hunt.dir = dir.clone()
-    s.top.hunt.shows = shows
-    // It holds for the next searches too.
-    s.top.hunt.is_exact = s.is_exact
-    s.ask_hunt()
-}
-
-fn App.drop_spare(mut s: App) {
-    s.top.spare = tang.pick.List {}
-    s.top.hunt.has_spare = false
-    s.top.hunt.shows_spare = false
-}
-
-fn App.ask_hunt(mut s: App) {
-    let .Pick { use } = s.top.dialog else { return }
-    s.drop_spare()
-    let is_text = use is .Text { .. }
-    s.asked += 1
-    s.top.hunt.id = s.asked
-    let words = s.top.words()
-    if is_text && (words.is_empty() || s.top.line.text.trim().len() < 2) {
-        // One letter is in nearly all lines.
-        s.top.hunt.is_busy = false
-        s.top.found_hits = []
-        s.offer([])
-        return
-    }
-    s.top.hunt.is_busy = true
-    let (id, dir, shows, is_exact, is_home) = (s.top.hunt.id, s.top.hunt.dir.clone(), s.top.hunt.shows, s.top.hunt.is_exact, s.top.hunt.dir == s.home)
-    s.wishes.push(.Find { job: if is_text { .Text { id, dir, words, is_exact, shows, is_home } } else { .Files { id, dir, shows, is_home } } })
-}
-
-/// What ripgrep has found, also for a search below another dialog.
-pub fn App.found(mut s: App, move done: tang.finder.Done) {
-    let asked = match done { .Files { id, .. } => id, .Text { id, .. } => id }
-    if s.top.hunt.id != asked && !s.below.is_empty() && s.below[s.below.len() - 1].hunt.id == asked {
-        let over = s.uncover()
-        s.found(move done)
-        s.cover(move over)
-        return
-    }
-    match move done {
-        .Files { id, paths, error } => {
-            if id != s.top.hunt.id || !(s.top.dialog is .Pick { .. }) { return }
-            s.top.hunt.is_busy = false
-            if !error.is_empty() { s.say(error, true) }
-            let rows: Vec<tang.pick.Row> = Vec.with_capacity(paths.len())
-            let first = std.Map.new<str, bool>()
-            let start = if s.top.hunt.dir == "/" { "/" } else { "${s.top.hunt.dir}/" }
-            for p in s.recent { if p.starts_with(start) { first.insert(p[start.len()..p.len()].clone(), false) } }
-            for p in paths { if first.contains(p) { first.insert(p.clone(), true) } }
-            // What was used last is on top.
-            for p in s.recent { if p.starts_with(start) && (first.get(p[start.len()..p.len()]) ?? false) { rows.push(tang.pick.Row { text: p[start.len()..p.len()].clone() }) } }
-            for p in paths { if !first.contains(p) { rows.push(tang.pick.Row { text: p.clone() }) } }
-            if s.top.hunt.has_spare {
-                s.top.spare = tang.pick.List { rows: move rows, has_paths: true }
-                s.search_files()
-            } else {
-                s.offer(move rows)
-                s.search_files()
-            }
-        }
-        .Text { id, hits, error } => {
-            if id != s.top.hunt.id || !s.top.finds_text() { return }
-            s.top.hunt.is_busy = false
-            if !error.is_empty() { s.say(error, true) }
-            s.top.found_hits = move hits
-            s.offer_hits()
-        }
-    }
-}
-
-/// The matches which the filter leaves.
-priv fn Layer.filtered(l: Layer) -> Vec<tang.pick.Hit> {
-    let only = std.text.lower(l.hunt.only)
-    [h.clone() for h in l.found_hits if only.is_empty() || std.text.lower(h.path).contains(only)]
-}
-
-priv fn App.offer_hits(mut s: App) {
-    let hits = s.top.filtered()
-    s.top.hits = hits.len()
-    s.offer(tang.pick.by_file(hits))
-}
-
-/// Nothing matches, so the hidden and the ignored files are searched too.
-fn App.look_everywhere(mut s: App) {
-    if s.top.hunt.is_busy || s.top.hunt.has_spare || (s.top.hunt.shows.hidden && s.top.hunt.shows.ignored) || s.top.hunt.dir == s.home || !s.top.picker.shown.is_empty() || s.top.line.text.trim().is_empty() { return }
-    s.top.hunt.has_spare = true
-    s.top.hunt.is_busy = true
-    s.asked += 1
-    s.top.hunt.id = s.asked
-    s.wishes.push(.Find { job: .Files { id: s.top.hunt.id, dir: s.top.hunt.dir.clone(), shows: tang.finder.Shows { hidden: true, ignored: true }, is_home: false } })
-}
-
-/// The normal files first, and only without a match among them the others.
-fn App.search_files(mut s: App) {
-    if s.top.hunt.shows_spare {
-        std.mem.swap(mut s.top.picker, mut s.top.spare)
-        s.top.hunt.shows_spare = false
-    }
-    s.search_picker()
-    if !(s.top.dialog is .Pick { use } && use is .File) { return }
-    s.look_everywhere()
-    if s.top.hunt.has_spare && !s.top.hunt.is_busy && s.top.picker.shown.is_empty() {
-        std.mem.swap(mut s.top.picker, mut s.top.spare)
-        s.top.hunt.shows_spare = true
-        s.search_picker()
-    }
-}
-
-pub fn Layer.hunts(l: Layer) -> bool { if l.dialog is .Pick { use } { use is .File || use is .Text { .. } } else { false } }
-
 /// What stands in an empty list.
 pub fn Layer.pick_empty(l: Layer) -> str {
     if !l.picker.shown.is_empty() { return "" }
@@ -334,65 +51,6 @@ pub fn Layer.pick_count(l: Layer) -> str {
     if !l.finds_text() { return "${l.picker.shown.len()}/${l.picker.rows.len()}" }
     let files = l.picker.rows.len().saturating_sub(l.hits)
     if l.picker.rows.is_empty() { "" } else { "${l.hits}${if l.hits >= tang.finder.HITS_MAX { "+" } else { "" }} in $files" }
-}
-
-/// Escape and Enter in the filter. What it leaves is seen while it is typed.
-fn App.filter_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
-    match key {
-        .Enter => s.close()
-        .Escape => { s.top.line = Line {}; s.filtered_by(); s.close() }
-        _ => { s.top.line.key(key, mods); s.filtered_by() }
-    }
-}
-
-fn App.filtered_by(mut s: App) {
-    let .Filter { is_name } = s.top.dialog else { return }
-    let typed = s.top.line.text.trim().clone()
-    let over = s.uncover()
-    // Also ".kt" and "*.kt" are fine.
-    s.top.hunt.only = if is_name { typed } else { typed.replace("*", "").replace(".", "") }
-    s.show_matches()
-    s.cover(move over)
-}
-
-pub fn filter_title(is_name: bool) -> str { if is_name { "Filter results by file" } else { "Filter by extension" } }
-
-fn App.open_filter(mut s: App) {
-    let line = Line.of(s.top.hunt.only)
-    s.open(.Filter { is_name: s.top.finds_text() })
-    s.top.line = move line
-}
-
-fn App.open_matches(mut s: App) {
-    let rows = tang.pick.files_of(s.top.filtered())
-    if rows.len() < 2 { return }
-    let dir = s.top.hunt.dir.clone()
-    s.open_picker("Select file", [], .Match)
-    s.top.hunt.dir = dir
-    s.offer(move rows)
-}
-
-/// The list again, without asking ripgrep.
-fn App.show_matches(mut s: App) { if s.top.finds_text() { s.offer_hits() } else { s.search_files() } }
-
-/// The first match in the taken file.
-fn App.go_to_match(mut s: App) {
-    let .Some(file) = s.top.picker.row() else { return }
-    s.close()
-    for k in 0..s.top.picker.rows.len() {
-        if s.top.picker.rows[k].is_head && s.top.picker.rows[k].text == file.text { s.top.picker.at = k; s.top.picker.move_by(1); break }
-    }
-    s.picked_row()
-}
-
-/// The last searches, the older ones with `older`.
-fn App.past_search(mut s: App, older: bool) {
-    if s.searches.is_empty() { return }
-    let to: u64 = match s.top.hunt.past { .None => if older { 0 } else { return }, .Some(i) => if older { std.num.min(i + 1, s.searches.len() - 1) } else { i.saturating_sub(1) } }
-    if s.top.hunt.past == .Some(to) { return }
-    s.top.hunt.past = .Some(to)
-    s.top.line = Line.of(s.searches[to])
-    s.ask_hunt()
 }
 
 fn App.confirm_picker(mut s: App) {
@@ -420,47 +78,6 @@ fn App.confirm_picker(mut s: App) {
     }
 }
 
-fn App.query_changed(mut s: App) {
-    s.top.hunt.past = .None
-    if s.top.finds_text() { s.ask_hunt() } else { s.search_files() }
-}
-
-/// With Cmd, the keys of Kotlin Explorer.
-fn App.picker_command(mut s: App, ch: str) {
-    let (is_file, is_text) = (s.top.finds_files(), s.top.finds_text())
-    match ch {
-        "e" if is_file => s.open_filter()
-        "e" => { let text = s.top.picked_path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
-        "f" if is_text => s.open_filter()
-        "t" if is_text => s.open_matches()
-        "m" if is_text => {
-            s.is_exact = !s.is_exact
-            s.top.hunt.is_exact = s.is_exact
-            s.say(if s.top.hunt.is_exact { "Lines with exactly this text" } else { "Lines with all words, in any order" })
-            s.ask_hunt()
-        }
-        "c" if is_file => {
-            s.top.hunt.shows = tang.finder.Shows { ignored: !s.top.hunt.shows.ignored, ..s.top.hunt.shows }
-            s.ask_hunt()
-        }
-        "n" if is_file => {
-            s.top.hunt.shows = tang.finder.Shows { hidden: !s.top.hunt.shows.hidden, ..s.top.hunt.shows }
-            s.ask_hunt()
-        }
-        "n" if is_text => {
-            let all = !s.top.hunt.shows.hidden
-            s.top.hunt.shows = tang.finder.Shows { hidden: all, ignored: all }
-            s.ask_hunt()
-        }
-        "t" if is_file => {
-            s.top.hunt.dir = s.home.clone()
-            s.top.title = "Find file in ~"
-            s.ask_hunt()
-        }
-        _ => {}
-    }
-}
-
 /// The keys below the search.
 pub fn Layer.pick_keys(l: Layer) -> Vec<(str, str)> {
     if l.dialog is .Pick { use } && use is .Match { return [("↵", "go there"), ("⎋", "back")] }
@@ -469,14 +86,6 @@ pub fn Layer.pick_keys(l: Layer) -> Vec<(str, str)> {
     if l.finds_text() { [("⌃ c", "older search"), ("⌘ t", "jump to file"), ("⌘ f", "filter by file"), ("⌘ m", if l.hunt.is_exact { "all words" } else { "exact" }), ("⌘ n", if shows.hidden { "hide hidden" } else { "show hidden" })] } else {
         [("⌘ c", if shows.ignored { "hide gitignored" } else { "show gitignored" }), ("⌘ n", if shows.hidden { "hide dotfiles" } else { "show dotfiles" }), ("⌘ e", "filter by extension"), ("⌘ t", "search from home")]
     }
-}
-
-/// What limits the list now, else empty.
-pub fn Layer.pick_note(l: Layer) -> str {
-    if !l.hunts() { return "" }
-    if l.hunt.shows_spare && !l.picker.shown.is_empty() { return "No match, these are hidden or ignored" }
-    if !l.hunt.only.is_empty() { return if l.finds_text() { "Only files with ${l.hunt.only}" } else { "Only .${l.hunt.only}" } }
-    if l.hunt.is_exact && l.finds_text() { "Exact text" } else { "" }
 }
 
 fn App.picker_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
@@ -533,64 +142,6 @@ fn App.side_wheel(mut s: App, x: f32, y: f32, dy: f32) {
         s.top.side.files.is_free = true
         s.top.side.files.scroll += dy
     }
-}
-
-// The help.
-
-/// What the app in the pane has, the first group has its name.
-fn App.app_groups(s: App) -> Vec<tang.keys.Group> { if s.program() == .Files && !s.edits() { files_groups() } else { tang.frame.keys(if s.edits() { Program.Editor } else { s.program() }) } }
-
-pub fn App.help(s: App) -> tang.keys.Help {
-    if s.top.dialog is .Keys { first } { return tang.keys.Help { left: tang.keys.after(s.app_groups(), window_groups(), first, s.top.line.text) } }
-    tang.keys.help(window_groups(), s.app_groups(), s.top.line.text)
-}
-
-pub fn App.help_box(s: App) -> ui.Rect {
-    if s.top.dialog is .Keys { first } {
-        // As high as all of its keys, so that it does not jump while someone types.
-        let n = tang.keys.after(s.app_groups(), window_groups(), first, "").len()
-        let h = std.f32.min(84.0 + n.to_f32() * 28.0 + 12.0, s.h - 60.0)
-        return ui.Rect.new(s.w / 4.0, (s.h - h) / 2.0, s.w / 2.0, h)
-    }
-    let w = std.f32.max((s.w - 60.0) * 0.81, 200.0)
-    ui.Rect.new((s.w - w) / 2.0, 30.0, w, std.f32.max(s.h - 60.0, 100.0))
-}
-
-/// The part of the box which scrolls.
-pub fn App.help_view(s: App) -> ui.Rect {
-    let b = s.help_box()
-    ui.Rect.new(b.x + 12.0, b.y + 72.0, b.w - 24.0, b.h - 72.0 - (if s.top.dialog is .Keys(_) { 12.0 } else { 44.0 }))
-}
-
-pub fn rows_h(rows: Vec<tang.keys.Row>) -> f32 {
-    let h: f32 = 0.0
-    for r in rows { h += if r.keys.is_empty() { 32.0 } else { 28.0 } }
-    h
-}
-
-pub fn help_h(h: tang.keys.Help) -> f32 { std.f32.max(rows_h(h.left), rows_h(h.right) + (if h.unbound.is_empty() { 0.0 } else { 90.0 })) }
-
-fn App.help_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
-    match key {
-        .Escape => {
-            // The leader key goes on where it was.
-            if s.top.dialog is .Keys { first } { let before = first.clone(); s.leader = .Waits { first: before } }
-            s.close()
-        }
-        .Up => s.top.scroll_to -= 56.0
-        .Down => s.top.scroll_to += 56.0
-        .Enter => if s.top.line.text.is_empty() { s.top.line = Line.of("enter") }
-        .Tab => s.top.line = Line.of("tab")
-        _ => s.top.line.key(key, mods)
-    }
-}
-
-fn App.settle_help(mut s: App, dt: f32) -> bool {
-    let most = std.f32.max(help_h(s.help()) - s.help_view().h, 0.0)
-    s.top.scroll_to = std.f32.max(std.f32.min(s.top.scroll_to, most), 0.0)
-    if s.top.scroll_to == s.top.scroll { return false }
-    s.top.scroll = tang.pick.glide(s.top.scroll, s.top.scroll_to, dt)
-    true
 }
 
 // The small boxes.
@@ -658,4 +209,82 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
         let (_, tile) = s.sound_box()
         if s.sound.cover_w == 0.0 && inside(ui.Rect.new(tile.x, tile.y, tile.w + 10.0, tile.h + 10.0), x, y) { s.toggle_play() }
     }
+}
+
+fn App.dialog_letter(mut s: App, ch: str) {
+    let copied: Option<(str, str)> = .None
+    match s.top.dialog {
+        .Rename { .. } => s.top.line.type_in(ch)
+        .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
+        .Menu => { if tang.keys.find(MENU, ch) is .Some(does) { s.in_menu(does) }; return }
+        .Help | .Keys(_) => { s.top.line.type_in(ch); s.top.scroll_to = 0.0 }
+        .Transfer { .. } => { s.top.line.type_in(ch); s.target_changed() }
+        .Pick { .. } => { s.top.line.type_in(ch); s.query_changed() }
+        .Filter { .. } => { s.top.line.type_in(ch); s.filtered_by() }
+        .Jump => {
+            // A pasted path is a new one.
+            if ch.len() > 1 && (ch.starts_with("/") || ch.starts_with("~/")) { s.top.line = Line.of(ch) } else { s.top.line.type_in(ch) }
+            s.target_changed()
+        }
+        .Sound => { let key = ch.clone(); s.sound_key(key); return }
+        _ => {}
+    }
+    if copied is .Some((label, value)) {
+        s.close()
+        if label == "Contents" { s.wishes.push(.CopyContents { path: s.panes[s.active].files.path() }) } else {
+            s.say("Copied $value")
+            s.wishes.push(.Copy { text: value })
+        }
+    }
+}
+
+fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    // Like in the file explorer, these move the preview.
+    if s.top.has_side() && mods.ctrl {
+        if s.top.hunts() && s.top.finds_text() && (letter_of(key) == "c" || letter_of(key) == "t") { s.past_search(letter_of(key) == "c"); return }
+        s.top.side.files.line += match letter_of(key) { "c" => -3.0, "t" => 3.0, "v" => -15.0, "m" => 15.0, _ => 0.0 }
+        return
+    }
+    if s.top.dialog is .Transfer { .. } { s.transfer_key(key, mods); return }
+    if s.top.dialog is .Jump { s.jump_key(key, mods); return }
+    if s.top.dialog is .Pick { .. } { s.picker_key(key, mods); return }
+    if s.top.dialog is .Filter { .. } { s.filter_key(key, mods); return }
+    if s.top.has_help() { s.help_key(key, mods); return }
+    if s.top.dialog is .Overwrite { sources, target, is_copy, .. } {
+        let (from, to, copies) = (sources.clone(), target.clone(), is_copy)
+        if key is .Enter {
+            s.close()
+            s.wishes.push(.Transfer { sources: from, target: to, is_copy: copies, overwrites: true })
+        } else if key is .Escape { s.close() }
+        return
+    }
+    if key is .Escape {
+        s.close()
+        return
+    }
+    if key is .Enter {
+        if s.top.dialog is .Sound { return }
+        let was = s.uncover()
+        match was.dialog {
+            .Trash { paths } => s.wishes.push(.Trash { paths })
+            .Restart => s.wishes.push(.Restart)
+            .Rename { from } => {
+                let to = was.line.text.trim().clone()
+                if to.is_empty() || to.contains("/") { s.say("This is no name", true) } else if to != tang.files.last(from) {
+                    s.wishes.push(.Rename { to: tang.files.join(tang.files.parent(from) ?? "/", to), from })
+                }
+            }
+            _ => {}
+        }
+        return
+    }
+    if key is .Space && s.top.dialog is .Sound {
+        s.toggle_play()
+        return
+    }
+    if key is .Tab && s.top.dialog is .Menu {
+        s.in_menu(.Thumbs)
+        return
+    }
+    if s.top.dialog is .Rename { .. } { s.top.line.key(key, mods) }
 }

@@ -1,0 +1,150 @@
+/// The preview of a mail: where its words and frames are, and its links.
+namespace tang.mail
+
+const HINT_LETTERS: str = "CDEGHJKMNOPQRTUVX"
+const TEXT_W: f32 = 680.0
+
+/// A text at its place in the preview.
+pub struct Word { pub x: f32, pub y: f32, pub text: str, pub font: u8, pub color: u32, pub w: f32 }
+/// The preview of a mail as it is drawn, 0, 0 is its corner.
+pub struct Sheet { pub words: Vec<Word> = [], pub frames: Vec<ui.Rect> = [], pub line: f32 = 0.0, pub body: f32 = 0.0, pub page: tang.mail_layout.Page = tang.mail_layout.Page {}, pub h: f32 = 0.0 }
+
+/// Breaks the shown mail into rows. False while the widths of some letters are missing, then it is tried again.
+pub fn State.lay_out(mut s: State) -> bool {
+    let .Some((b, i)) = s.place(s.looks_at) else {
+        s.needs_sheet = false
+        s.sheet = Sheet {}
+        return true
+    }
+    let m = s.boxes[b].mails[i]
+    let left: f32 = 20.0
+    let w = std.f32.max(s.sheet_w - 40.0, 60.0)
+    let out = Sheet {}
+    let y: f32 = 14.0
+    let rows: Vec<(str, str)> = []
+    rows.push(("Von", shown(m.from)))
+    // Only when an answer goes to someone else.
+    if !m.reply_to.is_empty() && (m.from.is_empty() || !std.text.eq_ignore_ascii_case(m.reply_to[0].email, m.from[0].email)) { rows.push(("Antwort", shown(m.reply_to))) }
+    rows.push(("An", shown(m.to)))
+    rows.push(("CC", shown(m.cc)))
+    rows.push(("BCC", shown(m.bcc)))
+    rows.push(("Datum", tang.mail_box.date_long(m.day, m.minute)))
+    let files: Vec<str> = []
+    if s.body is .Some(x) { for f in x.files { files.push(f.name.clone()) } }
+    let doc = if s.body is .Some(x) { if s.is_plain { tang.mail_html.plain(x.plain) } else { x.doc.clone() } } else { tang.mail_html.Doc {} }
+
+    let missing = tang.mail_layout.missing(doc, s.widths)
+    s.widths.missing(tang.mail_layout.TITLE, m.title(), mut missing)
+    for (_, text) in rows { s.widths.missing(tang.mail_layout.PLAIN, text, mut missing) }
+    for f in files { s.widths.missing(tang.mail_layout.PLAIN, f, mut missing); s.widths.missing(tang.mail_layout.BOLD, ending(f), mut missing) }
+    if !missing.is_empty() {
+        s.letters = missing
+        return false
+    }
+
+    let title = m.title()
+    for (from, to) in tang.mail_layout.wrap(title, [tang.mail_layout.Span { to: title.len(), font: tang.mail_layout.TITLE }], w, s.widths) {
+        out.words.push(Word { x: left, y, text: title[from..to].clone(), font: tang.mail_layout.TITLE, color: tang.paint.INK, w })
+        y += 26.0
+    }
+    y += 10.0
+    let label_w: f32 = if files.is_empty() && rows[1].0 != "Antwort" { 60.0 } else { 72.0 }
+    for (label, text) in rows {
+        if text.is_empty() { continue }
+        out.words.push(Word { x: left, y, text: label.clone(), font: tang.mail_layout.PLAIN, color: tang.paint.DIM, w: label_w })
+        for (from, to) in tang.mail_layout.wrap(text, [tang.mail_layout.Span { to: text.len(), font: tang.mail_layout.PLAIN }], w - label_w, s.widths) {
+            let piece = text[from..to].clone()
+            let wide = s.widths.text(tang.mail_layout.PLAIN, piece)
+            out.words.push(Word { x: left + label_w, y, text: piece, font: tang.mail_layout.PLAIN, color: tang.paint.INK, w: w - label_w })
+            // The draw adds how long ago it is behind the last word of this row.
+            if label == "Datum" { out.words.push(Word { x: left + label_w + wide, y, text: "", font: tang.mail_layout.PLAIN, color: tang.paint.DIM, w: 200.0 }) }
+            y += 20.0
+        }
+        y += 8.0
+    }
+    if !files.is_empty() {
+        out.words.push(Word { x: left, y: y + 4.0, text: "Anhang", font: tang.mail_layout.PLAIN, color: tang.paint.DIM, w: label_w })
+        let x = left + label_w
+        for f in files {
+            let end = ending(f)
+            let end_w = if end.is_empty() { 0.0 } else { s.widths.text(tang.mail_layout.BOLD, end) + 6.0 }
+            let chip = std.f32.min(end_w + s.widths.text(tang.mail_layout.PLAIN, f) + 22.0, w - label_w)
+            if x > left + label_w && x + chip > left + w { x = left + label_w; y += 36.0 }
+            out.frames.push(ui.Rect.new(x, y, chip, 28.0))
+            if !end.is_empty() { out.words.push(Word { x: x + 10.0, y: y + 4.0, text: end, font: tang.mail_layout.BOLD, color: 0xFF8904, w: end_w }) }
+            out.words.push(Word { x: x + 10.0 + end_w, y: y + 4.0, text: f.clone(), font: tang.mail_layout.PLAIN, color: tang.paint.INK, w: std.f32.max(chip - end_w - 18.0, 1.0) })
+            x += chip + 8.0
+        }
+        y += 36.0
+    }
+    y += 15.0
+    out.line = y
+    y += 16.0
+    out.body = y
+    out.page = tang.mail_layout.page(doc, std.f32.min(w, TEXT_W), s.widths)
+    out.h = y + out.page.h + 24.0
+    s.sheet = out
+    s.needs_sheet = false
+    s.keep_y()
+    true
+}
+
+fn shown(all: Vec<tang.mail_mime.Address>) -> str {
+    let out = ""
+    for a in all {
+        if !out.is_empty() { out.push(", ") }
+        out.push(a.shown())
+    }
+    out
+}
+fn ending(name: str) -> str {
+    let at = std.text.rfind(name, ".") catch { _ => return "" }
+    let end = name[at + 1..name.len()].clone()
+    if end.is_empty() || end.len() > 5 { "" } else { std.text.ascii_upper_str(end) }
+}
+
+/// The links which are seen: their letters, their place in the box of the preview and their number.
+pub fn State.link_tags(s: State) -> Vec<(str, f32, f32, u64)> {
+    let h = s.preview_box(s.area).h
+    let all: Vec<(f32, f32, u64)> = []
+    let known: Vec<u64> = []
+    let top = s.y - s.sheet.body
+    for r in s.sheet.page.first(top)..s.sheet.page.rows.len() {
+        let row = s.sheet.page.rows[r]
+        let y = row.y - top
+        if y >= h { break }
+        for p in row.pieces {
+            if p.link == 0 || known.contains(p.link) { continue }
+            known.push(p.link)
+            if y >= 0.0 { all.push((20.0 + p.x, y, p.link)) }
+        }
+    }
+    let n = HINT_LETTERS.len()
+    let out: Vec<(str, f32, f32, u64)> = []
+    for i in 0..std.num.min(all.len(), n * n) {
+        let (x, y, link) = all[i]
+        let one = HINT_LETTERS[i % n..i % n + 1].clone()
+        out.push((if all.len() <= n { one } else { "${HINT_LETTERS[i / n..i / n + 1]}$one" }, x, y, link))
+    }
+    out
+}
+fn State.address_of(s: State, link: u64) -> str {
+    let .Some(x) = s.body else { return "" }
+    // The plain text has its own links.
+    if s.is_plain { let d = tang.mail_html.plain(x.plain); return if link >= 1 && link <= d.links.len() { d.links[link - 1].clone() } else { "" } }
+    if link >= 1 && link <= x.doc.links.len() { x.doc.links[link - 1].clone() } else { "" }
+}
+
+fn State.open_link(mut s: State, url: str) -> Vec<tang.frame.Ask> {
+    let low = std.text.ascii_lower_str(url)
+    if low.starts_with("mailto:") {
+        let end = std.text.find(url, "?") catch { _ => url.len() }
+        s.letter = Letter { to: tang.app.Line.of(url[7..std.num.max(end, 7)].clone().replace("%40", "@")), field: 2 }
+        s.dialog = .Write
+        return []
+    }
+    // Only these, a mail must not open files or other apps.
+    if !low.starts_with("https://") && !low.starts_with("http://") { return [tang.frame.fail("This link is not opened: $url")] }
+    s.links.push(url.clone())
+    [tang.frame.say("Opening $url")]
+}

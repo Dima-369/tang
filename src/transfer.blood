@@ -1,0 +1,138 @@
+/// The dialogs with a path in the field: move, copy and the jump to a file.
+namespace tang.app
+
+/// R and S. With `smart` the target is the other pane, else this directory.
+fn App.ask_transfer(mut s: App, is_copy: bool, smart: bool) {
+    let dir = s.panes[s.active].files.dir.clone()
+    let sources: Vec<str> = []
+    for p in s.marked { if (tang.files.parent(p) ?? "") == dir { sources.push(p.clone()) } }
+    if sources.is_empty() && !s.panes[s.active].files.path().is_empty() { sources.push(s.panes[s.active].files.path()) }
+    if sources.is_empty() {
+        s.say("No file selected or marked to ${if is_copy { "copy" } else { "move" }}", true)
+        return
+    }
+    let others: Vec<str> = []
+    for i in 0..s.panes.len() {
+        let there = s.panes[i].files.dir.clone()
+        if smart && i != s.active && s.panes[i].program == .Files && there != dir && !others.contains(there) { others.push(there) }
+    }
+    if others.len() >= 2 {
+        s.open_transfer(sources, is_copy, dir)
+        s.open_picker("Select target directory to ${if is_copy { "copy" } else { "move" }} to", others, .Target)
+        return
+    }
+    s.open_transfer(sources, is_copy, if others.len() == 1 { others[0].clone() } else { dir })
+}
+
+fn App.open_transfer(mut s: App, sources: Vec<str>, is_copy: bool, dir: str) {
+    s.open(.Transfer { sources: sources.clone(), is_copy })
+    s.top.side = Pane { files: Files.new(dir, "") }
+    s.set_target(if dir == "/" { "/" } else { "$dir/" })
+}
+
+/// The path in the field, from now on its directory is shown.
+fn App.set_target(mut s: App, path: str) {
+    s.top.line = Line.of(s.short(path))
+    s.target_changed()
+}
+
+fn App.target_changed(mut s: App) {
+    s.top.side_selected = false
+    let is_jump = s.top.dialog is .Jump
+    let only_dirs = if s.top.dialog is .Transfer { sources, .. } { sources.len() > 1 } else { false }
+    s.wishes.push(.SideList { depth: s.below.len(), path: s.full(s.top.line.text), only_dirs, is_jump })
+}
+
+/// The whole path of `~/Downloads`.
+pub fn App.full(s: App, typed: str) -> str {
+    let t = typed.trim()
+    if t == "~" { s.home.clone() } else if t.starts_with("~/") { "${s.home}${t[1..t.len()]}" } else { t.clone() }
+}
+
+/// The directory or the file of the list goes into the field.
+fn App.take_side(mut s: App) {
+    let path = s.top.side.files.path()
+    if path.is_empty() { return }
+    if s.top.side.files.kind() == .Directory { s.set_target("$path/") } else {
+        s.top.line = Line.of(s.short(path))
+        s.top.side_selected = false
+    }
+}
+
+fn App.confirm_transfer(mut s: App) {
+    let .Transfer { sources, is_copy } = s.top.dialog else { return }
+    let (from, copies) = (sources.clone(), is_copy)
+    let target = if s.top.side_selected && s.top.side.files.kind() == .Directory { "${s.top.side.files.path()}/" } else { s.full(s.top.line.text) }
+    if target.is_empty() || !target.starts_with("/") {
+        s.say(if target.is_empty() { "Target path cannot be empty" } else { "The target needs a full path" }, true)
+        return
+    }
+    s.wishes.push(.Transfer { sources: from, target, is_copy: copies, overwrites: false })
+}
+
+fn App.transfer_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Enter => s.confirm_transfer()
+        .Escape => if s.top.side_selected {
+            s.top.side_selected = false
+            s.top.side.files.pick(0)
+        } else { s.close() }
+        .Up => if s.top.side_selected { if s.top.side.files.at > 0 { s.top.side.files.move_by(-1) } else { s.top.side_selected = false } }
+        .Down => if s.top.side_selected { s.top.side.files.move_by(1) } else if !s.top.side.files.shown.is_empty() { s.top.side_selected = true }
+        .Tab => s.take_side()
+        .Right => if s.top.line.at < s.top.line.text.len() { s.top.line.key(key, mods) } else { s.take_side() }
+        .Left | .Backspace => {
+            s.path_back(key, mods)
+        }
+        _ => {
+            s.top.line.key(key, mods)
+            if key is .Space { s.target_changed() }
+        }
+    }
+}
+
+/// Left behind a slash, or Backspace at the start: the directory above.
+fn App.path_back(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    let at_slash = s.top.line.at > 0 && s.top.line.text.byte(s.top.line.at - 1) == '/' && s.top.line.at == s.top.line.text.len()
+    if (key is .Left && at_slash) || (key is .Backspace && s.top.line.at == 0) {
+        let dir = s.top.side.files.dir.clone()
+        if tang.files.parent(dir) is .Some(up) { s.set_target(if up == "/" { "/" } else { "$up/" }) }
+        return
+    }
+    s.top.line.key(key, mods)
+    if key is .Backspace { s.target_changed() }
+}
+
+fn App.open_jump(mut s: App) {
+    let dir = s.panes[s.active].files.dir.clone()
+    s.open(.Jump)
+    s.top.side = Pane { files: Files.new(dir, "") }
+    s.set_target(if dir == "/" { "/" } else { "$dir/" })
+}
+
+fn App.confirm_jump(mut s: App) {
+    let path = s.top.side.files.path()
+    // Also what is hidden or was typed as a whole.
+    if path.is_empty() { path = s.full(s.top.line.text) }
+    s.close()
+    s.wishes.push(.Show { path })
+}
+
+fn App.jump_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    let n = s.top.side.files.shown.len()
+    match key {
+        .Enter => s.confirm_jump()
+        .Escape => s.close()
+        // From the first to the last and back.
+        .Up => if s.top.side.files.at == 0 { s.top.side.files.pick(n.saturating_sub(1)) } else { s.top.side.files.move_by(-1) }
+        .Down => if s.top.side.files.at + 1 >= n { s.top.side.files.pick(0) } else { s.top.side.files.move_by(1) }
+        .Tab => s.take_side()
+        .Right => if s.top.line.at < s.top.line.text.len() { s.top.line.key(key, mods) } else { s.take_side() }
+        .Left | .Backspace => s.path_back(key, mods)
+        _ => {
+            let before = s.top.line.text.clone()
+            s.top.line.key(key, mods)
+            if before != s.top.line.text { s.target_changed() }
+        }
+    }
+}

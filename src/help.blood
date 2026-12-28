@@ -1,0 +1,58 @@
+/// The keys of the app, all or those after the leader key.
+namespace tang.app
+
+/// What the app in the pane has, the first group has its name.
+fn App.app_groups(s: App) -> Vec<tang.keys.Group> { if s.program() == .Files && !s.edits() { files_groups() } else { tang.frame.keys(if s.edits() { Program.Editor } else { s.program() }) } }
+
+pub fn App.help(s: App) -> tang.keys.Help {
+    if s.top.dialog is .Keys { first } { return tang.keys.Help { left: tang.keys.after(s.app_groups(), window_groups(), first, s.top.line.text) } }
+    tang.keys.help(window_groups(), s.app_groups(), s.top.line.text)
+}
+
+pub fn App.help_box(s: App) -> ui.Rect {
+    if s.top.dialog is .Keys { first } {
+        // As high as all of its keys, so that it does not jump while someone types.
+        let n = tang.keys.after(s.app_groups(), window_groups(), first, "").len()
+        let h = std.f32.min(84.0 + n.to_f32() * 28.0 + 12.0, s.h - 60.0)
+        return ui.Rect.new(s.w / 4.0, (s.h - h) / 2.0, s.w / 2.0, h)
+    }
+    let w = std.f32.max((s.w - 60.0) * 0.81, 200.0)
+    ui.Rect.new((s.w - w) / 2.0, 30.0, w, std.f32.max(s.h - 60.0, 100.0))
+}
+
+/// The part of the box which scrolls.
+pub fn App.help_view(s: App) -> ui.Rect {
+    let b = s.help_box()
+    ui.Rect.new(b.x + 12.0, b.y + 72.0, b.w - 24.0, b.h - 72.0 - (if s.top.dialog is .Keys(_) { 12.0 } else { 44.0 }))
+}
+
+pub fn rows_h(rows: Vec<tang.keys.Row>) -> f32 {
+    let h: f32 = 0.0
+    for r in rows { h += if r.keys.is_empty() { 32.0 } else { 28.0 } }
+    h
+}
+
+pub fn help_h(h: tang.keys.Help) -> f32 { std.f32.max(rows_h(h.left), rows_h(h.right) + (if h.unbound.is_empty() { 0.0 } else { 90.0 })) }
+
+fn App.help_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Escape => {
+            // The leader key goes on where it was.
+            if s.top.dialog is .Keys { first } { let before = first.clone(); s.leader = .Waits { first: before } }
+            s.close()
+        }
+        .Up => s.top.scroll_to -= 56.0
+        .Down => s.top.scroll_to += 56.0
+        .Enter => if s.top.line.text.is_empty() { s.top.line = Line.of("enter") }
+        .Tab => s.top.line = Line.of("tab")
+        _ => s.top.line.key(key, mods)
+    }
+}
+
+fn App.settle_help(mut s: App, dt: f32) -> bool {
+    let most = std.f32.max(help_h(s.help()) - s.help_view().h, 0.0)
+    s.top.scroll_to = std.f32.max(std.f32.min(s.top.scroll_to, most), 0.0)
+    if s.top.scroll_to == s.top.scroll { return false }
+    s.top.scroll = tang.pick.glide(s.top.scroll, s.top.scroll_to, dt)
+    true
+}

@@ -39,7 +39,7 @@ fn App.edit_preview(mut s: App, path: str) {
         s.apps.editor.shown = ""
     }
     s.held.clear()
-    s.apps.editor.open(path)
+    if s.panes[s.active].glance is .Some(g) { s.apps.editor.open_from(path, g.vim.top, g.vim.hidden) } else { s.apps.editor.open(path) }
     s.panes[s.active].files.in_preview = true
 }
 
@@ -138,7 +138,11 @@ fn App.edit_tick(mut s: App, now: u64, dt: f32) -> bool {
     for i in 0..s.panes.len() {
         if s.panes[i].program == .Files && s.panes[i].files.kind() == .Text && s.panes[i].files.in_preview {
             // Closed, so the list has the keys again.
-            if s.edited(i) is .None { s.panes[i].files.in_preview = false } else { kept.push(s.panes[i].files.path()) }
+            if s.edited(i) is .None {
+                s.panes[i].files.in_preview = false
+                // The preview goes on with the same rows.
+                if s.apps.editor.left is .Some((path, top, hidden)) && path == s.panes[i].files.path() { s.panes[i].files.want_from = .Some((top, hidden)) }
+            } else { kept.push(s.panes[i].files.path()) }
         }
         if s.edited(i) is .Some((path, area)) { s.apps.editor.place(path, area) }
     }

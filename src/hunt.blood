@@ -1,0 +1,253 @@
+/// The search for files and texts below a directory, with its filter. ripgrep runs in `src/finder.blood`.
+namespace tang.app
+
+/// So many searches are kept.
+const SEARCHES: u64 = 100
+
+fn Layer.finds_text(l: Layer) -> bool { if l.dialog is .Pick { use } { use is .Text { .. } } else { false } }
+
+/// The words of the search, for ripgrep and for the marks in the preview.
+pub fn Layer.words(l: Layer) -> Vec<str> {
+    let out: Vec<str> = []
+    let typed = l.line.text.clone()
+    if l.hunt.is_exact && l.finds_text() { return if typed.is_empty() { [] } else { [typed] } }
+    for w in std.text.lower(typed).split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    out
+}
+
+fn Layer.finds_files(l: Layer) -> bool { l.dialog is .Pick { use } && use is .File }
+
+/// Below the shown directory, from other apps below home.
+fn App.find_file(mut s: App) {
+    let dir = if s.program() == .Files { s.panes[s.active].files.dir.clone() } else { s.home.clone() }
+    s.open_hunt(dir, .File, tang.finder.Shows { hidden: s.program() == .Files && s.panes[s.active].files.shows_hidden })
+}
+
+fn App.find_text(mut s: App) {
+    let for_agents = s.program() == .Agents
+    let dir = if for_agents { s.apps.agents.dir() } else if s.program() == .Files { s.panes[s.active].files.dir.clone() } else { "" }
+    if dir.is_empty() { s.say("The search in files starts in the file explorer or in a project of the agents", true); return }
+    s.open_hunt(dir, .Text { for_agents }, tang.finder.Shows {})
+}
+
+fn App.open_hunt(mut s: App, dir: str, use: PickUse, shows: tang.finder.Shows) {
+    s.open_picker("${if use is .File { "Find file in" } else { "Find text in" }} ${s.short(dir)}", [], use)
+    s.top.hunt.dir = dir.clone()
+    s.top.hunt.shows = shows
+    // It holds for the next searches too.
+    s.top.hunt.is_exact = s.is_exact
+    s.ask_hunt()
+}
+
+fn App.drop_spare(mut s: App) {
+    s.top.spare = tang.pick.List {}
+    s.top.hunt.has_spare = false
+    s.top.hunt.shows_spare = false
+}
+
+fn App.ask_hunt(mut s: App) {
+    let .Pick { use } = s.top.dialog else { return }
+    s.drop_spare()
+    let is_text = use is .Text { .. }
+    s.asked += 1
+    s.top.hunt.id = s.asked
+    let words = s.top.words()
+    if is_text && (words.is_empty() || s.top.line.text.trim().len() < 2) {
+        // One letter is in nearly all lines.
+        s.top.hunt.is_busy = false
+        s.top.found_hits = []
+        s.offer([])
+        return
+    }
+    s.top.hunt.is_busy = true
+    let (id, dir, shows, is_exact, is_home) = (s.top.hunt.id, s.top.hunt.dir.clone(), s.top.hunt.shows, s.top.hunt.is_exact, s.top.hunt.dir == s.home)
+    s.wishes.push(.Find { job: if is_text { .Text { id, dir, words, is_exact, shows, is_home } } else { .Files { id, dir, shows, is_home } } })
+}
+
+/// What ripgrep has found, also for a search below another dialog.
+pub fn App.found(mut s: App, move done: tang.finder.Done) {
+    let asked = match done { .Files { id, .. } => id, .Text { id, .. } => id }
+    if s.top.hunt.id != asked && !s.below.is_empty() && s.below[s.below.len() - 1].hunt.id == asked {
+        let over = s.uncover()
+        s.found(move done)
+        s.cover(move over)
+        return
+    }
+    match move done {
+        .Files { id, paths, error } => {
+            if id != s.top.hunt.id || !(s.top.dialog is .Pick { .. }) { return }
+            s.top.hunt.is_busy = false
+            if !error.is_empty() { s.say(error, true) }
+            let rows: Vec<tang.pick.Row> = Vec.with_capacity(paths.len())
+            let first = std.Map.new<str, bool>()
+            let start = if s.top.hunt.dir == "/" { "/" } else { "${s.top.hunt.dir}/" }
+            for p in s.recent { if p.starts_with(start) { first.insert(p[start.len()..p.len()].clone(), false) } }
+            for p in paths { if first.contains(p) { first.insert(p.clone(), true) } }
+            // What was used last is on top.
+            for p in s.recent { if p.starts_with(start) && (first.get(p[start.len()..p.len()]) ?? false) { rows.push(tang.pick.Row { text: p[start.len()..p.len()].clone() }) } }
+            for p in paths { if !first.contains(p) { rows.push(tang.pick.Row { text: p.clone() }) } }
+            if s.top.hunt.has_spare {
+                s.top.spare = tang.pick.List { rows: move rows, has_paths: true }
+                s.search_files()
+            } else {
+                s.offer(move rows)
+                s.search_files()
+            }
+        }
+        .Text { id, hits, error } => {
+            if id != s.top.hunt.id || !s.top.finds_text() { return }
+            s.top.hunt.is_busy = false
+            if !error.is_empty() { s.say(error, true) }
+            s.top.found_hits = move hits
+            s.offer_hits()
+        }
+    }
+}
+
+/// The matches which the filter leaves.
+fn Layer.filtered(l: Layer) -> Vec<tang.pick.Hit> {
+    let only = std.text.lower(l.hunt.only)
+    [h.clone() for h in l.found_hits if only.is_empty() || std.text.lower(h.path).contains(only)]
+}
+
+fn App.offer_hits(mut s: App) {
+    let hits = s.top.filtered()
+    s.top.hits = hits.len()
+    s.offer(tang.pick.by_file(hits))
+}
+
+/// Nothing matches, so the hidden and the ignored files are searched too.
+fn App.look_everywhere(mut s: App) {
+    if s.top.hunt.is_busy || s.top.hunt.has_spare || (s.top.hunt.shows.hidden && s.top.hunt.shows.ignored) || s.top.hunt.dir == s.home || !s.top.picker.shown.is_empty() || s.top.line.text.trim().is_empty() { return }
+    s.top.hunt.has_spare = true
+    s.top.hunt.is_busy = true
+    s.asked += 1
+    s.top.hunt.id = s.asked
+    s.wishes.push(.Find { job: .Files { id: s.top.hunt.id, dir: s.top.hunt.dir.clone(), shows: tang.finder.Shows { hidden: true, ignored: true }, is_home: false } })
+}
+
+/// The normal files first, and only without a match among them the others.
+fn App.search_files(mut s: App) {
+    if s.top.hunt.shows_spare {
+        std.mem.swap(mut s.top.picker, mut s.top.spare)
+        s.top.hunt.shows_spare = false
+    }
+    s.search_picker()
+    if !(s.top.dialog is .Pick { use } && use is .File) { return }
+    s.look_everywhere()
+    if s.top.hunt.has_spare && !s.top.hunt.is_busy && s.top.picker.shown.is_empty() {
+        std.mem.swap(mut s.top.picker, mut s.top.spare)
+        s.top.hunt.shows_spare = true
+        s.search_picker()
+    }
+}
+
+pub fn Layer.hunts(l: Layer) -> bool { if l.dialog is .Pick { use } { use is .File || use is .Text { .. } } else { false } }
+
+/// Escape and Enter in the filter. What it leaves is seen while it is typed.
+fn App.filter_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Enter => s.close()
+        .Escape => { s.top.line = Line {}; s.filtered_by(); s.close() }
+        _ => { s.top.line.key(key, mods); s.filtered_by() }
+    }
+}
+
+fn App.filtered_by(mut s: App) {
+    let .Filter { is_name } = s.top.dialog else { return }
+    let typed = s.top.line.text.trim().clone()
+    let over = s.uncover()
+    // Also ".kt" and "*.kt" are fine.
+    s.top.hunt.only = if is_name { typed } else { typed.replace("*", "").replace(".", "") }
+    s.show_matches()
+    s.cover(move over)
+}
+
+pub fn filter_title(is_name: bool) -> str { if is_name { "Filter results by file" } else { "Filter by extension" } }
+
+fn App.open_filter(mut s: App) {
+    let line = Line.of(s.top.hunt.only)
+    s.open(.Filter { is_name: s.top.finds_text() })
+    s.top.line = move line
+}
+
+fn App.open_matches(mut s: App) {
+    let rows = tang.pick.files_of(s.top.filtered())
+    if rows.len() < 2 { return }
+    let dir = s.top.hunt.dir.clone()
+    s.open_picker("Select file", [], .Match)
+    s.top.hunt.dir = dir
+    s.offer(move rows)
+}
+
+/// The list again, without asking ripgrep.
+fn App.show_matches(mut s: App) { if s.top.finds_text() { s.offer_hits() } else { s.search_files() } }
+
+/// The first match in the taken file.
+fn App.go_to_match(mut s: App) {
+    let .Some(file) = s.top.picker.row() else { return }
+    s.close()
+    for k in 0..s.top.picker.rows.len() {
+        if s.top.picker.rows[k].is_head && s.top.picker.rows[k].text == file.text { s.top.picker.at = k; s.top.picker.move_by(1); break }
+    }
+    s.picked_row()
+}
+
+/// The last searches, the older ones with `older`.
+fn App.past_search(mut s: App, older: bool) {
+    if s.searches.is_empty() { return }
+    let to: u64 = match s.top.hunt.past { .None => if older { 0 } else { return }, .Some(i) => if older { std.num.min(i + 1, s.searches.len() - 1) } else { i.saturating_sub(1) } }
+    if s.top.hunt.past == .Some(to) { return }
+    s.top.hunt.past = .Some(to)
+    s.top.line = Line.of(s.searches[to])
+    s.ask_hunt()
+}
+
+fn App.query_changed(mut s: App) {
+    s.top.hunt.past = .None
+    if s.top.finds_text() { s.ask_hunt() } else { s.search_files() }
+}
+
+/// With Cmd, the keys of Kotlin Explorer.
+fn App.picker_command(mut s: App, ch: str) {
+    let (is_file, is_text) = (s.top.finds_files(), s.top.finds_text())
+    match ch {
+        "e" if is_file => s.open_filter()
+        "e" => { let text = s.top.picked_path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
+        "f" if is_text => s.open_filter()
+        "t" if is_text => s.open_matches()
+        "m" if is_text => {
+            s.is_exact = !s.is_exact
+            s.top.hunt.is_exact = s.is_exact
+            s.say(if s.top.hunt.is_exact { "Lines with exactly this text" } else { "Lines with all words, in any order" })
+            s.ask_hunt()
+        }
+        "c" if is_file => {
+            s.top.hunt.shows = tang.finder.Shows { ignored: !s.top.hunt.shows.ignored, ..s.top.hunt.shows }
+            s.ask_hunt()
+        }
+        "n" if is_file => {
+            s.top.hunt.shows = tang.finder.Shows { hidden: !s.top.hunt.shows.hidden, ..s.top.hunt.shows }
+            s.ask_hunt()
+        }
+        "n" if is_text => {
+            let all = !s.top.hunt.shows.hidden
+            s.top.hunt.shows = tang.finder.Shows { hidden: all, ignored: all }
+            s.ask_hunt()
+        }
+        "t" if is_file => {
+            s.top.hunt.dir = s.home.clone()
+            s.top.title = "Find file in ~"
+            s.ask_hunt()
+        }
+        _ => {}
+    }
+}
+
+/// What limits the list now, else empty.
+pub fn Layer.pick_note(l: Layer) -> str {
+    if !l.hunts() { return "" }
+    if l.hunt.shows_spare && !l.picker.shown.is_empty() { return "No match, these are hidden or ignored" }
+    if !l.hunt.only.is_empty() { return if l.finds_text() { "Only files with ${l.hunt.only}" } else { "Only .${l.hunt.only}" } }
+    if l.hunt.is_exact && l.finds_text() { "Exact text" } else { "" }
+}
