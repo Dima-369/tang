@@ -6,7 +6,6 @@ const W: f32 = 1400.0
 const H: f32 = 860.0
 /// The history is saved at most this often.
 const KEEP_NS: u64 = 5_000_000_000
-const BROWSER: str = "Developer/bbrowser/bbrowser"
 
 priv fn on(mut d: tang.paint.Desk, move msg: tang.app.Msg, move cmds: ui.Cmds<tang.app.Msg>) -> ui.Cmds<tang.app.Msg> {
     match msg { .Input { ev } => d.app.input(ev) }
@@ -139,13 +138,6 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                     d.app.say("Copied the contents")
                 }
                 .GoToClipboard => go_to(mut d.app, sh.clipboard_read() ?? "")
-                .Browser => {
-                    let path = "${d.app.home}/$BROWSER"
-                    let ok = tang.mac.Mac.launch(path[0..path.len()]) != 0
-                    d.app.apps.processes.begin("browser", path, [], "")
-                    d.app.apps.processes.end("browser", if ok { 0 } else { 1 })
-                    if !ok { d.app.say("Can not start $path", true) }
-                }
                 .Terminal { dir } => shell.start(mut d, dir, sh)
                 .PasteToTerminal => shell.paste(mut d, sh.clipboard_read() ?? "")
                 .Play { path, permille } => play(mut d.app, path, permille)
@@ -218,7 +210,7 @@ priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.ap
 /// How it was started.
 priv struct Start { root: str = "", is_again: bool = false, goes_on: bool = true, times_frames: bool = false, is_test: bool = false }
 
-priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.tray.Native, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.tray.Native, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "tang", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -253,6 +245,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let live = tang.settings.Live {}
     let chess = tang.chess.serve.Chess.new()
     d.app.apps.chess.offset = d.offset
+    let web = tang.browser.Pages.new()
     let kept_at: u64 = 0
     load(mut d.app)
     let session = ""
@@ -316,6 +309,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if settings.has_menu_bar { d.app.apps.mail.is_open = true }
         changed = follow_sun(mut d, mut sh, settings) || changed
         changed = serve(mut d, settings, mut sh, mut chess, mut links) || changed
+        changed = serve_browser(mut d.app, mut web, mut sh, now) || changed
         changed = tang.agents.serve(mut d.app.apps.agents, mut agents, settings.agents, sh, now) || changed
         // What it has to say after its work, not after a key.
         for ask in std.mem.replace(mut d.app.apps.agents.asks, []) { d.app.do_ask(ask); changed = true }
@@ -350,6 +344,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if script.is_on() && !follow(mut script, std.sys.Clock.now(), mut w, mut d, sh) { break }
     }
     keep_session(d, mut session)
+    web.keep(mut d.app.apps.browser, home)
     tang.editor.host.rescue(d.app.apps.editor, home)
     editor.stop()
     finder.stop()
@@ -395,6 +390,20 @@ priv fn serve(mut d: tang.paint.Desk, settings: tang.settings.Settings, mut sh: 
     changed || has_mail
 }
 
+/// The page is in the pane with the keys, else in the first one with the browser.
+priv fn serve_browser(mut s: tang.app.App, mut web: tang.browser.Pages, mut sh: ui.Window, now: u64) -> bool needs { tang.browser.Web, ui.WindowHost, std.sys.Fs, std.sys.Clock, tang.mac.Mac, tang.mac.Pictures } {
+    let all = areas_of(s, .Browser)
+    let area: Option<ui.Rect> = .None
+    if s.program() == .Browser { area = .Some(s.app_area(s.active)) } else if !all.is_empty() { area = .Some(all[0]) }
+    let asks: Vec<tang.frame.Ask> = []
+    let home = s.home.clone()
+    let at = tang.browser.Where { area, is_covered: s.is_covered(), notes: s.notes_area(), is_dark: !s.look.is_light }
+    let (changed, clicked) = web.serve(mut s.apps.browser, mut sh, home, at, now, mut asks)
+    for ask in asks { s.do_ask(ask) }
+    if clicked && s.program() != .Browser { s.show_app(.Browser) }
+    changed
+}
+
 /// The panes which show an app.
 priv fn areas_of(s: tang.app.App, p: tang.app.Program) -> Vec<ui.Rect> {
     let out: Vec<ui.Rect> = []
@@ -405,7 +414,7 @@ priv fn areas_of(s: tang.app.App, p: tang.app.Program) -> Vec<ui.Rect> {
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.tray.Native } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.tray.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()

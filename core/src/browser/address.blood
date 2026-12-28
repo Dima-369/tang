@@ -1,0 +1,64 @@
+/// What is typed as an address, and the parts of one.
+namespace tang.browser.address
+
+pub fn encoded(text: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for c in std.bytes.of_str(text) {
+        let is_plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == '~'
+        if is_plain { std.text.push_char(mut out, std.text.Char.check(c.to_u32()) ?? '?') } else {
+            let hi = (c / 16).to_u64()
+            let lo = (c % 16).to_u64()
+            out.push("%")
+            out.push(hex[hi..hi + 1])
+            out.push(hex[lo..lo + 1])
+        }
+    }
+    out
+}
+
+/// A whole address, a host, or words for Google.
+pub fn of(typed: str) -> str {
+    let t = typed.trim()
+    if t.contains("://") || t.starts_with("about:") { return t.clone() }
+    if t.starts_with("/") { return "file://${encoded(t).replace("%2F", "/")}" }
+    // A program on this computer has no certificate.
+    if t.starts_with("localhost") || t.starts_with("127.0.0.1") { return "http://$t" }
+    if t.contains(".") && !t.contains(" ") { return "https://$t" }
+    "https://www.google.com/search?q=${encoded(t)}"
+}
+
+/// Of a page of the web, else nothing.
+pub fn host(url: str) -> str {
+    if !url.starts_with("http://") && !url.starts_with("https://") { return "" }
+    let from = (std.text.find(url, "://") catch { _ => return "" }) + 3
+    let to = from
+    while to < url.len() && url.byte(to) != '/' && url.byte(to) != '?' && url.byte(to) != '#' { to += 1 }
+    url[from..to].clone()
+}
+
+/// Without what all have in common.
+pub fn short(url: str) -> str {
+    let out = if url.starts_with("https://") { url[8..url.len()].clone() } else { url.clone() }
+    if out.ends_with("/") { out[0..out.len() - 1].clone() } else { out }
+}
+
+/// For a page which is saved at this time.
+pub fn file_name(url: str, time: str) -> str {
+    let out = ""
+    for c in std.bytes.of_str(host(url)) {
+        let is_plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.'
+        std.text.push_char(mut out, if is_plain { std.text.Char.check(c.to_u32()) ?? '_' } else { '_' })
+    }
+    "${if out.is_empty() { "page" } else { out }}-$time.html"
+}
+
+/// The steps of Chrome.
+const ZOOMS: [u32; 17] = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500]
+
+pub fn zoom_after(percent: u32, is_in: bool) -> u32 {
+    if is_in { for z in ZOOMS { if z > percent { return z } }; return 500 }
+    let out: u32 = 25
+    for z in ZOOMS { if z < percent { out = z } }
+    out
+}

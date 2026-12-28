@@ -20,7 +20,7 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 
 ## Folders
 
-Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
+Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`, `browser`. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
 `frame`, `pictures` what is decoded and kept on the GPU, `settings` the file of the user, `system` all else from macOS (threads, shell, menu bar, saving).
 `core/src` has the same folders for what needs neither a window nor C. A file is named without its folder: `tang.mail.post` is `src/mail/post.blood`,
 its tests are beside it.
@@ -53,6 +53,10 @@ its tests are beside it.
 - Spotify: `core/src/spotify/spotify.blood` (what plays, the AppleScript) and `bridge.blood` (the talk with the extension) are pure, `src/spotify/run.blood`
   has the threads, the socket (`native/spotify.m`, port 5077) and the files in `~/.config/tang/spotify`. `spicetify/tang-bridge.js` is installed with
   `just spotify`, also after a change. For tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
+- The browser: `browser/browser.blood` is pure (tabs, keys, history), `run.blood` has the pages, `native/web.m` the views of WebKit and `native/web/page.js`
+  what runs in every page in its own world (hints, scrolling). A page is a view between the picture of the window and Blood's own view for overlays: only
+  what is drawn with `overlay: true` (`over_all`, `above`, the notifications) is above it, all else is behind it. `App.is_covered` says when the mouse is
+  not for the page. Only the insert mode gives a page the keyboard. The tabs and the history are in `~/.config/tang/browser.json`. Never log in, send or buy anything there for a test.
 - The mail app is split the same way: `mail` (state and input), `keys`, `sheet`, `ask`, `letter`, `folders`.
 
 ## An app beside the files

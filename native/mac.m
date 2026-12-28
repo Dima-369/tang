@@ -160,25 +160,6 @@ int32_t fx_reveal(const uint8_t *path, uint64_t len) {
     }
 }
 
-int32_t fx_launch(const uint8_t *path, uint64_t len) {
-    @autoreleasepool {
-        static NSMutableDictionary<NSURL *, NSTask *> *started;
-        if (!started) started = [NSMutableDictionary new];
-        NSURL *url = url_of(path, len);
-        if (!url || ![NSFileManager.defaultManager isExecutableFileAtPath:url.path]) return 0;
-        NSTask *old = started[url];
-        if (old.isRunning) {
-            NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:old.processIdentifier];
-            return [app activateWithOptions:NSApplicationActivateAllWindows];
-        }
-        NSTask *task = [NSTask new];
-        task.executableURL = url;
-        if (![task launchAndReturnError:nil]) return 0;
-        started[url] = task;
-        return 1;
-    }
-}
-
 static dispatch_queue_t transfers(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;

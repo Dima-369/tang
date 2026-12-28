@@ -1,0 +1,83 @@
+namespace tang.browser
+
+const AREA: ui.Rect = ui.Rect { x: 0.0, y: 32.0, w: 1000.0, h: 600.0 }
+
+priv fn typed(mut s: State, text: str) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 }, AREA) }
+priv fn pressed(mut s: State, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Key { key, repeat: false }, x: 0.0, y: 0.0, rect: AREA, mods, time_ns: 0 }, AREA) }
+
+test "an address opens a tab, the next one lies beside it, and a closed one comes back" {
+    let s = State.new()
+    let _ = typed(mut s, "l")
+    assert s.takes_text() && s.covers()
+    let _ = typed(mut s, "a.de")
+    let _ = pressed(mut s, .Enter)
+    assert s.tabs.len() == 1 && s.tabs[0].url == "https://a.de" && s.dialog is .Nothing && !s.takes_text()
+    let _ = typed(mut s, "o")
+    let _ = typed(mut s, "b.de")
+    let _ = pressed(mut s, .Enter)
+    assert s.tabs.len() == 2 && s.at == 1
+    let _ = typed(mut s, "h")
+    assert s.at == 0
+    let _ = typed(mut s, "x")
+    assert s.tabs.len() == 1 && s.tabs[0].url == "https://b.de"
+    let _ = typed(mut s, "X")
+    assert s.tabs.len() == 2 && s.tabs[s.at].url == "https://a.de"
+}
+
+test "a visited page is found by its title, Cmd Enter searches what was typed" {
+    let s = State.new()
+    s.visited("https://ferry.example/times", "")
+    s.titled("https://ferry.example/times", "Departures")
+    s.visited("https://ferry.example/times", "")
+    assert s.seen.len() == 1 && s.seen[0].count == 2 && s.seen[0].title == "Departures"
+    let _ = typed(mut s, "o")
+    let _ = typed(mut s, "depart")
+    let _ = pressed(mut s, .Enter)
+    assert s.tabs[0].url == "https://ferry.example/times"
+    let _ = typed(mut s, "o")
+    let _ = typed(mut s, "depart")
+    let _ = pressed(mut s, .Enter, ui.Mods { cmd: true })
+    assert s.tabs[1].url == "https://www.google.com/search?q=depart"
+}
+
+test "a held key scrolls until it is released" {
+    let s = State.new()
+    s.open("https://a.de")
+    s.wishes.clear()
+    let _ = typed(mut s, "t")
+    let _ = typed(mut s, "t")
+    assert s.wishes == [Wish.Script { js: "tang.hold(1100)", what: .Nothing }]
+    s.wishes.clear()
+    let _ = s.input(ui.InputEvent { kind: .KeyUp { key: .Char { ch: 't' } }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 }, AREA)
+    assert s.wishes == [Wish.Script { js: "tang.hold(0)", what: .Nothing }]
+}
+
+test "the letters of a hint go to the page, a field starts the insert mode and Escape leaves it" {
+    let s = State.new()
+    s.open("https://a.de")
+    let _ = typed(mut s, "u")
+    let _ = s.answered(.Hints, "open")
+    assert s.mode == .Hints && s.takes_text()
+    s.wishes.clear()
+    let _ = typed(mut s, "a")
+    assert s.wishes == [Wish.Script { js: "tang.pick(\"a\", false)", what: .Pick }]
+    let _ = s.answered(.Pick, "edit")
+    assert s.mode == .Insert
+    let _ = pressed(mut s, .Escape)
+    assert s.mode == .Normal
+    let _ = s.answered(.Pick, "tab https://b.de")
+    assert s.tabs.len() == 2 && s.at == 0
+}
+
+test "the zoom and the dark mode belong to the site, and all of it is kept" {
+    let s = State.new()
+    s.open("https://a.de/x")
+    let _ = pressed(mut s, .Char { ch: '+' }, ui.Mods { ctrl: true })
+    let _ = typed(mut s, "d")
+    assert s.zoom("https://a.de/y") == 110 && s.zoom("https://b.de") == 100 && s.is_light_site("https://a.de")
+    s.written("tab ${s.tabs[0].id}", "Mine\n")
+    let text = std.json.encode(s.memory())
+    let next = State.new()
+    next.resume(std.json.decode<Memory>(text)?)
+    assert next.tabs[0].label() == "Mine" && next.zoom("https://a.de") == 110 && next.is_light_site("https://a.de") && next.tabs[0].view == 0
+}

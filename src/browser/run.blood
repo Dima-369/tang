@@ -1,0 +1,223 @@
+/// The pages of the browser app, `native/web.h`. WebKit has its own processes, so nothing here waits.
+namespace tang.browser
+
+pub extern service Web {
+    fn attach() -> i32 = "fx_web_attach"
+    fn open() -> u32 = "fx_web_open"
+    fn close(tab: u32) = "fx_web_close"
+    fn load(tab: u32, url: [u8]) -> i32 = "fx_web_load"
+    fn go(tab: u32, to: i32) = "fx_web_go"
+    fn show(tab: u32, x: f32, y: f32, w: f32, h: f32) = "fx_web_show"
+    fn cover(all: i32, x: f32, y: f32, w: f32, h: f32) = "fx_web_cover"
+    fn keyboard(tab: u32, on: i32) = "fx_web_keyboard"
+    fn zoom(tab: u32, by: f32) = "fx_web_zoom"
+    fn dark(tab: u32, on: i32) = "fx_web_dark"
+    fn find(tab: u32, text: [u8], is_back: i32) = "fx_web_find"
+    fn inspect(tab: u32) = "fx_web_inspect"
+    fn eval(tab: u32, request: u64, js: [u8]) = "fx_web_eval"
+    fn state(tab: u32, mut ways: u32) -> f32 = "fx_web_state"
+    fn icon(tab: u32, url: [u8]) = "fx_web_icon"
+    fn next(mut out: [u8], mut len: u64, mut tab: u32, mut request: u64, mut code: i32) -> i32 = "fx_web_next"
+}
+
+@derive(Copy, Eq)
+priv enum Kind { Nothing, Url, Title, Loading, Loaded, Failed, NewTab, Answer, Escape, Command, Clicked, Edit, Icon }
+const KINDS: [Kind; 13] = [.Nothing, .Url, .Title, .Loading, .Loaded, .Failed, .NewTab, .Answer, .Escape, .Command, .Clicked, .Edit, .Icon]
+
+const KEEP_NS: u64 = 3_000_000_000
+const ICON_EDGE: u64 = 32
+
+pub fn Pages.new() -> Pages { Pages {} }
+
+pub struct Pages {
+    priv is_on: bool = false
+    priv room: Vec<u8> = Vec.filled(65_536, 0u8)
+    /// What the scripts are for whose answers are still to come.
+    priv asked: Vec<(u64, What)> = []
+    priv last: u64 = 0
+    priv kept_at: u64 = 0
+    priv is_dark: bool = false
+}
+
+/// What the window says about the place of the app.
+pub struct Where {
+    /// Nothing when no pane shows it.
+    pub area: Option<ui.Rect>
+    /// Something of the window lies over the page and gets the mouse, all over it or only here.
+    pub is_covered: bool
+    pub notes: ui.Rect
+    pub is_dark: bool
+}
+
+fn path(home: str) -> str { "${tang.store.dir(home)}/browser.json" }
+
+pub fn Pages.keep(_p: Pages, mut s: State, home: str) needs { std.sys.Fs, tang.mac.Mac } {
+    if !s.is_dirty { return }
+    s.is_dirty = false
+    let _ = tang.store.save(path(home), std.json.encode(s.memory()))
+}
+
+priv fn Pages.eval(mut p: Pages, view: u32, js: str, what: What) needs { Web } {
+    p.last += 1
+    if what != .Nothing { p.asked.push((p.last, what)) }
+    let script = "return $js"
+    Web.eval(view, p.last, script[0..script.len()])
+}
+
+priv fn dress(p: Pages, s: State, t: Tab) needs { Web } {
+    Web.zoom(t.view, s.zoom(t.url).to_f32() / 100.0)
+    Web.dark(t.view, if p.is_dark && !tang.browser.address.host(t.url).is_empty() && !s.is_light_site(t.url) { 1 } else { 0 })
+}
+
+/// A tab gets its page when it is shown the first time, so many tabs do not make the start slow.
+priv fn begin(p: Pages, mut s: State) needs { Web } {
+    if s.at >= s.tabs.len() || s.tabs[s.at].view != 0 { return }
+    s.tabs[s.at].view = Web.open()
+    dress(p, s, s.tabs[s.at])
+    let url = s.tabs[s.at].url.clone()
+    load(mut s, s.at, url)
+}
+
+priv fn load(mut s: State, k: u64, url: str) needs { Web } {
+    s.tabs[k].url = url.clone()
+    s.tabs[k].error = ""
+    if Web.load(s.tabs[k].view, url[0..url.len()]) == 0 { s.tabs[k].error = "This is no address: $url" }
+}
+
+priv fn fulfil(mut p: Pages, mut s: State, mut sh: ui.Window) -> bool needs { Web, ui.WindowHost } {
+    if s.wishes.is_empty() { return false }
+    for wish in std.mem.replace(mut s.wishes, []) {
+        if wish is .Close { view, icon } {
+            if view != 0 { Web.close(view) }
+            if icon != ui.ImageId.none() { sh.release_image(icon) }
+            continue
+        }
+        let .Some(t) = s.tab() else { continue }
+        if t.view == 0 { continue }
+        match wish {
+            .Load { url } => { let k = s.at; load(mut s, k, url) }
+            .Go { to } => { s.tabs[s.at].error = ""; Web.go(t.view, to) }
+            .Script { js, what } => p.eval(t.view, js, what)
+            .Keyboard { on } => Web.keyboard(t.view, if on { 1 } else { 0 })
+            .Zoom | .Dark => for one in s.tabs { if one.view != 0 { dress(p, s, one) } }
+            .Find { is_back } => Web.find(t.view, s.find[0..s.find.len()], if is_back { 1 } else { 0 })
+            .Inspect => Web.inspect(t.view)
+            .Close { .. } => {}
+        }
+    }
+    true
+}
+
+priv fn save_page(s: State, html: str, home: str) -> tang.frame.Ask needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac } {
+    let wall = std.time.Timestamp { ns: std.time.wall_ns() }
+    let t = std.time.local(wall) catch { _ => std.time.utc(wall) }
+    let time = "${t.date}_${t.time.hour.to_i64()}-${t.time.minute.to_i64()}-${t.time.second.to_i64()}"
+    let name = tang.browser.address.file_name(if s.tab() is .Some(x) { x.url.clone() } else { "" }, time)
+    if tang.store.save("$home/Downloads/$name", html) { tang.frame.say("Saved the page as ~/Downloads/$name") } else { tang.frame.fail("Could not save the page in ~/Downloads") }
+}
+
+/// What the pages say. True when something has to be drawn, `clicked` when someone clicked into the page.
+priv fn hear(mut p: Pages, mut s: State, mut sh: ui.Window, home: str, mut asks: Vec<tang.frame.Ask>, mut clicked: bool) -> bool needs { Web, ui.WindowHost, std.sys.Fs, std.sys.Clock, tang.mac.Mac } {
+    let any = false
+    loop {
+        let (len, view, request, code): (u64, u32, u64, i32) = (0, 0, 0, 0)
+        let n = {
+            let out: [u8] = p.room.slice_mut(0, p.room.len())
+            Web.next(mut out, mut len, mut view, mut request, mut code)
+        }
+        if n <= 0 || n.to_u64() >= KINDS.len() { return any }
+        if len > p.room.len() { p.room.resize_u8(len, 0u8); continue }
+        any = true
+        let kind = KINDS[n.to_u64()]
+        let .Some(k) = s.index(view) else { continue }
+        let text = if kind == .Icon { "" } else { std.text.from_utf8_lossy(p.room[0..len]) }
+        match kind {
+            // WebKit shows an empty page when an address can not be opened.
+            .Url => if !text.is_empty() && text != s.tabs[k].url && (text != "about:blank" || s.tabs[k].url.is_empty()) {
+                s.tabs[k].url = text.clone()
+                s.is_dirty = true
+                dress(p, s, s.tabs[k])
+            }
+            .Title => if !text.is_empty() {
+                s.tabs[k].title = text.clone()
+                s.tabs[k].has_page = true
+                s.is_dirty = true
+                let url = s.tabs[k].url.clone()
+                s.titled(url, text)
+            }
+            .Loading => { s.tabs[k].is_loading = true; s.tabs[k].progress = 0.0; s.tabs[k].error = ""; if k == s.at && s.mode == .Hints { s.mode = .Normal } }
+            .Loaded => {
+                s.tabs[k].is_loading = false
+                s.tabs[k].has_page = true
+                let (url, title) = (s.tabs[k].url.clone(), s.tabs[k].title.clone())
+                if s.tabs[k].error.is_empty() && url != s.tabs[k].noted { s.tabs[k].noted = url.clone(); s.visited(url, title) }
+                p.eval(view, "tang.icon()", .Icon)
+            }
+            .Failed => { s.tabs[k].is_loading = false; s.tabs[k].error = text }
+            .NewTab => s.open(text, true)
+            .Answer => {
+                let what: What = .Nothing
+                for i in 0..p.asked.len() { if p.asked[i].0 == request { what = p.asked[i].1; let _ = try p.asked.remove(i); break } }
+                if code == 0 { if what == .Save { asks.push(tang.frame.fail("Could not save the page")) }; if s.mode == .Hints { s.mode = .Normal }; continue }
+                match what {
+                    .Save => asks.push(save_page(s, text, home))
+                    .Icon => if !text.is_empty() && text != s.tabs[k].icon_url { s.tabs[k].icon_url = text.clone(); Web.icon(view, text[0..text.len()]) }
+                    _ => if k == s.at { asks.append_move(s.answered(what, text)) }
+                }
+            }
+            .Escape => s.leave()
+            .Command => asks.append_move(s.command(text))
+            .Clicked => { clicked = true; if s.dialog is .Find { s.dialog = .Nothing } }
+            .Edit => if k == s.at { s.mode = .Insert; Web.keyboard(view, 1) }
+            .Icon => {
+                let old = s.tabs[k].icon
+                s.tabs[k].icon = if len == ICON_EDGE * ICON_EDGE * 4 { sh.upload_image(p.room[0..len], ICON_EDGE, ICON_EDGE) } else { ui.ImageId.none() }
+                if old != ui.ImageId.none() { sh.release_image(old) }
+            }
+            .Nothing => {}
+        }
+    }
+}
+
+/// In every round. True when something has to be drawn, and true when the pane of the page has to get the keys.
+pub fn Pages.serve(mut p: Pages, mut s: State, mut sh: ui.Window, home: str, at: Where, now: u64, mut asks: Vec<tang.frame.Ask>) -> (bool, bool) needs { Web, ui.WindowHost, std.sys.Fs, std.sys.Clock, tang.mac.Mac, tang.mac.Pictures } {
+    let changed = false
+    if !p.is_on {
+        // Who does not use it does not pay for it.
+        if at.area is .None { return (false, false) }
+        p.is_on = true
+        let _ = Web.attach()
+        let data = std.sys.Fs.read(path(home)) catch { _ => [] }
+        if !data.is_empty() {
+            let kept = std.json.decode<Memory>(std.text.from_utf8_lossy(data)) catch { _ => { asks.push(tang.frame.fail("The tabs of the browser can not be read, ${path(home)} is broken")); Memory { tabs: [], at: 0, hides_tabs: false, seen: [], zooms: [], light: [] } } }
+            s.resume(kept)
+        }
+        for k in 0..ICONS {
+            let made = tang.mac.svg(svg(k), if k == BIG_GLOBE { 192 } else { 32 })
+            s.icons.push(if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() })
+        }
+        changed = true
+    }
+    if p.is_dark != at.is_dark { p.is_dark = at.is_dark; for t in s.tabs { if t.view != 0 { dress(p, s, t) } } }
+    if at.area is .Some(_) { begin(p, mut s) }
+    changed = fulfil(mut p, mut s, mut sh) || changed
+    let clicked = false
+    changed = hear(mut p, mut s, mut sh, home, mut asks, mut clicked) || changed
+    // A page can have closed or opened one.
+    if at.area is .Some(_) { begin(p, mut s) }
+    changed = fulfil(mut p, mut s, mut sh) || changed
+    for k in 0..s.tabs.len() {
+        if s.tabs[k].view == 0 || (k != s.at && !s.tabs[k].is_loading) { continue }
+        let ways: u32 = 0
+        s.tabs[k].progress = Web.state(s.tabs[k].view, mut ways)
+        s.tabs[k].can_back = ways & 1 != 0
+        s.tabs[k].can_forward = ways & 2 != 0
+    }
+    let page = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    let view: u32 = 0
+    if at.area is .Some(area) { if s.tab() is .Some(t) { if t.error.is_empty() && t.has_page { page = s.places(area).page; view = t.view } } }
+    Web.show(view, page.x, page.y, page.w, page.h)
+    Web.cover(if at.is_covered || s.covers() { 1 } else { 0 }, at.notes.x, at.notes.y, at.notes.w, at.notes.h)
+    if now - p.kept_at > KEEP_NS { p.kept_at = now; p.keep(mut s, home) }
+    (changed, clicked)
+}

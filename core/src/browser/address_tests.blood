@@ -1,0 +1,17 @@
+namespace tang.browser.address
+
+test "an address is opened and words are searched" {
+    assert of("example.com") == "https://example.com" && of(" example.com/a b ") == "https://www.google.com/search?q=example.com%2Fa%20b"
+    assert of("localhost:3000/x") == "http://localhost:3000/x" && of("about:blank") == "about:blank" && of("http://a.b") == "http://a.b"
+    assert of("fähre marokko") == "https://www.google.com/search?q=f%C3%A4hre%20marokko" && of("/tmp/a b.html") == "file:///tmp/a%20b.html"
+}
+
+test "the parts of an address" {
+    assert host("https://news.example.com:80/a?b") == "news.example.com:80" && host("https://a.de?x") == "a.de" && host("about:blank") == "" && host("file:///a") == ""
+    assert short("https://a.de/") == "a.de" && short("http://a.de/b") == "http://a.de/b"
+    assert file_name("https://a.de:80/x", "2026") == "a.de_80-2026.html" && file_name("about:blank", "2026") == "page-2026.html"
+}
+
+test "the zoom has steps and ends" {
+    assert zoom_after(100, true) == 110 && zoom_after(100, false) == 90 && zoom_after(500, true) == 500 && zoom_after(25, false) == 25 && zoom_after(105, true) == 110
+}

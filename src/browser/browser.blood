@@ -1,0 +1,509 @@
+/// The browser app: tabs, keys and dialogs like in Kotlin Explorer. Pure, `run.blood` has the pages of WebKit.
+namespace tang.browser
+
+pub const SIDE_W: f32 = 230.0
+pub const ROW_H: f32 = 32.0
+pub const ADDRESS_H: f32 = 26.0
+const EDGE: f32 = 6.0
+/// So many addresses are remembered.
+const MOST_SEEN: u64 = 3_000
+const MOST_CLOSED: u64 = 30
+/// Points in a second while a key is held.
+const SPEED: i64 = 1_100
+const FAST: i64 = 3_300
+
+pub struct Tab {
+    pub id: u64
+    /// Of WebKit, 0 until it is shown the first time.
+    pub view: u32 = 0
+    pub url: str
+    pub title: str = ""
+    /// Given by hand, it stays when the page changes.
+    pub name: str = ""
+    pub is_loading: bool = false
+    pub progress: f32 = 0.0
+    pub can_back: bool = false
+    pub can_forward: bool = false
+    pub icon: ui.ImageId = ui.ImageId.none()
+    pub icon_url: str = ""
+    pub error: str = ""
+    /// Before its first page it would only be white.
+    pub has_page: bool = false
+    /// The last address which is in the history.
+    pub noted: str = ""
+}
+
+pub fn Tab.label(t: Tab) -> str {
+    if !t.name.is_empty() { return t.name.clone() }
+    if !t.title.is_empty() { return t.title.clone() }
+    if t.url.is_empty() { "New tab" } else { tang.browser.address.short(t.url) }
+}
+
+@derive(Copy, Eq)
+pub enum Mode { Normal, Insert, Hints }
+
+@derive(Eq)
+pub enum Dialog { Nothing, Address { in_new: bool }, Find }
+
+/// What an answer of a page is for.
+@derive(Copy, Eq)
+pub enum What { Nothing, Hints, Pick, Count, Save, Icon }
+
+/// What `run.blood` does with the shown page.
+@derive(Eq)
+pub enum Wish {
+    Load { url: str }
+    Go { to: i32 }
+    Script { js: str, what: What }
+    Keyboard { on: bool }
+    Zoom
+    Dark
+    Find { is_back: bool }
+    Inspect
+    Close { view: u32, icon: ui.ImageId }
+}
+
+@derive(std.Json)
+pub struct Seen { url: str, title: str, @std.Json(default: true) count: u64 }
+
+@derive(std.Json)
+pub struct Kept { url: str, @std.Json(default: true) title: str, @std.Json(default: true) name: str }
+
+@derive(std.Json)
+pub struct Zoom { host: str, percent: u32 }
+
+/// The file. What was visited is private, so only the user can read it.
+@derive(std.Json)
+pub struct Memory {
+    @std.Json(default: true) tabs: Vec<Kept>,
+    @std.Json(default: true) at: u64,
+    @std.Json(default: true) hides_tabs: bool,
+    @std.Json(default: true) seen: Vec<Seen>,
+    @std.Json(default: true) zooms: Vec<Zoom>,
+    /// The hosts which stay light.
+    @std.Json(default: true) light: Vec<str>,
+}
+
+pub struct State {
+    pub tabs: Vec<Tab> = []
+    pub at: u64 = 0
+    pub mode: Mode = .Normal
+    pub dialog: Dialog = .Nothing
+    pub line: tang.app.Line = tang.app.Line {}
+    pub list: tang.pick.List = tang.pick.List {}
+    /// What is found in the page, and how often.
+    pub find: str = ""
+    pub found: Option<u64> = .None
+    pub hides_tabs: bool = false
+    pub wishes: Vec<Wish> = []
+    pub closed: Vec<Kept> = []
+    pub seen: Vec<Seen> = []
+    pub zooms: Vec<Zoom> = []
+    pub light: Vec<str> = []
+    pub is_dirty: bool = false
+    /// The key which scrolls.
+    pub held: str = ""
+    pub icons: Vec<ui.ImageId> = []
+    pub now: u64 = 0
+    /// The tabs on the left.
+    pub scroll: f32 = 0.0
+    pub goal: f32 = 0.0
+    last: u64 = 0
+}
+
+pub fn State.new() -> State { State {} }
+
+pub fn State.tab(s: State) -> Option<Tab> { if s.at < s.tabs.len() { .Some(s.tabs[s.at].clone()) } else { .None } }
+pub fn State.index(s: State, view: u32) -> Option<u64> { for i in 0..s.tabs.len() { if s.tabs[i].view == view && view != 0 { return .Some(i) } }; .None }
+
+pub struct Places { pub side: ui.Rect, pub address: ui.Rect, pub page: ui.Rect }
+
+pub fn State.places(s: State, area: ui.Rect) -> Places {
+    // Without room for both the page is more important.
+    let w = if s.hides_tabs || area.w < 480.0 { 0.0f32 } else { SIDE_W }
+    Places {
+        side: ui.Rect.new(area.x, area.y, w, area.h), address: ui.Rect.new(area.x + w, area.y, area.w - w, ADDRESS_H)
+        page: ui.Rect.new(area.x + w, area.y + ADDRESS_H, area.w - w, std.f32.max(area.h - ADDRESS_H, 1.0))
+    }
+}
+
+// The zoom and the dark mode of a site.
+
+pub fn State.zoom(s: State, url: str) -> u32 {
+    let host = tang.browser.address.host(url)
+    for z in s.zooms { if z.host == host { return z.percent } }
+    100
+}
+pub fn State.is_light_site(s: State, url: str) -> bool { s.light.contains(tang.browser.address.host(url)) }
+
+fn State.set_zoom(mut s: State, percent: u32) -> Vec<tang.frame.Ask> {
+    let .Some(t) = s.tab() else { return [] }
+    let host = tang.browser.address.host(t.url)
+    if host.is_empty() { return [tang.frame.fail("Only the pages of a site have a zoom")] }
+    let next: Vec<Zoom> = []
+    for z in s.zooms { if z.host != host { next.push(z.clone()) } }
+    if percent != 100 { next.push(Zoom { host: host.clone(), percent }) }
+    s.zooms = next
+    s.is_dirty = true
+    s.wishes.push(.Zoom)
+    [tang.frame.say("Zoom $percent %")]
+}
+
+// The tabs.
+
+fn State.page_goes(mut s: State) {
+    s.mode = .Normal
+    s.held = ""
+    s.found = .None
+    if s.dialog is .Find { s.dialog = .Nothing }
+}
+
+pub fn State.open(mut s: State, url: str, is_behind: bool = false) {
+    s.last += 1
+    let k = if s.tabs.is_empty() { 0 } else { s.at + 1 }
+    let _ = try s.tabs.insert(k, Tab { id: s.last, url: url.clone(), title: "", name: "" })
+    if !is_behind || s.tabs.len() == 1 { s.pick(k) }
+    s.is_dirty = true
+}
+
+fn State.pick(mut s: State, k: u64) {
+    if s.mode == .Insert { s.wishes.push(.Keyboard { on: false }) }
+    if s.mode == .Hints { s.wishes.push(.Script { js: "tang.clear()", what: .Nothing }) }
+    s.page_goes()
+    s.at = k
+    s.is_dirty = true
+}
+
+fn State.close_tab(mut s: State, k: u64) {
+    if k >= s.tabs.len() { return }
+    let t = s.tabs[k].clone()
+    if k == s.at { if s.mode == .Insert { s.wishes.push(.Keyboard { on: false }) }; s.page_goes() }
+    if !t.url.is_empty() { s.closed.push(Kept { url: t.url.clone(), title: t.title.clone(), name: t.name.clone() }) }
+    if s.closed.len() > MOST_CLOSED { let _ = try s.closed.remove(0) }
+    s.wishes.push(.Close { view: t.view, icon: t.icon })
+    let _ = try s.tabs.remove(k)
+    if s.at > k || s.at >= s.tabs.len() { s.at = s.at.saturating_sub(1) }
+    s.is_dirty = true
+}
+
+pub fn State.visited(mut s: State, url: str, title: str) {
+    if !url.starts_with("http") { return }
+    let one = Seen { url: url.clone(), title: title.clone(), count: 1 }
+    for k in 0..s.seen.len() {
+        if s.seen[k].url == url {
+            one.count += s.seen[k].count
+            if title.is_empty() { one.title = s.seen[k].title.clone() }
+            let _ = try s.seen.remove(k)
+            break
+        }
+    }
+    let _ = try s.seen.insert(0, one)
+    if s.seen.len() > MOST_SEEN { s.seen.truncate(MOST_SEEN) }
+    s.is_dirty = true
+}
+
+/// A page gives its title after its address, and changes it while it is shown.
+pub fn State.titled(mut s: State, url: str, title: str) {
+    for k in 0..s.seen.len() { if s.seen[k].url == url { if s.seen[k].title != title { s.seen[k].title = title.clone(); s.is_dirty = true }; return } }
+}
+
+pub fn State.memory(s: State) -> Memory {
+    Memory { tabs: [Kept { url: t.url.clone(), title: t.title.clone(), name: t.name.clone() } for t in s.tabs], at: s.at, hides_tabs: s.hides_tabs, seen: s.seen.clone(), zooms: s.zooms.clone(), light: s.light.clone() }
+}
+
+pub fn State.resume(mut s: State, m: Memory) {
+    for t in m.tabs { s.last += 1; s.tabs.push(Tab { id: s.last, url: t.url.clone(), title: t.title.clone(), name: t.name.clone() }) }
+    s.at = std.num.min(m.at, s.tabs.len().saturating_sub(1))
+    s.hides_tabs = m.hides_tabs
+    s.seen = m.seen.clone()
+    s.zooms = m.zooms.clone()
+    s.light = m.light.clone()
+}
+
+// The keys.
+
+@derive(Copy, Eq)
+pub enum Does {
+    Address, NewTab, Close, Reopen, Next, Before, Name, Sidebar, Inspect, Back, Forward, Reload, Hints, Insert, Copy, Outside, Dark, Save, Find, Areas, Out, In, Plain, Up, Down, More, Less, Top, Bottom
+}
+
+const TABS: [tang.keys.Key<Does>; 10] = [
+    tang.keys.Key { on: "l", text: "Go to an address or Google it, in this tab", does: .Address },
+    tang.keys.Key { on: "o", text: "Go to an address or Google it, in a new tab", does: .NewTab },
+    tang.keys.Key { on: "x", text: "Close tab", does: .Close },
+    tang.keys.Key { on: "X", text: "Reopen the last closed tab", does: .Reopen, also: "F" },
+    tang.keys.Key { on: "n", text: "Next tab", does: .Next, also: "⌘ ⌥ →" },
+    tang.keys.Key { on: "h", text: "Previous tab", does: .Before, also: "⌘ ⌥ ←" },
+    tang.keys.Key { on: "a", text: "Name the tab, empty for the title of the page", does: .Name },
+    tang.keys.Key { on: "⌘ s", text: "Hide or show the tabs on the left", does: .Sidebar },
+    tang.keys.Key { on: "⌘ i", text: "Web inspector of the page", does: .Inspect },
+    tang.keys.Key { on: "⌘ l", text: "", does: .Address },
+]
+
+const PAGE: [tang.keys.Key<Does>; 21] = [
+    tang.keys.Key { on: "g", text: "Back", does: .Back },
+    tang.keys.Key { on: "r", text: "Forward", does: .Forward },
+    tang.keys.Key { on: "⌘ r", text: "Reload", does: .Reload },
+    tang.keys.Key { on: "u", text: "Show link hints, with Shift the link opens in a new tab", does: .Hints },
+    tang.keys.Key { on: "i", text: "Insert mode: the keys go to the page, esc leaves it", does: .Insert },
+    tang.keys.Key { on: "j", text: "Copy address", does: .Copy },
+    tang.keys.Key { on: "f", text: "Open the page in the default browser of macOS", does: .Outside },
+    tang.keys.Key { on: "d", text: "Dark mode (Dark Reader) on or off for this site", does: .Dark },
+    tang.keys.Key { on: "s", text: "Save the page as it is now to ~/Downloads", does: .Save },
+    tang.keys.Key { on: "⌘ f", text: "Find in the page, enter and shift enter go to the next and previous match", does: .Find },
+    tang.keys.Key { on: "b", text: "Hints for the scroll areas, the picked one is then scrolled by the keys", does: .Areas },
+    tang.keys.Key { on: "⌃ -", text: "Zoom out, kept for the site", does: .Out },
+    tang.keys.Key { on: "⌃ +", text: "Zoom in, kept for the site", does: .In, also: "⌘ +" },
+    tang.keys.Key { on: "⌃ =", text: "Reset the zoom of the site", does: .Plain, also: "⌃ 0" },
+    tang.keys.Key { on: "c", text: "Scroll up", does: .Up },
+    tang.keys.Key { on: "t", text: "Scroll down", does: .Down },
+    tang.keys.Key { on: "v", text: "Scroll up a lot", does: .Less },
+    tang.keys.Key { on: "m", text: "Scroll down a lot", does: .More },
+    tang.keys.Key { on: "↖", text: "", does: .Top },
+    tang.keys.Key { on: "↘", text: "", does: .Bottom },
+    tang.keys.Key { on: "⌘ 0", text: "", does: .Plain },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Browser: Tabs", TABS), tang.keys.group("Browser: Page", PAGE)] }
+
+fn does_of(key: ui.KeyIn, mods: ui.Mods) -> Option<Does> {
+    if tang.app.find_key(TABS, key, mods) is .Some(x) { return .Some(x) }
+    tang.app.find_key(PAGE, key, mods)
+}
+
+/// Cmd F and Cmd S are for the page while the app has the keys. Cmd - stays the one for the other pane.
+pub fn State.takes_key(_s: State, ev: ui.InputEvent) -> bool {
+    if ev.kind is .Key { key, .. } { ev.mods.cmd && tang.app.letter_of(key) != "-" && !(does_of(key, ev.mods) is .None) } else { false }
+}
+/// Letters are typed, or are the ones of a hint.
+pub fn State.takes_text(s: State) -> bool { !(s.dialog is .Nothing) || s.mode != .Normal }
+/// A dialog of its own lies over the page.
+pub fn State.covers(s: State) -> bool { s.dialog is .Address { .. } }
+
+/// The names of the pages which were visited, those which are visited often first.
+fn State.offer(mut s: State) {
+    let all = s.seen.clone()
+    all.sort_by({ (a: Seen, b: Seen) -> std.Ordering => b.count.cmp(a.count) })
+    s.list = tang.pick.List.of([tang.pick.Row { text: if e.title.is_empty() { tang.browser.address.short(e.url) } else { e.title.clone() }, detail: tang.bar.cut(tang.browser.address.short(e.url), 60), value: e.url.clone() } for e in all])
+}
+
+fn State.run(mut s: State, does: Does) -> Vec<tang.frame.Ask> {
+    match does {
+        .Address => { s.dialog = .Address { in_new: s.tabs.is_empty() }; s.line = tang.app.Line {}; s.offer(); return [] }
+        .NewTab => { s.dialog = .Address { in_new: true }; s.line = tang.app.Line {}; s.offer(); return [] }
+        .Reopen => {
+            if s.closed.is_empty() { return [tang.frame.fail("No closed tab")] }
+            let old = s.closed[s.closed.len() - 1].clone()
+            let _ = s.closed.try_remove(s.closed.len() - 1)
+            s.open(old.url)
+            s.tabs[s.at].title = old.title.clone()
+            s.tabs[s.at].name = old.name.clone()
+            return []
+        }
+        .Sidebar => { s.hides_tabs = !s.hides_tabs; s.is_dirty = true; return [] }
+        _ => {}
+    }
+    let .Some(t) = s.tab() else { return [tang.frame.say("No tab is open, l opens an address")] }
+    match does {
+        .Close => { let k = s.at; s.close_tab(k) }
+        .Next => { let k = (s.at + 1) % s.tabs.len(); s.pick(k) }
+        .Before => { let k = (s.at + s.tabs.len() - 1) % s.tabs.len(); s.pick(k) }
+        .Name => return [.Write { title: "Name of the tab, empty for the title of the page", text: t.label(), tag: "tab ${t.id}" }]
+        .Inspect => s.wishes.push(.Inspect)
+        .Back => s.wishes.push(.Go { to: -1 })
+        .Forward => s.wishes.push(.Go { to: 1 })
+        .Reload => s.wishes.push(if t.error.is_empty() { Wish.Go { to: 0 } } else { Wish.Load { url: t.url.clone() } })
+        .Hints => s.wishes.push(.Script { js: "tang.show()", what: .Hints })
+        .Areas => s.wishes.push(.Script { js: "tang.show(true)", what: .Hints })
+        .Insert => s.insert()
+        .Copy => return [.Copy { text: t.url.clone() }, tang.frame.say("Copied ${t.url}")]
+        .Outside => if t.url.starts_with("http") { return [.Open { path: t.url.clone() }] } else { return [tang.frame.fail("Only a page of the web")] }
+        .Dark => {
+            let host = tang.browser.address.host(t.url)
+            if host.is_empty() { return [tang.frame.fail("Only a site has a dark mode")] }
+            let is_light = !s.light.contains(host)
+            if is_light { s.light.push(host.clone()) } else { let next: Vec<str> = []; for h in s.light { if h != host { next.push(h.clone()) } }; s.light = next }
+            s.is_dirty = true
+            s.wishes.push(.Dark)
+            return [tang.frame.say(if is_light { "$host stays light" } else { "$host is dark in the dark mode" })]
+        }
+        .Save => s.wishes.push(.Script { js: "tang.dom()", what: .Save })
+        .Find => { s.dialog = .Find; s.line = tang.app.Line.of(s.find); s.found = .None; s.look_for() }
+        .Out => return s.set_zoom(tang.browser.address.zoom_after(s.zoom(t.url), false))
+        .In => return s.set_zoom(tang.browser.address.zoom_after(s.zoom(t.url), true))
+        .Plain => return s.set_zoom(100)
+        .Top => s.wishes.push(.Script { js: "tang.scroll('top')", what: .Nothing })
+        .Bottom => s.wishes.push(.Script { js: "tang.scroll('bottom')", what: .Nothing })
+        .Up => s.hold("c", -SPEED)
+        .Down => s.hold("t", SPEED)
+        .Less => s.hold("v", -FAST)
+        .More => s.hold("m", FAST)
+        .Address | .NewTab | .Reopen | .Sidebar => {}
+    }
+    []
+}
+
+fn State.hold(mut s: State, key: str, speed: i64) {
+    if s.held == key { return }
+    s.held = key.clone()
+    s.wishes.push(.Script { js: "tang.hold($speed)", what: .Nothing })
+}
+fn State.let_go(mut s: State) {
+    if s.held.is_empty() { return }
+    s.held = ""
+    s.wishes.push(.Script { js: "tang.hold(0)", what: .Nothing })
+}
+
+pub fn State.insert(mut s: State) {
+    s.let_go()
+    s.mode = .Insert
+    s.wishes.push(.Script { js: "tang.insert()", what: .Nothing })
+    s.wishes.push(.Keyboard { on: true })
+}
+pub fn State.leave(mut s: State) {
+    if s.mode == .Insert { s.wishes.push(.Script { js: "tang.blur()", what: .Nothing }); s.wishes.push(.Keyboard { on: false }) }
+    if s.mode == .Hints { s.wishes.push(.Script { js: "tang.clear()", what: .Nothing }) }
+    s.mode = .Normal
+}
+
+/// A text in quotes for a script.
+pub fn quoted(text: str) -> str { std.json.encode(text) }
+
+fn State.look_for(mut s: State) {
+    s.find = s.line.text.clone()
+    s.found = .None
+    if s.find.is_empty() { return }
+    s.wishes.push(.Find { is_back: false })
+    s.wishes.push(.Script { js: "tang.count(${quoted(s.find)})", what: .Count })
+}
+
+/// What a page has answered.
+pub fn State.answered(mut s: State, what: What, text: str) -> Vec<tang.frame.Ask> {
+    match what {
+        .Hints => if text == "open" { s.mode = .Hints } else { return [tang.frame.say("Nothing to choose here")] }
+        .Pick => match text {
+            "open" => {}
+            "edit" => s.insert()
+            _ => {
+                s.mode = .Normal
+                if text.starts_with("tab ") { s.open(text[4..text.len()].clone(), true) }
+            }
+        }
+        .Count => s.found = .Some(std.num.parse_u64(text) ?? 0)
+        _ => {}
+    }
+    []
+}
+
+/// From the vim dialog.
+pub fn State.written(mut s: State, tag: str, text: str) {
+    for k in 0..s.tabs.len() { if tag == "tab ${s.tabs[k].id}" { let name = text.replace("\n", " ").trim(); s.tabs[k].name = if name == s.tabs[k].title { "" } else { name }; s.is_dirty = true } }
+}
+
+fn State.dialog_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
+    let is_find = s.dialog is .Find
+    match key {
+        .Escape => { s.dialog = .Nothing; s.found = .None }
+        .Up => if !is_find { s.list.move_by(-1) }
+        .Down => if !is_find { s.list.move_by(1) }
+        .Enter => if is_find { if !s.find.is_empty() { s.wishes.push(.Find { is_back: mods.shift }) } } else { s.take(mods.cmd) }
+        _ => {
+            let before = s.line.text.clone()
+            s.line.key(key, mods)
+            if before != s.line.text { s.typed() }
+        }
+    }
+}
+
+fn State.typed(mut s: State) { if s.dialog is .Find { s.look_for() } else { let text = s.line.text.clone(); s.list.search(text) } }
+
+/// Cmd Enter takes what was typed, also when something matches.
+fn State.take(mut s: State, as_typed: bool) {
+    let .Address { in_new } = s.dialog else { return }
+    let text = s.line.text.trim().clone()
+    let row = s.list.row()
+    // What looks like an address is one.
+    let is_address = text.contains(".") && !text.contains(" ") || text.contains("://") || text.starts_with("localhost")
+    let url = if !as_typed && !is_address { if row is .Some(r) { r.value.clone() } else { "" } } else { "" }
+    if url.is_empty() { if text.is_empty() { return }; url = tang.browser.address.of(text) }
+    s.dialog = .Nothing
+    if in_new || s.tabs.is_empty() { s.open(url) } else { s.wishes.push(.Load { url }) }
+}
+
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let at = s.places(area)
+    match ev.kind {
+        .Text { text } => {
+            if !(s.dialog is .Nothing) { s.line.type_in(text); s.typed(); return [] }
+            if s.mode == .Hints {
+                for c in text.chars() {
+                    let ch = tang.app.letter_of(.Char { ch: c })
+                    let low = std.text.lower(ch)
+                    s.wishes.push(.Script { js: "tang.pick(${quoted(low)}, ${low != ch})", what: .Pick })
+                }
+                return []
+            }
+            let out: Vec<tang.frame.Ask> = []
+            for c in text.chars() {
+                let ch = tang.app.letter_of(.Char { ch: c })
+                let does = tang.keys.find(TABS, ch)
+                if does is .None { does = tang.keys.find(PAGE, ch) }
+                if does is .Some(x) { out.append_move(s.run(x)) }
+            }
+            return out
+        }
+        .Key { key, .. } => {
+            if !(s.dialog is .Nothing) && !(s.dialog is .Find && ev.mods.cmd) { s.dialog_key(key, ev.mods); return [] }
+            if s.mode != .Normal { if key is .Escape { s.leave() }; return [] }
+            if does_of(key, ev.mods) is .Some(does) { return s.run(does) }
+        }
+        .KeyUp { key } => if std.text.lower(tang.app.letter_of(key)) == s.held { s.let_go() }
+        .Blur => { s.let_go(); s.leave() }
+        .Wheel { dy, .. } => if s.covers() { s.list.wheel(dy) } else if tang.app.inside(at.side, ev.x, ev.y) { s.goal = std.f32.clamp(s.goal + dy, 0.0, std.f32.max(s.tabs.len().to_f32() * (ROW_H + 2.0) + 2.0 * EDGE - at.side.h, 0.0)); s.scroll = s.goal }
+        .Down { .. } => {
+            if s.covers() {
+                match tang.pick_view.mouse(mut s.list, ev, tang.pick_view.place(area)) { .Close => s.dialog = .Nothing, .Take => s.take(false), .Nothing => {} }
+                return []
+            }
+            if tang.app.inside(at.side, ev.x, ev.y) {
+                let k = std.f32.max((ev.y - at.side.y - EDGE + s.scroll) / (ROW_H + 2.0), 0.0).to_u64()
+                if k < s.tabs.len() { s.pick(k) }
+                return []
+            }
+            if tang.app.inside(at.address, ev.x, ev.y) {
+                let x = ev.x - at.address.x
+                return s.run(if x < 28.0 { Does.Back } else if x < 54.0 { Does.Forward } else { Does.Address })
+            }
+        }
+        _ => {}
+    }
+    []
+}
+
+pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect) -> bool {
+    s.now = now
+    let any = s.covers() && s.list.settle(tang.pick_view.place(area).list.h, dt)
+    // The tab which is picked stays in sight.
+    let h = s.places(area).side.h
+    let top = s.at.to_f32() * (ROW_H + 2.0)
+    if s.goal > top { s.goal = top } else if s.goal + h < top + ROW_H + 2.0 * EDGE { s.goal = top + ROW_H + 2.0 * EDGE - h }
+    let y = tang.pick.glide(s.scroll, s.goal, dt)
+    if y != s.scroll { s.scroll = y; any = true }
+    for t in s.tabs { if t.is_loading { any = true } }
+    any
+}
+
+pub fn State.rest(s: State) -> u64 {
+    for t in s.tabs { if t.is_loading { return 60 } }
+    if s.scroll != s.goal { tang.app.FRAME } else { tang.app.LONG }
+}
+
+/// A key with Cmd while the page has the keyboard.
+pub fn State.command(mut s: State, key: str) -> Vec<tang.frame.Ask> {
+    let does = tang.keys.find(TABS, "⌘ $key")
+    if does is .None { does = tang.keys.find(PAGE, "⌘ $key") }
+    let .Some(x) = does else { return [] }
+    // The field of the search needs the keys.
+    if x == .Find { s.leave() }
+    s.run(x)
+}

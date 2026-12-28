@@ -31,5 +31,3 @@ void fx_place_window(int32_t is_half);
 int32_t fx_trash(const uint8_t *path, uint64_t len);
 int32_t fx_open(const uint8_t *path, uint64_t len);
 int32_t fx_reveal(const uint8_t *path, uint64_t len);
-// Starts the program, or brings it to the front when this app has started it before.
-int32_t fx_launch(const uint8_t *path, uint64_t len);

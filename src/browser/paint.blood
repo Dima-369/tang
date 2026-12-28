@@ -1,0 +1,110 @@
+/// Draws the browser app around its page. What is on the page is an overlay, all else would be behind it.
+namespace tang.browser
+
+const GLOBE: u64 = 0
+const BIG_GLOBE: u64 = 1
+const BACK: u64 = 2
+const FORWARD: u64 = 3
+const NO_BACK: u64 = 4
+const NO_FORWARD: u64 = 5
+const TURN: u64 = 6
+const TURNS: u64 = 12
+pub const ICONS: u64 = 18
+
+/// From Lucide (ISC License, lucide.dev).
+pub fn svg(k: u64) -> str {
+    let globe = "<circle cx='12' cy='12' r='10'/><path d='M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20'/><path d='M2 12h20'/>"
+    let back = "<path d='m12 19-7-7 7-7'/><path d='M19 12H5'/>"
+    let forward = "<path d='M5 12h14'/><path d='m12 5 7 7-7 7'/>"
+    let shape = match k {
+        GLOBE | BIG_GLOBE => globe, BACK | NO_BACK => back, FORWARD | NO_FORWARD => forward
+        _ => "<g transform='rotate(${k.saturating_sub(TURN) * 360 / TURNS} 12 12)'><path d='M21 12a9 9 0 1 1-6.219-8.56'/></g>"
+    }
+    let seen = if k == NO_BACK || k == NO_FORWARD { "0.35" } else { "1" }
+    "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#99A1AF' stroke-opacity='$seen' stroke-width='${if k == BIG_GLOBE { "1" } else { "2" }}' stroke-linecap='round' stroke-linejoin='round'>$shape</svg>"
+}
+
+const BADGE: str = "Insert mode — the keys go to the page, Esc leaves it"
+const ORANGE: u32 = 0xF54900
+
+priv fn icon(mut v: ui.View<tang.app.Msg>, s: State, key: str, k: u64, at: ui.Rect) {
+    if k < s.icons.len() { tang.paint.picture(mut v, key, at, at, s.icons[k]) }
+}
+
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) {
+    let at = s.places(area)
+    if at.side.w > 0.0 { tang.paint.fill(mut v, look, ui.Rect.new(at.side.x + at.side.w - 1.0, at.side.y, 1.0, at.side.h), tang.paint.RIM) }
+    draw_page(mut v, look, s, at, has_keys, id)
+    if at.side.w > 0.0 { tang.paint.cut(mut v, "${id}tabs", ui.Rect.new(at.side.x, at.side.y, at.side.w - 1.0, at.side.h)) { mut v => draw_tabs(mut v, look, s, at.side, id) } }
+    draw_dialog(mut v, look, s, area)
+}
+
+fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: Places, has_keys: bool, id: str) {
+    let .Some(t) = s.tab() else {
+        let middle = at.page.y + at.page.h / 2.0
+        tang.paint.write(mut v, look, "l opens an address or googles it", ui.Rect.new(at.page.x, middle + 64.0, at.page.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+        icon(mut v, s, "${id}globe", BIG_GLOBE, ui.Rect.new(at.page.x + at.page.w / 2.0 - 48.0, middle - 48.0, 96.0, 96.0))
+        return
+    }
+    let bar = at.address
+    let zoom = s.zoom(t.url)
+    let right = if zoom == 100 { 12.0f32 } else { 66.0f32 }
+    tang.paint.write(mut v, look, tang.browser.address.short(t.url), ui.Rect.new(bar.x + 62.0, bar.y + 4.0, bar.w - 62.0 - right, 18.0), tang.paint.DIM, ui.Font { size_pt: 12.0 })
+    if zoom != 100 {
+        let pill = ui.Rect.new(bar.x + bar.w - 58.0, bar.y + 4.0, 50.0, 18.0)
+        tang.paint.fill(mut v, look, pill, tang.paint.SELECTED, 9.0)
+        tang.paint.write(mut v, look, "$zoom %", ui.Rect.new(pill.x, pill.y + 1.0, pill.w, 16.0), tang.paint.INK, ui.Font { size_pt: 11.0, align: .Center })
+    }
+    if !t.error.is_empty() {
+        tang.paint.write(mut v, look, "The page can not be opened", ui.Rect.new(at.page.x, at.page.y + at.page.h / 2.0 - 30.0, at.page.w, 22.0), tang.paint.INK, ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD, align: .Center })
+        tang.paint.write(mut v, look, t.error, ui.Rect.new(at.page.x + 20.0, at.page.y + at.page.h / 2.0, at.page.w - 40.0, 20.0), 0xFF6467, ui.Font { size_pt: 14.0, align: .Center })
+    } else if t.has_page { tang.paint.write(mut v, look, "This page is in another pane", ui.Rect.new(at.page.x, at.page.y + at.page.h / 2.0, at.page.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center }) }
+    icon(mut v, s, "${id}back", if t.can_back { BACK } else { NO_BACK }, ui.Rect.new(bar.x + 10.0, bar.y + 5.0, 16.0, 16.0))
+    icon(mut v, s, "${id}forward", if t.can_forward { FORWARD } else { NO_FORWARD }, ui.Rect.new(bar.x + 36.0, bar.y + 5.0, 16.0, 16.0))
+    // What is over the page.
+    let is_insert = s.mode == .Insert && has_keys
+    if t.is_loading || is_insert || s.dialog is .Find {
+        tang.paint.above(mut v, "${id}over") { mut v =>
+            if t.is_loading { tang.paint.fill(mut v, look, ui.Rect.new(at.page.x, at.page.y, at.page.w * std.f32.max(t.progress, 0.05), 3.0), tang.paint.BLUE) }
+            if is_insert {
+                let _ = v.paint_rect(ui.PaintRect { at: at.page, fill: ui.Color.clear(), border_w: 3.0, border_color: ui.Color.from_rgb(ORANGE, 1.0) })
+                let w = v.measure_text(BADGE, tang.paint.NAME) + 20.0
+                let badge = ui.Rect.new(at.page.x + at.page.w - w, at.page.y + at.page.h - 28.0, w, 28.0)
+                tang.paint.fill_exact(mut v, badge, ORANGE, 0.0)
+                tang.paint.write(mut v, look, BADGE, ui.Rect.new(badge.x + 10.0, badge.y + 5.0, w, 18.0), tang.look.ON, tang.paint.NAME)
+            }
+            if s.dialog is .Find {
+                let box = find_box(at.page)
+                tang.paint.fill(mut v, look, box, tang.paint.BG, 6.0)
+                tang.paint.frame(mut v, look, box, tang.paint.RIM, 1.0)
+                let count = if s.found is .Some(n) { "$n" } else { "" }
+                tang.paint.draw_field(mut v, look, ui.Rect.new(box.x + 10.0, box.y + 6.0, box.w - 20.0, 42.0), "Find in page", s.line, count, true)
+            }
+        }
+    }
+}
+
+fn find_box(page: ui.Rect) -> ui.Rect {
+    let w = std.f32.min(360.0, page.w - 16.0)
+    ui.Rect.new(page.x + page.w - w - 8.0, page.y + 8.0, w, 54.0)
+}
+
+fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect) {
+    if s.dialog is .Address { in_new } { tang.pick_view.draw(mut v, look, if in_new { "Address or Google search, in a new tab" } else { "Address or Google search, in this tab" }, s.line, s.list, tang.pick_view.place(area)) }
+}
+
+fn draw_tabs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, side: ui.Rect, id: str) {
+    for k in 0..s.tabs.len() {
+        let y = EDGE + k.to_f32() * (ROW_H + 2.0) - s.scroll
+        if y > side.h || y + ROW_H < 0.0 { continue }
+        if k == s.at { tang.paint.fill(mut v, look, ui.Rect.new(EDGE, y, side.w - 2.0 * EDGE - 1.0, ROW_H), tang.paint.SELECTED, 6.0) }
+        tang.paint.write(mut v, look, s.tabs[k].label(), ui.Rect.new(EDGE + 32.0, y + 7.0, side.w - 2.0 * EDGE - 42.0, 18.0), tang.paint.INK, ui.Font { size_pt: 13.0 })
+    }
+    for k in 0..s.tabs.len() {
+        let y = EDGE + k.to_f32() * (ROW_H + 2.0) - s.scroll
+        if y > side.h || y + ROW_H < 0.0 { continue }
+        let t = s.tabs[k]
+        let at = ui.Rect.new(EDGE + 8.0, y + 8.0, 16.0, 16.0)
+        if t.is_loading { icon(mut v, s, "${id}t$k", TURN + s.now / 80_000_000 % TURNS, at) } else if t.icon != ui.ImageId.none() { tang.paint.picture(mut v, "${id}t$k", at, at, t.icon) } else { icon(mut v, s, "${id}t$k", GLOBE, at) }
+    }
+}
