@@ -50,6 +50,8 @@ pub enum Job {
     Numbers { dir: str }
     Files { dir: str }
     Dirs
+    /// Is it a directory which can become a project?
+    Add { dir: str }
     Read { path: str }
     Revert { dir: str, patch: str }
 }
@@ -83,6 +85,7 @@ pub enum Done {
     Numbers { dir: str, added: u64, removed: u64, has_binary: bool }
     Files { dir: str, paths: Vec<str> }
     Dirs { paths: Vec<str> }
+    Add { dir: str, is_dir: bool }
     Read { path: str, page: Page }
     Reverted { dir: str, error: str }
 }
@@ -352,6 +355,10 @@ priv fn work(job: Job, socket: str, home: str, tmux: str, git_program: str) -> O
             let zoxide = first_of(["/opt/homebrew/bin/zoxide", "/usr/local/bin/zoxide", "$home/.cargo/bin/zoxide"], "zoxide")
             if run(zoxide, ["query", "--list"], "") is .Ok(x) { for n in x.split("\n") { if n.starts_with("/") && paths.len() < 2_000 { paths.push(n.clone()) } } }
             .Some(.Dirs { paths })
+        }
+        .Add { dir } => {
+            let is_dir = if (try std.sys.Fs.list(dir)) is .Ok(_) { true } else { false }
+            .Some(.Add { dir: dir.clone(), is_dir })
         }
         .Read { path } => .Some(.Read { path: path.clone(), page: read(path) })
         .Revert { dir, patch } => .Some(.Reverted { dir: dir.clone(), error: revert(git_program, dir, patch, home) })

@@ -813,7 +813,7 @@ fn State.picked(mut s: State, use: Use) {
     if s.item >= s.found.len() {
         let typed = s.line.text.trim().clone()
         // Also a directory which zoxide does not know.
-        if use == .Project && (typed.starts_with("/") || typed.starts_with("~/")) { s.add_and_select(if typed.starts_with("~/") { "${s.home}${typed[1..typed.len()]}" } else { typed }) }
+        if use == .Project && (typed.starts_with("/") || typed.starts_with("~/")) { s.add_typed(if typed.starts_with("~/") { "${s.home}${typed[1..typed.len()]}" } else { typed }) }
         return
     }
     let it = s.items[s.found[s.item]].clone()
@@ -824,14 +824,21 @@ fn State.picked(mut s: State, use: Use) {
             s.desks[d].go_to(it.value, -1)
         }
         .File => if s.desk() is .Some(d) { let path = bfiles.files.join(s.desks[d].dir, it.value); s.open_file(path, 0) }
-        .Project => s.add_and_select(it.value)
+        .Project => s.add_typed(it.value)
         .Search => { s.query = s.line.text.clone(); s.open_file(it.value, it.line) }
     }
 }
 
-fn State.add_and_select(mut s: State, dir: str) {
-    s.add_project(dir)
-    s.select(s.projects[s.projects.len() - 1].dir)
+fn State.add_typed(mut s: State, dir: str) {
+    let path = dir.trim().clone()
+    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    s.ask_work(.Add { dir: path })
+}
+
+fn State.add_and_select(mut s: State, path: str) {
+    s.add_project(path)
+    s.select(path)
+    s.new_thread()
 }
 
 /// The next line with the text, after the last one it starts at the first again.

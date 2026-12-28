@@ -21,7 +21,13 @@ priv fn mix(a: u32, b: u32, by: f32) -> u32 {
 
 fn draw_all(mut v: ui.View<bfiles.app.Msg>, s: State, area: ui.Rect, has_keys: bool, id: str) {
     if area.w != s.area.w || area.x != s.area.x {
-        bfiles.paint.write(mut v, if s.area.w == 0.0 { "" } else { "The Agents App is in the other pane" }, ui.Rect.new(area.x + 12.0, area.y + 12.0, area.w - 24.0, 20.0), bfiles.paint.DIM)
+        if s.area.w == 0.0 { return }
+        // In a box, else the other pane is painted over it.
+        v.col("$id-away", ui.Box { pad: ui.Insets { left: area.x + 12.0, top: area.y + 12.0 } }) { mut v =>
+            v.col("text", ui.Box { w: .Fixed { pt: area.w - 24.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
+                bfiles.paint.write(mut v, "The Agents App is in the other pane", ui.Rect.new(0.0, 0.0, area.w - 24.0, 20.0), bfiles.paint.DIM)
+            }
+        }
         return
     }
     let at = s.places()

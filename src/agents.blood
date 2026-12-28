@@ -466,6 +466,10 @@ fn State.act(mut s: State, i: u64, move actions: Vec<ui.terminal.PaneAction>) {
     for a in actions {
         match a {
             .SendBytes(bytes) => if s.terms[i].waits { s.terms[i].held.push_bytes(bytes.view_of()) } else { s.terms[i].out.push_bytes(bytes.view_of()) }
+            .ResizePty { size, .. } => {
+                s.terms[i].size = .Some(size)
+                s.terms[i].resized = true
+            }
             .CopyText(text) => s.asks.push(.Copy { text: text.clone() })
             .RequestPaste => { let id = s.terms[i].id.clone(); s.wishes.push(.Paste { term: id }) }
             .OpenLink(target) => match target {
@@ -613,6 +617,7 @@ pub fn State.take(mut s: State, done: bfiles.agents_work.Done) -> bool {
         }
         .Files { dir, paths } => if s.dialog is .Pick { use, .. } && use == .File && s.dir() == dir { s.offer([Item { text: p.clone(), value: p.clone() } for p in paths]) }
         .Dirs { paths } => if s.dialog is .Pick { use, .. } && use == .Project { s.offer([Item { text: s.short(p), value: p.clone() } for p in paths if s.project_at(p) is .None]) }
+        .Add { dir, is_dir } => if is_dir { s.add_and_select(dir) } else { s.asks.push(bfiles.frame.fail("No directory: ${s.short(dir)}")) }
         .Read { path, page } => for d in 0..s.desks.len() {
             for t in 0..s.desks[d].tabs.len() {
                 if !(s.desks[d].tabs[t].kind is .File { path: own } && own == path) { continue }
@@ -775,10 +780,13 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect) -> bool {
             s.terms[i].w = at.w
             s.terms[i].h = at.h
             s.give(i, .Resize { width_pt: at.w, height_pt: at.h })
-            // The pane says its size later, tmux has to know it now.
-            if s.metrics is .Some(m) {
-                s.terms[i].size = .Some(m.grid_for(at.w, at.h))
-                s.terms[i].resized = true
+            // The pane waits a bit with a new size, and tmux gets it from the pane: what it paints for a size which the
+            // pane has not got yet would be lost. The first one is taken at once, there is nothing to connect before it.
+            if s.terms[i].size is .None {
+                let first: Vec<ui.terminal.PaneAction> = []
+                s.terms[i].pane.tick(now + 60_000_000, mut first)
+                s.act(i, move first)
+                if s.terms[i].size is .None && s.metrics is .Some(m) { s.terms[i].size = .Some(m.grid_for(at.w, at.h)) }
             }
             any = true
         }
