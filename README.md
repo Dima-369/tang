@@ -12,7 +12,7 @@ Written in [Blood](https://blood-lang.org) · macOS on Apple Silicon
 
 </div>
 
-<img src="docs/panes.webp" alt="Three panes: code in the text editor, feeds with their pictures, and photos in the file explorer">
+<img src="docs/panes.webp" alt="Three panes: code in the text editor, the calendar, and photos in the file explorer">
 
 > [!NOTE]
 > tang is made for one person and shaped by their habits. It works every day, but keys and settings change without notice.
@@ -42,17 +42,17 @@ focus to lose: one plain state decides what each key does. The test felt so quic
   leaving the files.
 - **Up to four panes**, light by day and dark after sunset, and everything is where it was after a restart.
 
+### Every hit of a search in its colors
+
 <img src="docs/editor.webp" alt="The editor with the list of a search">
 
-<p align="center">Each hit of a search in its colors</p>
+### All pages of a PDF, light by day
 
 <img src="docs/pdf.webp" alt="A PDF in the light mode">
 
-<p align="center">All pages of a PDF, light by day</p>
+### The weeks of the calendar
 
-<img src="docs/calendar.webp" alt="The calendar with its weeks">
-
-<p align="center">The calendar, with invented events</p>
+<img src="docs/calendar.webp" alt="The calendar with its weeks, all events are invented">
 
 ## Get started
 

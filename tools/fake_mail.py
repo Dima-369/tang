@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A mail server with made-up mails for tests, only on 127.0.0.1: IMAP and SMTP over TLS.
 
-    tools/fake_mail.py DIR [--many N] [--no-move]
+    tools/fake_mail.py DIR [--many N] [--no-move] [--slow SECONDS]
 
 DIR gets the certificate, `hash` with its SHA-256 for `--mail-test-cert`, `log` with all commands (never the password)
 and `sent-N.eml`. The login is test@example.org with the password "secret". IMAP has port 9993, SMTP 9465.
@@ -12,6 +12,8 @@ import base64, email.utils, hashlib, os, re, socketserver, ssl, subprocess, sys,
 DIR = sys.argv[1]
 MANY = int(sys.argv[sys.argv.index("--many") + 1]) if "--many" in sys.argv else 0
 MOVES = "--no-move" not in sys.argv
+# So long it takes to move or trash a mail.
+SLOW = float(sys.argv[sys.argv.index("--slow") + 1]) if "--slow" in sys.argv else 0
 os.makedirs(DIR, exist_ok=True)
 LOCK = threading.RLock()
 MODSEQ = 100
@@ -238,6 +240,8 @@ class Imap(socketserver.StreamRequestHandler):
                     if not self.can_write:
                         self.say(f"{tag} NO [READ-ONLY]")
                         continue
+                    if name == "UID MOVE":
+                        time.sleep(SLOW)
                     found = uids(folder, args[0].decode())
                     MODSEQ += 1
                     if name == "UID STORE":

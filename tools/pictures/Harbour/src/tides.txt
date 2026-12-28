@@ -1,0 +1,35 @@
+/// When the ferry can leave: two hours around the high water.
+namespace harbour.tides
+
+const DAY_MIN: u32 = 1_440
+const WINDOW_MIN: u32 = 120
+
+@derive(Copy, Eq, Show) pub enum Tide { High, Low }
+
+@derive(Copy) pub struct Turn { pub at_min: u32, pub height_m: f32, pub tide: Tide }
+
+/// The ferry needs three metres under it.
+pub fn can_leave(turns: Vec<Turn>, now_min: u32) -> bool {
+    for turn in turns {
+        if turn.tide != .High || turn.height_m < 3.0 { continue }
+        let gap = if now_min > turn.at_min { now_min - turn.at_min } else { turn.at_min - now_min }
+        if std.num.min(gap, DAY_MIN - gap) <= WINDOW_MIN { return true }
+    }
+    false
+}
+
+/// The next high water after now, or the first one of tomorrow.
+pub fn next_high(turns: Vec<Turn>, now_min: u32) -> Option<Turn> {
+    let first: Option<Turn> = .None
+    for turn in turns {
+        if turn.tide != .High { continue }
+        if turn.at_min > now_min { return .Some(turn) }
+        if first is .None { first = .Some(turn) }
+    }
+    first
+}
+
+test "the ferry leaves around high water only" {
+    let turns: Vec<Turn> = [Turn { at_min: 600, height_m: 4.2, tide: .High }, Turn { at_min: 970, height_m: 0.8, tide: .Low }]
+    assert can_leave(turns, 510) && !can_leave(turns, 900)
+}
