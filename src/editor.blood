@@ -233,6 +233,13 @@ priv fn State.save(mut s: State, i: u64, closes: bool) -> Option<tang.frame.Ask>
         s.docs[i].question = .Disk
         return .None
     }
+    // Wrong settings never reach the disk.
+    if tang.settings.is_path(s.docs[i].path) {
+        if tang.settings.check(s.docs[i].vim.text.text(0, s.docs[i].vim.text.len())) is .Some((at, why)) {
+            s.docs[i].vim.show(s.faces, at)
+            return .Some(tang.frame.fail("Not saved, $why"))
+        }
+    }
     // One which is gone is written again.
     if !s.docs[i].is_edited() && !(s.docs[i].stamp is .None) { return .Some(tang.frame.say("No changes made")) }
     s.docs[i].is_saving = true

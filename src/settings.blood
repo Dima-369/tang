@@ -4,7 +4,7 @@
 namespace tang.settings
 
 pub const TEMPLATE: str = r#"# Settings of tang, with passwords and API keys: keep it out of public repositories.
-# It is read again as soon as it is saved, and every version is kept in ~/.config/tang/backups.
+# The editor of tang only saves it when everything is right. It is read again then, and every version is kept in ~/.config/tang/backups.
 #
 # Instead of a password you can write "keychain:NAME", after storing it once with:
 #   security add-generic-password -s NAME -a "$USER" -w
@@ -70,14 +70,14 @@ pub struct Settings {
 
 pub fn path(home: str) -> str { "${tang.store.dir(home)}/settings.toml" }
 
-/// Reads the tables and remembers the first thing which is wrong. It never says a value, that could be a password.
-struct Reader { doc: toml.Value, table: str = "", known: Vec<str> = [], wrong_key: str = "", wrong: str = "", wrong_table: str = "" }
+struct Fault { line: u64, text: str }
+
+/// Reads the tables and remembers everything which is wrong. It never says a value, that could be a password.
+/// `nth` counts the tables of the same name, from 1.
+struct Reader { source: str, doc: toml.Value, table: str = "", nth: u64 = 1, known: Vec<str> = [], faults: Vec<Fault> = [] }
 
 fn Reader.fault(mut r: Reader, key: str, text: str) {
-    if !r.wrong.is_empty() { return }
-    r.wrong_table = r.table.clone()
-    r.wrong_key = key.clone()
-    r.wrong = text.clone()
+    r.faults.push(Fault { line: line_of(r.source, r.table, key, r.nth), text: text.clone() })
 }
 
 /// What is under a key of the table, which is known from now on.
@@ -161,7 +161,8 @@ fn Reader.tables(mut r: Reader, key: str) -> Vec<toml.Value> {
 }
 
 /// The line of a key, for the message.
-priv fn line_of(source: str, table: str, key: str) -> u64 {
+priv fn line_of(source: str, table: str, key: str, nth: u64) -> u64 {
+    let seen: u64 = 0
     let inside = table.is_empty()
     let n: u64 = 0
     let head: u64 = 1
@@ -169,7 +170,9 @@ priv fn line_of(source: str, table: str, key: str) -> u64 {
         n += 1
         let line = l.trim()
         if line.starts_with("[") {
-            inside = line.starts_with("[$table]") || line.starts_with("[[$table]]")
+            let is_it = line.starts_with("[$table]") || line.starts_with("[[$table]]")
+            if is_it { seen += 1 }
+            inside = is_it && seen == nth
             if inside { head = n }
         }
         if !key.is_empty() && inside && (line.starts_with("$key ") || line.starts_with("$key=") || line.starts_with("\"$key\"")) { return n }
@@ -180,9 +183,9 @@ priv fn line_of(source: str, table: str, key: str) -> u64 {
 
 const TABLES: [str; 6] = ["email", "agents", "chess", "look", "editor", "api_keys"]
 
-/// Everything is checked: the types, the ranges, and that each key exists. The error says where the file is wrong.
+/// Everything is checked: the types, the ranges, and that each key exists. The error is the first one in the file.
 pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
-    let r = Reader { doc: toml.parse(source)? }
+    let r = Reader { source: source.clone(), doc: toml.parse(source)? }
     if r.doc is .Table(entries) {
         let names: Vec<str> = []
         for e in entries { names.push(e.key.clone()) }
@@ -203,7 +206,7 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     r.close()
     for t in folders {
         // Each one is read like a table of its own.
-        let one = Reader { doc: .Table { entries: [toml.Entry { key: "email.folder", value: t.clone() }] } }
+        let one = Reader { source: source.clone(), nth: s.email.folders.len() + 1, doc: .Table { entries: [toml.Entry { key: "email.folder", value: t.clone() }] } }
         one.open("email.folder")
         let server = one.texts("server")
         if server.is_empty() { one.fault("server", "server must name at least one folder, like [\"INBOX\"]") }
@@ -212,7 +215,7 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
             is_synced: one.flag("sync"), is_new: one.flag("new"), pill: one.text("pill", ""), server
         })
         one.close()
-        if !one.wrong.is_empty() { r.table = "email.folder"; r.fault(one.wrong_key, "${one.wrong} in [[email.folder]] ${s.email.folders.len()}") }
+        for f in one.faults { r.faults.push(Fault { line: f.line, text: "${f.text} in [[email.folder]] ${s.email.folders.len()}" }) }
     }
     r.open("agents")
     for dir in r.texts("projects") { s.agents.projects.push(if dir.starts_with("~/") { "$home${dir[1..dir.len()]}" } else { dir.clone() }) }
@@ -232,8 +235,27 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     r.open("api_keys")
     // Their names are free.
     if r.doc.get_table("api_keys") is .Some(t) { if t is .Table(entries) { for e in entries { let _ = r.text(e.key, "") } } }
-    if !r.wrong.is_empty() { fail toml.Error { line: line_of(source, r.wrong_table, r.wrong_key), col: 1, offset: 0, msg: r.wrong.clone() } }
+    if !r.faults.is_empty() {
+        let first: u64 = 0
+        for i in 1..r.faults.len() { if r.faults[i].line < r.faults[first].line { first = i } }
+        let more = r.faults.len() - 1
+        fail toml.Error { line: r.faults[first].line, col: 1, offset: 0, msg: "${r.faults[first].text}${if more > 0 { " (and $more more)" } else { "" }}" }
+    }
     s
+}
+
+/// Is this the file, also when it was opened where the link goes to?
+pub fn is_path(path: str) -> bool { path.ends_with("/tang/settings.toml") }
+
+/// What is wrong first in this text and where, for the editor. The place is in bytes.
+pub fn check(source: str) -> Option<(u64, str)> {
+    let .Err(e) = try parse(source, "") else { return .None }
+    let at: u64 = 0
+    for _ in 1..e.line { at = (std.text.find_from(source, "\n", at) catch { _ => source.len() - 1 }) + 1 }
+    let end = std.text.find_from(source, "\n", at) catch { _ => source.len() }
+    // Without a column it is the first letter of the line.
+    if e.col > 1 { at = std.num.min(at + e.col - 1, end) } else { while at < end && (source.byte(at) == ' ' || source.byte(at) == '\t') { at += 1 } }
+    .Some((at, "line ${e.line}: ${e.msg}"))
 }
 
 /// The value itself, or what the keychain has under its name. Never log the result.

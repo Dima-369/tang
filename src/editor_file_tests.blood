@@ -147,3 +147,27 @@ test "saving keeps the mode and the line endings, and never writes over another 
         }?
     }
 }
+
+test "wrong settings are not saved, the cursor goes to the first error" {
+    let s = app()
+    let path = tang.settings.path("/home")
+    s.do_ask(.Edit { path: path.clone() })
+    answer(mut s, path, "[editor]\ntab_width = 4\n", 1)
+    s.apps.editor.jobs.clear()
+    text(mut s, "tdu0")
+    key(mut s, .Escape)
+    text(mut s, "c")
+    key(mut s, .Space)
+    text(mut s, "s")
+    assert s.apps.editor.jobs.is_empty() && s.is_error && s.note.starts_with("Not saved, line 2: 0tab_width is unknown")
+    assert s.apps.editor.docs[0].vim.cursor == 9
+    // Enter does not close it either.
+    key(mut s, .Enter)
+    key(mut s, .Enter)
+    assert s.apps.editor.jobs.is_empty() && s.apps.editor.unsaved().len() == 1
+    text(mut s, "[")
+    key(mut s, .Space)
+    text(mut s, "s")
+    // Without the zero it is the text of the disk again, but an edited one.
+    assert s.apps.editor.jobs.len() == 1
+}

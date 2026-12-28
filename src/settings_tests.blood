@@ -48,3 +48,19 @@ test "wrong folders of the mails" {
     assert wrong("[[email.folder]]\nserver = [\"a\"]\nkind = \"spam\"").0 == 3
     assert wrong("[[email.folder]]\nserver = [\"a\"]\nsync = \"yes\"") == (3, "sync must be true or false in [[email.folder]] 1")
 }
+
+test "the first of several errors is the highest in the file, also in the second folder" {
+    let (line, text) = wrong("[look]\nmode = \"x\"\n[email]\nimap = 1\n")
+    assert line == 2 && text.ends_with("(and 1 more)")
+    let folders = "[[email.folder]]\nserver = [\"a\"]\nkind = \"inbox\"\n[[email.folder]]\nserver = [\"b\"]\nkind = \"spam\""
+    assert wrong(folders).0 == 6
+}
+
+test "the editor gets the place of the error" {
+    assert tang.settings.check(tang.settings.TEMPLATE) is .None
+    let .Some((at, text)) = tang.settings.check("# ä\n[editor]\n  tab_width = 99\n") else { assert false; return }
+    assert at == 16 && text.starts_with("line 3: tab_width")
+    // A text which ends too early has a place too.
+    let .Some((end, _)) = tang.settings.check("[email]\naddress = \"a") else { assert false; return }
+    assert end >= 8 && end <= 20
+}
