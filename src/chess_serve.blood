@@ -1,8 +1,8 @@
-/// What the Chess App needs from the system: Stockfish, the files in `~/.config/bfiles/chess` and the pictures. Called
+/// What the Chess App needs from the system: Stockfish, Maia, the files in `~/.config/bfiles/chess` and the pictures. Called
 /// in every round of the main loop, so nothing here waits.
 namespace bfiles.chess_serve
 
-/// Without the app for so long, the engine gives its memory back.
+/// Without the app for so long, the engines give their memory back.
 const ENGINE_NS: u64 = 60_000_000_000
 /// For the pictures and the evaluations of the last time, in each round.
 const SLICE_NS: u64 = 1_500_000
@@ -11,14 +11,21 @@ const MOST_BYTES: u64 = 900_000
 /// Of a square, so an arrow is sharp on every board.
 const ARROW_PX: u32 = 100
 
+const JUDGE: u32 = 0
+const OPPONENT: u32 = 1
+
+/// One of the two processes. `elo` is the level of the network it was started with.
+priv struct Runner { which: u32, is_running: bool = false, elo: u32 = 0 }
+
 pub struct Chess {
     is_loaded: bool = false
     /// The evaluations of the last time which are not read yet.
     left: str = ""
     at: u64 = 0
     seen: u64 = 0
-    is_running: bool = false
-    /// Of the engine, reused.
+    judge: Runner = Runner { which: JUDGE }
+    opponent: Runner = Runner { which: OPPONENT }
+    /// What an engine says, reused.
     room: Vec<u8> = []
     was_shown: bool = false
 }
@@ -176,55 +183,114 @@ priv fn find_opening(mut s: bfiles.chess.State) needs { bfiles.chess_native.Ches
     s.book.sort()
 }
 
-// The engine.
+// The engines.
 
-priv fn run_engine(mut c: Chess, mut s: bfiles.chess.State, path: str, now: u64) -> bool needs { bfiles.chess_native.Chess } {
-    let wanted = if c.was_shown { s.wanted() } else { Option<bfiles.chess_engine.Search>.None }
-    if !c.is_running {
-        if wanted is .None || !s.engine.error.is_empty() { return false }
-        if bfiles.chess_native.Chess.start(path[0..path.len()]) != 1 {
+priv fn lc0() -> Option<str> needs { std.sys.Fs } {
+    for path in ["/opt/homebrew/bin/lc0", "/usr/local/bin/lc0"] { if is_there(path) { return .Some(path.clone()) } }
+    .None
+}
+
+/// Also over a link, as those of Homebrew.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// The own file, else the one Kotlin Explorer has downloaded, which is only read.
+priv fn weights(home: str, elo: u32) -> Option<str> needs { std.sys.Fs } {
+    for at in [dir(home), "$home/Developer/kotlin-emacs/composeApp/cache/chess"] { if is_there("$at/maia-$elo.pb.gz") { return .Some("$at/maia-$elo.pb.gz") } }
+    .None
+}
+
+priv fn look_for_maia(mut s: bfiles.chess.State) needs { std.sys.Fs } {
+    let has_lc0 = lc0() is .Some(_)
+    for i in 0..bfiles.chess_engine.MAIA.len() {
+        let elo = bfiles.chess_engine.MAIA[i]
+        s.missing[i] = if !has_lc0 { "lc0 is missing: brew install lc0" } else if weights(s.home, elo) is .Some(_) { "" } else { "The weights are missing in ~/.config/bfiles/chess/maia-$elo.pb.gz" }
+    }
+}
+
+priv fn Runner.stop(mut r: Runner) needs { bfiles.chess_native.Chess } {
+    bfiles.chess_native.Chess.stop(r.which)
+    r.is_running = false
+}
+
+/// Reads what the engine has written. True when something has to be drawn.
+priv fn Runner.hear(mut r: Runner, mut e: bfiles.chess_engine.Engine, mut room: Vec<u8>, name: str, now: u64) -> bool needs { bfiles.chess_native.Chess } {
+    if !r.is_running { return false }
+    if room.is_empty() { room = Vec.filled(65_536, 0u8) }
+    let n = {
+        let out: [u8] = room.slice_mut(0, room.len())
+        bfiles.chess_native.Chess.read(r.which, mut out)
+    }
+    if n > 0 { e.feed(std.text.from_utf8_lossy(room.view_of()[0..n.to_u64()])) }
+    let error = if n < 0 { "$name has ended" } else if !e.complaint.is_empty() { "$name: ${e.complaint}" } else if e.hangs(now) { "$name does not answer" } else { return n > 0 && e.found is .Some(_) }
+    r.stop()
+    e.ended(error)
+    true
+}
+
+priv fn Runner.tell(mut r: Runner, mut e: bfiles.chess_engine.Engine, wanted: Option<bfiles.chess_engine.Search>, now: u64) needs { bfiles.chess_native.Chess } {
+    if !r.is_running { return }
+    e.want(wanted, now)
+    if e.out.is_empty() { return }
+    let text = std.mem.replace(mut e.out, "")
+    let _ = bfiles.chess_native.Chess.send(r.which, text[0..text.len()])
+}
+
+/// An engine nobody needs any more ends, it starts again with the next search.
+priv fn Runner.rest(mut r: Runner, mut e: bfiles.chess_engine.Engine) needs { bfiles.chess_native.Chess } {
+    if !r.is_running || e.is_busy() { return }
+    r.stop()
+    e = bfiles.chess_engine.Engine.new()
+}
+
+priv fn run_judge(mut c: Chess, mut s: bfiles.chess.State, path: str, now: u64) -> bool needs { bfiles.chess_native.Chess } {
+    if !c.judge.is_running {
+        if !c.was_shown || !s.engine.error.is_empty() || s.wanted() is .None { return false }
+        if bfiles.chess_native.Chess.start(JUDGE, path[0..path.len()], ""[0..0]) != 1 {
             s.engine.ended("Stockfish is missing: brew install stockfish")
             return true
         }
-        c.is_running = true
+        c.judge.is_running = true
         // Like Kotlin Explorer: two are left for everything else.
         s.engine.started(std.num.clamp(bfiles.chess_native.Chess.cores().saturating_sub(2), 1, 4), now)
     }
-    if c.room.is_empty() { c.room = Vec.filled(65_536, 0u8) }
-    let n = {
-        let out: [u8] = c.room.slice_mut(0, c.room.len())
-        bfiles.chess_native.Chess.read(mut out)
-    }
-    let changed = false
-    if n < 0 || s.engine.hangs(now) {
-        bfiles.chess_native.Chess.stop()
-        c.is_running = false
-        s.engine.ended(if n < 0 { "Stockfish has ended" } else { "Stockfish does not answer" })
-        return true
-    }
-    if n > 0 {
-        s.engine.feed(std.text.from_utf8_lossy(c.room.view_of()[0..n.to_u64()]))
-        let found = std.mem.replace(mut s.engine.found, Option<bfiles.chess_engine.Found>.None)
-        if move found is .Some(f) {
-            s.take(move f)
-            changed = true
+    let changed = c.judge.hear(mut s.engine, mut c.room, "Stockfish", now)
+    let found = std.mem.replace(mut s.engine.found, Option<bfiles.chess_engine.Found>.None)
+    if move found is .Some(f) { s.take(move f) }
+    c.judge.tell(mut s.engine, if c.was_shown { s.wanted() } else { Option<bfiles.chess_engine.Search>.None }, now)
+    changed
+}
+
+/// lc0 with the network of the level which is played, another level needs a new one.
+priv fn run_maia(mut c: Chess, mut s: bfiles.chess.State, now: u64) -> bool needs { std.sys.Fs, bfiles.chess_native.Chess } {
+    let wanted = if c.was_shown && s.why_not_maia(s.level).is_empty() { s.wanted_answer() } else { Option<bfiles.chess_engine.Search>.None }
+    if wanted is .Some(w) {
+        if c.opponent.is_running && c.opponent.elo != w.elo {
+            c.opponent.stop()
+            s.maia = bfiles.chess_engine.Engine.new()
+        }
+        if !c.opponent.is_running {
+            let program = lc0() ?? ""
+            let option = "--weights=${weights(s.home, w.elo) ?? ""}"
+            if bfiles.chess_native.Chess.start(OPPONENT, program[0..program.len()], option[0..option.len()]) != 1 {
+                s.maia.ended("lc0 does not start")
+                return true
+            }
+            c.opponent.is_running = true
+            c.opponent.elo = w.elo
+            s.maia.started_maia(now)
         }
     }
-    s.engine.want(if changed { s.wanted() } else { move wanted }, now)
-    if !s.engine.out.is_empty() {
-        let text = std.mem.replace(mut s.engine.out, "")
-        let _ = bfiles.chess_native.Chess.send(text[0..text.len()])
-    }
-    if !c.was_shown && now.saturating_sub(c.seen) > ENGINE_NS && !s.engine.is_busy() {
-        bfiles.chess_native.Chess.stop()
-        c.is_running = false
-        s.engine = bfiles.chess_engine.Engine.new()
-    }
+    let changed = c.opponent.hear(mut s.maia, mut c.room, "Maia", now)
+    let found = std.mem.replace(mut s.maia.found, Option<bfiles.chess_engine.Found>.None)
+    let has_answer = found is .Some(_)
+    if move found is .Some(f) { s.take(move f) }
+    c.opponent.tell(mut s.maia, if has_answer { Option<bfiles.chess_engine.Search>.None } else { wanted }, now)
     changed
 }
 
 /// `areas` are the panes which show the app. True when something has to be drawn.
 pub fn Chess.serve(mut c: Chess, mut s: bfiles.chess.State, mut sh: ui.Window, areas: Vec<ui.Rect>, path: str, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, bfiles.mac.Pictures, bfiles.chess_native.Chess } {
+    let opens = !areas.is_empty() && !c.was_shown
     c.was_shown = !areas.is_empty()
     if !c.was_shown && !c.is_loaded { return false }
     let changed = false
@@ -232,6 +298,8 @@ pub fn Chess.serve(mut c: Chess, mut s: bfiles.chess.State, mut sh: ui.Window, a
         c.seen = now
         s.wall = std.time.wall_ns().to_u64() / 1_000_000
         if !c.is_loaded { load(mut c, mut s); changed = true }
+        // Perhaps something was installed since.
+        if opens || s.game_changed { look_for_maia(mut s) }
         let until = std.sys.Clock.now() + SLICE_NS
         // Also after the last of them.
         changed = s.is_loading || changed
@@ -250,13 +318,19 @@ pub fn Chess.serve(mut c: Chess, mut s: bfiles.chess.State, mut sh: ui.Window, a
         }
         changed = draw_arrows(mut s, mut sh) || draw_graph(mut s, mut sh, areas[0]) || s.is_loading || changed
     }
-    changed = run_engine(mut c, mut s, path, now) || changed
+    changed = run_maia(mut c, mut s, now) || changed
+    changed = run_judge(mut c, mut s, path, now) || changed
+    if !c.was_shown && now.saturating_sub(c.seen) > ENGINE_NS {
+        c.judge.rest(mut s.engine)
+        c.opponent.rest(mut s.maia)
+    }
     save(mut s)
     changed
 }
 
 /// At the end of bfiles. The last files are written before it goes.
 pub fn close() needs { bfiles.chess_native.Chess } {
-    bfiles.chess_native.Chess.stop()
+    bfiles.chess_native.Chess.stop(JUDGE)
+    bfiles.chess_native.Chess.stop(OPPONENT)
     bfiles.chess_native.Chess.keep_all()
 }

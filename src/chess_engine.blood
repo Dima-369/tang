@@ -1,4 +1,4 @@
-/// Speaks UCI with Stockfish. Pure: what it has to be told is in `out`, what it says goes to `feed`.
+/// Speaks UCI with Stockfish, which judges, and lc0 with the network of Maia, which plays. Pure: what it has to be told is in `out`, what it says goes to `feed`.
 namespace bfiles.chess_engine
 
 /// Of Kotlin Explorer: 1 to 2 seconds with four threads, for the game and the analysis alike.
@@ -7,12 +7,15 @@ const HASH_MB: u64 = 128
 /// Without an answer for so long the engine is broken.
 const LONGEST_NS: u64 = 60_000_000_000
 
-/// What Stockfish calls its strength, its weakest is 1320.
+/// Each trained on Lichess games of players of that rating, from github.com/CSSLab/maia-chess.
+pub const MAIA: [u32; 9] = [1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900]
+
+/// Without Maia: what Stockfish calls its strength, its weakest is 1320.
 pub const LEVELS: [u32; 9] = [1320, 1400, 1500, 1600, 1700, 1800, 1900, 2200, 2600]
 
-/// `position` is like "startpos moves e2e4". With an `elo` it plays a move of that strength, else it judges.
+/// `position` is like "startpos moves e2e4". With an `elo` it is the move of an opponent, else it judges.
 @derive(Eq)
-pub struct Search { pub key: str, pub position: str, pub is_white: bool, pub elo: u32 = 0 }
+pub struct Search { pub key: str, pub position: str, pub is_white: bool, pub elo: u32 = 0, pub is_maia: bool = false }
 
 @derive(Copy, Eq, Show) pub enum Phase { Off, Starts, Rests, Searches, Stops }
 
@@ -24,6 +27,8 @@ pub struct Engine {
     pub found: Option<Found> = .None
     /// It does not start or has ended, so it is not tried again and again.
     pub error: str = ""
+    /// What it says instead of an answer, like lc0 with a broken file.
+    pub complaint: str = ""
     priv now: Option<Search> = .None
     priv since: u64 = 0
     /// The strength it was told last.
@@ -40,7 +45,14 @@ pub fn Engine.is_busy(e: Engine) -> bool { e.phase == .Starts || e.phase == .Sea
 
 priv fn Engine.say(mut e: Engine, line: str) { e.out.push("$line\n") }
 
-/// The process has just started.
+/// lc0 has just started, it needs no options.
+pub fn Engine.started_maia(mut e: Engine, now: u64) {
+    e = Engine { phase: .Starts, since: now }
+    e.say("uci")
+    e.say("isready")
+}
+
+/// Stockfish has just started.
 pub fn Engine.started(mut e: Engine, threads: u32, now: u64) {
     e = Engine { phase: .Starts, since: now }
     e.say("uci")
@@ -64,18 +76,19 @@ pub fn Engine.want(mut e: Engine, next: Option<Search>, now: u64) {
 }
 
 priv fn Engine.go(mut e: Engine, s: Search, now: u64) {
-    if s.elo != e.elo {
+    // Maia picks the move of its network without a search, like the bots on Lichess.
+    if !s.is_maia && s.elo != e.elo {
         e.say("setoption name UCI_LimitStrength value ${s.elo > 0}")
         if s.elo > 0 { e.say("setoption name UCI_Elo value ${s.elo}") }
         e.elo = s.elo
     }
     e.say("position ${s.position}")
-    e.say(if s.elo > 0 { "go movetime 300" } else { "go nodes $NODES" })
+    e.say(if s.is_maia { "go nodes 1" } else if s.elo > 0 { "go movetime 300" } else { "go nodes $NODES" })
     e.phase = .Searches
     e.since = now
     e.score = .None
     e.line = []
-    e.now = .Some(Search { key: s.key.clone(), position: s.position.clone(), is_white: s.is_white, elo: s.elo })
+    e.now = .Some(Search { key: s.key.clone(), position: s.position.clone(), is_white: s.is_white, elo: s.elo, is_maia: s.is_maia })
 }
 
 pub fn Engine.hangs(e: Engine, now: u64) -> bool { e.is_busy() && now.saturating_sub(e.since) > LONGEST_NS }
@@ -89,6 +102,7 @@ pub fn Engine.feed(mut e: Engine, text: str) {
 }
 
 priv fn Engine.hear(mut e: Engine, line: str) {
+    if line.starts_with("error ") { e.complaint = line[6..line.len()].clone() }
     if line == "readyok" && e.phase == .Starts { e.phase = .Rests } else if line.starts_with("info ") && !line.starts_with("info string") && e.phase == .Searches {
         let is_white = if e.now is .Some(s) { s.is_white } else { true }
         if score_of(line, is_white) is .Some(x) {

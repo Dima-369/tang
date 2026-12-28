@@ -63,3 +63,15 @@ test "evaluations are written and read again" {
     if again is .Some(x) { assert x.0 == "8/8 w - -" && x.1 == e }
     assert bfiles.chess_engine.read("broken") is .None
 }
+
+test "Maia gets no options and does not search, and says when its file is broken" {
+    let e = bfiles.chess_engine.Engine.new()
+    e.started_maia(1)
+    assert e.out == "uci\nisready\n"
+    e.feed("uciok\nreadyok\n")
+    e.out = ""
+    e.want(.Some(bfiles.chess_engine.Search { key: "answer", position: "startpos", is_white: true, elo: 1100, is_maia: true }), 2)
+    assert e.out == "position startpos\ngo nodes 1\n"
+    e.feed("error The file is truncated.\n")
+    assert e.complaint == "The file is truncated."
+}
