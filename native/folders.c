@@ -1,4 +1,4 @@
-// Tells when something is added to, taken from or renamed in the shown directories.
+// Tells when something is added to, taken from or renamed in the shown directories, and when the shown files are written.
 #include "folders.h"
 #include <fcntl.h>
 #include <string.h>
@@ -7,9 +7,9 @@
 #include <sys/param.h>
 #include <unistd.h>
 
-enum { SLOTS = 8 };
+enum { SLOTS = 16 };
 static int queue = -1;
-static int watched[SLOTS] = {-1, -1, -1, -1, -1, -1, -1, -1};
+static int watched[SLOTS] = {[0 ... SLOTS - 1] = -1};
 
 int32_t fx_folders_open(void) {
     if (queue < 0) {
@@ -33,7 +33,7 @@ int32_t fx_folder_watch(uint32_t slot, const uint8_t *path, uint64_t len) {
     // What others change on a server is not told.
     struct statfs volume;
     struct kevent change;
-    EV_SET(&change, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE, 0, (void *)(uintptr_t)slot);
+    EV_SET(&change, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE | NOTE_EXTEND | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE, 0, (void *)(uintptr_t)slot);
     if (fstatfs(fd, &volume) || !(volume.f_flags & MNT_LOCAL) || kevent(queue, &change, 1, NULL, 0, NULL) < 0) {
         close(fd);
         return 0;
