@@ -1,0 +1,57 @@
+/// Space N H: what was copied in all apps, like in Kotlin Explorer. Enter copies it again, which moves it to the top.
+namespace tang.app
+
+const CLIP_SOURCE_W: f32 = 190.0
+
+fn App.open_clips(mut s: App) {
+    s.open(.Clips)
+    s.offer_clips()
+}
+
+/// The taken row stays the same text when a new one comes.
+fn App.offer_clips(mut s: App) {
+    let was = s.clip()
+    let at = s.top.picker.at
+    let scroll = s.top.picker.scroll
+    s.top.picker = tang.pick.List { rows: tang.clips.rows(s.clips, s.wall), label_w: CLIP_SOURCE_W, scroll }
+    let query = s.top.line.text.clone()
+    s.top.picker.search(query)
+    s.top.picker.at = std.num.min(at, s.top.picker.shown.len().saturating_sub(1))
+    if was is .Some(text) { for k in 0..s.top.picker.shown.len() { if s.clips[s.top.picker.shown[k]].text == text { s.top.picker.at = k; break } } }
+    s.shown_clips = [c.text.clone() for c in s.clips]
+}
+
+/// The whole text of the taken row.
+fn App.clip(s: App) -> Option<str> {
+    let l = s.top.picker
+    if l.at >= l.shown.len() || l.shown[l.at] >= s.shown_clips.len() { return .None }
+    .Some(s.shown_clips[l.shown[l.at]].clone())
+}
+
+fn App.clips_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Escape => s.close()
+        .Up => s.top.picker.move_by(-1)
+        .Down => s.top.picker.move_by(1)
+        .Enter => {
+            let .Some(text) = s.clip() else { return }
+            s.close()
+            s.wishes.push(.Copy { text })
+            s.say("Copied")
+        }
+        _ => {
+            let before = s.top.line.text.clone()
+            s.top.line.key(key, mods)
+            if before != s.top.line.text { let query = s.top.line.text.clone(); s.top.picker.search(query) }
+        }
+    }
+}
+
+fn App.forget_clip(mut s: App) {
+    let .Some(text) = s.clip() else { return }
+    let at = s.top.picker.at
+    tang.clips.remove(mut s.clips, text)
+    s.has_new_clips = true
+    s.offer_clips()
+    s.top.picker.at = std.num.min(at, s.top.picker.shown.len().saturating_sub(1))
+}

@@ -1,0 +1,82 @@
+/// The clipboard history: `native/clips.m` sees what is copied, a thread reads and writes the file, which only the user can read.
+namespace tang.clips.run
+
+pub extern service Native {
+    fn watch(board: [u8]) = "fx_clips_watch"
+    fn take(mut out: [u8]) -> u64 = "fx_clips_take"
+}
+
+/// For the thread.
+pub shareable extern service Disk { fn write_private(path: [u8], data: [u8]) -> i32 = "fx_write_private" }
+
+/// The app, the time and 100,000 letters.
+const ROOM: u64 = 400_000
+
+enum Job { Load { path: str }, Save { path: str, all: Vec<tang.clips.Clip> } }
+struct Done { all: Vec<tang.clips.Clip>, error: str }
+
+pub linear struct Runner { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done>, path: str, is_loaded: bool, room: Vec<u8> }
+
+/// In a test only with `TANG_PASTEBOARD`, which is the name of another pasteboard, never with the one of the user.
+pub fn Runner.start(home: str, is_test: bool) -> Runner needs { std.sys.Threads, std.sys.Fs, std.sys.Env, Disk, Native } {
+    let done = std.sync.Channel.unbounded<Done>()
+    let lane = tang.worker.Lane.new<Job>()
+    lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e => worker(e.jobs, e.done); e.close() }))
+    let board = std.sys.Env.var("TANG_PASTEBOARD") ?? ""
+    if !is_test || !board.is_empty() { Native.watch(board[0..board.len()]) }
+    let path = "${tang.store.dir(home)}/clipboard.json"
+    lane.ask(.Load { path: path.clone() })
+    Runner { lane: move lane, done: move done, path, is_loaded: false, room: Vec.filled(ROOM, 0u8) }
+}
+
+/// What is still to be written is written.
+pub fn Runner.stop(move r: Runner) {
+    let Runner { lane, done, .. } = move r
+    lane.close()
+    lane.stop()
+    std.sync.Channel.release(move done)
+}
+
+/// True when something has to be drawn.
+pub fn Runner.serve(mut r: Runner, mut s: tang.app.App) -> bool needs { Native } {
+    loop {
+        let got = r.done.try_recv()
+        let .Ok(x) = move got else { break }
+        if !x.error.is_empty() { s.say(x.error, true); continue }
+        r.is_loaded = true
+        s.clips = tang.clips.merged(x.all, s.clips)
+    }
+    // Nothing is written over a file which was not read yet.
+    if !r.is_loaded { return false }
+    let any = false
+    loop {
+        let n = { let out: [u8] = r.room.slice_mut(0, r.room.len()); Native.take(mut out) }
+        if n == 0 { break }
+        if tang.clips.from_native(std.text.from_utf8_lossy(r.room.view_of()[0..n])) is .Some(c) { tang.clips.add(mut s.clips, c); any = true }
+    }
+    if any { s.has_new_clips = true; if s.top.dialog is .Clips { s.offer_clips() } }
+    if s.has_new_clips { s.has_new_clips = false; r.lane.ask(.Save { path: r.path.clone(), all: s.clips.clone() }) }
+    any
+}
+
+priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { std.sys.Fs, Disk } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        let done: Option<Done> = match job {
+            .Load { path } => .Some(load(path))
+            .Save { path, all } => if save(path, tang.clips.encode(all)) { .None } else { .Some(Done { all: [], error: "The clipboard history can not be written" }) }
+        }
+        if done is .Some(x) { if out.send(Done { all: x.all.clone(), error: x.error.clone() }) is .Err(_) { return } }
+    }
+}
+
+/// All or nothing, and only the user can read it.
+priv fn save(path: str, text: str) -> bool needs { Disk } { Disk.write_private(path[0..path.len()], text[0..text.len()]) == 1 }
+
+/// A broken file is kept beside the new one.
+priv fn load(path: str) -> Done needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { _ => return Done { all: [], error: "" } }
+    if tang.clips.decode(std.text.from_utf8_lossy(data)) is .Some(all) { return Done { all, error: "" } }
+    let _ = try std.sys.Fs.rename(path, "$path.broken")
+    Done { all: [], error: "" }
+}

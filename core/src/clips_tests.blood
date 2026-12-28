@@ -1,0 +1,36 @@
+namespace tang.clips.tests
+
+priv fn clip(text: str, at: i64) -> tang.clips.Clip { tang.clips.Clip { text: text.clone(), at, app: "Notes" } }
+
+test "each text is there once, the newest first, and the oldest go" {
+    let all: Vec<tang.clips.Clip> = []
+    for (text, at) in [("a", 1i64), ("b", 2i64), ("a", 3i64), (" \n", 4i64)] { tang.clips.add(mut all, clip(text, at)) }
+    assert [c.text.clone() for c in all] == ["a", "b"] && all[0].at == 3
+    tang.clips.remove(mut all, "a")
+    assert all == [clip("b", 2)]
+    for i in 0..1_005 { tang.clips.add(mut all, clip("n$i", 5)) }
+    assert all.len() == tang.clips.MOST && all[0].text == "n1004"
+    let big = std.text.join(Vec.filled(3_000_000, "x"), "")
+    tang.clips.add(mut all, clip(big, 6))
+    tang.clips.add(mut all, clip("$big!", 7))
+    assert all.len() == 1
+}
+
+test "what was copied before the file was read stays above it" {
+    let all = tang.clips.merged([clip("old", 1), clip("both", 2)], [clip("new", 5), clip("both", 4)])
+    assert [c.text.clone() for c in all] == ["new", "both", "old"]
+    let .Some(again) = tang.clips.decode(tang.clips.encode(all)) else { assert false; return }
+    assert again == all && tang.clips.decode("{") is .None
+}
+
+test "a copy from macOS and its row" {
+    let .Some(c) = tang.clips.from_native("Notes\u{0}100\u{0}  one\n\ttwo\u{0}") else { assert false; return }
+    assert c.app == "Notes" && c.at == 100 && c.text == "  one\n\ttwo\u{0}" && tang.clips.from_native("x") is .None
+    let row = tang.clips.rows([clip("  one\n\ttwo", 100)], 100 + 7_300)[0]
+    assert row.text == "one two" && row.label == "Notes · 2 h"
+    // A word far behind is found too.
+    let long = "${std.text.join(Vec.filled(300, "ä"), " ")} needle"
+    let l = tang.pick.List.of(tang.clips.rows([clip("other", 1), clip(long, 1)], 1))
+    l.search("needle")
+    assert l.shown == [1] && l.rows[1].text.len() <= 300
+}

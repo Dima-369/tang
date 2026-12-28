@@ -82,7 +82,14 @@ pub struct App {
     is_exact: bool = false
     /// Those of the settings, for Space F.
     pub sites: Vec<tang.browser.sites.Site> = []
-    /// Where they are in the settings.
+    /// The clipboard history, and whether it has to be written.
+    pub clips: Vec<tang.clips.Clip> = []
+    pub has_new_clips: bool = false
+    /// The texts of the rows of its dialog.
+    shown_clips: Vec<str> = []
+    /// The seconds since 1970.
+    pub wall: i64 = 0
+    /// Where the sites are in the settings.
     pub sites_line: u64 = 1
     /// So many searches were started.
     pub asked: u64 = 0
@@ -207,7 +214,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
         if s.has_files(i) { let (k, all) = (s.shown(i), s.files_rect(i)); any = s.apps.files.settle(k, all, dt) || any }
     }
     any = s.edit_tick(now, dt) || any
-    if s.top.dialog is .Play { let h = s.play_place().list.h; any = s.top.picker.settle(h, dt) || any }
+    if s.top.dialog is .Play || s.top.dialog is .Clips { let h = s.play_place().list.h; any = s.top.picker.settle(h, dt) || any }
     if s.top.has_side() { let at = s.side_areas(s.top); any = s.top.settle(at, dt) || any }
     if s.sees_below() { let k = s.below.len() - 1; let at = s.side_areas(s.below[k]); any = s.below[k].settle(at, dt) || any }
     if s.top.has_help() { any = s.settle_help(dt) || any }
@@ -271,9 +278,10 @@ fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         }
         return
     }
-    if s.top.dialog is .Pick { .. } || s.top.dialog is .Jump || s.top.dialog is .Rename { .. } || s.top.dialog is .Create { .. } || s.top.dialog is .MarkKind || s.top.dialog is .Filter { .. } || s.top.dialog is .Play || s.top.has_help() {
+    if s.top.dialog is .Pick { .. } || s.top.dialog is .Jump || s.top.dialog is .Rename { .. } || s.top.dialog is .Create { .. } || s.top.dialog is .MarkKind || s.top.dialog is .Filter { .. } || s.top.dialog is .Play || s.top.dialog is .Clips || s.top.has_help() {
         match ch {
             "d" if s.top.dialog is .Play => s.forget_play()
+            "d" if s.top.dialog is .Clips => s.forget_clip()
             "e" if s.top.dialog is .Jump => { let text = s.top.side.files.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
             "v" => s.wishes.push(.PasteLine)
             "q" => s.wishes.push(.Quit)
@@ -319,7 +327,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26, .Sites => 27, .Crop { .. } => 28, .CropRatio => 29, .Trim { .. } => 30 }
+    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26, .Sites => 27, .Crop { .. } => 28, .CropRatio => 29, .Trim { .. } => 30, .Clips => 31 }
     // The edited text of a pane and each vim dialog are places of their own.
     (dialog + (if s.edits() { 40 } else { 0 }) + s.apps.editor.pages.len() * 80 + s.below.len() * 8_000, s.leader is .Off, s.program(), s.active)
 }

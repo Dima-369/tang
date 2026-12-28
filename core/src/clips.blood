@@ -1,0 +1,73 @@
+/// The texts which were copied, the newest first and each only once, like the clipboard history of Raycast.
+namespace tang.clips
+
+pub const MOST: u64 = 1_000
+/// Of all together, the oldest go first.
+pub const MOST_BYTES: u64 = 5_000_000
+/// So much of a text is shown in its row, and so much is searched.
+const SHOWN: u64 = 300
+const SEARCHED: u64 = 5_000
+
+/// `at` are the seconds since 1970, `app` is the one which was in front.
+@derive(Eq, std.Json)
+pub struct Clip { pub text: str, pub at: i64, @std.Json(default: true) pub app: str }
+
+pub fn add(mut all: Vec<Clip>, one: Clip) {
+    if one.text.trim().is_empty() { return }
+    let next: Vec<Clip> = [one.clone()]
+    let size = one.text.len()
+    for c in all {
+        if c.text == one.text { continue }
+        size += c.text.len()
+        if next.len() >= MOST || size > MOST_BYTES { break }
+        next.push(c.clone())
+    }
+    all = next
+}
+
+pub fn remove(mut all: Vec<Clip>, text: str) { all = [c.clone() for c in all if c.text != text] }
+
+/// What the file has and what was copied before it was read.
+pub fn merged(old: Vec<Clip>, new: Vec<Clip>) -> Vec<Clip> {
+    let out = old.clone()
+    let i = new.len()
+    while i > 0 { i -= 1; add(mut out, new[i]) }
+    out
+}
+
+pub fn encode(all: Vec<Clip>) -> str { std.json.encode(all) }
+/// None when the file is broken.
+pub fn decode(text: str) -> Option<Vec<Clip>> {
+    let all = std.json.decode<Vec<Clip>>(text) catch { _ => return .None }
+    .Some(all)
+}
+
+/// The app, the seconds and the text with a zero between them.
+pub fn from_native(data: str) -> Option<Clip> {
+    let a = std.text.find(data, "\u{0}") catch { _ => return .None }
+    let b = std.text.find_from(data, "\u{0}", a + 1) catch { _ => return .None }
+    let at = std.text.parse_i64(data[a + 1..b]) catch { _ => return .None }
+    .Some(Clip { app: data[0..a].clone(), at, text: data[b + 1..data.len()].clone() })
+}
+
+priv fn start_of(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let to = most
+    while to > 0 && text.byte(to) >= 128 && text.byte(to) < 192 { to -= 1 }
+    text[0..to].clone()
+}
+
+priv fn in_one_line(text: str) -> str { std.text.join([w.clone() for w in text.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") if !w.is_empty()], " ") }
+
+pub fn ago(seconds: i64) -> str {
+    if seconds < 60 { "now" } else if seconds < 3_600 { "${seconds / 60} min" } else if seconds < 86_400 { "${seconds / 3_600} h" } else { "${seconds / 86_400} d" }
+}
+
+/// `now` are the seconds since 1970.
+pub fn rows(all: Vec<Clip>, now: i64) -> Vec<tang.pick.Row> {
+    [tang.pick.Row {
+        text: in_one_line(start_of(c.text.trim(), SHOWN))
+        more: if c.text.len() > SHOWN { start_of(c.text, SEARCHED) } else { "" }
+        label: if c.app.is_empty() { ago(now - c.at) } else { "${c.app} · ${ago(now - c.at)}" }
+    } for c in all]
+}

@@ -250,7 +250,7 @@ priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.ap
 /// How it was started.
 priv struct Start { root: str = "", is_again: bool = false, goes_on: bool = true, times_frames: bool = false, is_test: bool = false }
 
-priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.tray.Native, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.clips.run.Native, tang.clips.run.Disk, tang.tray.Native, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "tang", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -281,6 +281,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let finder = tang.finder.Finder.start()
     let tools = tang.tools.Runner.start()
     let folders = tang.folders.Folders.start(sh)
+    let clips = tang.clips.run.Runner.start(home, start.is_test)
     let spotify = tang.spotify.run.Runner.start(mut d.app, sh, start.is_test)
     let tray = tang.tray.Tray {}
     let links = tang.mail.run.Links.new()
@@ -333,6 +334,8 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         changed = d.app.tick(now, dt) || changed
         changed = collect(mut d, mut busy, mut sh, makers.done) || changed
         changed = hear(mut d) || changed
+        d.app.wall = std.time.wall_ns() / 1_000_000_000
+        changed = clips.serve(mut d.app) || changed
         changed = spotify.serve(mut d.app) || spotify_moved(d.app, mut second) || changed
         while finder.take() is .Some(done) { d.app.found(move done); changed = true }
         while tools.take() is .Some(done) { d.app.flow_done(done); changed = true }
@@ -395,6 +398,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     editor.stop()
     finder.stop()
     folders.stop()
+    clips.stop()
     spotify.stop()
     let last_dir = d.app.apps.files.all[d.app.shown(d.app.active)].files.dir.clone()
     let last_name = d.app.apps.files.all[d.app.shown(d.app.active)].files.name()
@@ -460,7 +464,7 @@ priv fn areas_of(s: tang.app.App, p: tang.app.Program) -> Vec<ui.Rect> {
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.tray.Native } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.clips.run.Native, tang.clips.run.Disk, tang.tray.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()

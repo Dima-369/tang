@@ -60,6 +60,7 @@ its tests are beside it.
 - Every field is a `tang.app.Line`. Cmd A, C, X and V are in `window/field.blood` for all of them: a new field of an app has to be named in `Apps.line` and `Apps.put_line`. Draw it with `write_line`.
 - `Z R` crops a picture: `core/src/crop.blood` is the rectangle in pixels of the picture, `window/crop.blood` the keys and the mouse, ImageMagick writes the new file.
 - `z v` trims (`window/trim.blood`, `core/src/trim.blood`). `native/video.m` gives single frames from macOS, reads on without jumps while it plays, and asks ffmpeg for what macOS can not read. Only one thread may use it.
+- The clipboard history (`native/clips.m`, `system/clips.blood`, `core/src/clips.blood`) skips what password managers mark as concealed, before it reads the text. A secret which tang copies itself has to be marked the same way. Tests use another pasteboard with `TANG_PASTEBOARD`, never the one of the user, and end before Enter, which copies to the real one.
 - What is painted after a child group (`cut`, `picture`) is not seen, so paint first and then the pictures.
 - The browser: `browser/browser.blood` is pure (tabs, keys, history), `run.blood` has the pages, `native/web.m` the views of WebKit and `native/web/page.js`
 - A site of Space F with a `login` has cookies of its own (`store_of` in `native/web.m`). The store follows from the name, so another way to make it would log everybody out. Tabs opened from such a page keep its login.

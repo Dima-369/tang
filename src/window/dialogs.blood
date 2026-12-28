@@ -157,7 +157,7 @@ pub fn start_of(text: str) -> str {
 pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.top.dialog is .Sound { return s.sound_box().0 }
     if s.top.dialog is .Spotify { return s.spotify_box() }
-    if s.top.dialog is .Play { return s.play_place().box }
+    if s.top.dialog is .Play || s.top.dialog is .Clips { return s.play_place().box }
     if s.top.has_help() { return s.help_box() }
     if s.top.dialog is .Pages { .. } { return s.pages_box() }
     if s.top.dialog is .Crop { .. } || s.top.dialog is .Trim { .. } { return s.crop_box() }
@@ -201,6 +201,11 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
         let key = b.rows[row.to_u64()].0.clone()
         if key.is_empty() { return }
         if s.top.dialog is .Menu { s.menu_letter(key) } else { s.dialog_letter(key) }
+        return
+    }
+    if s.top.dialog is .Clips {
+        let at = s.play_place().list
+        if inside(at, x, y) && s.top.picker.click(y - at.y) && clicks == 2 { s.clips_key(.Enter, ui.Mods {}) }
         return
     }
     if s.top.dialog is .Play {
@@ -247,7 +252,7 @@ fn App.dialog_letter(mut s: App, ch: str) {
         .Git { dir, .. } => { let (d, key) = (dir.clone(), ch.clone()); s.git_key(d, key); return }
         .Sound => { let key = ch.clone(); s.sound_key(key); return }
         .Spotify => { let key = ch.clone(); s.spotify_key(key); return }
-        .Play => { s.top.line.type_in(ch); let query = s.top.line.text.clone(); s.top.picker.search(query) }
+        .Play | .Clips => { s.top.line.type_in(ch); let query = s.top.line.text.clone(); s.top.picker.search(query) }
         _ => {}
     }
     if copied is .Some((label, value)) {
@@ -273,6 +278,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     if s.top.dialog is .Filter { .. } { s.filter_key(key, mods); return }
     if s.top.has_help() { s.help_key(key, mods); return }
     if s.top.dialog is .Play { s.play_key(key, mods); return }
+    if s.top.dialog is .Clips { s.clips_key(key, mods); return }
     if s.top.dialog is .Overwrite { sources, target, is_copy, .. } {
         let (from, to, copies) = (sources.clone(), target.clone(), is_copy)
         if key is .Enter {

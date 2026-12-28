@@ -11,6 +11,8 @@ pub struct Row {
     /// Before the text, in the column `label_w` of the list.
     pub label: str = ""
     pub value: str = ""
+    /// Not shown, but searched instead of the text.
+    pub more: str = ""
     pub line: u64 = 0
     /// The title of the rows below it, nobody can take it.
     pub is_head: bool = false
@@ -46,7 +48,7 @@ pub fn List.search(mut l: List, query: str) {
         let r = l.rows[i]
         if !l.ending.is_empty() && !std.text.lower(r.text).ends_with(l.ending) { continue }
         if words.is_empty() { all.push((0, i)); continue }
-        let fields: Vec<str> = if l.has_paths { [tang.files.last(r.text), r.text.clone()] } else if r.label.is_empty() { [r.text.clone(), r.detail.clone()] } else { ["${r.label} ${r.text}"] }
+        let fields: Vec<str> = if l.has_paths { [tang.files.last(r.text), r.text.clone()] } else if r.label.is_empty() { [r.text.clone(), r.detail.clone()] } else { ["${r.label} ${if r.more.is_empty() { r.text } else { r.more }}"] }
         if tang.search.cost(fields, words) is .Some(c) { all.push((c, i)) }
     }
     if !words.is_empty() { all.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }) }

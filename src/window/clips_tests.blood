@@ -1,0 +1,30 @@
+namespace tang.app
+
+priv fn copied() -> App {
+    let s = App.new("/home", "/tmp", "")
+    s.clips = [tang.clips.Clip { text: "ferry\ntimes", at: 90, app: "Mail" }, tang.clips.Clip { text: "harbour", at: 80, app: "Notes" }, tang.clips.Clip { text: "ferry price", at: 70, app: "Notes" }]
+    s.wall = 100
+    s.wishes = []
+    s.leader_key("", "n")
+    s.leader_key("n", "h")
+    s
+}
+
+test "space n h shows what was copied, enter copies the whole text again" {
+    let s = copied()
+    assert s.top.dialog is .Clips && s.top.picker.rows.len() == 3 && s.top.picker.rows[0].text == "ferry times"
+    for c in ["f", "e", "r"] { s.dialog_letter(c) }
+    assert s.top.picker.shown == [0, 2]
+    s.dialog_key(.Enter, ui.Mods {})
+    assert s.top.dialog is .Nothing && s.wishes == [Wish.Copy { text: "ferry\ntimes" }]
+}
+
+test "cmd d removes a text, and a new one does not move the selection" {
+    let s = copied()
+    s.dialog_key(.Down, ui.Mods {})
+    tang.clips.add(mut s.clips, tang.clips.Clip { text: "new", at: 99, app: "" })
+    s.offer_clips()
+    assert s.top.picker.at == 2 && s.clip() == .Some("harbour")
+    s.command(.Char { ch: 'd' }, ui.Mods { cmd: true })
+    assert [c.text.clone() for c in s.clips] == ["new", "ferry\ntimes", "ferry price"] && s.has_new_clips && s.clip() == .Some("ferry price")
+}

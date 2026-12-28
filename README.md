@@ -28,7 +28,7 @@ focus to lose: one plain state decides what each key does. The test felt so quic
 ## What it can do
 
 - **Files.** Thumbnails, and a preview of pictures, PDFs, Office files, sounds and code, without waiting when you hold a key. Copy, move, zip,
-  rename a whole directory by editing its names as a text. Whatever is replaced goes to the trash.
+  crop pictures, trim videos, rename a whole directory by editing its names as a text. Whatever is replaced goes to the trash.
 - **Text.** An editor with its own vim-like keys, colors for 24 languages, search and replace with a preview, and a cursor with a trail.
   Only what is on the screen is wrapped and colored, so the size of a file hardly matters.
 - **Web.** WebKit in a pane, with keys for links, tabs, history and a dark mode. Pages go on running below the dialogs.
@@ -80,6 +80,7 @@ Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an e
 | `e` | Size of a file, a directory or all marked ones |
 | `2` | One more pane, up to four |
 | `=` | The browser |
+| `Space N H` | Everything you have copied, in any app. Passwords are left out |
 | `Space F` | A web site of yours. `A` in the browser adds the open page, `⌘ E` edits the list |
 | `Space K` | Chess |
 | `I` | Jump to a file by its path |
