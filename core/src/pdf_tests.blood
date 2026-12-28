@@ -1,0 +1,40 @@
+namespace tang.pdf.tests
+
+/// Each letter is 10 wide and 12 high, the lines are 20 apart.
+priv fn page(text: str) -> tang.pdf.Text {
+    let t = tang.pdf.Text {}
+    let (x, y) = (0.0f32, 0.0f32)
+    for c in text.chars() {
+        let code = c
+        if code == '\n' { t.letters.push(tang.pdf.Letter { code }); x = 0.0; y += 20.0; continue }
+        t.letters.push(tang.pdf.Letter { code, x, y, w: 10.0, h: 12.0 })
+        x += 10.0
+    }
+    t
+}
+
+test "the letter at a place, beside a line it is one of this line" {
+    let t = page("eins zwei\ndrei")
+    assert t.at(12.0, 5.0) == .Some(1)
+    assert t.at(500.0, 6.0) == .Some(8)
+    assert t.at(500.0, 25.0) == .Some(13)
+    assert t.at(-5.0, -50.0) == .Some(0)
+    assert page("").at(1.0, 1.0) is .None
+}
+
+test "a selection has its text and one box for each line, in both directions" {
+    let t = page("eins zwei\ndrei vier")
+    for r in [tang.pdf.Range { anchor: 5, focus: 13 }, tang.pdf.Range { anchor: 13, focus: 5 }] {
+        assert t.words(r) == "zwei\ndrei"
+        assert t.boxes(r) == [(50.0, 0.0, 40.0, 12.0), (0.0, 20.0, 40.0, 12.0)]
+    }
+}
+
+test "two clicks take the word and three the line" {
+    let t = page("Über Straßen, ja\nzwei")
+    assert t.words(t.word_at(1)) == "Über"
+    assert t.words(t.word_at(7)) == "Straßen"
+    assert t.words(t.word_at(12)) == ","
+    assert t.words(t.line_at(7)) == "Über Straßen, ja"
+    assert t.words(t.line_at(18)) == "zwei"
+}

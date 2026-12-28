@@ -38,3 +38,47 @@ test "the search takes the letters until escape" {
     give(mut s, 0, .Key { key: .Escape, repeat: false })
     assert !s.takes_text(0) && s.all[0].files.shown.len() == 3 && s.all[0].files.name() == "two.txt"
 }
+
+test "the mouse selects a text in a PDF, a click takes it away and Cmd C copies it" {
+    let s = state()
+    s.all[0].files.show("/home/d", [tang.files.Entry { name: "x.pdf", kind: .Document }])
+    let (_, area) = s.all[0].files.areas(ALL)
+    let pdf = tang.explorer.Pdf.new("/home/d/x.pdf", "1")
+    pdf.opened([(100.0, 200.0)], "")
+    let text = tang.pdf.Text {}
+    let x: f32 = 0.0
+    for c in "eins zwei".chars() { text.letters.push(tang.pdf.Letter { code: c, x, y: 10.0, w: 10.0, h: 10.0 }); x += 10.0 }
+    pdf.texts.insert(0, text)
+    let (_, page) = pdf.in_sight(area, 0.0)[0]
+    s.all[0].pdf = move pdf
+    // In points of the page.
+    let by = page.w / 100.0
+    for (kind, at) in [(ui.InputKind.Down { clicks: 1, button: .Left }, 52.0f32), (.Move, 88.0f32), (.Up { button: .Left }, 88.0f32)] {
+        let ev = ui.InputEvent { kind: kind.clone(), x: page.x + at * by, y: page.y + 15.0 * by, rect: ALL, mods: ui.Mods {}, time_ns: 0 }
+        if kind is .Up { .. } { s.released(ev) } else { s.input(0, ev, ALL, faces()) }
+    }
+    assert s.all[0].pdf_text() == "zwei" && s.all[0].files.in_preview && !s.is_dragging()
+    let copy = ui.InputEvent { kind: .Key { key: .Char { ch: 'c' }, repeat: false }, x: 0.0, y: 0.0, rect: ALL, mods: ui.Mods { cmd: true }, time_ns: 0 }
+    s.input(0, copy, ALL, faces())
+    assert s.asks == [tang.frame.Ask.Copy { text: "zwei" }]
+    let click = ui.InputEvent { kind: .Down { clicks: 2, button: .Left }, x: page.x + 15.0 * by, y: page.y + 15.0 * by, rect: ALL, mods: ui.Mods {}, time_ns: 0 }
+    s.input(0, click, ALL, faces())
+    assert s.all[0].pdf_text() == "eins"
+    s.input(0, ui.InputEvent { kind: .Down { clicks: 1, button: .Left }, ..click }, ALL, faces())
+    assert s.all[0].pdf_text().is_empty()
+    s.asks.clear()
+    s.input(0, copy, ALL, faces())
+    assert s.asks.is_empty()
+}
+
+test "in a PDF the held keys scroll, with Ctrl they zoom" {
+    let s = state()
+    s.all[0].files.show("/home/d", [tang.files.Entry { name: "x.pdf", kind: .Document }])
+    s.all[0].files.in_preview = true
+    give(mut s, 0, .Text { text: "t" })
+    assert s.all[0].files.line > 0.0 && s.all[0].files.zoom == 1.0 && s.all[0].files.y == 0.0
+    s.held.clear()
+    let line = s.all[0].files.line
+    s.input(0, ui.InputEvent { kind: .Key { key: .Char { ch: 'm' }, repeat: false }, x: 0.0, y: 0.0, rect: ALL, mods: ui.Mods { ctrl: true }, time_ns: 0 }, ALL, faces())
+    assert s.all[0].files.line == line && s.all[0].files.zoom > 1.0
+}

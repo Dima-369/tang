@@ -85,7 +85,7 @@ fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.explorer.Explor
     // A cover is at most 300 wide.
     let box = if f.kind() == .Audio { ui.Rect.new(0.0, 0.0, 300.0, 300.0) } else { tang.explorer.picture_box(preview) }
     if f.entry() is .Some(e) {
-        if f.all[e].kind.is_read() && b.photo.is_empty() {
+        if f.all[e].kind.is_read() && !f.is_pdf() && b.photo.is_empty() {
             let key = tang.paint.key_of(f, e)
             let known = d.photos.get(key)
             let edge = wanted_edge(box, known, f, scale)
@@ -102,7 +102,7 @@ fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.explorer.Explor
         for k in [f.at + 1, f.at.saturating_sub(1)] {
             if k >= f.shown.len() || !b.ahead.is_empty() { continue }
             let e = f.shown[k]
-            if f.all[e].kind.is_read() && d.photos.get(tang.paint.key_of(f, e)) is .None {
+            if f.all[e].kind.is_read() && tang.files.extension(f.all[e].name) != "pdf" && d.photos.get(tang.paint.key_of(f, e)) is .None {
                 b.ahead = tang.paint.key_of(f, e)
                 m.ahead.ask(job(f, e, wanted_edge(box, .None, f, scale), false, false))
             }

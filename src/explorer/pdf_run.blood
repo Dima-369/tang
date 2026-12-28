@@ -1,0 +1,211 @@
+/// Reads the PDFs in the previews on a thread: the sizes of the pages, their pictures and their letters.
+namespace tang.pdfs
+
+pub shareable extern service Native {
+    fn open(path: [u8], mut pages: u32, mut locked: u32) -> u64 = "fx_pdf_open"
+    fn close(pdf: u64) = "fx_pdf_close"
+    fn size(pdf: u64, page: u32, mut w: f32, mut h: f32) -> i32 = "fx_pdf_size"
+    fn draw(pdf: u64, page: u32, w: u32, mut made_w: u32, mut made_h: u32) -> u64 = "fx_pdf_draw"
+    fn count(pdf: u64, page: u32) -> u64 = "fx_pdf_count"
+    fn text(pdf: u64, page: u32, mut codes: [u32], mut boxes: [f32]) -> u64 = "fx_pdf_text"
+}
+
+/// Someone who scrolls fast does not wait for pages which are gone already, so never more questions than these.
+const MOST: u64 = 2
+/// So many documents stay open.
+const OPEN: u64 = 4
+/// The longer side of a page which is zoomed in, in pixels.
+const MAX_EDGE: f32 = 6_144.0
+const SCALE: f32 = 2.0
+
+pub enum What { Pages, Picture { page: u64, w: u32 }, Text { page: u64 } }
+pub struct Job { pub key: str, pub path: str, pub what: What }
+
+pub enum Got {
+    Pages { sizes: Vec<(f32, f32)>, error: str }
+    Picture { page: u64, done: tang.photo.Done }
+    Text { page: u64, text: tang.pdf.Text }
+}
+pub struct Done { pub key: str, pub got: Got }
+
+pub fn page_key(key: str, page: u64) -> str { "$key\npage $page" }
+
+pub linear struct Reader { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done>, waits: Vec<str> }
+
+pub fn Reader.start() -> Reader needs { std.sys.Threads, Native, tang.mac.Pictures } {
+    let done = std.sync.Channel.unbounded<Done>()
+    let lane = tang.worker.Lane.new<Job>()
+    lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e => worker(e.jobs, e.done); e.close() }))
+    Reader { lane: move lane, done: move done, waits: [] }
+}
+
+pub fn Reader.stop(move r: Reader) {
+    let Reader { lane, done, .. } = move r
+    std.sync.Channel.close(done)
+    lane.stop()
+    std.sync.Channel.release(move done)
+}
+
+pub fn Reader.rest(r: Reader) -> u64 { if r.waits.is_empty() { tang.app.LONG } else { tang.app.SOON } }
+
+priv struct Opened { key: str, pdf: u64, pages: u32, locked: bool }
+
+priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { Native, tang.mac.Pictures } {
+    let open: Vec<Opened> = []
+    loop {
+        let job = jobs.recv() catch { _ => break }
+        if out.send(work(job, mut open)) is .Err(_) { break }
+    }
+    for o in open { Native.close(o.pdf) }
+}
+
+priv fn opened(job: Job, mut open: Vec<Opened>) -> u64 needs { Native } {
+    for i in 0..open.len() { if open[i].key == job.key { return i } }
+    let (pages, locked) = (0u32, 0u32)
+    let pdf = Native.open(job.path[0..job.path.len()], mut pages, mut locked)
+    if open.len() >= OPEN { Native.close(open[0].pdf); let _ = open.try_remove(0) }
+    open.push(Opened { key: job.key.clone(), pdf, pages, locked: locked != 0 })
+    open.len() - 1
+}
+
+priv fn work(job: Job, mut open: Vec<Opened>) -> Done needs { Native, tang.mac.Pictures } {
+    let o = open[opened(job, mut open)]
+    let got: Got = match job.what {
+        .Pages => {
+            let sizes: Vec<(f32, f32)> = []
+            for i in 0..o.pages {
+                let (w, h) = (0.0f32, 0.0f32)
+                // A broken page keeps its number.
+                sizes.push(if Native.size(o.pdf, i, mut w, mut h) == 1 { (w, h) } else { (595.0f32, 842.0f32) })
+            }
+            .Pages { sizes, error: if o.locked { "This PDF needs a password" } else if o.pdf == 0 { "This is no PDF which can be read" } else if o.pages == 0 { "PDF is empty" } else { "" } }
+        }
+        .Picture { page, w } => {
+            let done = tang.photo.Done { key: page_key(job.key, page), is_thumb: false }
+            let (made_w, made_h) = (0u32, 0u32)
+            let handle = Native.draw(o.pdf, page.to_u32(), w, mut made_w, mut made_h)
+            done.made = tang.mac.taken(handle, made_w, made_h)
+            done.w = made_w
+            done.h = made_h
+            .Picture { page, done }
+        }
+        .Text { page } => {
+            let n = Native.count(o.pdf, page.to_u32())
+            let codes: Vec<u32> = Vec.filled(n, 0u32)
+            let boxes: Vec<f32> = Vec.filled(n * 4, 0.0f32)
+            let has = { let (a, b): ([u32], [f32]) = (codes.slice_mut(0, n), boxes.slice_mut(0, n * 4)); Native.text(o.pdf, page.to_u32(), mut a, mut b) }
+            let text = tang.pdf.Text {}
+            for i in 0..std.num.min(has, n) { text.letters.push(tang.pdf.Letter { code: codes[i], x: boxes[i * 4], y: boxes[i * 4 + 1], w: boxes[i * 4 + 2], h: boxes[i * 4 + 3] }) }
+            .Text { page, text }
+        }
+    }
+    Done { key: job.key.clone(), got }
+}
+
+priv fn name_of(key: str, what: What) -> str { match what { .Pages => "$key\npages", .Picture { page, .. } => page_key(key, page), .Text { page } => "$key\ntext $page" } }
+
+priv fn Reader.ask(mut r: Reader, pdf: tang.explorer.Pdf, move what: What) {
+    let name = name_of(pdf.key, what)
+    if r.waits.len() >= MOST || r.waits.contains(name) { return }
+    r.waits.push(name)
+    r.lane.ask(Job { key: pdf.key.clone(), path: pdf.path.clone(), what: move what })
+}
+
+/// The preview shows this file, `key` changes with it.
+priv fn follow(mut p: tang.explorer.Explorer) {
+    let .Some(e) = p.files.entry() else { p.pdf = tang.explorer.Pdf {}; return }
+    if !p.files.is_pdf() { if p.pdf.is_on() { p.pdf = tang.explorer.Pdf {} }; return }
+    let (path, key) = (p.files.path(), tang.paint.key_of(p.files, e))
+    if p.pdf.path != path { p.pdf = tang.explorer.Pdf.new(path, key) } else if p.pdf.key != key { p.pdf.changed(key) }
+}
+
+priv fn take(mut p: tang.explorer.Explorer, key: str, got: Got) {
+    let at = p.files.want_line
+    if p.pdf.key != key { return }
+    match got {
+        .Pages { sizes, error } => {
+            p.pdf.opened(sizes.clone(), error)
+            // From the last start.
+            if at > 0.0 { p.files.line = at; p.files.want_line = 0.0 }
+        }
+        .Text { page, text } => p.pdf.texts.insert(page, tang.pdf.Text { letters: text.letters.clone() })
+        .Picture { .. } => {}
+    }
+}
+
+/// How wide the picture of a page has to be. It is made again twice, four times ... as large while someone zooms in.
+priv fn wanted(frame: ui.Rect, zoom: f32) -> u32 {
+    let w = std.f32.max(std.f32.floor(frame.w * SCALE), 1.0)
+    let most = std.f32.min(MAX_EDGE, MAX_EDGE * frame.w / frame.h)
+    let by: f32 = 1.0
+    while by < zoom && w * by * 2.0 <= most { by *= 2.0 }
+    std.num.max(std.f32.min(w * by, most).to_u32(), 1)
+}
+
+/// First what is seen, then the pages beside it. Returns the pages whose pictures stay.
+priv fn Reader.plan(mut r: Reader, p: tang.explorer.Explorer, area: ui.Rect, pages: tang.shelf.Shelf) -> Vec<str> {
+    if !p.pdf.is_on() { return [] }
+    let pdf = p.pdf
+    if !pdf.is_read { r.ask(pdf, .Pages) }
+    let seen = pdf.in_sight(area, p.files.line * tang.explorer.LINE)
+    let stay: Vec<str> = []
+    for (i, _) in seen { for key in [pdf.key.clone(), pdf.was.clone()] { if !key.is_empty() { stay.push(page_key(key, i)) } } }
+    if !pdf.is_read || seen.is_empty() { return stay }
+    for (i, frame) in seen {
+        let w = wanted(frame, p.files.zoom)
+        let has = if pages.get(page_key(pdf.key, i)) is .Some(x) { if x.is_broken() { w } else { x.w } } else { 0 }
+        if has < w { r.ask(pdf, .Picture { page: i, w }) }
+    }
+    for (i, _) in seen { if !pdf.texts.contains(i) { r.ask(pdf, .Text { page: i }) } }
+    let (first, last) = (seen[0], seen[seen.len() - 1])
+    for (i, frame) in [(last.0 + 1, last.1), (first.0.saturating_sub(1), first.1)] {
+        if i >= pdf.pages.len() { continue }
+        let key = page_key(pdf.key, i)
+        if pages.get(key) is .None { r.ask(pdf, .Picture { page: i, w: wanted(frame, 1.0) }) }
+        stay.push(key)
+    }
+    stay
+}
+
+/// In every round, never waits. True when there is something new to see.
+pub fn Reader.serve(mut r: Reader, mut d: tang.paint.Desk, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let changed = false
+    let news: Vec<Done> = []
+    loop {
+        let next = r.done.try_recv()
+        let .Ok(x) = move next else { break }
+        news.push(move x)
+    }
+    let below = d.app.below.len()
+    for x in news {
+        changed = true
+        let name = match x.got { .Pages { .. } => "${x.key}\npages", .Picture { page, .. } => page_key(x.key, page), .Text { page, .. } => "${x.key}\ntext $page" }
+        let left: Vec<str> = []
+        for w in r.waits { if w != name { left.push(w.clone()) } }
+        r.waits = left
+        if x.got is .Picture { done, .. } { d.pages.put(mut sh, done.key, done); continue }
+        for k in 0..d.app.apps.files.all.len() { take(mut d.app.apps.files.all[k], x.key, x.got) }
+        take(mut d.app.top.side, x.key, x.got)
+        if below > 0 { take(mut d.app.below[below - 1].side, x.key, x.got) }
+    }
+    let stay: Vec<str> = []
+    if d.app.top.has_side() {
+        let at = d.app.side_areas(d.app.top).preview
+        follow(mut d.app.top.side)
+        stay.append_move(r.plan(d.app.top.side, at, d.pages))
+    } else if d.app.sees_below() {
+        let at = d.app.side_areas(d.app.below[below - 1]).preview
+        follow(mut d.app.below[below - 1].side)
+        stay.append_move(r.plan(d.app.below[below - 1].side, at, d.pages))
+    }
+    for step in 0..d.app.panes.len() {
+        let i = (d.app.active + step) % d.app.panes.len()
+        if !d.app.has_files(i) { continue }
+        let k = d.app.shown(i)
+        let (_, at) = d.app.areas(i)
+        follow(mut d.app.apps.files.all[k])
+        stay.append_move(r.plan(d.app.apps.files.all[k], at, d.pages))
+    }
+    d.pages.keep(stay, mut sh)
+    changed
+}

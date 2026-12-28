@@ -1,0 +1,143 @@
+/// A PDF in the preview: all pages below each other, with a text which can be selected like in Kotlin Explorer.
+/// `src/explorer/pdf_run.blood` reads it.
+namespace tang.explorer
+
+/// Around the pages, and between them.
+const EDGE: f32 = 12.0
+const PAGE_GAP: f32 = 16.0
+/// For the number of all pages, and beside each for its own. A single page has neither.
+const TOTAL_H: f32 = 40.0
+const LABEL_W: f32 = 78.0
+/// The mouse has to move so far before a click becomes a selection.
+const SLOP: f32 = 3.0
+
+/// What is selected, always on one page.
+@derive(Copy, Eq)
+pub struct Selected { pub page: u64, pub range: tang.pdf.Range }
+
+/// Without a `path` there is none.
+pub struct Pdf {
+    pub path: str = ""
+    /// Changes with the file.
+    pub key: str = ""
+    /// The pictures of the pages before the file has changed, they are seen until the new ones are there.
+    pub was: str = ""
+    /// The size of each page in points. Empty until it is read.
+    pub pages: Vec<(f32, f32)> = []
+    pub is_read: bool = false
+    pub error: str = ""
+    pub texts: std.Map<u64, tang.pdf.Text> = std.Map.new<u64, tang.pdf.Text>()
+    pub selected: Option<Selected> = .None
+}
+
+pub fn Pdf.new(path: str, key: str) -> Pdf { Pdf { path: path.clone(), key: key.clone() } }
+
+pub fn Pdf.is_on(p: Pdf) -> bool { !p.path.is_empty() }
+
+/// The same file with other contents.
+pub fn Pdf.changed(mut p: Pdf, key: str) {
+    p.was = p.key.clone()
+    p.key = key.clone()
+    p.is_read = false
+    p.texts.clear()
+    p.selected = .None
+}
+
+/// The answer to the question for the pages.
+pub fn Pdf.opened(mut p: Pdf, move pages: Vec<(f32, f32)>, error: str) {
+    p.is_read = true
+    p.error = error.clone()
+    p.pages = move pages
+}
+
+/// Where the pages scroll.
+pub fn Pdf.view(p: Pdf, area: ui.Rect) -> ui.Rect {
+    let top = area.y + (if p.pages.len() > 1 { TOTAL_H } else { EDGE })
+    ui.Rect.new(area.x + EDGE, top, std.f32.max(area.w - EDGE * 2.0, 1.0), std.f32.max(area.y + area.h - 2.0 - top, 1.0))
+}
+
+fn Pdf.page_x(p: Pdf) -> f32 { if p.pages.len() > 1 { LABEL_W } else { 0.0 } }
+fn Pdf.page_w(p: Pdf, view: ui.Rect) -> f32 { std.f32.max(view.w - p.page_x() - EDGE, 1.0) }
+fn Pdf.page_h(p: Pdf, view: ui.Rect, i: u64) -> f32 { let (w, h) = p.pages[i]; p.page_w(view) * h / w }
+
+/// The height of all pages.
+fn Pdf.whole(p: Pdf, view: ui.Rect) -> f32 {
+    let h: f32 = 0.0
+    for i in 0..p.pages.len() { h += p.page_h(view, i) + PAGE_GAP }
+    h
+}
+
+/// The pages which are seen, with their places. `scroll` is how far they are moved up.
+pub fn Pdf.in_sight(p: Pdf, area: ui.Rect, scroll: f32) -> Vec<(u64, ui.Rect)> {
+    let view = p.view(area)
+    let out: Vec<(u64, ui.Rect)> = []
+    let y = view.y - scroll
+    for i in 0..p.pages.len() {
+        if y > view.y + view.h { break }
+        let h = p.page_h(view, i)
+        if y + h >= view.y { out.push((i, ui.Rect.new(view.x + p.page_x(), y, p.page_w(view), h))) }
+        y += h + PAGE_GAP
+    }
+    out
+}
+
+/// The whole page when it is zoomed and moved, only the part in `frame` is seen of it.
+pub fn Files.zoomed(f: Files, frame: ui.Rect) -> ui.Rect {
+    let (w, h) = (frame.w * f.zoom, frame.h * f.zoom)
+    ui.Rect.new(frame.x + (frame.w - w) / 2.0 + f.x * f.zoom, frame.y + (frame.h - h) / 2.0 + f.y * f.zoom, w, h)
+}
+
+pub fn Files.is_pdf(f: Files) -> bool { f.kind() == .Document && tang.files.extension(f.name()) == "pdf" }
+
+/// A place in points of the page.
+priv fn Explorer.point(p: Explorer, pdf: Pdf, i: u64, frame: ui.Rect, x: f32, y: f32) -> (f32, f32) {
+    let at = p.files.zoomed(frame)
+    let by = pdf.pages[i].0 / at.w
+    ((x - at.x) * by, (y - at.y) * by)
+}
+
+/// The page there or the nearest one, and the letter.
+priv fn Explorer.letter_at(p: Explorer, area: ui.Rect, x: f32, y: f32, only: Option<u64>) -> Option<(u64, u64)> {
+    let pdf = p.pdf
+    for (i, frame) in pdf.in_sight(area, p.files.line * LINE) {
+        if only is .Some(o) { if o != i { continue } } else if y < frame.y || y > frame.y + frame.h { continue }
+        let .Ok(text) = (try pdf.texts.get(i)) else { return .None }
+        let (a, b) = p.point(pdf, i, frame, x, y)
+        let .Some(k) = text.at(a, b) else { return .None }
+        return .Some((i, k))
+    }
+    .None
+}
+
+/// A click takes the selection away and begins a new one, two take the word and three the line.
+fn Explorer.press_pdf(mut p: Explorer, area: ui.Rect, x: f32, y: f32, clicks: u32) -> Option<(u64, u64)> {
+    let hit = p.letter_at(area, x, y, .None)
+    let next: Option<Selected> = .None
+    if hit is .Some((page, k)) && clicks > 1 {
+        if (try p.pdf.texts.get(page)) is .Ok(t) { next = .Some(Selected { page, range: if clicks % 2 == 0 { t.word_at(k) } else { t.line_at(k) } }) }
+    }
+    p.pdf.selected = next
+    if clicks > 1 { .None } else { hit }
+}
+
+/// The mouse goes on from the letter `anchor` on its page.
+fn Explorer.drag_pdf(mut p: Explorer, area: ui.Rect, page: u64, anchor: u64, x: f32, y: f32) {
+    let .Some((_, focus)) = p.letter_at(area, x, y, .Some(page)) else { return }
+    p.pdf.selected = .Some(Selected { page, range: tang.pdf.Range { anchor, focus } })
+}
+
+/// The selected text, empty without one.
+pub fn Explorer.pdf_text(p: Explorer) -> str {
+    let .Some(s) = p.pdf.selected else { return "" }
+    if (try p.pdf.texts.get(s.page)) is .Ok(t) { t.words(s.range) } else { "" }
+}
+
+/// What is selected on this page, as boxes over it.
+pub fn Pdf.marks(p: Pdf, f: Files, i: u64, frame: ui.Rect) -> Vec<ui.Rect> {
+    let .Some(s) = p.selected else { return [] }
+    let .Ok(t) = (try p.texts.get(i)) else { return [] }
+    if s.page != i { return [] }
+    let at = f.zoomed(frame)
+    let by = at.w / p.pages[i].0
+    [ui.Rect.new(at.x + x * by, at.y + y * by, w * by, h * by) for (x, y, w, h) in t.boxes(s.range)]
+}

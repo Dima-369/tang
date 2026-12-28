@@ -4,12 +4,12 @@ namespace tang.explorer
 @derive(Copy, Eq)
 enum InFiles {
     Hidden, Search, Up, Down, Up6, Down6, Left, Right, Trash, Open, Copy, Grid, MoveOver, MoveHere, CopyOver, CopyHere, Rename, Paste, MarkAll, UnmarkAll, Mark
-    Jump, Menu, ArrowUp, ArrowDown, Back, Wide, Enter, Escape, Missing
+    Jump, Menu, CopyText, ArrowUp, ArrowDown, Back, Wide, Enter, Escape, Missing
     /// For the help only: as long as they are held in a picture.
     Held
 }
 
-const FILES: [tang.keys.Key<InFiles>; 35] = [
+const FILES: [tang.keys.Key<InFiles>; 37] = [
     tang.keys.Key { on: ".", text: "Toggle dotfile display", does: .Hidden },
     tang.keys.Key { on: "b", text: "Focus search", does: .Search },
     tang.keys.Key { on: "c", text: "Select above", does: .Up },
@@ -28,6 +28,7 @@ const FILES: [tang.keys.Key<InFiles>; 35] = [
     tang.keys.Key { on: "u", text: "Quick rename current file/dir", does: .Rename },
     tang.keys.Key { on: "v", text: "Select 6 above", does: .Up6 },
     tang.keys.Key { on: "⌘ v", text: "Open pasted path or link", does: .Paste },
+    tang.keys.Key { on: "⌘ c", text: "Copy the text selected with the mouse in the PDF preview", does: .CopyText },
     tang.keys.Key { on: "x", text: "Mark/unmark all in current directory", does: .MarkAll },
     tang.keys.Key { on: "X", text: "Unmark all across all directories", does: .UnmarkAll },
     tang.keys.Key { on: "y", text: "Mark/unmark file", does: .Mark },
@@ -41,6 +42,7 @@ const FILES: [tang.keys.Key<InFiles>; 35] = [
     tang.keys.Key { on: "⎋", text: "Leave search or preview to focus entries on left side", does: .Escape },
     tang.keys.Key { on: "m v", text: "In a picture: zoom in and out while held", does: .Held },
     tang.keys.Key { on: "c t h n", text: "In a picture: move it while held", does: .Held },
+    tang.keys.Key { on: "⌃ m v c t h n", text: "In a PDF: the same, without Ctrl it scrolls", does: .Held },
     tang.keys.Key { on: "o", text: "", does: .Missing },
     tang.keys.Key { on: "i", text: "Open dialog to jump to file", does: .Jump },
     tang.keys.Key { on: "k", text: "", does: .Missing },
@@ -64,10 +66,11 @@ pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("File Explorer", FILES)
 /// These act as long as they are held while the preview has the keys.
 priv fn is_held_key(ch: str) -> bool { match ch { "c" | "t" | "v" | "m" | "h" | "n" => true, _ => false } }
 
-fn State.letter(mut s: State, k: u64, ch: str) {
+fn State.letter(mut s: State, k: u64, ch: str, with_ctrl: bool = false) {
     if s.all[k].files.in_preview && is_held_key(ch) {
         if !s.held.contains(ch) {
             s.held.push(ch.clone())
+            s.with_ctrl = with_ctrl
             // The first step at once, also for a short press.
             s.hold(k, ch, 0.02)
         }
@@ -79,7 +82,7 @@ fn State.letter(mut s: State, k: u64, ch: str) {
 fn State.key(mut s: State, k: u64, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
     if mods.ctrl && key is .Char { .. } {
         let ch = tang.app.letter_of(key)
-        if s.all[k].files.in_preview && is_held_key(ch) { s.letter(k, ch) }
+        if s.all[k].files.in_preview && is_held_key(ch) { s.letter(k, ch, true) }
         return
     }
     let .Some(does) = tang.app.find_key(FILES, key, mods) else { return }
@@ -153,6 +156,7 @@ fn State.in_files(mut s: State, k: u64, does: InFiles) {
         .Menu => s.asks.push(.Dialog { dialog: .Menu })
         .Jump => s.asks.push(.Jump)
         .Paste => s.asks.push(.GoToClipboard)
+        .CopyText => { let text = s.all[k].pdf_text(); if !text.is_empty() { s.asks.push(.Copy { text }) } }
         .Missing => s.say("This key is only in Kotlin Explorer")
         .Held => {}
     }

@@ -1,0 +1,77 @@
+/// The text of a page of a PDF: which letter is at a place, and what a selection covers.
+namespace tang.pdf
+
+/// A line off counts more than a column off, so a drag past the end of a line stays on it.
+const LINE_WEIGHT: f32 = 10.0
+
+/// `code` is its number in Unicode. The place is in points from the top left corner, spaces and line breaks can have no size.
+@derive(Copy, Eq, Show)
+pub struct Letter { pub code: u32, pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0 }
+
+pub fn Letter.has_box(l: Letter) -> bool { l.w > 0.0 && l.h > 0.0 }
+priv fn Letter.is_word(l: Letter) -> bool { l.has_box() && std.text.is_alphanumeric(std.text.Char.check(l.code) ?? ' ') }
+
+/// From the letter where the mouse went down to the one where it is, both belong to it.
+@derive(Copy, Eq, Show)
+pub struct Range { pub anchor: u64, pub focus: u64 }
+
+priv fn Range.ends(r: Range) -> (u64, u64) { (std.num.min(r.anchor, r.focus), std.num.max(r.anchor, r.focus)) }
+
+pub struct Text { pub letters: Vec<Letter> = [] }
+
+priv fn away(at: f32, from: f32, to: f32) -> f32 { if at < from { from - at } else if at > to { at - to } else { 0.0 } }
+
+/// The letter at this place or the nearest one. None on a page without text.
+pub fn Text.at(t: Text, x: f32, y: f32) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f32 = 0.0
+    for i in 0..t.letters.len() {
+        let l = t.letters[i]
+        if !l.has_box() { continue }
+        let far = away(y, l.y, l.y + l.h) * LINE_WEIGHT + away(x, l.x, l.x + l.w)
+        if best is .None || far < least { best = .Some(i); least = far }
+    }
+    best
+}
+
+pub fn Text.words(t: Text, r: Range) -> str {
+    let (from, to) = r.ends()
+    let out = ""
+    for i in from..std.num.min(to + 1, t.letters.len()) { std.text.push_char(mut out, std.text.Char.check(t.letters[i].code) ?? ' ') }
+    out.trim().clone()
+}
+
+/// One box for each piece of a line: x, y, w and h.
+pub fn Text.boxes(t: Text, r: Range) -> Vec<(f32, f32, f32, f32)> {
+    let (from, to) = r.ends()
+    let out: Vec<(f32, f32, f32, f32)> = []
+    for i in from..std.num.min(to + 1, t.letters.len()) {
+        let l = t.letters[i]
+        if !l.has_box() { continue }
+        let n = out.len()
+        let middle = l.y + l.h / 2.0
+        if n > 0 && middle >= out[n - 1].1 && middle <= out[n - 1].1 + out[n - 1].3 {
+            let (x, y, w, h) = out[n - 1]
+            // Text from right to left goes on at the left.
+            let (left, top) = (std.f32.min(x, l.x), std.f32.min(y, l.y))
+            out[n - 1] = (left, top, std.f32.max(x + w, l.x + l.w) - left, std.f32.max(y + h, l.y + l.h) - top)
+        } else { out.push((l.x, l.y, l.w, l.h)) }
+    }
+    out
+}
+
+/// The word there, or only the sign when it is none.
+pub fn Text.word_at(t: Text, i: u64) -> Range {
+    if i >= t.letters.len() || !t.letters[i].is_word() { return Range { anchor: i, focus: i } }
+    let (from, to) = (i, i)
+    while from > 0 && t.letters[from - 1].is_word() { from -= 1 }
+    while to + 1 < t.letters.len() && t.letters[to + 1].is_word() { to += 1 }
+    Range { anchor: from, focus: to }
+}
+
+pub fn Text.line_at(t: Text, i: u64) -> Range {
+    let (from, to) = (i, i)
+    while from > 0 && t.letters[from - 1].code != '\n' { from -= 1 }
+    while to + 1 < t.letters.len() && t.letters[to + 1].code != '\n' { to += 1 }
+    Range { anchor: from, focus: to }
+}

@@ -147,10 +147,13 @@ fn Files.move_by(mut f: Files, by: i64) {
 
 /// A list of files with what its preview shows: `inner` is the directory in it, when one is selected.
 /// It does not know where it is seen, see `src/window/explorers.blood`.
-pub struct Explorer { pub id: str = "", pub files: Files, pub inner: Files = Files.new("", ""), pub glance: Option<tang.editor.glance.Glance> = .None }
+pub struct Explorer { pub id: str = "", pub files: Files, pub inner: Files = Files.new("", ""), pub glance: Option<tang.editor.glance.Glance> = .None, pub pdf: Pdf = Pdf {} }
 
-/// The height of all what the preview can scroll.
-pub fn Explorer.preview_h(p: Explorer) -> f32 { if p.files.kind() == .Directory { p.inner.whole() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 } }
+/// The height of all what the preview in `area` can scroll.
+pub fn Explorer.preview_h(p: Explorer, area: ui.Rect) -> f32 {
+    if p.pdf.is_on() { let view = p.pdf.view(area); return p.pdf.whole(view) + area.h - view.h }
+    if p.files.kind() == .Directory { p.inner.whole() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 }
+}
 
 /// The part of the preview for a picture, below its name.
 pub fn picture_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 1.0, area.y + 1.0, area.w - 2.0, std.f32.max(area.h - 2.0, 1.0)) }
@@ -189,11 +192,12 @@ pub fn list_bar(f: Files, list: ui.Rect) -> Option<tang.app.Bar> {
     tang.app.bar(ui.Rect.new(list.x - 9.0, list.y, 6.0, list.h), f.whole(), f.scroll)
 }
 
-/// The scrollbar of a directory in the preview. A text has the one of the editor.
+/// The scrollbar of a directory or a PDF in the preview. A text has the one of the editor.
 pub fn text_bar(p: Explorer, area: ui.Rect) -> Option<tang.app.Bar> {
+    if p.pdf.is_on() { let view = p.pdf.view(area); return tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, view.y, 6.0, view.h - 6.0), p.pdf.whole(view) - 6.0, p.files.line * LINE) }
     if p.files.kind() != .Directory { return .None }
     let text = text_box(area)
-    tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h() - 16.0, p.files.line * LINE)
+    tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h(area) - 16.0, p.files.line * LINE)
 }
 
 /// The list glides to the selected entry, and nothing leaves its range.

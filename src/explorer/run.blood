@@ -43,7 +43,8 @@ fn peek(mut p: tang.explorer.Explorer, last: std.Map<str, str>) -> bool needs { 
         }
         _ => .None
     }
-    if p.files.want_line > 0.0 { p.files.line = p.files.want_line; p.files.want_line = 0.0 }
+    // The pages of a PDF are not there yet.
+    if p.files.want_line > 0.0 && !p.files.is_pdf() { p.files.line = p.files.want_line; p.files.want_line = 0.0 }
     true
 }
 
@@ -236,10 +237,23 @@ fn peek_all(mut s: tang.app.App) -> bool needs { std.sys.Fs } {
     any
 }
 
-/// Lists the directories again which have changed on the disk.
+/// Lists the directories again which have changed on the disk. A directory does not tell when a program only writes into
+/// one of its files, so the selected one is watched too: a text or a PDF in the preview follows it.
 fn list_news(mut s: tang.app.App, mut folders: tang.folders.Folders) -> bool needs { std.sys.Fs, tang.folders.Native, ui.WindowHost } {
-    let ids = [s.apps.files.all[s.shown(i)].id.clone() for i in 0..s.panes.len()]
-    let news = folders.look([s.apps.files.all[s.shown(i)].files.dir.clone() for i in 0..s.panes.len()], s.now)
-    for i in news { list(mut s, ids[i]) }
+    let ks: Vec<u64> = []
+    for i in 0..s.panes.len() { if s.has_files(i) { ks.push(s.shown(i)) } }
+    let n = ks.len()
+    let paths = [s.apps.files.all[k].files.dir.clone() for k in ks]
+    for k in ks { let path = s.apps.files.all[k].files.path(); if !path.is_empty() && !paths.contains(path) { paths.push(path) } }
+    let news = folders.look(paths, s.now)
+    for i in news {
+        for k in ks {
+            let is_dir = s.apps.files.all[k].files.dir == paths[i]
+            if !is_dir && s.apps.files.all[k].files.path() != paths[i] { continue }
+            if i >= n && s.apps.files.all[k].files.kind() == .Directory { s.apps.files.all[k].files.lines_of = ""; continue }
+            let id = s.apps.files.all[k].id.clone()
+            list(mut s, id)
+        }
+    }
     !news.is_empty()
 }
