@@ -40,6 +40,8 @@ its tests are beside it.
   In a dialog with a field letters are typed: a new one has to be named in `has_field`, which has no default on purpose.
 - A program for the user (git, zip, ffmpeg) is a `Plan` for `App.start_flow` (`src/tools/flow.blood`): it is in the process list, and `After` says what comes next.
 - A new file (`o`) is `window/create.blood`: the name is a dialog, the text a page of the editor (`Purpose.NewFile`). What tang makes or changes goes to `has_changed`, for Space T R.
+- Videos: `explorer/video.blood` is the state and the layout, `video_run.blood` asks ffprobe and takes the frames on threads.
+- F3 sets `agents.goes_to`, `agents/serve.blood` finds the project around it once the threads are loaded.
 - PDFs: `explorer/pdf.blood` is the state, `pdf_run.blood` reads the pages with PDFKit on a thread and lets LibreOffice make PDFs of office files
   (kept in `~/.cache/tang/office`). `window/pages.blood` is the page selection (`g`). Ask `has_pages()`, which is also true for an office file, not `is_pdf()`.
 - The names of a directory as a text (`z w`): `core/src/names.blood` has what the text means and in which order it is renamed, `window/names.blood` the dialog.

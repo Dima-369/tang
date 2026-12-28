@@ -19,11 +19,14 @@ Written in [Blood](https://blood-lang.org) · macOS on Apple Silicon
 
 ## Why
 
-I have a private app of my own for all of this. It does a lot, but it sometimes pauses while its memory is cleaned up, and now and then
-the keyboard focus gets lost between its widgets.
+I come from vim, Neovim and Emacs. I love working with nothing but keys there, but I always wanted the same with far more
+graphics: large pictures, PDFs, videos, web pages and real fonts right beside the text.
 
-tang began as a test whether a young language could do better. It draws everything itself on the GPU, has no garbage collector and no
-focus to lose: one plain state decides what each key does. The test felt so quick that it became the real thing.
+So I built a private app in Kotlin, at first as an Emacs of my own. It grew into the place where I do almost everything, but
+an app on the JVM can only be so quick: it takes a lot of memory and sometimes pauses while that is cleaned up.
+
+tang is the next step. It began as a test of a young language, draws everything itself on the GPU and has no garbage
+collector. One plain state decides what each key does. The test felt so quick that it became the real thing.
 
 ## What it can do
 
@@ -46,9 +49,9 @@ focus to lose: one plain state decides what each key does. The test felt so quic
 
 <img src="docs/editor.webp" alt="The editor with the list of a search">
 
-### All pages of a PDF, light by day
+### All pages of a PDF
 
-<img src="docs/pdf.webp" alt="A PDF in the light mode">
+<img src="docs/pdf.webp" alt="The pages of a PDF beside the files">
 
 ### The weeks of the calendar
 
