@@ -160,6 +160,7 @@ pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.top.dialog is .Play { return s.play_place().box }
     if s.top.has_help() { return s.help_box() }
     if s.top.dialog is .Pages { .. } { return s.pages_box() }
+    if s.top.dialog is .Crop { .. } { return s.crop_box() }
     if s.top.has_side() { return s.side_areas(s.top).box }
     // The messages of the compiler are long.
     let w = std.f32.min(if s.top.dialog is .Failed { .. } { 1300.0 } else { 560.0 }, s.w - 40.0)
@@ -187,11 +188,12 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
         return
     }
     if s.top.dialog is .Pages { .. } { s.pages_down(x, y, clicks); return }
+    if s.top.dialog is .Crop { .. } { s.crop_down(x, y); return }
     if s.buttons() is .Some((no, yes, _)) {
         if inside(no, x, y) { s.dialog_key(.Escape, ui.Mods {}) } else if inside(yes, x, y) { s.dialog_key(.Enter, ui.Mods {}) }
         return
     }
-    if s.top.dialog is .Copy { .. } || s.top.dialog is .Menu || s.top.dialog is .Git { .. } || s.top.dialog is .OpenWith { .. } {
+    if s.top.dialog is .Copy { .. } || s.top.dialog is .Menu || s.top.dialog is .Git { .. } || s.top.dialog is .OpenWith { .. } || s.top.dialog is .Sites || s.top.dialog is .CropRatio {
         let .Some(b) = s.message_box() else { return }
         let row = (y - s.dialog_box().y - b.top()) / KEY_ROW
         if row < 0.0 || row.to_u64() >= b.rows.len() { return }
@@ -223,6 +225,8 @@ fn App.dialog_letter(mut s: App, ch: str) {
         .Pages { .. } => { s.pages_letter(ch); return }
         .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
         .Menu => { s.menu_letter(ch); return }
+        .Crop { .. } => { s.crop_letter(ch); return }
+        .CropRatio => { s.take_ratio(ch); return }
         .Sites => { s.site_key(ch); return }
         .OpenWith { path } => {
             let from = path.clone()
@@ -279,7 +283,9 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         s.close()
         return
     }
+    if s.top.dialog is .Crop { .. } { s.crop_key(key, mods); return }
     if key is .Enter {
+        if s.top.dialog is .Sites || s.top.dialog is .CropRatio { return }
         if s.top.dialog is .Sound || s.top.dialog is .Spotify { return }
         if s.top.dialog is .Pages { .. } { s.go_to_page(); return }
         if s.top.dialog is .PageNumber { .. } { s.take_page_number(); return }

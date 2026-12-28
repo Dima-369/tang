@@ -1,25 +1,26 @@
-/// The cursor of Zed: it is at its place at once and draws a trail behind it, whose corners follow at different speeds.
-/// The same numbers as in `smooth_cursor.rs` of Zed, which has it from Kitty.
+/// The cursor of Neovide: each corner is on a spring of its own. Those in front are at the new place at once, those behind
+/// need longer, so it is drawn out like a drop. The same numbers as in `cursor_renderer/mod.rs` of Neovide.
 namespace tang.editor.smear
 
-const SETTLED: f32 = 0.35
-/// How long the last and the first corner take, in seconds.
-const SLOW: f32 = 0.055
-const FAST: f32 = 0.030
-const OPACITY: f32 = 0.16
-const LEAST: f32 = 1.5
-/// A jump over so many rows is slower by this.
-const FAR_ROWS: f32 = 20.0
-const FAR: f32 = 2.0
+/// How long the last corners take, in seconds.
+const LENGTH: f32 = 0.150
+/// All corners of a step of one or two letters, as while typing.
+const SHORT: f32 = 0.04
+/// Nearer than this it is there.
+const SETTLED: f32 = 0.05
 
 @derive(Copy, Eq) pub struct Point { pub x: f32, pub y: f32 }
 
+/// How far a corner still is from its place, and how fast it goes.
+@derive(Copy) priv struct Spring { x: f32 = 0.0, y: f32 = 0.0, vx: f32 = 0.0, vy: f32 = 0.0, time: f32 = 0.0 }
+
 pub struct Smear {
-    /// The corners of the trail in the area of the text. Empty before the cursor was seen.
+    /// The corners of the cursor in the area of the text. Empty before the cursor was seen.
     pub corners: Vec<Point> = []
-    /// How much of the trail is seen, 0 without one.
-    pub alpha: f32 = 0.0
     pub is_moving: bool = false
+    springs: Vec<Spring> = []
+    /// The place of the last frame.
+    was: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     /// The places of the rows of the last frame and the y of the first one, to go with them when the text is scrolled.
     rows: Vec<u64> = []
     first: f32 = 0.0
@@ -30,6 +31,15 @@ priv fn corners_of(r: ui.Rect) -> Vec<Point> {
 }
 
 priv fn length(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+/// One axis of a critically damped spring: the way which is left and the speed.
+priv fn eased(left: f32, speed: f32, time: f32, dt: f32) -> (f32, f32) {
+    if time <= dt { return (0.0, 0.0) }
+    let omega = 4.0 / time
+    let b = left * omega + speed
+    let c = std.f32.exp(-omega * dt)
+    ((left + b * dt) * c, c * (b - left * omega - b * dt * omega))
+}
 
 /// How far the text moved. A row which is still there tells it, else it was more than the screen.
 priv fn Smear.scrolled(s: Smear, rows: Vec<u64>, first: f32, row_h: f32) -> f32 {
@@ -44,12 +54,37 @@ priv fn Smear.scrolled(s: Smear, rows: Vec<u64>, first: f32, row_h: f32) -> f32 
     if rows[0] > s.rows[0] { 0.0 - screen } else { screen }
 }
 
-/// The text stays, and the trail is gone.
+/// The cursor is at its place.
 pub fn Smear.rest(mut s: Smear) {
     s.corners.clear()
+    s.springs.clear()
     s.rows.clear()
-    s.alpha = 0.0
     s.is_moving = false
+}
+
+/// The cursor has another place: how long each corner takes and how far it is.
+priv fn Smear.jump(mut s: Smear, target: ui.Rect, row_h: f32) {
+    let to = corners_of(target)
+    let (dx, dy) = (target.x - s.was.x, target.y - s.was.y)
+    let letter = std.f32.max(target.w, row_h * 0.5)
+    let is_short = dx.abs() <= letter * 2.0 && dy.abs() < 0.5
+    let half = std.f32.max(length(target.w, target.h) / 2.0, 0.001)
+    let (mid_x, mid_y) = (target.x + target.w / 2.0, target.y + target.h / 2.0)
+    let old = corners_of(s.was)
+    // How much a corner is at the front of the movement.
+    let front: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+    for i in 0..4 {
+        let (x, y) = (to[i].x - old[i].x, to[i].y - old[i].y)
+        front[i] = (x * (to[i].x - mid_x) + y * (to[i].y - mid_y)) / (half * std.f32.max(length(x, y), 0.001))
+    }
+    let (least, most) = (front[0], front[0])
+    for f in front { least = std.f32.min(least, f); most = std.f32.max(most, f) }
+    for i in 0..4 {
+        let part = if most - least < 0.00001 { 1.0 } else { (front[i] - least) / (most - least) }
+        s.springs[i].time = if is_short { SHORT } else { LENGTH * (1.0 - part) }
+        s.springs[i].x = to[i].x - s.corners[i].x
+        s.springs[i].y = to[i].y - s.corners[i].y
+    }
 }
 
 /// One frame. `rows` are the places of the rows on the screen, `first` is the y of the first one. True when it has to be
@@ -59,47 +94,34 @@ pub fn Smear.step(mut s: Smear, target: ui.Rect, rows: Vec<u64>, first: f32, row
     let by = s.scrolled(rows, first, row_h)
     s.rows = rows.clone()
     s.first = first
-    if s.corners.is_empty() { s.corners = move to; return false }
+    if s.corners.is_empty() {
+        s.corners = move to
+        s.springs = Vec.filled(4, Spring {})
+        s.was = target
+        return false
+    }
+    s.was = ui.Rect.new(s.was.x, s.was.y + by, s.was.w, s.was.h)
     for i in 0..4 { s.corners[i].y += by }
+    if (target.x - s.was.x).abs() > 0.01 || (target.y - s.was.y).abs() > 0.01 || (target.w - s.was.w).abs() > 0.01 { s.jump(target, row_h) }
+    s.was = target
     let was_moving = s.is_moving
-    let half = std.f32.max(length(target.w, target.h) / 2.0, 0.001)
-    let (mid_x, mid_y) = (target.x + target.w / 2.0, target.y + target.h / 2.0)
-    // How much a corner is at the front of the movement.
-    let front: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
-    let far: f32 = 0.0
     s.is_moving = false
     for i in 0..4 {
-        let (dx, dy) = (to[i].x - s.corners[i].x, to[i].y - s.corners[i].y)
-        let way = length(dx, dy)
-        if way <= SETTLED { s.corners[i] = to[i]; continue }
+        let p = s.springs[i]
+        let (x, vx) = eased(p.x, p.vx, p.time, dt)
+        let (y, vy) = eased(p.y, p.vy, p.time, dt)
+        if x.abs() < SETTLED && y.abs() < SETTLED { s.springs[i] = Spring { time: p.time }; s.corners[i] = to[i]; continue }
+        s.springs[i] = Spring { x, y, vx, vy, time: p.time }
+        s.corners[i] = Point { x: to[i].x - x, y: to[i].y - y }
         s.is_moving = true
-        far = std.f32.max(far, dy.abs())
-        front[i] = (dx * (to[i].x - mid_x) + dy * (to[i].y - mid_y)) / (half * way)
     }
-    s.alpha = 0.0
-    if !s.is_moving { return was_moving }
-    let (least, most) = (front[0], front[0])
-    for f in front { least = std.f32.min(least, f); most = std.f32.max(most, f) }
-    let slower = if far / row_h >= FAR_ROWS { FAR } else { 1.0 }
-    let time = std.f32.max(std.f32.min(dt, 1.0 / 24.0), 1.0 / 240.0)
-    let left: f32 = 0.0
-    for i in 0..4 {
-        let part = if most - least < 0.00001 { 0.0 } else { (front[i] - least) / (most - least) }
-        let decay = (SLOW + (FAST - SLOW) * part) * slower
-        // 2^x, as `std.f32` has only that of e.
-        let step = 1.0 - std.f32.exp(-6.931472 * time / decay)
-        s.corners[i].x += (to[i].x - s.corners[i].x) * step
-        s.corners[i].y += (to[i].y - s.corners[i].y) * step
-        left = std.f32.max(left, length(to[i].x - s.corners[i].x, to[i].y - s.corners[i].y))
-    }
-    if left > LEAST { s.alpha = OPACITY * std.f32.min(left / (target.h * 0.5), 1.0) }
-    true
+    s.is_moving || was_moving
 }
 
 /// Positive on one side of the line from `a` to `b`, negative on the other.
 priv fn turn(a: Point, b: Point, p: Point) -> f32 { (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) }
 
-/// The trail as two triangles which do not lie over each other.
+/// The cursor as two triangles which do not lie over each other.
 pub fn Smear.halves(s: Smear) -> [[Point; 3]; 2] {
     let c = s.corners
     if turn(c[0], c[1], c[2]) * turn(c[0], c[2], c[3]) >= 0.0 { [[c[0], c[1], c[2]], [c[2], c[3], c[0]]] } else { [[c[1], c[2], c[3]], [c[3], c[0], c[1]]] }

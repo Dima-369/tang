@@ -58,6 +58,8 @@ its tests are beside it.
   has the threads, the socket (`native/spotify.m`, port 5077) and the files in `~/.config/tang/spotify`. `spicetify/tang-bridge.js` is installed with
   `just spotify`, also after a change. For tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
 - Every field is a `tang.app.Line`. Cmd A, C, X and V are in `window/field.blood` for all of them: a new field of an app has to be named in `Apps.line` and `Apps.put_line`. Draw it with `write_line`.
+- `Z R` crops a picture: `core/src/crop.blood` is the rectangle in pixels of the picture, `window/crop.blood` the keys and the mouse, ImageMagick writes the new file.
+- The cursor of the editor moves like in Neovide (`editor/smear.blood`), with its numbers. The letter below it is drawn above the trail.
 - The browser: `browser/browser.blood` is pure (tabs, keys, history), `run.blood` has the pages, `native/web.m` the views of WebKit and `native/web/page.js`
 - A site of Space F with a `login` has cookies of its own (`store_of` in `native/web.m`). The store follows from the name, so another way to make it would log everybody out. Tabs opened from such a page keep its login.
 - The size of the window is `w.vp()`. `w.draft.vp()` is that of the last drawing and stays wrong after the start.

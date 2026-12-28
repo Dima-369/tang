@@ -176,3 +176,73 @@ fn draw_page_choice(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk,
         }
     }
 }
+
+/// The picture which is cropped: dark outside of the crop, a thin frame around it with thick corners and short bars where the
+/// mouse can take it. The chosen corner is blue, what is below the mouse light blue.
+fn draw_crop(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tang.app.Layer) {
+    let s = d.app
+    let .Crop { path, key } = l.dialog else { return }
+    let (box, view, c) = (s.crop_box(), s.crop_view(), l.crop.clone())
+    let photo = d.photos.get(key)
+    over_all(mut v, look, box) { mut v =>
+        let font = ui.Font { size_pt: 14.0 }
+        let x = box.x + 16.0
+        let name = tang.files.last(path)
+        write(mut v, look, name, ui.Rect.new(x, box.y + 12.0, box.w - 32.0, 20.0), WHITE, TITLE)
+        x += v.measure_text(name, TITLE) + 16.0
+        if c.is_ready() {
+            let (_, _, w, h) = c.pixels()
+            for (text, ink) in [("$w × $h", DIM), ("Ratio ${c.ratio_name()}", DIM), (c.corner_name(), BLUE)] {
+                write(mut v, look, text, ui.Rect.new(x, box.y + 13.0, box.x + box.w - x - 16.0, 20.0), ink, font)
+                x += v.measure_text(text, ui.Font { size_pt: 14.0, face: TEXT }) + 16.0
+            }
+        } else {
+            let text = if photo is .Some(p) { if p.is_broken() { "Could not read the picture" } else { "Loading ..." } } else { "Loading ..." }
+            write(mut v, look, text, ui.Rect.new(view.x, view.y + view.h / 2.0 - 10.0, view.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
+        }
+        draw_foot(mut v, look, box, [("?", "keys"), ("a", "ratio"), ("↵", "save")])
+        if photo is .Some(p) { if c.is_ready() && !p.is_broken() { let at = s.crop_place(c); picture(mut v, "cropped", view, at, p.image); draw_crop_frame(mut v, c, view, at) } }
+    }
+}
+
+priv fn draw_crop_frame(mut v: ui.View<tang.app.Msg>, c: tang.crop.Crop, view: ui.Rect, at: ui.Rect) {
+    // Above the picture, and a bit larger for the corners.
+    let room = ui.Rect.new(view.x - 6.0, view.y - 6.0, view.w + 12.0, view.h + 12.0)
+    cut(mut v, "crop frame", room) { mut v =>
+        let by = at.w / c.w
+        let (ox, oy) = (at.x - room.x, at.y - room.y)
+        let (left, top, right, bottom) = (ox + c.rect.left * by, oy + c.rect.top * by, ox + c.rect.right * by, oy + c.rect.bottom * by)
+        let shade = ui.Color.from_rgb(0x000000, 0.55)
+        for r in [ui.Rect.new(ox, oy, at.w, top - oy), ui.Rect.new(ox, bottom, at.w, oy + at.h - bottom), ui.Rect.new(ox, top, left - ox, bottom - top), ui.Rect.new(right, top, ox + at.w - right, bottom - top)] {
+            if r.w > 0.0 && r.h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: r, fill: shade }) }
+        }
+        let white = ui.Color.from_rgb(0xFFFFFF, 1.0)
+        // A dark line around the white one, so that it is seen on a white picture too.
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 2.0, top - 2.0, right - left + 4.0, bottom - top + 4.0), fill: ui.Color.clear(), border_w: 4.0, border_color: ui.Color.from_rgb(0x000000, 0.35) })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 1.0, top - 1.0, right - left + 2.0, bottom - top + 2.0), fill: ui.Color.clear(), border_w: 2.0, border_color: white })
+        // Shorter on a small crop, so that two corners do not cross.
+        let arm = std.f32.min(18.0, std.f32.min((right - left) / 2.0, (bottom - top) / 2.0))
+        for h in tang.crop.CORNERS { draw_part(mut v, h, left, top, right, bottom, arm, 5.0, white) }
+        let (mid_x, mid_y) = ((left + right) / 2.0, (top + bottom) / 2.0)
+        if right - left > 72.0 { for y in [top, bottom] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid_x - 9.0, y - 2.5, 18.0, 5.0), fill: white }) } }
+        if bottom - top > 72.0 { for x in [left, right] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 2.5, mid_y - 9.0, 5.0, 18.0), fill: white }) } }
+        let long = std.f32.min(36.0, std.f32.min(right - left, bottom - top))
+        if c.over is .Some(h) { if !h.is_all() { draw_part(mut v, h, left, top, right, bottom, long, 7.0, ui.Color.from_rgb(0x7DD3FC, 1.0)) } }
+        draw_part(mut v, tang.crop.CORNERS[c.corner], left, top, right, bottom, long, 7.0, ui.Color.from_rgb(0x2B7FFF, 1.0))
+    }
+}
+
+/// The two arms of a corner, or a whole edge.
+priv fn draw_part(mut v: ui.View<tang.app.Msg>, h: tang.crop.Handle, left: f32, top: f32, right: f32, bottom: f32, arm: f32, w: f32, color: ui.Color) {
+    let half = w / 2.0
+    if h.top || h.bottom {
+        let y = if h.top { top } else { bottom }
+        let (from, to) = if h.left { (left - half, left + arm) } else if h.right { (right - arm, right + half) } else { (left, right) }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(from, y - half, to - from, w), fill: color })
+    }
+    if h.left || h.right {
+        let x = if h.left { left } else { right }
+        let (from, to) = if h.top { (top - half, top + arm) } else if h.bottom { (bottom - arm, bottom + half) } else { (top, bottom) }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - half, from, w, to - from), fill: color })
+    }
+}

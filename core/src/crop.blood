@@ -1,0 +1,178 @@
+/// The part of a picture which is kept when it is cropped, in pixels of the picture, like in Kotlin Explorer.
+namespace tang.crop
+
+/// It never gets smaller than this, unless the picture itself is smaller.
+const LEAST: f32 = 8.0
+/// A key moves by this part of the longer side of the picture.
+const STEP: f32 = 0.01
+const SCALE: f32 = 1.05
+
+/// Their key, their name and the width divided by the height. 0 is free, -1 that of the picture.
+pub const RATIOS: [(str, str, f32); 8] = [("f", "Free", 0.0), ("o", "Original", -1.0), ("1", "1:1", 1.0), ("4", "4:3", 1.3333334), ("3", "3:2", 1.5), ("6", "16:9", 1.7777778), ("5", "4:5", 0.8), ("9", "9:16", 0.5625)]
+
+@derive(Copy, Eq)
+pub struct Rect { pub left: f32, pub top: f32, pub right: f32, pub bottom: f32 }
+
+/// The edges which are moved, two of a corner, none moves all of it.
+@derive(Copy, Eq)
+pub struct Handle { pub left: bool = false, pub top: bool = false, pub right: bool = false, pub bottom: bool = false }
+
+/// Clockwise from the top left.
+pub const CORNERS: [Handle; 4] = [Handle { left: true, top: true }, Handle { top: true, right: true }, Handle { right: true, bottom: true }, Handle { bottom: true, left: true }]
+const NAMES: [str; 4] = ["Top left corner", "Top right corner", "Bottom right corner", "Bottom left corner"]
+
+@derive(Copy)
+struct Drag { handle: Option<Handle>, from_x: f32, from_y: f32, x: f32, y: f32 }
+
+pub struct Crop {
+    /// The size of the picture, 0 until it is known.
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub rect: Rect = Rect { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    /// The corner which the keys move.
+    pub corner: u64 = 2
+    pub ratio: u64 = 0
+    /// What is below the mouse.
+    pub over: Option<Handle> = .None
+    drag: Option<Drag> = .None
+}
+
+pub fn Handle.is_all(h: Handle) -> bool { !h.left && !h.top && !h.right && !h.bottom }
+pub fn Handle.is_corner(h: Handle) -> bool { (h.left || h.right) && (h.top || h.bottom) }
+
+pub fn Rect.w(r: Rect) -> f32 { r.right - r.left }
+pub fn Rect.h(r: Rect) -> f32 { r.bottom - r.top }
+
+priv fn within(x: f32, low: f32, high: f32) -> f32 { std.f32.min(std.f32.max(x, low), std.f32.max(low, high)) }
+
+pub fn Crop.begin(mut c: Crop, w: f32, h: f32) {
+    c.w = w
+    c.h = h
+    c.rect = Rect { left: 0.0, top: 0.0, right: w, bottom: h }
+}
+pub fn Crop.is_ready(c: Crop) -> bool { c.w > 0.0 && c.h > 0.0 }
+pub fn Crop.corner_name(c: Crop) -> str { NAMES[c.corner].clone() }
+pub fn Crop.ratio_name(c: Crop) -> str { RATIOS[c.ratio].1.clone() }
+pub fn Crop.is_dragging(c: Crop) -> bool { c.drag is .Some(_) }
+
+/// 0 is free.
+priv fn Crop.by(c: Crop) -> f32 { let by = RATIOS[c.ratio].2; if by < 0.0 { c.w / c.h } else { by } }
+
+/// The largest one with the ratio inside of `r`, around its middle.
+priv fn fitted(r: Rect, by: f32) -> Rect {
+    if by <= 0.0 { return r }
+    let w = std.f32.min(r.w(), r.h() * by)
+    let h = w / by
+    let (x, y) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0)
+    Rect { left: x - w / 2.0, top: y - h / 2.0, right: x + w / 2.0, bottom: y + h / 2.0 }
+}
+
+pub fn Crop.use_ratio(mut c: Crop, ratio: u64) { c.ratio = ratio; c.rect = fitted(c.rect, c.by()) }
+pub fn Crop.whole(mut c: Crop) { c.rect = fitted(Rect { left: 0.0, top: 0.0, right: c.w, bottom: c.h }, c.by()) }
+pub fn Crop.next_corner(mut c: Crop, is_back: bool) { c.corner = (c.corner + (if is_back { 3 } else { 1 })) % 4 }
+
+/// Around its middle.
+pub fn Crop.scale(mut c: Crop, is_larger: bool) {
+    let part = if is_larger { SCALE } else { 1.0 / SCALE }
+    let r = c.rect
+    let w = std.f32.max(r.w() * part, std.f32.min(LEAST, c.w))
+    let h = if c.by() > 0.0 { w / c.by() } else { std.f32.max(r.h() * part, std.f32.min(LEAST, c.h)) }
+    let fit = std.f32.min(1.0, std.f32.min(c.w / w, c.h / h))
+    w *= fit
+    h *= fit
+    let left = within((r.left + r.right - w) / 2.0, 0.0, c.w - w)
+    let top = within((r.top + r.bottom - h) / 2.0, 0.0, c.h - h)
+    c.rect = Rect { left, top, right: left + w, bottom: top + h }
+}
+
+/// A key: the chosen corner, or all of it. `x` and `y` are -1, 0 or 1.
+pub fn Crop.step(mut c: Crop, x: f32, y: f32, is_all: bool, is_far: bool) {
+    let by = std.f32.max(c.w, c.h) * STEP * (if is_far { 10.0 } else { 1.0 })
+    c.move_by(if is_all { Handle {} } else { CORNERS[c.corner] }, x * by, y * by)
+}
+
+priv fn Crop.move_by(mut c: Crop, handle: Handle, dx: f32, dy: f32) {
+    let r = c.rect
+    if handle.is_all() {
+        let left = within(r.left + dx, 0.0, c.w - r.w())
+        let top = within(r.top + dy, 0.0, c.h - r.h())
+        c.rect = Rect { left, top, right: left + r.w(), bottom: top + r.h() }
+        return
+    }
+    if c.by() > 0.0 { c.move_with_ratio(handle, dx, dy); return }
+    let (w, h) = (std.f32.min(LEAST, c.w), std.f32.min(LEAST, c.h))
+    c.rect = Rect {
+        left: if handle.left { within(r.left + dx, 0.0, r.right - w) } else { r.left }, top: if handle.top { within(r.top + dy, 0.0, r.bottom - h) } else { r.top }
+        right: if handle.right { within(r.right + dx, r.left + w, c.w) } else { r.right }, bottom: if handle.bottom { within(r.bottom + dy, r.top + h, c.h) } else { r.bottom }
+    }
+}
+
+/// What is opposite of the handle stays. The axis which was moved more leads, the other one follows.
+priv fn Crop.move_with_ratio(mut c: Crop, handle: Handle, dx: f32, dy: f32) {
+    let (r, by) = (c.rect, c.by())
+    let x = if handle.left { r.right } else { r.left }
+    let y = if handle.top { r.bottom } else { r.top }
+    let leads_x = if handle.is_corner() { dx.abs() >= (dy * by).abs() } else { handle.left || handle.right }
+    let wanted = if leads_x { r.w() + (if handle.left { -dx } else { dx }) } else { (r.h() + (if handle.top { -dy } else { dy })) * by }
+    let most = std.f32.min(if handle.left { x } else { c.w - x }, (if handle.top { y } else { c.h - y }) * by)
+    let w = within(wanted, std.f32.min(LEAST, most), most)
+    let h = w / by
+    let left = if handle.left { x - w } else { x }
+    let top = if handle.top { y - h } else { y }
+    c.rect = Rect { left, top, right: left + w, bottom: top + h }
+}
+
+/// What the mouse takes there. `near` is how far beside an edge still counts, None is outside.
+pub fn Crop.handle_at(c: Crop, x: f32, y: f32, near: f32) -> Option<Handle> {
+    let r = c.rect
+    if x < r.left - near || x > r.right + near || y < r.top - near || y > r.bottom + near { return .None }
+    let left = (x - r.left).abs() <= near
+    let top = (y - r.top).abs() <= near
+    .Some(Handle { left, top, right: !left && (x - r.right).abs() <= near, bottom: !top && (y - r.bottom).abs() <= near })
+}
+
+/// Outside of the crop a drag draws a new one, beside the picture it does nothing.
+pub fn Crop.press(mut c: Crop, x: f32, y: f32, near: f32) {
+    if !c.is_ready() { return }
+    let handle = c.handle_at(x, y, near)
+    if handle is .None && (x < -near || y < -near || x > c.w + near || y > c.h + near) { return }
+    // The keys go on with the corner which was taken.
+    if handle is .Some(h) { for i in 0..4 { if CORNERS[i] == h { c.corner = i } } }
+    c.drag = .Some(Drag { handle, from_x: within(x, 0.0, c.w), from_y: within(y, 0.0, c.h), x, y })
+}
+
+/// True when something has changed.
+pub fn Crop.hover(mut c: Crop, x: f32, y: f32, near: f32) -> bool {
+    let .Some(d) = c.drag else {
+        let over: Option<Handle> = if c.is_ready() { c.handle_at(x, y, near) } else { Option<Handle>.None }
+        let is_new = over != c.over
+        c.over = over
+        return is_new
+    }
+    c.drag = .Some(Drag { x, y, ..d })
+    if d.handle is .Some(h) { c.move_by(h, x - d.x, y - d.y); return true }
+    let next = c.between(d.from_x, d.from_y, x, y)
+    // A click is a tiny drag, the crop before it stays.
+    if next.w() >= LEAST && next.h() >= LEAST { c.rect = next }
+    true
+}
+pub fn Crop.release(mut c: Crop) { c.drag = .None }
+
+priv fn Crop.between(c: Crop, from_x: f32, from_y: f32, to_x: f32, to_y: f32) -> Rect {
+    let (x, y, by) = (within(to_x, 0.0, c.w), within(to_y, 0.0, c.h), c.by())
+    if by > 0.0 {
+        let w = std.f32.min((x - from_x).abs(), (if y >= from_y { c.h - from_y } else { from_y }) * by)
+        x = if x >= from_x { from_x + w } else { from_x - w }
+        y = if y >= from_y { from_y + w / by } else { from_y - w / by }
+    }
+    Rect { left: std.f32.min(from_x, x), top: std.f32.min(from_y, y), right: std.f32.max(from_x, x), bottom: std.f32.max(from_y, y) }
+}
+
+/// Whole pixels inside of the picture: x, y, width and height.
+pub fn Crop.pixels(c: Crop) -> (u64, u64, u64, u64) {
+    let left = within(std.f32.round(c.rect.left), 0.0, c.w - 1.0)
+    let top = within(std.f32.round(c.rect.top), 0.0, c.h - 1.0)
+    let right = within(std.f32.round(c.rect.right), left + 1.0, c.w)
+    let bottom = within(std.f32.round(c.rect.bottom), top + 1.0, c.h)
+    (left.to_u64(), top.to_u64(), (right - left).to_u64(), (bottom - top).to_u64())
+}

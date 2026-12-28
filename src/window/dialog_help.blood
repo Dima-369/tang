@@ -42,6 +42,7 @@ pub fn App.message_box(s: App) -> Option<Box> {
         .Menu => { let f = s.apps.files.all[s.shown(s.active)].files; .Some(Box { title: if f.path().is_empty() { s.short(f.dir) } else { s.short(f.path()) }, rows: f.menu_rows() }) }
         .OpenWith { .. } => .Some(Box { title: "Open in image editor", rows: [(k.clone(), n.clone()) for (k, n) in EDITORS] })
         .Sites => .Some(Box { title: "Open web site", rows: s.site_rows() })
+        .CropRatio => .Some(Box { title: "Aspect ratio", rows: ratio_rows() })
         .MarkKind => .Some(question("Mark files by extension", s.top.line, "Mark"))
         .Changes { renames, trashes, .. } => {
             let lines: Vec<str> = ["Trash:  \"$n\"" for n in trashes]
@@ -83,7 +84,7 @@ fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .Ov
 fn Layer.has_field(l: Layer) -> bool {
     match l.dialog {
         .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Help | .Keys(_) => true
-        .Nothing | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy(_) | .Git { .. } | .Menu | .Sound | .Spotify | .Sites | .MiniHelp { .. } => false
+        .Nothing | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy(_) | .Git { .. } | .Menu | .Sound | .Spotify | .Sites | .Crop { .. } | .CropRatio | .MiniHelp { .. } => false
     }
 }
 
@@ -108,6 +109,8 @@ pub fn App.dialog_keys(s: App) -> Option<Dialog> {
         .Sound => ("Audio Player Dialog", s.sound_help())
         .Sites => ("Open web site", s.site_rows())
         .Spotify => ("Spotify Dialog", spotify_help())
+        .Crop { .. } => ("Crop Picture", crop_help())
+        .CropRatio => ("Aspect ratio", ratio_rows())
         .Pages { .. } => ("PDF Page Selection", page_help())
         .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } | .Filter { .. } => ("Text Dialog", [("↵", "Confirm dialog")])
         .Jump => ("Find File Dialog", [("⇥", "Go into the directory"), ("↵", "Show the file"), ("⌘ e", "Copy the path")])

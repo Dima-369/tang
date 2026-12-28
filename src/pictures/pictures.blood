@@ -193,6 +193,24 @@ fn plan_cover(mut d: tang.paint.Desk, mut b: Busy, photos: tang.worker.Lane<tang
     }
 }
 
+/// The picture which is cropped, as large as it is seen there.
+fn plan_crop(mut d: tang.paint.Desk, mut b: Busy, photos: tang.worker.Lane<tang.photo.Job>) {
+    let .Some(l) = d.app.crop_layer() else { return }
+    let .Crop { path, key } = l.dialog else { return }
+    let view = d.app.crop_view()
+    let edge = (std.f32.max(view.w, view.h) * 2.0).to_u32()
+    let has: u32 = 0
+    if d.photos.get(key) is .Some(p) {
+        if p.is_broken() { return }
+        d.app.crop_size(p.w.to_f32(), p.h.to_f32())
+        edge = std.num.min(edge, std.num.max(p.w, p.h))
+        has = p.edge
+    }
+    if has >= edge || !b.photo.is_empty() || b.ahead == key { return }
+    b.photo = key.clone()
+    photos.ask(tang.photo.Job { key: key.clone(), path: path.clone(), edge, is_own: tang.files.is_own_photo(path) })
+}
+
 /// The icons are drawn when they are seen for the first time.
 fn need_icon(mut d: tang.paint.Desk, mut sh: ui.Window, key: str) needs { ui.WindowHost, tang.mac.Pictures } {
     if d.icons.get_cloned_str(key) is .Some(_) { return }
@@ -241,6 +259,7 @@ fn drawn(mut sh: ui.Window, which: u32, w: u32, h: u32) -> ui.ImageId needs { ui
 
 /// After the panes are where they belong: reads what is new to see, and asks for the pictures.
 fn Makers.serve(m: Makers, mut b: Busy, mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
+    plan_crop(mut d, mut b, m.photos)
     plan_cover(mut d, mut b, m.photos)
     plan_spotify(d, mut b, m)
     keep_in_sight(mut d)

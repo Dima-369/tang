@@ -1,0 +1,77 @@
+namespace tang.crop.tests
+
+priv fn of(w: f32, h: f32) -> tang.crop.Crop { let c = tang.crop.Crop {}; c.begin(w, h); c }
+
+test "the keys move a corner, all of it and further with shift" {
+    let c = of(1000.0, 500.0)
+    c.step(-1.0, -1.0, false, true)
+    assert c.pixels() == (0, 0, 900, 400)
+    c.step(1.0, 0.0, true, false)
+    assert c.pixels() == (10, 0, 900, 400)
+    c.next_corner(false)
+    c.next_corner(false)
+    assert c.corner_name() == "Top left corner"
+    c.step(0.0, 1.0, false, false)
+    assert c.pixels() == (10, 10, 900, 390)
+    // It stops at the edge and never turns over.
+    for _ in 0..30 { c.step(1.0, 1.0, false, true) }
+    assert c.pixels() == (902, 392, 8, 8)
+    for _ in 0..30 { c.step(1.0, 1.0, true, true) }
+    assert c.pixels() == (992, 492, 8, 8)
+    c.whole()
+    assert c.pixels() == (0, 0, 1000, 500)
+}
+
+test "a ratio stays with the keys, the size and the mouse" {
+    let c = of(1000.0, 500.0)
+    c.use_ratio(2)
+    assert c.ratio_name() == "1:1" && c.pixels() == (250, 0, 500, 500)
+    c.step(-1.0, 0.0, false, true)
+    assert c.pixels() == (250, 0, 400, 400)
+    for _ in 0..30 { c.scale(true) }
+    assert c.pixels().2 == 500 && c.pixels().3 == 500
+    c.scale(false)
+    let (_, _, w, h) = c.pixels()
+    assert w == h && w < 500
+    c.whole()
+    c.press(10.0, 10.0, 5.0)
+    let _ = c.hover(210.0, 400.0, 5.0)
+    assert c.pixels() == (10, 10, 200, 200)
+    c.use_ratio(1)
+    let (_, _, a, b) = c.pixels()
+    assert a == b * 2
+}
+
+test "the mouse takes an edge, a corner, all of it or draws a new one" {
+    let c = of(1000.0, 500.0)
+    c.press(1000.0, 250.0, 10.0)
+    let _ = c.hover(800.0, 100.0, 10.0)
+    c.release()
+    assert c.pixels() == (0, 0, 800, 500)
+    c.press(0.0, 0.0, 10.0)
+    let _ = c.hover(100.0, 50.0, 10.0)
+    c.release()
+    assert c.pixels() == (100, 50, 700, 450) && c.corner == 0
+    c.press(400.0, 200.0, 10.0)
+    let _ = c.hover(300.0, 0.0, 10.0)
+    c.release()
+    assert c.pixels() == (0, 0, 700, 450)
+    // Outside, and a click changes nothing.
+    c.press(900.0, 480.0, 10.0)
+    let _ = c.hover(902.0, 481.0, 10.0)
+    assert c.pixels() == (0, 0, 700, 450)
+    let _ = c.hover(800.0, 400.0, 10.0)
+    c.release()
+    assert c.pixels() == (800, 400, 100, 80)
+    assert c.hover(850.0, 440.0, 10.0) && c.over is .Some(h) && h.is_all()
+    assert c.hover(5.0, 5.0, 10.0) && c.over is .None && !c.hover(6.0, 5.0, 10.0)
+}
+
+test "a tiny picture" {
+    let c = of(3.0, 2.0)
+    c.step(-1.0, -1.0, false, true)
+    c.scale(false)
+    c.press(1.0, 1.0, 0.1)
+    let _ = c.hover(2.0, 1.0, 0.1)
+    assert c.pixels() == (0, 0, 3, 2)
+}

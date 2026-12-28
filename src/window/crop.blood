@@ -1,0 +1,111 @@
+/// Z R: crops a picture into a new file beside it, like in Kotlin Explorer. The part which is kept is in `core/src/crop.blood`.
+namespace tang.app
+
+/// So many points beside an edge the mouse still takes it.
+const CROP_NEAR: f32 = 12.0
+/// ImageMagick writes these as they were, all others become a PNG.
+const CROP_KINDS: [str; 5] = ["png", "jpg", "jpeg", "bmp", "gif"]
+
+fn crop_help() -> Vec<(str, str)> {
+    [("m", "Choose the next corner, clockwise"), ("v", "Choose the corner before"), ("c t h n", "Move the chosen corner, also with the arrow keys"), ("⇧ c t h n", "Move it 10 times as far"), ("⌃ c t h n", "Move the whole crop"), ("g", "Larger around the center")
+        ("r", "Smaller around the center"), ("a", "Aspect ratio"), ("f", "The whole picture"), ("↵", "Save as a new file beside the picture")]
+}
+
+fn ratio_rows() -> Vec<(str, str)> { [(key.clone(), name.clone()) for (key, name, _) in tang.crop.RATIOS] }
+
+/// The layer with the picture: the top one, or the one below a small box.
+pub fn App.crop_layer(s: App) -> Option<Layer> {
+    if s.top.dialog is .Crop { .. } { return .Some(s.top.clone()) }
+    if s.top.has_side() || s.below.is_empty() || !(s.below[s.below.len() - 1].dialog is .Crop { .. }) { return .None }
+    .Some(s.below[s.below.len() - 1].clone())
+}
+
+/// The picture was read, so its size is known.
+pub fn App.crop_size(mut s: App, w: f32, h: f32) {
+    if s.top.dialog is .Crop { .. } && !s.top.crop.is_ready() { s.top.crop.begin(w, h) }
+}
+
+pub fn App.crop_box(s: App) -> ui.Rect { ui.Rect.new(30.0, 30.0, std.f32.max(s.w - 60.0, 100.0), std.f32.max(s.h - 60.0, 100.0)) }
+
+/// The room for the picture, with some around it for the thick corners.
+pub fn App.crop_view(s: App) -> ui.Rect {
+    let box = s.crop_box()
+    ui.Rect.new(box.x + 20.0, box.y + 50.0, std.f32.max(box.w - 40.0, 20.0), std.f32.max(box.h - 100.0, 20.0))
+}
+
+/// Where the whole picture is.
+pub fn App.crop_place(s: App, c: tang.crop.Crop) -> ui.Rect {
+    let view = s.crop_view()
+    let by = std.f32.min(view.w / c.w, view.h / c.h)
+    ui.Rect.new(view.x + (view.w - c.w * by) / 2.0, view.y + (view.h - c.h * by) / 2.0, c.w * by, c.h * by)
+}
+
+/// A place of the window in pixels of the picture, and how many of them are near.
+priv fn App.crop_point(s: App, x: f32, y: f32) -> (f32, f32, f32) {
+    let at = s.crop_place(s.top.crop)
+    let by = s.top.crop.w / at.w
+    ((x - at.x) * by, (y - at.y) * by, CROP_NEAR * by)
+}
+
+fn App.crop_down(mut s: App, x: f32, y: f32) {
+    if !s.top.crop.is_ready() { return }
+    let (a, b, near) = s.crop_point(x, y)
+    s.top.crop.press(a, b, near)
+}
+
+fn App.crop_move(mut s: App, x: f32, y: f32) {
+    if !s.top.crop.is_ready() { return }
+    let (a, b, near) = s.crop_point(x, y)
+    let _ = s.top.crop.hover(a, b, near)
+}
+
+fn App.crop_letter(mut s: App, ch: str, is_all: bool = false) {
+    if !s.top.crop.is_ready() { return }
+    let key = std.text.lower(ch)
+    match key {
+        "c" => s.top.crop.step(0.0, -1.0, is_all, key != ch)
+        "t" => s.top.crop.step(0.0, 1.0, is_all, key != ch)
+        "h" => s.top.crop.step(-1.0, 0.0, is_all, key != ch)
+        "n" => s.top.crop.step(1.0, 0.0, is_all, key != ch)
+        "m" => s.top.crop.next_corner(false)
+        "v" => s.top.crop.next_corner(true)
+        "g" => s.top.crop.scale(true)
+        "r" => s.top.crop.scale(false)
+        "f" => s.top.crop.whole()
+        "a" => s.open(.CropRatio)
+        _ => {}
+    }
+}
+
+fn App.crop_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    let way = match key { .Up => "c", .Down => "t", .Left => "h", .Right => "n", _ => if mods.ctrl { letter_of(key) } else { "" } }
+    if key is .Enter { s.save_crop() } else if way == "c" || way == "t" || way == "h" || way == "n" { s.crop_letter(if mods.shift { std.text.ascii_upper_str(way) } else { way }, mods.ctrl) }
+}
+
+fn App.take_ratio(mut s: App, ch: str) {
+    for i in 0..tang.crop.RATIOS.len {
+        if tang.crop.RATIOS[i].0 != ch { continue }
+        s.close()
+        s.top.crop.use_ratio(i)
+        return
+    }
+}
+
+fn App.save_crop(mut s: App) {
+    let .Crop { path, .. } = s.top.dialog else { return }
+    if !s.top.crop.is_ready() { return }
+    let from = path.clone()
+    let (x, y, w, h) = s.top.crop.pixels()
+    let (dir, name) = (tang.files.parent(from) ?? "/", tang.files.last(from))
+    let kind = std.text.lower(tang.files.extension(name))
+    let stays = false
+    for k in CROP_KINDS { stays = stays || k == kind }
+    let to = s.apps.files.all[s.shown(s.active)].files.free_name("${tang.files.stem(name)}-cropped", if stays { kind } else { "png" })
+    // Of an icon with several sizes or a video as a picture only the first one. The pictures of a GIF can be only the
+    // parts which have changed.
+    let step: Vec<str> = ["magick", if stays { from } else { "$from[0]" }]
+    if kind == "gif" { step.push("-coalesce") }
+    for a in ["-auto-orient", "-crop", "${w}x$h+$x+$y", "+repage", tang.files.join(dir, to)] { step.push(a.clone()) }
+    s.close()
+    s.start_flow(Plan { what: "Crop $name", title: "Cropped to $to, $w × $h", dir: dir.clone(), steps: [step], after: .Select { path: tang.files.join(dir, to) } })
+}

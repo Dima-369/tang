@@ -1,0 +1,60 @@
+namespace tang.app
+
+priv fn with_picture(name: str) -> App {
+    let s = App.new("/home", "/home/pics", "")
+    let k = s.shown(0)
+    s.apps.files.all[k].files.fill([tang.files.Entry { name: name.clone(), kind: .Photo }, tang.files.Entry { name: "a-cropped.jpg", kind: .Photo }])
+    s.apps.files.all[k].files.pick(if s.apps.files.all[k].files.all[s.apps.files.all[k].files.shown[0]].name == name { 0 } else { 1 })
+    s
+}
+priv fn opened(name: str) -> App {
+    let s = with_picture(name)
+    s.open(.Menu)
+    s.menu_letter("r")
+    s
+}
+
+test "z r crops into a new file which no other one has" {
+    let s = opened("a.jpg")
+    assert s.top.dialog is .Crop { path, .. } && path == "/home/pics/a.jpg"
+    // Nothing happens before the picture is there.
+    s.dialog_letter("c")
+    s.dialog_key(.Enter, ui.Mods {})
+    assert s.top.dialog is .Crop { .. } && s.flows.is_empty()
+    s.crop_size(1000.0, 500.0)
+    s.dialog_letter("H")
+    s.dialog_key(.Char { ch: 'n' }, ui.Mods { ctrl: true })
+    s.dialog_key(.Up, ui.Mods { shift: true })
+    assert s.top.crop.pixels() == (10, 0, 900, 400)
+    s.dialog_letter("a")
+    assert s.top.dialog is .CropRatio && s.crop_layer() is .Some(_)
+    s.dialog_letter("1")
+    assert s.top.dialog is .Crop { .. } && s.top.crop.pixels() == (260, 0, 400, 400)
+    s.dialog_key(.Enter, ui.Mods {})
+    assert s.top.dialog is .Nothing && s.flows.len() == 1
+    assert s.flows[0].plan.steps[0] == ["magick", "/home/pics/a.jpg", "-auto-orient", "-crop", "400x400+260+0", "+repage", "/home/pics/a-cropped 2.jpg"]
+}
+
+test "other kinds become a png, escape writes nothing" {
+    let s = opened("b.heic")
+    s.crop_size(100.0, 100.0)
+    s.dialog_key(.Enter, ui.Mods {})
+    let step = s.flows[0].plan.steps[0]
+    assert step[1] == "/home/pics/b.heic[0]" && step[step.len() - 1] == "/home/pics/b-cropped.png"
+    let t = opened("b.heic")
+    t.dialog_key(.Escape, ui.Mods {})
+    assert t.top.dialog is .Nothing && t.flows.is_empty()
+}
+
+test "the mouse drags an edge" {
+    let s = opened("a.jpg")
+    s.crop_size(1000.0, 500.0)
+    let at = s.crop_place(s.top.crop)
+    s.input(crop_mouse(.Down { clicks: 1, button: .Left }, at.x + at.w))
+    s.input(crop_mouse(.Move, at.x + at.w / 2.0))
+    assert s.top.crop.pixels() == (0, 0, 500, 500)
+    s.input(crop_mouse(.Up { button: .Left }, at.x + at.w / 2.0))
+    s.input(crop_mouse(.Move, at.x + 5.0))
+    assert s.top.crop.pixels() == (0, 0, 500, 500)
+}
+priv fn crop_mouse(kind: ui.InputKind, x: f32) -> ui.InputEvent { ui.InputEvent { kind: kind.clone(), x, y: 400.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 } }
