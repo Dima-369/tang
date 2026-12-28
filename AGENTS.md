@@ -11,7 +11,9 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 - An idle app needs no CPU: `rest()` is long when nothing moves, and `tick` is only true when something changed.
 - Passwords and keys come from `tang.settings`, never into the repository, a log, a notification, a test or a picture.
 - The accounts are the real ones: tests never send, delete, mark as read or log in anywhere. Use a fake server or a file.
-- After each change: `blood check` (1 s), `blood lint` (1 s), `blood test`, then `blood build --release -o tang.new && mv tang.new tang`.
+- After each change: `just lint` (`blood check` and `blood lint`) and `just test`, then `just build`. `silent_catch` is allowed in `blood-lint.json`:
+  a file which is missing is often no failure. Say it where the user would miss something.
+- What has to survive a restart belongs in `src/session.blood`, except agents and chess, which keep their own files. Never restart the app of the user.
 - Try it in the real app without a window, see `src/script.blood`. Use another home, so the history of the user stays:
   `HOME=/some/test/home ./tang --headless-daemon --script FILE DIR`, then look at the pictures.
 

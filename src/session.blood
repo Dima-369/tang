@@ -1,0 +1,148 @@
+/// Where everything is, in `~/.config/tang/session.json`, so that the next start looks like the last one.
+/// The agents and the chess board keep their own state.
+namespace tang.session
+
+@derive(std.Json)
+pub struct Place {
+    @std.Json(default: true) program: str,
+    @std.Json(default: true) dir: str,
+    @std.Json(default: true) name: str,
+    @std.Json(default: true) search: str,
+    @std.Json(default: true) sort: str,
+    @std.Json(default: true) thumbs: str,
+    @std.Json(default: true) shows_hidden: bool,
+    @std.Json(default: true) in_preview: bool,
+    @std.Json(default: true) is_wide: bool,
+    /// The first line of a text in the preview.
+    @std.Json(default: true) line: f32,
+    /// Only when the list was scrolled by hand.
+    @std.Json(default: true) scroll: Option<f32>,
+}
+
+@derive(std.Json)
+pub struct Spot { path: str, cursor: u64 }
+
+/// A mail which is written and not sent.
+@derive(std.Json)
+pub struct Draft {
+    @std.Json(default: true) to: str,
+    @std.Json(default: true) cc: str,
+    @std.Json(default: true) subject: str,
+    @std.Json(default: true) text: str,
+    @std.Json(default: true) field: u64,
+    @std.Json(default: true) answers: str,
+    @std.Json(default: true) refs: Vec<str>,
+    @std.Json(default: true) folder: str,
+    @std.Json(default: true) uid: u64,
+}
+
+@derive(std.Json)
+pub struct Session {
+    @std.Json(default: true) panes: Vec<Place>,
+    @std.Json(default: true) active: u64,
+    @std.Json(default: true) is_half: bool,
+    @std.Json(default: true) ring: Vec<str>,
+    @std.Json(default: true) marked: Vec<str>,
+    /// Chosen by hand until the next sunrise or sunset.
+    @std.Json(default: true) is_light: Option<bool>,
+    @std.Json(default: true) was_night: bool,
+    @std.Json(default: true) edited: str,
+    @std.Json(default: true) cursors: Vec<Spot>,
+    @std.Json(default: true) mail_folder: str,
+    @std.Json(default: true) mail: str,
+    @std.Json(default: true) mail_preview: bool,
+    @std.Json(default: true) draft: Option<Draft>,
+}
+
+pub fn path(home: str) -> str { "${tang.store.dir(home)}/session.json" }
+
+priv fn name_of(p: tang.app.Program) -> str {
+    match p { .Files => "files", .Terminal => "terminal", .Chess => "chess", .Mail => "mail", .Agents => "agents", .Editor => "editor" }
+}
+priv fn program_of(name: str) -> tang.app.Program {
+    match name { "terminal" => .Terminal, "chess" => .Chess, "mail" => .Mail, "agents" => .Agents, "editor" => .Editor, _ => .Files }
+}
+
+pub fn of(s: tang.app.App, mode: tang.look.Mode) -> Session {
+    let panes: Vec<Place> = []
+    for p in s.panes {
+        let f = p.files
+        panes.push(Place {
+            program: name_of(p.program), dir: f.dir.clone(), name: if f.want.is_empty() { f.name() } else { f.want.clone() }, search: f.search.text.clone()
+            sort: match f.sort { .Name => "name", .Size => "size", .Modified => "modified" }
+            thumbs: match f.thumbs { .No => "no", .List => "list", .Grid => "grid" }
+            shows_hidden: f.shows_hidden, in_preview: f.in_preview, is_wide: f.is_wide, line: f.line, scroll: if f.is_free { .Some(f.scroll) } else { .None }
+        })
+    }
+    let ring: Vec<str> = []
+    for p in s.ring { ring.push(name_of(p)) }
+    let cursors: Vec<Spot> = []
+    for (path, cursor) in s.apps.editor.cursors() { cursors.push(Spot { path: path.clone(), cursor }) }
+    let m = s.apps.mail.place_of()
+    Session {
+        panes, active: s.active, is_half: s.is_half, ring, marked: s.marked.clone(), is_light: mode.chosen, was_night: mode.was_night
+        edited: s.apps.editor.shown.clone(), cursors, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, draft: draft_of(s.apps.mail)
+    }
+}
+
+priv fn draft_of(m: tang.mail.State) -> Option<Draft> {
+    if !(m.dialog is .Write) { return .None }
+    let l = m.letter
+    .Some(Draft { to: l.to.text.clone(), cc: l.cc.text.clone(), subject: l.subject.text.clone(), text: l.text.text.clone(), field: l.field, answers: l.answers.clone(), refs: l.refs.clone(), folder: l.folder.clone(), uid: l.uid })
+}
+
+pub fn text_of(s: Session) -> str { std.json.encode_pretty(s) }
+
+/// Nothing when it is broken, then it starts as if there was none.
+pub fn parse(text: str) -> Option<Session> {
+    let s = std.json.decode<Session>(text) catch { _ => return .None }
+    if s.panes.is_empty() || s.panes.len() > 4 { .None } else { .Some(s) }
+}
+
+/// Everything but the listings, for which `tang.main` asks the disk before it calls `settle`.
+pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
+    let panes: Vec<tang.app.Pane> = []
+    for p in x.panes {
+        let f = tang.app.Files.new(p.dir, p.name)
+        f.search = tang.app.Line.of(p.search)
+        f.sort = match p.sort { "size" => .Size, "modified" => .Modified, _ => .Name }
+        f.thumbs = match p.thumbs { "no" => .No, "grid" => .Grid, _ => .List }
+        f.shows_hidden = p.shows_hidden
+        f.is_wide = p.is_wide
+        panes.push(tang.app.Pane { program: program_of(p.program), files: move f })
+    }
+    s.panes = move panes
+    s.active = std.num.min(x.active, s.panes.len() - 1)
+    s.is_half = x.is_half
+    if x.is_half { s.wishes.push(.Place { is_half: true }) }
+    let ring: Vec<tang.app.Program> = []
+    for name in x.ring { let p = program_of(name); if !ring.contains(p) { ring.push(p) } }
+    if !ring.is_empty() { s.ring = ring }
+    s.marked = x.marked.clone()
+    mode.chosen = x.is_light
+    mode.was_night = x.was_night
+    for c in x.cursors { s.apps.editor.put_cursor(c.path, c.cursor) }
+    if !x.edited.is_empty() { s.apps.editor.show(x.edited) }
+    s.apps.mail.resume(tang.mail.Last { folder: x.mail_folder.clone(), mail: x.mail.clone(), in_preview: x.mail_preview })
+    if x.draft is .Some(d) {
+        s.apps.mail.letter = tang.mail.Letter {
+            to: tang.app.Line.of(d.to), cc: tang.app.Line.of(d.cc), subject: tang.app.Line.of(d.subject), text: tang.app.Line.of(d.text)
+            field: d.field, is_changed: true, answers: d.answers.clone(), refs: d.refs.clone(), folder: d.folder.clone(), uid: d.uid
+        }
+        s.apps.mail.dialog = .Write
+    }
+    for i in 0..s.panes.len() {
+        if s.panes[i].program == .Terminal { s.wishes.push(.Terminal { dir: s.panes[i].files.dir.clone() }); s.types_in_terminal = i == s.active }
+    }
+}
+
+/// After the listing. Another entry than before starts at its top.
+pub fn settle(x: Session, mut s: tang.app.App) {
+    for i in 0..std.num.min(x.panes.len(), s.panes.len()) {
+        let p = x.panes[i]
+        if s.panes[i].files.name() != p.name || p.name.is_empty() { continue }
+        s.panes[i].files.in_preview = p.in_preview
+        s.panes[i].files.want_line = p.line
+        if p.scroll is .Some(y) { s.panes[i].files.scroll = y; s.panes[i].files.is_free = true }
+    }
+}

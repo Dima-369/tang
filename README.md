@@ -4,9 +4,14 @@ A prototype of a file explorer in [Blood](https://blood-lang.org) with the keys 
 for big pictures. macOS only.
 
 ```sh
-blood build --release -o tang
+just build        # or tools/build.sh
+dekit             # starts it as the task `run`, or tools/run.sh without dekit
 ./tang ~/Downloads
 ```
+
+`Space H R` compiles the code in the background and restarts the app only when it compiles, else it shows the errors. That needs
+a start by `dekit` or `tools/run.sh`. Panes, places, searches, marks, cursors, the mail and a mail which is not sent yet are kept in
+`~/.config/tang/session.json`, so the app goes on where it was. A start with a path only shows that path.
 
 `?` shows all keys. `--times` prints at the end how long the frames took while a key was held.
 
@@ -25,7 +30,7 @@ The scrollbars can be dragged, or clicked beside the thumb.
 
 ## Tests
 
-`blood test` tests the state, the drawing and the pictures. The real app can also run without a window, with real
+`just test` tests the state, `just lint` checks and lints, `just` lists all. The tests are for the state, the drawing and the pictures. The real app can also run without a window, with real
 drawing on the GPU: `src/script.blood` has the words of a script.
 
 ```sh

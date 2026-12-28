@@ -63,6 +63,8 @@ pub enum Wish {
     Recent { use: PickUse }
     /// A directory or a file in its directory.
     Show { path: str }
+    /// Builds the new code and starts it.
+    Restart
     Quit
 }
 
@@ -84,6 +86,9 @@ pub enum Dialog {
     Transfer { sources: Vec<str>, is_copy: bool }
     /// These `names` are there already.
     Overwrite { sources: Vec<str>, target: str, is_copy: bool, names: Vec<str> }
+    Restart
+    /// The new code does not compile.
+    Failed { lines: Vec<str> }
     Pick { use: PickUse }
 }
 
@@ -155,6 +160,8 @@ pub struct Files {
     pub y: f32 = 0.0
     /// The first line of a text in the preview.
     pub line: f32 = 0.0
+    /// The line after the text was read, from the last start.
+    pub want_line: f32 = 0.0
     pub lines: Vec<str> = []
     pub lines_of: str = ""
     pub columns: u64 = 1
@@ -303,7 +310,10 @@ pub struct App {
     pub look: tang.look.Look = tang.look.Look {}
     held: Vec<str> = []
     /// The window is only over the left half of the screen.
-    is_half: bool = false
+    pub is_half: bool = false
+    /// The repository when `tools/run.sh` started this, only then it can start itself again.
+    pub root: str = ""
+    pub is_building: bool = false
     /// The key which opened or closed something. Until it is released it does nothing more, so it never reaches
     /// what is below a closed dialog.
     spent: Option<ui.KeyIn> = .None
@@ -559,6 +569,7 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         "k" => s.switch_to(.Chess)
         "t e" => if s.program() == .Mail { s.apps.mail.to_new() } else { s.switch_to(.Mail) }
         "t n" => s.apps.editor.open_copy("")
+        "h r" => if s.is_building { s.say("The restart is already being built", true) } else if s.root.is_empty() { s.say("Start it with dekit in its repository to restart it here", true) } else { s.dialog = .Restart }
         "h s" => { let path = tang.settings.path(s.home); s.do_ask(.Edit { path }) }
         "m" => { let home = s.home.clone(); s.show_dir(home, "") }
         "t z" => s.show_dir("${s.home}/Downloads", "")
@@ -995,6 +1006,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         let was = std.mem.replace(mut s.dialog, Dialog.Nothing)
         match was {
             .Trash { paths } => s.wishes.push(.Trash { paths })
+            .Restart => s.wishes.push(.Restart)
             .Rename { from } => {
                 let to = s.line.text.trim().clone()
                 if to.is_empty() || to.contains("/") { s.say("This is no name", true) } else if to != tang.files.last(from) {
@@ -1294,7 +1306,7 @@ fn window_keys(ch: str) -> bool { match ch { "t" | "w" | "q" | "-" | "f" => true
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8 }
+    let dialog: u64 = match s.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12 }
     // The edited text of a pane and each vim dialog are places of their own.
     (dialog + (if s.edits() { 20 } else { 0 }) + s.apps.editor.pages.len() * 40, s.leader is .Off, s.program(), s.active)
 }

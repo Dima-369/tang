@@ -1,0 +1,44 @@
+/// Space H R: compiles the code in the background and only then ends the program with `AGAIN`, so that `tools/run.sh`
+/// starts the new one. Code which does not compile never takes the running program away.
+namespace tang.rebuild
+
+/// The exit code for `tools/run.sh`.
+pub const AGAIN: u8 = 75
+const SHOWN: u64 = 10
+
+pub fn log(home: str) -> str { "${tang.store.dir(home)}/build.log" }
+
+/// The first errors of the compiler, else the end of what it said.
+pub fn errors_of(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let errors: Vec<str> = []
+    for l in text.split("\n") {
+        let line = l.trim()
+        if line.is_empty() { continue }
+        all.push(line.clone())
+        // `[check] rejected type_mismatch: … at src/x.blood:3:4 (expr 0)`, the place first.
+        if line.starts_with("[") {
+            let at = std.text.rfind(line, " at ") catch { _ => { errors.push(line.clone()); continue } }
+            let end = std.text.find_from(line, " ", at + 4) catch { _ => line.len() }
+            let from = std.text.find(line, "] ") catch { _ => 0 }
+            errors.push("${line[at + 4..end]}  ${line[if from > 0 { from + 2 } else { 0 }..at]}")
+        } else if line.contains("error:") && !line.contains("refused") { errors.push(line.clone()) }
+    }
+    if errors.is_empty() {
+        let from = all.len().saturating_sub(SHOWN)
+        return all[from..all.len()].to_vec()
+    }
+    if errors.len() <= SHOWN { return errors }
+    let out = errors[0..SHOWN].to_vec()
+    out.push("and ${errors.len() - SHOWN} more")
+    out
+}
+
+/// Why it must not end now, else empty.
+pub fn holds(s: tang.app.App, is_moving: bool) -> str {
+    let edits = s.apps.editor.unsaved()
+    if !edits.is_empty() { return "Not restarted, save first: ${tang.files.last(edits[0])}" }
+    if is_moving { return "Not restarted, files are being copied or moved" }
+    if s.apps.mail.letter.is_sending { return "Not restarted, an email is being sent" }
+    ""
+}

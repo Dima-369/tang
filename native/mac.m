@@ -1,3 +1,4 @@
+#include <signal.h>
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #import <ImageIO/ImageIO.h>
@@ -323,3 +324,42 @@ void fx_place_window(int32_t is_half) {
         [borderless setFrame:at display:YES];
     }
 }
+
+// Space H R: the new code is compiled beside the running program.
+static NSTask *builder;
+
+int32_t fx_build(const uint8_t *root, uint64_t root_len, const uint8_t *log, uint64_t log_len) {
+    @autoreleasepool {
+        if (builder) return 0;
+        NSString *dir = [[NSString alloc] initWithBytes:root length:root_len encoding:NSUTF8StringEncoding];
+        NSString *to = [[NSString alloc] initWithBytes:log length:log_len encoding:NSUTF8StringEncoding];
+        if (!dir || !to || ![NSFileManager.defaultManager createFileAtPath:to contents:nil attributes:@{NSFilePosixPermissions : @0600}]) return 0;
+        NSFileHandle *out = [NSFileHandle fileHandleForWritingAtPath:to];
+        NSTask *task = [NSTask new];
+        task.executableURL = [NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"tools/build.sh"]];
+        task.currentDirectoryURL = [NSURL fileURLWithPath:dir];
+        task.standardInput = NSFileHandle.fileHandleWithNullDevice;
+        task.standardOutput = out;
+        task.standardError = out;
+        if (![task launchAndReturnError:nil]) return 0;
+        builder = task;
+        return 1;
+    }
+}
+
+int32_t fx_build_end(void) {
+    if (!builder) return -2;
+    if (builder.isRunning) return -1;
+    int32_t code = builder.terminationStatus;
+    builder = nil;
+    return code;
+}
+
+static volatile sig_atomic_t was_asked;
+static void ask_to_end(int number) { (void)number; was_asked = 1; }
+void fx_note_signals(void) {
+    signal(SIGTERM, ask_to_end);
+    signal(SIGINT, ask_to_end);
+    signal(SIGHUP, ask_to_end);
+}
+int32_t fx_asked_to_end(void) { return was_asked; }

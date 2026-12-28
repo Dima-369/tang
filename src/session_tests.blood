@@ -1,0 +1,86 @@
+namespace tang.session_tests
+
+priv fn app() -> tang.app.App { tang.app.App.new("/h", "/h/a", "x.txt") }
+
+test "the session comes back from its JSON" {
+    let s = app()
+    s.panes.push(tang.app.Pane { program: .Chess, files: tang.app.Files.new("/h/b", "é \"q\"") })
+    s.panes[1].files.sort = .Size
+    s.panes[1].files.thumbs = .Grid
+    s.active = 1
+    s.is_half = true
+    s.ring = [.Chess, .Files]
+    s.marked = ["/h/a/m"]
+    s.apps.editor.put_cursor("/h/n", 7)
+    s.apps.mail.resume(tang.mail.Last { folder: "Work", mail: "k", in_preview: true })
+    s.apps.mail.dialog = .Write
+    s.apps.mail.letter.text = tang.app.Line.of("a\nb")
+    let mode = tang.look.Mode { chosen: .Some(true), was_night: true }
+    let text = tang.session.text_of(tang.session.of(s, mode))
+    let .Some(x) = tang.session.parse(text) else { assert false; return }
+    let t = app()
+    let m = tang.look.Mode {}
+    tang.session.put(x, mut t, mut m)
+    assert t.panes.len() == 2 && t.active == 1 && t.is_half
+    assert t.panes[1].program == .Chess && t.panes[1].files.dir == "/h/b" && t.panes[1].files.want == "é \"q\""
+    assert t.panes[1].files.sort == .Size && t.panes[1].files.thumbs == .Grid
+    assert t.marked == ["/h/a/m"]
+    assert t.apps.mail.letter.text.text == "a\nb" && t.apps.mail.place_of().folder == "Work"
+    assert m.is_light("sun", true)
+    // The same again, so nothing is lost by a second restart.
+    assert tang.session.text_of(tang.session.of(t, m)).contains("\"was_night\": true")
+}
+
+test "a broken session or one of an older version" {
+    assert tang.session.parse("{") is .None
+    assert tang.session.parse("{\"panes\": []}") is .None
+    let .Some(x) = tang.session.parse("{\"panes\": [{\"dir\": \"/h\"}], \"active\": 9}") else { assert false; return }
+    let s = app()
+    let m = tang.look.Mode {}
+    tang.session.put(x, mut s, mut m)
+    assert s.active == 0 && s.panes[0].files.dir == "/h" && s.panes[0].program == .Files
+}
+
+test "the preview goes on only at the same entry" {
+    let .Some(x) = tang.session.parse("{\"panes\": [{\"dir\": \"/h\", \"name\": \"b\", \"in_preview\": true, \"line\": 12.0}]}") else { assert false; return }
+    let s = app()
+    let m = tang.look.Mode {}
+    tang.session.put(x, mut s, mut m)
+    s.panes[0].files.fill([tang.files.Entry { name: "a" }, tang.files.Entry { name: "b" }])
+    tang.session.settle(x, mut s)
+    assert s.panes[0].files.name() == "b" && s.panes[0].files.in_preview && s.panes[0].files.want_line == 12.0
+    tang.session.put(x, mut s, mut m)
+    s.panes[0].files.fill([tang.files.Entry { name: "a" }])
+    tang.session.settle(x, mut s)
+    assert !s.panes[0].files.in_preview && s.panes[0].files.want_line == 0.0
+}
+
+test "the errors of the compiler" {
+    let one = tang.rebuild.errors_of("ok: x\n[check] rejected type_mismatch: expected `u8` (t.K) at src/x.blood:3:4 (expr 0)\n  --> src/x.blood:3:4\nerror: 1 definition(s) refused\n")
+    assert one == ["src/x.blood:3:4  rejected type_mismatch: expected `u8` (t.K)"]
+    assert tang.rebuild.errors_of("a\n\nno such file\n") == ["a", "no such file"]
+}
+
+test "space h r only with a repository, unsaved edits hold it" {
+    let s = app()
+    s.leader_key("h", "r")
+    assert s.dialog is .Nothing && s.is_error
+    s.root = "/r"
+    s.leader_key("h", "r")
+    assert s.dialog is .Restart
+    s.dialog_key(.Enter, ui.Mods {})
+    assert s.dialog is .Nothing && s.wishes.contains(.Restart)
+    assert tang.rebuild.holds(s, false) == "" && tang.rebuild.holds(s, true) != ""
+}
+
+test "f3 in the text of a mail is not the terminal" {
+    let s = app()
+    s.switch_to(.Mail)
+    s.apps.mail.dialog = .Write
+    let f3 = ui.InputEvent { kind: .Key { key: .F { n: 3 }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }
+    assert !s.apps.takes_key(.Mail, f3)
+    s.apps.mail.letter.field = 3
+    assert s.apps.takes_key(.Mail, f3)
+    s.input(f3)
+    assert s.program() == .Mail
+}

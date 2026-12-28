@@ -535,8 +535,10 @@ fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App,
             y += 24.0
         }
         for (key, text) in rows {
-            write(mut v, look, key, ui.Rect.new(x, y, 92.0, 18.0), AMBER, ui.Font { size_pt: 13.0, face: MONO })
-            write(mut v, look, text, ui.Rect.new(x + 98.0, y, w - 138.0, 18.0), INK)
+            if s.dialog is .Failed { .. } { write(mut v, look, text, ui.Rect.new(x, y, w - 40.0, 18.0), INK, ui.Font { size_pt: 11.5, face: MONO }) } else {
+                write(mut v, look, key, ui.Rect.new(x, y, 92.0, 18.0), AMBER, ui.Font { size_pt: 13.0, face: MONO })
+                write(mut v, look, text, ui.Rect.new(x + 98.0, y, w - 138.0, 18.0), INK)
+            }
             y += 24.0
         }
         if s.buttons() is .Some((no, yes, text)) {
@@ -569,6 +571,12 @@ fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.A
             let rows: Vec<(str, str)> = []
             for (key, text) in tang.app.MENU { rows.push((key.clone(), text.clone())) }
             draw_box(mut v, look, s, "Files", "", rows, "esc dismisses")
+        }
+        .Restart => draw_box(mut v, look, s, "Restart the app?", "The code is compiled first, with an error the app stays open. The agents run on.", [], "")
+        .Failed { lines } => {
+            let rows: Vec<(str, str)> = []
+            for l in lines { rows.push(("", l.clone())) }
+            draw_box(mut v, look, s, "Not restarted, the code does not compile", "", rows, "esc dismisses")
         }
         .Rename { .. } => draw_box(mut v, look, s, "Rename", with_cursor(s.line), [], "enter renames, esc dismisses")
         .Help | .Keys(_) => draw_help(mut v, look, s)

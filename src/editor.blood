@@ -162,6 +162,15 @@ pub fn State.unsaved(s: State) -> Vec<str> {
     out
 }
 
+/// Where the cursor is in the open files, for the next start.
+pub fn State.cursors(s: State) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    for d in s.docs { out.push((d.path.clone(), if d.is_loading { s.places.get(d.path) ?? 0 } else { d.vim.cursor })) }
+    out
+}
+
+pub fn State.put_cursor(mut s: State, path: str, at: u64) { s.places.insert(path.clone(), at) }
+
 /// False when it asks first.
 pub fn State.may_quit(mut s: State) -> bool {
     s.quits = !s.unsaved().is_empty()

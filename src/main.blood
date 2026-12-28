@@ -134,6 +134,7 @@ priv fn peek(mut p: tang.app.Pane, last: std.Map<str, str>) -> bool needs { std.
         _ => []
     }
     p.files.lines = next
+    if p.files.want_line > 0.0 { p.files.line = p.files.want_line; p.files.want_line = 0.0 }
     true
 }
 
@@ -649,6 +650,60 @@ priv fn keep(mut s: tang.app.App) needs { std.sys.Fs, tang.mac.Mac } {
     let _ = tang.store.save("$dir/selected", std.text.join(lines, "\n"))
 }
 
+/// A directory which is gone becomes the nearest one above it.
+priv fn there(dir: str) -> str needs { std.sys.Fs } {
+    let at = dir.clone()
+    while at.len() > 1 {
+        let st = try std.sys.Fs.stat(at)
+        if st is .Ok(x) && x.kind is .Dir { return at }
+        at = tang.files.parent(at) ?? "/"
+    }
+    "/"
+}
+
+/// Like it was at the end of the last start. True when there was one.
+priv fn go_on(mut d: tang.paint.Desk) -> bool needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(tang.session.path(d.app.home)) catch { _ => return false }
+    let .Some(x) = tang.session.parse(std.text.from_utf8_lossy(data)) else { return false }
+    if !(std.sys.Fs.exists(x.edited) catch { _ => false }) { x.edited = "" }
+    for i in 0..x.panes.len() { x.panes[i].dir = there(x.panes[i].dir) }
+    let marked: Vec<str> = []
+    for p in x.marked { if std.sys.Fs.exists(p) catch { _ => false } { marked.push(p.clone()) } }
+    x.marked = marked
+    d.app.wishes = []
+    tang.session.put(x, mut d.app, mut d.mode)
+    list_all(mut d.app)
+    tang.session.settle(x, mut d.app)
+    true
+}
+
+/// Only when something is different.
+priv fn keep_session(d: tang.paint.Desk, mut last: str) needs { std.sys.Fs, tang.mac.Mac } {
+    let text = tang.session.text_of(tang.session.of(d.app, d.mode))
+    if text == last { return }
+    if tang.store.save(tang.session.path(d.app.home), text) { last = text }
+}
+
+/// True when the new program is there and this one can end.
+priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs, tang.mac.Mac } {
+    if !s.is_building { return false }
+    let code = tang.mac.Mac.build_end()
+    if code == -1 {
+        s.say("Compiling before the restart...")
+        return false
+    }
+    s.is_building = false
+    s.note = ""
+    if code != 0 {
+        let data = std.sys.Fs.read(tang.rebuild.log(s.home)) catch { _ => [] }
+        s.dialog = .Failed { lines: tang.rebuild.errors_of(std.text.from_utf8_lossy(data)) }
+        return false
+    }
+    let why = tang.rebuild.holds(s, is_moving)
+    if !why.is_empty() { s.say(why, true) }
+    why.is_empty()
+}
+
 priv fn drawn(mut sh: ui.Window, which: u32, w: u32, h: u32) -> ui.ImageId needs { ui.WindowHost, tang.mac.Pictures } {
     let .Some(m) = tang.mac.drawing(which, w, h) else { return ui.ImageId.none() }
     sh.upload_image(m.pixels.view_of(), w.to_u64(), h.to_u64())
@@ -718,6 +773,11 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>
                     if !text.is_empty() { d.app.dialog_letter(text) }
                 }
                 .Show { path } => go_to(mut d.app, path)
+                .Restart => {
+                    let why = tang.rebuild.holds(d.app, moving.is_on)
+                    let log = tang.rebuild.log(d.app.home)
+                    if !why.is_empty() { d.app.say(why, true) } else if tang.mac.Mac.build(d.app.root[0..d.app.root.len()], log[0..log.len()]) == 1 { d.app.is_building = true } else { d.app.say("tools/build.sh does not start", true) }
+                }
                 .Quit => if d.app.apps.editor.may_quit() { return false }
             }
         }
@@ -776,7 +836,10 @@ priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.ap
     true
 }
 
-priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, pty.PtySys, std.os.Libc } {
+/// How it was started.
+priv struct Start { root: str = "", is_again: bool = false, goes_on: bool = true, times_frames: bool = false }
+
+priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "tang", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -812,8 +875,14 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: tan
     let read_at: u64 = 0
     let kept_at: u64 = 0
     load(mut d.app)
+    let session = ""
+    let code: u8 = 0
+    d.app.root = start.root.clone()
+    if start.goes_on { let _ = go_on(mut d) }
+    tang.mac.Mac.note_signals()
     let agents = tang.agents.Engine.open(home)
     d.app.now = std.sys.Clock.now()
+    if start.is_again { d.app.say("Restarted with the new code") }
     tang.editor.host.remind(mut d.app)
     let shells: Vec<ui.terminal.LocalSession> = []
     let wake: Option<ui.FdWake> = .None
@@ -844,7 +913,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: tan
         // After a rest the first frame is one like all others, else half of a movement would be over in it.
         let dt = if rested { 0.016 } else { std.f32.min((now - before).to_f32() / 1.0e9, 0.05) }
         let moves = d.app.is_moving() || d.app.is_scrolling()
-        if times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
+        if start.times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
         was_moving = moves
         before = now
         if !fulfil(mut d, mut shells, sh, mut moving) { break }
@@ -854,6 +923,11 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: tan
         changed = collect(mut d, mut b, mut sh, done) || changed
         changed = hear(mut d) || changed
         changed = finish(mut d.app, mut moving) || changed
+        if tang.mac.Mac.asked_to_end() != 0 { break }
+        if d.app.is_building {
+            changed = true
+            if rebuilt(mut d.app, moving.is_on) { code = tang.rebuild.AGAIN; break }
+        }
         if now - read_at > 1_000_000_000 {
             read_at = now
             if source.look(d.app.home) is .Some(next) { settings = move next } else if !source.error.is_empty() {
@@ -869,8 +943,9 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: tan
         changed = editor.serve(mut d.app, mut sh) || changed
         changed = d.app.apps.editor.set_tab(settings.tab_width.to_f32()) || changed
         // Not after every key.
-        if d.app.is_dirty && now - kept_at > KEEP_NS {
+        if now - kept_at > KEEP_NS {
             kept_at = now
+            keep_session(d, mut session)
             keep(mut d.app)
         }
         plan_cover(mut d, mut b, makers.photos)
@@ -942,6 +1017,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: tan
         if !open || w.quit { break }
         if script.is_on() && !follow(mut script, std.sys.Clock.now(), mut w, mut d, sh) { break }
     }
+    keep_session(d, mut session)
     tang.editor.host.rescue(d.app.apps.editor, home)
     editor.stop()
     if wake is .Some(x) { let last = x; last.close() }
@@ -964,7 +1040,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: tan
     std.sync.Channel.release(move c)
     std.sync.Channel.release(move e)
     std.sync.Channel.release(move done)
-    0
+    code
 }
 
 /// True when the mode has changed.
@@ -1004,7 +1080,8 @@ pub fn main() -> u8 {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()
-        let times_frames = false
+        let start = Start {}
+        let reads_root = false
         let script = tang.script.Script.of("")
         let reads_script = false
         let reads_cert = false
@@ -1025,7 +1102,7 @@ pub fn main() -> u8 {
                     std.sys.Stdio.eprintln("tang: --mail-test-cert is only for tests with --headless-daemon")
                     return 1
                 }
-            } else if a == "--mail-test-cert" { reads_cert = true } else if a == "--times" { times_frames = true } else if a == "--script" { reads_script = true } else if a != "--headless-daemon" { path = a.clone() }
+            } else if reads_root { reads_root = false; start.root = a.clone() } else if a == "--root" { reads_root = true } else if a == "--again" { start.is_again = true } else if a == "--mail-test-cert" { reads_cert = true } else if a == "--times" { start.times_frames = true } else if a == "--script" { reads_script = true } else if a != "--headless-daemon" { path = a.clone(); start.goes_on = false }
         }
         if !path.starts_with("/") { path = tang.files.join(std.sys.Env.var("PWD") ?? home, path) }
         while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
@@ -1035,6 +1112,6 @@ pub fn main() -> u8 {
                 return 1
             }
         }
-        if st.kind is .Dir { run(path, "", home, times_frames, move script) } else { run(tang.files.parent(path) ?? "/", tang.files.last(path), home, times_frames, move script) }
+        if st.kind is .Dir { run(path, "", home, start, move script) } else { run(tang.files.parent(path) ?? "/", tang.files.last(path), home, start, move script) }
     }
 }

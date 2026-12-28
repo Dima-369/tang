@@ -290,11 +290,12 @@ pub const APP_KEYS: [(str, str); 5] = [
     ("␣ t n", "Edit the clipboard in a vim dialog"),
 ]
 
-pub const LEADER_KEYS: [(str, str); 11] = [
+pub const LEADER_KEYS: [(str, str); 12] = [
     ("␣ -", "Open audio player dialog"),
     ("␣ b", "Scroll to bottom"),
     ("␣ d", "Scroll to top"),
     ("␣ e", "Close current app and switch to previous"),
+    ("␣ h r", "Restart this app with the new code, compiled first"),
     ("␣ h s", "Settings, passwords and API keys"),
     ("␣ m", "Open home directory in file explorer"),
     ("␣ t s", "Open Desktop (screenshots) in file explorer"),
@@ -495,6 +496,8 @@ fn App.box_parts(s: App) -> (u64, bool, str) {
         .Overwrite { names, .. } => (std.num.min(names.len(), 12), true, "Overwrite")
         .Copy { choices } => (choices.len(), false, "")
         .Menu => (MENU.len(), false, "")
+        .Restart => (0, true, "Build and restart")
+        .Failed { lines } => (lines.len(), false, "")
         .Rename { .. } => (0, true, "Rename")
         _ => (0, false, "")
     }
@@ -506,7 +509,8 @@ pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.has_help() { return s.help_box() }
     if s.has_side() { return s.side_areas().box }
     let (rows, has_sub, button) = s.box_parts()
-    let w = std.f32.min(620.0, s.w - 40.0)
+    // The messages of the compiler are long.
+    let w = std.f32.min(if s.dialog is .Failed { .. } { 1300.0 } else { 620.0 }, s.w - 40.0)
     let h = 88.0 + rows.to_f32() * 24.0 + (if has_sub { 24.0 } else { 0.0 }) + (if button.is_empty() { 0.0 } else { 14.0 })
     ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.5, 10.0), w, h)
 }

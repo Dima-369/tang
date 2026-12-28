@@ -34,6 +34,10 @@ pub enum Dialog {
 
 pub enum Hints { Off, On { typed: str } }
 
+/// Where the last start ended.
+@derive(Eq)
+pub struct Last { pub folder: str = "", pub mail: str = "", pub in_preview: bool = false }
+
 /// A mail which is written. The fields are To, CC, Subject and the text.
 pub struct Letter {
     pub to: tang.app.Line = tang.app.Line {}
@@ -87,6 +91,8 @@ pub struct State {
     glides: bool = false
     /// The mail in the preview, `body` is empty while it is read.
     pub looks_at: str = ""
+    /// The folder, the mail and whether it was in the preview at the last start, until they are there.
+    last: Last = Last {}
     pub body: Option<tang.mail_post.Shown> = .None
     pub trouble: str = ""
     /// The last error of the server, longer than the note has room for.
@@ -193,7 +199,7 @@ priv fn role(f: tang.mail_imap.Folder) -> str {
 
 /// The folders of the settings, or all of the server with the inbox first.
 fn State.find_kinds(mut s: State) {
-    let before = if s.kind < s.kinds.len() { s.kinds[s.kind].name.clone() } else { "" }
+    let before = if !s.last.folder.is_empty() { s.last.folder.clone() } else if s.kind < s.kinds.len() { s.kinds[s.kind].name.clone() } else { "" }
     let next = s.email.folders.clone()
     // In the settings `Entwürfe` is written as it is read, a name which is ASCII may already be the one of the server.
     for k in 0..next.len() {
@@ -231,7 +237,7 @@ priv fn has_flag(all: Vec<tang.mail_imap.Folder>, flag: str) -> bool {
 pub fn State.set_account(mut s: State, email: tang.settings.Email) -> bool {
     if s.email == email { return false }
     let letter = std.mem.replace(mut s.letter, Letter {})
-    let next = State { home: s.home.clone(), email: email.clone(), is_open: s.is_open, icons: s.icons.clone(), widths: std.mem.replace(mut s.widths, tang.mail_layout.Widths.new()), wall: s.wall, today: s.today, area: s.area }
+    let next = State { home: s.home.clone(), email: email.clone(), is_open: s.is_open, icons: s.icons.clone(), widths: std.mem.replace(mut s.widths, tang.mail_layout.Widths.new()), wall: s.wall, today: s.today, area: s.area, last: s.last.clone() }
     if s.dialog is .Write { next.letter = move letter; next.dialog = .Write }
     s = next
     if s.has_account() {
@@ -348,6 +354,27 @@ fn State.center(mut s: State) {
     s.glides = true
 }
 
+/// The folder, the mail and whether its preview has the keys.
+pub fn State.place_of(s: State) -> Last {
+    if s.last != (Last {}) { return s.last.clone() }
+    Last { folder: if s.kind < s.kinds.len() { s.kinds[s.kind].name.clone() } else { "" }, mail: s.current(), in_preview: s.in_preview }
+}
+
+pub fn State.resume(mut s: State, last: Last) { s.last = last.clone() }
+
+/// To the mail of the last start as soon as it is in the list.
+fn State.go_on(mut s: State) {
+    if s.last.mail.is_empty() { return }
+    for k in 0..s.shown.len() {
+        if s.key_at(k) == s.last.mail {
+            s.in_preview = s.last.in_preview
+            s.last = Last {}
+            s.go(k)
+            return
+        }
+    }
+}
+
 fn State.go(mut s: State, k: u64) {
     if s.shown.is_empty() { return }
     s.at = std.num.min(k, s.shown.len() - 1)
@@ -372,6 +399,7 @@ pub fn State.hear(mut s: State, move x: tang.mail_post.News) -> Vec<tang.frame.A
             let b = s.box_of(box.name)
             if b == NO { s.boxes.push(move box) } else { s.boxes[b] = move box }
             s.arrange()
+            s.go_on()
             // No long way when it is opened.
             if was_empty { s.scroll = s.goal }
         }
@@ -664,6 +692,8 @@ fn State.open_link(mut s: State, url: str) -> Vec<tang.frame.Ask> {
 // The input.
 
 pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    // Someone goes on by hand.
+    s.last = Last {}
     s.area = area
     match ev.kind {
         .Text { text } => {
