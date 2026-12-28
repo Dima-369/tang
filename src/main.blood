@@ -262,7 +262,7 @@ priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.ap
 /// How it was started.
 priv struct Start { root: str = "", is_again: bool = false, goes_on: bool = true, times_frames: bool = false, is_test: bool = false }
 
-priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { tang.services.System } {
     let sh = ui.Window.open(W, H, "tang", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -287,26 +287,11 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let makers = Makers.start()
     let busy = Busy {}
     let looked_at_trim: u64 = 0
-    let pdfs = tang.pdfs.Reader.start(home)
-    let editor = tang.editor.host.Host.start()
+    let services = tang.services.Services.start(mut d.app, sh, home, start.is_test)
     let moving = Moving {}
-    let finder = tang.finder.Finder.start()
-    let tools = tang.tools.Runner.start()
-    let folders = tang.folders.Folders.start(sh)
-    let clips = tang.clips.run.Runner.start(home, start.is_test)
-    let spotify = tang.spotify.run.Runner.start(mut d.app, sh, start.is_test)
     let tray = tang.tray.Tray {}
-    let links = tang.mail.run.Links.new()
     let live = tang.settings.Live {}
-    let chess = tang.chess.serve.Chess.new()
-    let trips = tang.residence.Files {}
-    let news = tang.hackernews.Links.new()
-    let feeds = tang.feeds.Links.new()
-    let dates = tang.calendar.Links.new()
-    let bank = tang.finance.run.Bank.new()
-    let keeper = tang.keepass.Keeper.start()
     d.app.apps.chess.offset = d.offset
-    let web = tang.browser.Pages.new()
     let kept_at: u64 = 0
     load(mut d.app)
     let session = ""
@@ -315,7 +300,6 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     d.app.root = start.root.clone()
     if start.goes_on { let _ = go_on(mut d) }
     tang.mac.Mac.note_signals()
-    let agents = tang.agents.Engine.open(home)
     d.app.now = std.sys.Clock.now()
     if start.is_again { d.app.say("Restarted with the new code") }
     tang.editor.host.remind(mut d.app)
@@ -346,17 +330,17 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if start.times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
         was_moving = moves
         before = now
-        if !fulfil(mut d, mut shell, sh, mut moving, finder, tools) { break }
+        if !fulfil(mut d, mut shell, sh, mut moving, services.finder, services.tools) { break }
         // Before the tick, so that the list goes to its place with the right heights.
         let changed = fit_all(mut d.app, sh) || resized
         changed = d.app.tick(now, dt) || changed
         changed = collect(mut d, mut busy, mut sh, makers.done) || changed
         changed = hear(mut d) || changed
         d.app.wall = std.time.wall_ns() / 1_000_000_000
-        changed = clips.serve(mut d.app) || changed
-        changed = spotify.serve(mut d.app) || spotify_moved(d.app, mut second) || changed
-        while finder.take() is .Some(done) { d.app.found(move done); changed = true }
-        while tools.take() is .Some(done) { d.app.flow_done(done); changed = true }
+        changed = services.clips.serve(mut d.app) || changed
+        changed = services.spotify.serve(mut d.app) || spotify_moved(d.app, mut second) || changed
+        while services.finder.take() is .Some(done) { d.app.found(move done); changed = true }
+        while services.tools.take() is .Some(done) { d.app.flow_done(done); changed = true }
         look_at_trim(mut d.app, mut looked_at_trim)
         // The light in its box moves.
         changed = changed || !d.app.flows.is_empty()
@@ -374,14 +358,14 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if !start.is_test { changed = tray.serve(mut d.app, settings.has_menu_bar) || changed }
         if settings.has_menu_bar { d.app.apps.mail.is_open = true }
         changed = follow_sun(mut d, mut sh, settings) || changed
-        changed = serve(mut d, settings, mut sh, mut chess, mut links, mut trips, mut news, mut feeds, mut dates, mut bank, mut keeper) || changed
-        changed = serve_browser(mut d.app, mut web, mut sh, now) || changed
-        changed = tang.agents.serve(mut d.app.apps.agents, mut agents, settings.agents, sh, now) || changed
+        changed = services.serve(mut d.app, settings, mut sh) || changed
+        changed = services.serve_browser(mut d.app, mut sh) || changed
+        changed = tang.agents.serve(mut d.app.apps.agents, mut services.agents, settings.agents, sh, now) || changed
         // What has just come is not drawn unwrapped for a frame.
         changed = d.app.apps.wrap_agents() || changed
         // What it has to say after its work, not after a key.
         for ask in std.mem.replace(mut d.app.apps.agents.asks, []) { d.app.do_ask(ask); changed = true }
-        changed = editor.serve(mut d.app, live.deepl, mut sh) || changed
+        changed = services.editor.serve(mut d.app, live.deepl, mut sh) || changed
         changed = d.app.apps.editor.set_tab(settings.tab_width.to_f32()) || changed
         changed = d.app.apps.editor.set_trail(settings.cursor_trail) || changed
         // Not after every key.
@@ -391,18 +375,18 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
             keep(mut d.app)
         }
         changed = peek_all(mut d.app) || changed
-        changed = editor.show_glances(mut d.app, mut sh) || changed
-        changed = pdfs.serve(mut d, mut sh) || changed
+        changed = services.editor.show_glances(mut d.app, mut sh) || changed
+        changed = services.pdfs.serve(mut d, mut sh) || changed
         makers.serve(mut busy, mut d, mut sh)
         changed = shell.serve(mut d, sh) || changed
-        changed = list_news(mut d.app, mut folders) || changed
+        changed = list_news(mut d.app, mut services.folders) || changed
         if changed { w.invalidate() }
         let kind = w.step_host_with(d, mut sh, tang.paint.draw)
         if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, tang.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
         let wait = if lively > 0 || w.wants_frame() { tang.app.FRAME } else { d.app.rest() }
-        for ms in [busy.rest(), pdfs.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, folders.rest(), editor.rest(), spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
+        for ms in [busy.rest(), services.pdfs.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
         rested = wait > tang.app.SOON
         if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {
@@ -413,34 +397,15 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if script.is_on() && !follow(mut script, std.sys.Clock.now(), mut w, mut d, sh) { break }
     }
     keep_session(d, mut session)
-    web.keep(mut d.app.apps.browser, home)
-    tang.editor.host.rescue(d.app.apps.editor, home)
-    editor.stop()
-    finder.stop()
-    folders.stop()
-    clips.stop()
-    spotify.stop(d.app.spotify.dir)
     let last_dir = d.app.apps.files.all[d.app.shown(d.app.active)].files.dir.clone()
     let last_name = d.app.apps.files.all[d.app.shown(d.app.active)].files.name()
     if !last_name.is_empty() { d.app.apps.files.remembered.insert(last_dir, last_name); d.app.apps.files.is_dirty = true }
     keep(mut d.app)
-    tang.chess.serve.stop()
-    agents.stop(mut d.app.apps.agents)
     say_times(mut frames)
     say_rounds(mut rounds)
     shell.stop()
-    tang.net.Net.stop()
-    links.stop()
-    news.stop()
-    feeds.save(mut d.app.apps.feeds, d.app.home)
-    feeds.stop()
-    dates.stop()
-    bank.stop()
-    keeper.stop()
     makers.stop()
-    // What still runs goes on without the app, like a push.
-    if !d.app.flows.is_empty() || pdfs.converts() { tools.leave(code) } else { tools.stop() }
-    pdfs.stop()
+    services.stop(mut d.app, code)
     code
 }
 
@@ -456,69 +421,6 @@ priv fn follow_sun(mut d: tang.paint.Desk, mut sh: ui.Window, settings: tang.set
     d.icons.clear()
     tang.chess.serve.show_look(mut d.app.apps.chess, mut sh, d.app.look)
     true
-}
-
-/// What the apps need from the system, in every round. It must never wait. True when something has to be drawn.
-priv fn serve(mut d: tang.paint.Desk, settings: tang.settings.Settings, mut sh: ui.Window, mut chess: tang.chess.serve.Chess, mut links: tang.mail.run.Links, mut trips: tang.residence.Files, mut news: tang.hackernews.Links, mut feeds: tang.feeds.Links, mut dates: tang.calendar.Links, mut bank: tang.finance.run.Bank, mut keeper: tang.keepass.Keeper) -> bool needs { std.sys.Host, std.sys.Threads, tang.mail.net.Post, tang.net.Net, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.editor.disk.Native, tang.chess.native.Chess, tang.keepass.Native } {
-    let changed = chess.serve(mut d.app.apps.chess, mut sh, areas_of(d.app, .Chess), settings.engine, d.app.now)
-    for ask in std.mem.replace(mut d.app.apps.chess.asks, []) { d.app.do_ask(ask) }
-    let (has_mail, asks) = tang.mail.run.serve(mut links, mut d.app.apps.mail, settings.email, mut sh)
-    for ask in asks { d.app.do_ask(ask) }
-    changed = changed || has_mail
-    if !areas_of(d.app, .Residence).is_empty() {
-        let (is_new, said) = trips.serve(mut d.app.apps.residence, settings.trips, d.app.home, d.app.today, d.app.now, mut sh)
-        for ask in said { d.app.do_ask(ask) }
-        changed = changed || is_new
-    }
-    if !areas_of(d.app, .HackerNews).is_empty() {
-        let (is_new, said) = news.serve(mut d.app.apps.hackernews, d.app.home, d.app.wall, sh)
-        for ask in said { d.app.do_ask(ask) }
-        changed = changed || is_new
-    }
-    // Also while another app is shown, the last change may still be on its way.
-    if d.app.apps.finance.is_open || !areas_of(d.app, .Finance).is_empty() {
-        let (is_new, said) = tang.finance.run.serve(mut bank, mut d.app.apps.finance, settings.finance, d.app.home, d.app.today)
-        for ask in said { d.app.do_ask(ask) }
-        changed = changed || is_new
-    }
-    if !areas_of(d.app, .Calendar).is_empty() || d.app.apps.calendar.waits() {
-        let (is_new, said) = dates.serve(mut d.app.apps.calendar, settings.calendar, d.app.home, d.app.wall, d.app.today)
-        for ask in said { d.app.do_ask(ask) }
-        changed = changed || is_new
-    }
-    d.app.apps.feeds.set_channels(settings.feeds)
-    let (has_news, words) = feeds.serve(mut d.app.apps.feeds, areas_of(d.app, .Feeds), d.app.home, d.app.wall, d.app.now, mut sh)
-    for ask in words { d.app.do_ask(ask) }
-    // Also while nobody sees it, to lock itself.
-    let is_seen = !areas_of(d.app, .KeePass).is_empty()
-    let (is_other, answers) = keeper.serve(mut d.app.apps.keepass, settings.keepass, settings.keepass_service, d.app.home, is_seen, d.app.wall)
-    for ask in answers { d.app.do_ask(ask) }
-    changed || has_news || is_other
-}
-
-/// A page is in the pane with the keys, else in the first one with its app.
-priv fn serve_browser(mut s: tang.app.App, mut web: tang.browser.Pages, mut sh: ui.Window, now: u64) -> bool needs { tang.browser.Web, ui.WindowHost, std.sys.Fs, std.sys.Clock, tang.mac.Mac, tang.mac.Pictures } {
-    let asks: Vec<tang.frame.Ask> = []
-    let home = s.home.clone()
-    let at = tang.browser.Where { area: area_of(s, .Browser), sites: area_of(s, .Sites), picks_site: s.top.dialog is .Sites, is_covered: s.is_covered(), notes: s.notes_area(), is_dark: !s.look.is_light }
-    let (changed, clicked) = web.serve(mut s.apps.browser, mut s.apps.sites, mut sh, home, at, now, mut asks)
-    for ask in asks { s.do_ask(ask) }
-    let to: tang.app.Program = if clicked == .Sites { .Sites } else { .Browser }
-    if clicked != .Nothing && s.program() != to { s.show_app(to) }
-    changed
-}
-
-priv fn area_of(s: tang.app.App, p: tang.app.Program) -> Option<ui.Rect> {
-    if s.program() == p { return .Some(s.app_area(s.active)) }
-    let all = areas_of(s, p)
-    if all.is_empty() { .None } else { .Some(all[0]) }
-}
-
-/// The panes which show an app.
-priv fn areas_of(s: tang.app.App, p: tang.app.Program) -> Vec<ui.Rect> {
-    let out: Vec<ui.Rect> = []
-    for i in 0..s.panes.len() { if s.panes[i].program == p { out.push(s.app_area(i)) } }
-    out
 }
 
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }

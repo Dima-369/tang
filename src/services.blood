@@ -1,0 +1,142 @@
+/// All what works for the window in the background: it is started, served in every round and stopped here. A new one gets
+/// a field, a line in `start` and one in `stop`.
+namespace tang.services
+
+/// What `main` provides, so that a function above all of them does not have to name each one.
+pub bundle System = {
+    std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures,
+    tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post,
+    tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native,
+    tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native,
+    pty.PtySys, std.os.Libc
+}
+
+pub struct Services {
+    pub pdfs: tang.pdfs.Reader
+    pub editor: tang.editor.host.Host
+    pub finder: tang.finder.Finder
+    pub tools: tang.tools.Runner
+    pub folders: tang.folders.Folders
+    pub clips: tang.clips.run.Runner
+    pub spotify: tang.spotify.run.Runner
+    pub links: tang.mail.run.Links
+    pub chess: tang.chess.serve.Chess
+    pub trips: tang.residence.Files
+    pub news: tang.hackernews.Links
+    pub feeds: tang.feeds.Links
+    pub dates: tang.calendar.Links
+    pub bank: tang.finance.run.Bank
+    pub keeper: tang.keepass.Keeper
+    pub web: tang.browser.Pages
+    pub agents: tang.agents.Engine
+}
+
+pub fn Services.start(mut s: tang.app.App, sh: ui.Window, home: str, is_test: bool) -> Services needs { System } {
+    Services {
+        pdfs: tang.pdfs.Reader.start(home)
+        editor: tang.editor.host.Host.start()
+        finder: tang.finder.Finder.start()
+        tools: tang.tools.Runner.start()
+        folders: tang.folders.Folders.start(sh)
+        clips: tang.clips.run.Runner.start(home, is_test)
+        spotify: tang.spotify.run.Runner.start(mut s, sh, is_test)
+        links: tang.mail.run.Links.new()
+        chess: tang.chess.serve.Chess.new()
+        trips: tang.residence.Files {}
+        news: tang.hackernews.Links.new()
+        feeds: tang.feeds.Links.new()
+        dates: tang.calendar.Links.new()
+        bank: tang.finance.run.Bank.new()
+        keeper: tang.keepass.Keeper.start()
+        web: tang.browser.Pages.new()
+        agents: tang.agents.Engine.open(home)
+    }
+}
+
+/// What the apps need from the system, in every round. It must never wait. True when something has to be drawn.
+pub fn Services.serve(mut all: Services, mut s: tang.app.App, settings: tang.settings.Settings, mut sh: ui.Window) -> bool needs { System } {
+    let changed = all.chess.serve(mut s.apps.chess, mut sh, areas_of(s, .Chess), settings.engine, s.now)
+    for ask in std.mem.replace(mut s.apps.chess.asks, []) { s.do_ask(ask) }
+    let (has_mail, asks) = tang.mail.run.serve(mut all.links, mut s.apps.mail, settings.email, mut sh)
+    for ask in asks { s.do_ask(ask) }
+    changed = changed || has_mail
+    if !areas_of(s, .Residence).is_empty() {
+        let (is_new, said) = all.trips.serve(mut s.apps.residence, settings.trips, s.home, s.today, s.now, mut sh)
+        for ask in said { s.do_ask(ask) }
+        changed = changed || is_new
+    }
+    if !areas_of(s, .HackerNews).is_empty() {
+        let (is_new, said) = all.news.serve(mut s.apps.hackernews, s.home, s.wall, sh)
+        for ask in said { s.do_ask(ask) }
+        changed = changed || is_new
+    }
+    // Also while another app is shown, the last change may still be on its way.
+    if s.apps.finance.is_open || !areas_of(s, .Finance).is_empty() {
+        let (is_new, said) = tang.finance.run.serve(mut all.bank, mut s.apps.finance, settings.finance, s.home, s.today)
+        for ask in said { s.do_ask(ask) }
+        changed = changed || is_new
+    }
+    if !areas_of(s, .Calendar).is_empty() || s.apps.calendar.waits() {
+        let (is_new, said) = all.dates.serve(mut s.apps.calendar, settings.calendar, s.home, s.wall, s.today)
+        for ask in said { s.do_ask(ask) }
+        changed = changed || is_new
+    }
+    s.apps.feeds.set_channels(settings.feeds)
+    let (has_news, words) = all.feeds.serve(mut s.apps.feeds, areas_of(s, .Feeds), s.home, s.wall, s.now, mut sh)
+    for ask in words { s.do_ask(ask) }
+    // Also while nobody sees it, to lock itself.
+    let is_seen = !areas_of(s, .KeePass).is_empty()
+    let (is_other, answers) = all.keeper.serve(mut s.apps.keepass, settings.keepass, settings.keepass_service, s.home, is_seen, s.wall)
+    for ask in answers { s.do_ask(ask) }
+    changed || has_news || is_other
+}
+
+/// A page is in the pane with the keys, else in the first one with its app.
+pub fn Services.serve_browser(mut all: Services, mut s: tang.app.App, mut sh: ui.Window) -> bool needs { System } {
+    let asks: Vec<tang.frame.Ask> = []
+    let home = s.home.clone()
+    let at = tang.browser.Where { area: area_of(s, .Browser), sites: area_of(s, .Sites), picks_site: s.top.dialog is .Sites, is_covered: s.is_covered(), notes: s.notes_area(), is_dark: !s.look.is_light }
+    let (changed, clicked) = all.web.serve(mut s.apps.browser, mut s.apps.sites, mut sh, home, at, s.now, mut asks)
+    for ask in asks { s.do_ask(ask) }
+    let to: tang.app.Program = if clicked == .Sites { .Sites } else { .Browser }
+    if clicked != .Nothing && s.program() != to { s.show_app(to) }
+    changed
+}
+
+priv fn area_of(s: tang.app.App, p: tang.app.Program) -> Option<ui.Rect> {
+    if s.program() == p { return .Some(s.app_area(s.active)) }
+    let all = areas_of(s, p)
+    if all.is_empty() { .None } else { .Some(all[0]) }
+}
+
+/// The panes which show an app.
+priv fn areas_of(s: tang.app.App, p: tang.app.Program) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    for i in 0..s.panes.len() { if s.panes[i].program == p { out.push(s.app_area(i)) } }
+    out
+}
+
+/// The last step, after everything of the window is stored.
+pub fn Services.stop(move all: Services, mut s: tang.app.App, code: u8) needs { System } {
+    let home = s.home.clone()
+    all.web.keep(mut s.apps.browser, home)
+    tang.editor.host.rescue(s.apps.editor, home)
+    all.editor.stop()
+    all.finder.stop()
+    all.folders.stop()
+    all.clips.stop()
+    all.spotify.stop(s.spotify.dir)
+    tang.chess.serve.stop()
+    all.agents.stop(mut s.apps.agents)
+    tang.net.Net.stop()
+    all.links.stop()
+    all.news.stop()
+    all.feeds.save(mut s.apps.feeds, home)
+    all.feeds.stop()
+    all.dates.stop()
+    all.bank.stop()
+    all.keeper.stop()
+    // What still runs goes on without the app, like a push.
+    if !s.flows.is_empty() || all.pdfs.converts() { all.tools.leave(code) } else { all.tools.stop() }
+    all.pdfs.stop()
+}
