@@ -52,7 +52,9 @@ test "the sign of a title is split off" {
     assert q.0 == "⏳3"
     assert bfiles.agents_threads.split_glyph("vim x") is .None
     assert bfiles.agents_threads.split_glyph("über uns") is .None
-    assert bfiles.agents_threads.split_glyph("✳") is .None
+    let .Some(r) = bfiles.agents_threads.split_glyph("✳ ") else { assert false; return }
+    assert r.1.is_empty()
+    assert bfiles.agents_threads.split_glyph("✳x") is .None
 }
 
 priv fn seen(id: str, title: str, command: str = "zsh", is_claude: bool = false, is_busy: bool = false) -> bfiles.agents_work.Seen {
@@ -191,12 +193,12 @@ test "hints and the last thread" {
 test "a thread which has finished out of sight is unread" {
     let s = start()
     s.shown_at = s.now
-    let _ = s.take(.Seen { all: [seen("agent-1", "✳ a"), seen("agent-2", "⠐ b"), seen("agent-3", "c")], error: "" })
+    let _ = s.take(.Seen { all: [seen("agent-1", "✳ a", "node"), seen("agent-2", "⠐ b", "node"), seen("agent-3", "c")], error: "" })
     assert s.threads[1].mark == .Works
     assert s.threads[0].mark == .Waits
     // The same answer changes nothing, so nothing is drawn.
-    assert !s.take(.Seen { all: [seen("agent-1", "✳ a"), seen("agent-2", "⠂ b"), seen("agent-3", "c")], error: "" })
-    let _ = s.take(.Seen { all: [seen("agent-1", "✳ a"), seen("agent-2", "✳ b")], error: "" })
+    assert !s.take(.Seen { all: [seen("agent-1", "✳ a", "node"), seen("agent-2", "⠂ b", "node"), seen("agent-3", "c")], error: "" })
+    let _ = s.take(.Seen { all: [seen("agent-1", "✳ a", "node"), seen("agent-2", "✳ b", "node")], error: "" })
     assert s.threads[1].unread
     assert !s.threads[0].unread
     assert s.threads[2].mark == .Gone

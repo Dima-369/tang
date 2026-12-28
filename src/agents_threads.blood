@@ -59,9 +59,8 @@ pub fn split_glyph(title: str) -> Option<(str, str)> {
     while title[end..title.len()].starts_with("\u{FE0F}") || title[end..title.len()].starts_with("\u{FE0E}") { end += 3 }
     let digits = end
     if glyph == "⏳" { while end < title.len() && title.byte(end) >= '0' && title.byte(end) <= '9' { end += 1 } }
-    if end >= title.len() || title.byte(end) != ' ' { return .None }
+    if end < title.len() && title.byte(end) != ' ' { return .None }
     let rest = title[end..title.len()].trim().clone()
-    if rest.is_empty() { return .None }
     .Some(("$glyph${title[digits..end]}", rest))
 }
 
@@ -74,13 +73,15 @@ fn is_shell(command: str) -> bool { match command { "fish" | "zsh" | "bash" | "s
 pub fn mark_of(glyph: str, s: bfiles.agents_work.Seen) -> Mark {
     if glyph.starts_with("⏳") || glyph == "⏸" { return .Other }
     if s.is_claude { return if s.is_busy { .Works } else { .Waits } }
+    // A title which was left behind by a program which has ended.
+    if is_shell(s.command) { return .Shell }
     if glyph == "✳" { return .Waits }
     if glyph == "✓" || glyph == "?" { return .Other }
     if !glyph.is_empty() {
         // An emoji is a decoration, no state.
         return if glyph.byte(0) >= 0xF0 { .Other } else { .Works }
     }
-    if is_shell(s.command) { .Shell } else { .Runs }
+    .Runs
 }
 
 /// True when something has changed which is seen or saved.
