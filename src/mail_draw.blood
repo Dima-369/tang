@@ -98,6 +98,12 @@ priv fn hits(mut v: ui.View<bfiles.app.Msg>, s: bfiles.mail.State, text: str, x:
 }
 
 pub fn draw(mut v: ui.View<bfiles.app.Msg>, s: bfiles.mail.State, area: ui.Rect, has_keys: bool, id: str) {
+    // In a child of its own: what is painted after the children of another pane is not seen.
+    bfiles.paint.cut(mut v, "${id}all", area) { mut v => draw_all(mut v, s, ui.Rect.new(0.0, 0.0, area.w, area.h), has_keys, id) }
+    if s.has_account() { draw_dialog(mut v, s, area, has_keys) }
+}
+
+priv fn draw_all(mut v: ui.View<bfiles.app.Msg>, s: bfiles.mail.State, area: ui.Rect, has_keys: bool, id: str) {
     if !s.has_account() { draw_welcome(mut v, s, area); return }
     let list = s.list_box(area)
     let preview = s.preview_box(area)
@@ -127,6 +133,11 @@ pub fn draw(mut v: ui.View<bfiles.app.Msg>, s: bfiles.mail.State, area: ui.Rect,
     if s.shown.is_empty() {
         let text = if !s.search.text.is_empty() { "No emails found" } else if s.is_busy { "Loading emails..." } else { "No emails" }
         bfiles.paint.write(mut v, text, ui.Rect.new(list.x, list.y + 20.0, list.w, 20.0), bfiles.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+        let y = list.y + 56.0
+        for (a, b) in rows_of(s.problem, list.w - 40.0, s.widths) {
+            bfiles.paint.write(mut v, s.problem[a..b].clone(), ui.Rect.new(list.x + 20.0, y, list.w - 36.0, 20.0), 0xFF6467, bfiles.paint.NAME)
+            y += 20.0
+        }
     } else {
         if !s.sheet.words.is_empty() { bfiles.paint.frame(mut v, preview, if s.in_preview { bfiles.paint.BLUE } else { bfiles.paint.BG }, 2.0) }
         bfiles.paint.draw_bar(mut v, bfiles.app.bar(ui.Rect.new(list.x - 9.0, list.y, 6.0, list.h), s.tops[s.tops.len() - 1], s.scroll))
@@ -139,10 +150,9 @@ pub fn draw(mut v: ui.View<bfiles.app.Msg>, s: bfiles.mail.State, area: ui.Rect,
         let at = ui.Rect.new(from + address_w + 12.0, area.y + 13.0, 18.0, 18.0)
         bfiles.paint.picture(mut v, "${id}turn", at, at, s.icons[step])
     }
-    if s.shown.is_empty() { return draw_dialog(mut v, s, area, has_keys) }
+    if s.shown.is_empty() { return }
     bfiles.paint.cut(mut v, "${id}list", list) { mut v => draw_list(mut v, s, list) }
     bfiles.paint.cut(mut v, "${id}mail", ui.Rect.new(preview.x + 2.0, preview.y + 2.0, preview.w - 12.0, preview.h - 4.0)) { mut v => draw_mail(mut v, s, preview.w - 12.0, preview.h - 4.0) }
-    draw_dialog(mut v, s, area, has_keys)
 }
 
 /// When the server was asked the last time for all which is shown.

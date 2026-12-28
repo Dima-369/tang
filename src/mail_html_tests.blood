@@ -20,7 +20,7 @@ test "cells of a row stay on a line" {
 
 test "a picture is only named, one pixel is nothing" {
     let d = bfiles.mail_html.read("<img src='https://t.co/1.gif' width=1 height=1><a href='https://a.b'><img alt='The  logo' src='https://a.b/l.png'></a><p>x</p>")
-    assert d.blocks.len() == 2 && d.blocks[0].kind == .Image && d.blocks[0].text() == "The logo" && d.blocks[0].src == "https://a.b/l.png" && d.blocks[0].runs[0].link == 1
+    assert d.blocks.len() == 2 && d.blocks[0].kind == .Image && d.blocks[0].runs.len() == 1 && d.blocks[0].runs[0].text == "The logo" && d.blocks[0].src == "https://a.b/l.png" && d.blocks[0].runs[0].link == 1
 }
 
 test "a plain text gets links and quotes" {
@@ -32,5 +32,5 @@ test "a plain text gets links and quotes" {
 
 test "HTML which ends anywhere does not crash" {
     let html = "<!DOCTYPE html><!-- x --><p style=\"a\">h&auml; <a href='b'>c</a><img src=x alt='ü'/><ul><li>1</ul><table><tr><td>a</td></tr></table></p>"
-    for n in 0..html.len() { if std.text.is_char_boundary(html, n) { let _ = md(html[0..n].clone()) } }
+    for n in 0..html.len() { if std.text.is_char_boundary(html, n) { assert !md(html[0..n].clone()).contains("<p") } }
 }
