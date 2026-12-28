@@ -78,8 +78,8 @@ priv fn width(sh: ui.Window, text: str, slot: u8) -> f32 needs { ui.WindowHost }
     sh.measure_text(all, tang.editor.vim.SIZE, slot, "") / MEASURED.to_f32()
 }
 
-priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str) -> tang.editor.face.Face needs { ui.WindowHost } {
-    let _ = sh.font(slot, name, 1)
+priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str, weight: u8) -> tang.editor.face.Face needs { ui.WindowHost } {
+    let _ = sh.font(slot, name, weight)
     let _ = sh.font_features(slot, PLAIN)
     let face = tang.editor.face.Face.fixed(slot, width(sh, "n", slot))
     for c in 32..127u32 {
@@ -94,7 +94,8 @@ priv fn Host.need_fonts(mut h: Host, mut s: tang.editor.State, mut sh: ui.Window
     if h.has_fonts { return }
     h.has_fonts = true
     let tab = s.faces.text.tab
-    s.faces = tang.editor.vim.Faces { text: fresh_face(mut sh, TEXT_SLOT, ".AppleSystemUIFont"), mono: fresh_face(mut sh, MONO_SLOT, "Menlo") }
+    // Menlo has no medium weight, asking for it gives the bold one.
+    s.faces = tang.editor.vim.Faces { text: fresh_face(mut sh, TEXT_SLOT, ".AppleSystemUIFont", 1), mono: fresh_face(mut sh, MONO_SLOT, "Menlo", 0) }
     let _ = s.set_tab(tab)
     for i in 0..s.docs.len() { s.docs[i].vim.rewrap(s.faces) }
 }
