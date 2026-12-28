@@ -71,6 +71,8 @@ int32_t fx_chess_start(const uint8_t *path, uint64_t len) {
 
 void fx_chess_stop(void) { end_engine(); }
 
+uint32_t fx_chess_cores(void) { return (uint32_t)NSProcessInfo.processInfo.processorCount; }
+
 int32_t fx_chess_send(const uint8_t *text, uint64_t len) {
     // The pipe has room for 64 KB, the engine reads at once.
     return to_engine >= 0 && write(to_engine, text, len) == (ssize_t)len;

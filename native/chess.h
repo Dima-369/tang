@@ -5,6 +5,7 @@
 // There is only one engine. It ends with this app, as its input is closed then.
 int32_t fx_chess_start(const uint8_t *path, uint64_t len);
 void fx_chess_stop(void);
+uint32_t fx_chess_cores(void);
 // Lines for its input. 0 when it is gone.
 int32_t fx_chess_send(const uint8_t *text, uint64_t len);
 // What it has written, 0 when there is nothing new and -1 when it has ended. Never waits.

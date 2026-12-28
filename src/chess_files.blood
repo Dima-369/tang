@@ -1,0 +1,46 @@
+/// The lines of the files in `~/.config/bfiles/chess`.
+namespace bfiles.chess_files
+
+/// "1766844300000 TAB white TAB note TAB fen TAB e2e4 e7e5", without a fen for the usual start.
+pub fn line_of(p: bfiles.chess.Saved) -> str { "${p.id}\t${if p.is_white { "white" } else { "black" }}\t${p.note}\t${p.start}\t${p.moves}\n" }
+
+/// None for a line with a move which is not legal, like in a file someone has edited.
+pub fn saved_of(line: str) -> Option<bfiles.chess.Saved> {
+    let parts = line.split("\t")
+    if parts.len() != 5 { return .None }
+    let id = std.num.parse_u64(parts[0]) catch { _ => return .None }
+    let g = bfiles.chess_game.Game.of(parts[3], parts[4])?
+    .Some(bfiles.chess.Saved { id, is_white: parts[1] == "white", note: parts[2].clone(), start: parts[3].clone(), moves: parts[4].clone(), board: g.board() })
+}
+
+/// The current game, one value in each line.
+pub fn written(s: bfiles.chess.State) -> str {
+    let hint = match s.hint { .No => "no", .Piece => "piece", .Move => "move" }
+    "color ${if s.is_white { "white" } else { "black" }}\nlevel ${bfiles.chess_engine.LEVELS[s.level]}\npractice ${s.is_practice}\nresigned ${s.has_resigned}\nhint $hint\nbetter ${s.shows_better}\nstart ${s.game.start_fen()}\nmoves ${s.game.uci(s.game.len())}\n"
+}
+
+pub fn restore(mut s: bfiles.chess.State, lines: Vec<str>) {
+    let start = ""
+    let moves = ""
+    let is_white = true
+    let has_resigned = false
+    for line in lines {
+        let end = std.text.find(line, " ") catch { _ => continue }
+        let value = line[end + 1..line.len()].clone()
+        match line[0..end] {
+            "color" => is_white = value != "black"
+            "level" => for i in 0..bfiles.chess_engine.LEVELS.len() { if value == "${bfiles.chess_engine.LEVELS[i]}" { s.level = i } }
+            "practice" => s.is_practice = value == "true"
+            "resigned" => has_resigned = value == "true"
+            "hint" => s.hint = match value { "piece" => .Piece, "move" => .Move, _ => .No }
+            "better" => s.shows_better = value == "true"
+            "start" => start = value
+            "moves" => moves = value
+            _ => {}
+        }
+    }
+    let .Some(g) = bfiles.chess_game.Game.of(start, moves) else { return }
+    s.start_game(is_white, move g)
+    s.has_resigned = has_resigned
+    s.game_changed = false
+}
