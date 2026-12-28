@@ -425,6 +425,56 @@ fn draw_key(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, 
     x + 24.0
 }
 
+/// The keys which jump to a place, `x` and `y` are the corner of the text there and `h` its line.
+pub struct Tag { pub keys: str, pub x: f32, pub y: f32, pub h: f32 }
+
+const TAG_FONT: ui.Font = ui.Font { size_pt: 17.6, face: ui.FACE_BOLD, letter_spacing: 0.65 }
+
+/// The amber tags of Kotlin Explorer, the same in both modes. The first `typed` letters are pressed already and fade.
+/// `mono` is the slot of the font in a text of code. It has no bold letters, so they are drawn twice.
+fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.Size, mono: Option<u8> = .None) {
+    let font = if mono is .Some(slot) { ui.Font { face: slot, explicit_face: true, ..TAG_FONT } } else { TAG_FONT }
+    let ink: u32 = 0x422006
+    // Texts are above all paints of their group, so tags which overlap are in groups above each other.
+    let boxes: Vec<ui.Rect> = []
+    let layers: Vec<u64> = []
+    let last: u64 = 0
+    for i in 0..tags.len() {
+        let t = tags[i]
+        let w = v.measure_text(std.text.ascii_upper_str(t.keys), font) - (if t.keys.is_empty() { 0.0f32 } else { 0.65f32 })
+        let at = ui.Rect.new(t.x - 5.0, t.y + (t.h - 22.0) / 2.0, w + 10.0, 22.0)
+        let layer: u64 = 0
+        if i > 0 {
+            let b = boxes[i - 1]
+            if at.x < b.x + b.w + 1.0 && b.x < at.x + at.w && at.y < b.y + b.h && b.y < at.y + at.h { layer = layers[i - 1] + 1 }
+        }
+        last = std.num.max(last, layer)
+        boxes.push(at)
+        layers.push(layer)
+    }
+    for layer in 0..last + 1 {
+        cut(mut v, "tags$layer", ui.Rect.new(0.0, 0.0, area.w, area.h)) { mut v =>
+            for i in 0..tags.len() {
+                if layers[i] != layer || tags[i].keys.is_empty() { continue }
+                let at = boxes[i]
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x, at.y + 1.0, at.w, at.h), fill: ui.Color.from_rgb(0x000000, 0.28), radius: 5.0 })
+                let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(0xF9CB4F, 1.0), radius: 5.0, border_w: 1.0, border_color: ui.Color.from_rgb(0xDD9C35, 1.0) })
+                let keys = std.text.ascii_upper_str(tags[i].keys)
+                let n = std.num.min(typed, keys.len())
+                let x = at.x + 5.0
+                for (part, alpha) in [(keys[0..n].clone(), 0.35f32), (keys[n..keys.len()].clone(), 1.0f32)] {
+                    if part.is_empty() { continue }
+                    let w = v.measure_text(part, font)
+                    let color = ui.Color.from_rgb(ink, alpha)
+                    let _ = v.paint_text(part, ui.PaintText { at: ui.Rect.new(x, at.y + 0.5, w + 6.0, 21.0), color, font })
+                    if mono is .Some(_) { let _ = v.paint_text(part, ui.PaintText { at: ui.Rect.new(x + 0.5, at.y + 0.5, w + 6.0, 21.0), color, font }) }
+                    x += w
+                }
+            }
+        }
+    }
+}
+
 /// The keys at the bottom right of a dialog. The widths are guessed, so they go from left to right.
 fn draw_foot(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, keys: Vec<(str, str)>) {
     let w: f32 = 0.0

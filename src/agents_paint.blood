@@ -70,6 +70,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
     let is_narrow = w < 100.0
     if cells.is_empty() { tang.paint.write(mut v, DARK, "A adds a project", ui.Rect.new(12.0, 10.0, w - 20.0, 20.0), GRAY) }
     let targets = if s.hints { s.targets() } else { [] }
+    let tags: Vec<tang.paint.Tag> = []
     let picked = if s.thread_at(s.pick) is .Some(_) { s.pick.clone() } else { s.dir() }
     let marks: Vec<(ui.Rect, tang.agents_threads.Mark, u32)> = []
     for k in 0..cells.len() {
@@ -137,11 +138,11 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
             } else if p.has_binary { tang.paint.fill(mut v, DARK, line, GRAY, 1.0) }
         }
         if !hint.is_empty() {
-            let box = ui.Rect.new(at.x + at.w - 24.0, at.y + (at.h - 20.0) / 2.0, 20.0, 20.0)
-            let _ = tang.paint.draw_key(mut v, look, box.x, box.y, hint)
+            tags.push(tang.paint.Tag { keys: hint, x: at.x + at.w - 23.0, y: at.y, h: at.h })
         }
     }
     if has_keys { tang.paint.fill(mut v, DARK, ui.Rect.new(w - 3.0, 0.0, 3.0, s.area.h), ORANGE) }
+    if !tags.is_empty() { tang.paint.draw_tags(mut v, tags, 0, ui.Size { w, h: s.area.h }) }
     for k in 0..marks.len() {
         let (at, mark, color) = marks[k]
         draw_mark(mut v, "mark$k", at, mark, color)

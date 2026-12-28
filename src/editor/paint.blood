@@ -136,13 +136,15 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
     // Texts are above all paints of their group, so what covers them is another one.
     tang.paint.cut(mut v, "$key over", box) { mut v =>
         let left = tang.editor.vim.PAD + vim.gutter(faces)
-        for i in 0..vim.targets.len() {
-            let t = vim.targets[i]
-            let keys = std.text.ascii_upper_str(tang.editor.vim.hint(i, vim.targets.len()))
-            if keys.is_empty() { continue }
-            let y = t.y + tang.editor.vim.PAD
-            tang.paint.fill(mut v, DARK, ui.Rect.new(left + t.x - 1.0, y, keys.len().to_f32() * 10.0 + 3.0, tang.editor.vim.ROW), 0x000000, 3.0)
-            run(mut v, DARK, keys, left + t.x, y, 30.0, Dress { ink: AMBER, is_bold: true, is_link: false }, faces.mono.slot)
+        if vim.jump is .Hint { typed } {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, box.w, box.h), fill: ui.Color.from_rgb(0x000000, 0.3) })
+            let tags: Vec<tang.paint.Tag> = []
+            for i in 0..vim.targets.len() {
+                let t = vim.targets[i]
+                let keys = tang.editor.vim.hint(i, vim.targets.len())
+                if !keys.is_empty() && keys.starts_with(typed) { tags.push(tang.paint.Tag { keys, x: left + t.x, y: t.y + tang.editor.vim.PAD, h: tang.editor.vim.ROW }) }
+            }
+            tang.paint.draw_tags(mut v, tags, typed.len(), ui.Size { w: box.w, h: box.h }, if vim.is_mono { .Some(faces.mono.slot) } else { .None })
         }
         if vim.selection() is .Some((from, to)) {
             // Letters, not bytes. Of a large selection only the bytes are known at once.
@@ -214,18 +216,14 @@ pub fn draw_doc(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.edit
     tang.paint.cut(mut v, "doc$id", area) { mut v =>
         let d = s.docs[k]
         let all = ui.Rect.new(0.0, 0.0, area.w, area.h)
-        let text = tang.editor.text_area(all)
-        let foot = ui.Rect.new(8.0, all.h - tang.editor.FOOT + 5.0, all.w - 16.0, 17.0)
+        let text = tang.editor.text_area(all, d.side != .Same)
         if d.side != .Same {
+            let foot = ui.Rect.new(8.0, all.h - tang.editor.FOOT + 5.0, all.w - 16.0, 17.0)
             tang.paint.fill(mut v, look, ui.Rect.new(2.0, all.h - tang.editor.FOOT, all.w - 4.0, tang.editor.FOOT), tang.paint.ORANGE, 4.0)
             let what = if d.side == .Gone { "was deleted on disk" } else { "changed on disk   +${d.added} −${d.removed}" }
             tang.paint.write(mut v, look, "⚠  ${d.name()} $what   ⌘D  what to do", foot, tang.look.ON)
-        } else if d.is_loading { tang.paint.write(mut v, look, "Reading ${d.name()} ...", foot, tang.paint.DIM) } else {
-            let keys = if d.vim.mode == .Insert { "esc normal mode" } else if d.vim.is_visual() { "j copies, q cuts, k pastes over it" } else { "Enter save & close    Space S saves    u types" }
-            tang.paint.write(mut v, look, keys, foot, tang.paint.DIM)
-            let state = if d.is_edited() { "edited    " } else { "" }
-            tang.paint.write(mut v, look, "$state${d.vim.text.line_of(d.vim.cursor) + 1}/${d.vim.text.lines()}", foot, if d.is_edited() { AMBER } else { tang.paint.DIM }, ui.Font { size_pt: 13.0, align: .Right })
         }
+        if d.is_loading { tang.paint.write(mut v, look, "Reading ${d.name()} ...", ui.Rect.new(12.0, 10.0, all.w - 24.0, 18.0), tang.paint.DIM) }
         if !d.is_loading { draw_vim(mut v, "vim", d.vim, s.faces, text, has_keys && d.question == .Nothing) }
         let name = d.name()
         match d.question {

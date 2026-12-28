@@ -3,8 +3,6 @@ namespace tang.mail_draw
 
 const LINK: u32 = 0x51A2FF
 const YELLOW: u32 = 0xFDC700
-const TAG: u32 = 0xF9CB4F
-const TAG_INK: u32 = 0x422006
 
 /// The icons in `State.icons`, then come the steps of the turning one.
 pub const CLIP: u64 = 0
@@ -271,13 +269,9 @@ priv fn draw_mail(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
         }
     }
     if s.hints is .On { typed } {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: ui.Color.from_rgb(0x000000, 0.4) })
-        for (keys, x, y, _) in s.link_tags() {
-            if !keys.starts_with(typed) { continue }
-            let wide: f32 = if keys.len() == 1 { 18.0 } else { 28.0 }
-            tang.paint.fill(mut v, look, ui.Rect.new(x - 4.0, y, wide, 19.0), TAG, 4.0)
-            tang.paint.write(mut v, look, keys, ui.Rect.new(x - 4.0, y + 1.0, wide, 18.0), TAG_INK, ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD, align: .Center })
-        }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: ui.Color.from_rgb(0x000000, if look.is_light { 0.25 } else { 0.3 }) })
+        let tags = [tang.paint.Tag { keys: t.0.clone(), x: t.1, y: t.2, h: 19.0 } for t in s.link_tags() if t.0.starts_with(typed)]
+        tang.paint.draw_tags(mut v, tags, typed.len(), ui.Size { w, h })
     }
 }
 

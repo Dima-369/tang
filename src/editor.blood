@@ -196,8 +196,8 @@ pub fn State.may_quit(mut s: State) -> bool {
     !s.quits
 }
 
-/// The text without the head and the foot of the file.
-pub fn text_area(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 2.0, area.y, area.w - 4.0, std.f32.max(area.h - FOOT, 1.0)) }
+/// The text. The line below it is only there when the file changed on the disk.
+pub fn text_area(area: ui.Rect, has_foot: bool) -> ui.Rect { ui.Rect.new(area.x + 2.0, area.y, area.w - 4.0, std.f32.max(area.h - (if has_foot { FOOT } else { 0.0 }), 1.0)) }
 
 /// In the pane of the Text Editor.
 pub fn pane_area(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 8.0, area.y, area.w - 16.0, std.f32.max(area.h - 8.0, 1.0)) }
@@ -214,7 +214,7 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
     if s.docs[i].question != .Nothing { return s.answer(i, ev) }
     // The Enter which opened the file is still held.
     if ev.kind is .Key { key: .Enter, repeat: true } && s.docs[i].vim.mode == .Normal { return [] }
-    s.docs[i].vim.set_area(s.faces, text_area(area))
+    s.docs[i].vim.set_area(s.faces, text_area(area, s.docs[i].side != .Same))
     s.docs[i].vim.input(s.faces, ev)
     let asks: Vec<tang.frame.Ask> = []
     let left: Vec<tang.editor.vim.Want> = []
@@ -530,7 +530,7 @@ pub fn State.tick(mut s: State, _now: u64, _dt: f32, area: ui.Rect) -> bool {
 }
 
 pub fn State.place(mut s: State, path: str, area: ui.Rect) {
-    if s.find(path) is .Some(i) { s.docs[i].vim.set_area(s.faces, text_area(area)) }
+    if s.find(path) is .Some(i) { s.docs[i].vim.set_area(s.faces, text_area(area, s.docs[i].side != .Same)) }
 }
 
 /// All texts, `w` and `h` are the size of the window.
