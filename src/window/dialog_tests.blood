@@ -303,3 +303,21 @@ test "a question mark opens the keys of a dialog and j copies a message, in a fi
         s.wishes.clear()
     }
 }
+
+test "the box of a dialog below another one is known, so that both are seen" {
+    let s = app()
+    s.open(.Restart)
+    let below = s.dialog_box()
+    s.open(.MiniHelp { title: "Confirmation Dialog", rows: tang.app.message_keys(true) })
+    assert s.below.len() == 1 && s.box_place(s.below[0]) == below
+    let .Some(b) = s.box_of(s.below[0]) else { assert false; return }
+    assert b.title == "Restart the app?"
+}
+
+test "only the editor has a line above it" {
+    let s = app()
+    s.switch_to(.Feeds)
+    assert s.app_area(0).y == 0.0
+    s.switch_to(.Editor)
+    assert s.app_area(0).y == 32.0
+}

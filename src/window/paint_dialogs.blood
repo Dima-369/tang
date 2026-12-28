@@ -20,7 +20,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tan
         if l.dialog is .Jump {
             draw_field(mut v, look, at.field, "Find File", l.line, "${if l.side.files.shown.is_empty() { 0 } else { l.side.files.at + 1 }}/${l.side.files.shown.len()}", has_keys)
             draw_foot(mut v, look, at.box, [("⇥", "into the directory"), ("↵", "show"), ("⌘ e", "copy path")])
-            if l.side.files.shown.is_empty() { write(mut v, look, "No files found", ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), 0xFF6467, ui.Font { size_pt: 14.0, align: .Center }) }
+            if l.side.files.shown.is_empty() { write(mut v, look, "No files found", ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), 0xFF6467, ui.Font { size_pt: 15.0, align: .Center }) }
             draw_path(mut v, look, d, l, true, true)
         } else if l.dialog is .Transfer { sources, is_copy } {
             let what = if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }
@@ -40,7 +40,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tan
             draw_foot(mut v, look, at.box, l.pick_keys())
             write(mut v, look, l.pick_note(), ui.Rect.new(at.list.x, at.box.y + at.box.h - 30.0, at.list.w * 0.6, 18.0), AMBER)
             let nothing = l.pick_empty()
-            if !nothing.is_empty() { write(mut v, look, nothing, ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), if l.hunt.is_busy { DIM } else { 0xFF6467 }, ui.Font { size_pt: 14.0, align: .Center }) }
+            if !nothing.is_empty() { write(mut v, look, nothing, ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), if l.hunt.is_busy { DIM } else { 0xFF6467 }, ui.Font { size_pt: 15.0, align: .Center }) }
             draw_bar(mut v, look, tang.app.picker_bar(l, at.list))
             let shows = l.side.files.entry() is .Some(_)
             if shows { draw_preview(mut v, look, d, l.side, at.preview, false) }
@@ -74,7 +74,7 @@ fn draw_help_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, to
     let y = top
     for r in rows {
         if r.keys.is_empty() {
-            write(mut v, look, r.text, ui.Rect.new(x, y + 8.0, w, 20.0), WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD })
+            write(mut v, look, r.text, ui.Rect.new(x, y + 8.0, w, 20.0), WHITE, ui.Font { size_pt: 15.0, face: ui.FACE_BOLD })
             y += 32.0
             continue
         }
@@ -107,7 +107,7 @@ fn draw_help(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
             let _ = draw_help_rows(mut v, look, 0.0, -s.top.scroll, half, h.left, query)
             let y = draw_help_rows(mut v, look, half + 16.0, -s.top.scroll, half, h.right, query)
             if !h.unbound.is_empty() {
-                write(mut v, look, h.unbound_title, ui.Rect.new(half + 16.0, y + 8.0, half, 20.0), WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD })
+                write(mut v, look, h.unbound_title, ui.Rect.new(half + 16.0, y + 8.0, half, 20.0), WHITE, ui.Font { size_pt: 15.0, face: ui.FACE_BOLD })
                 let x = half + 16.0
                 y += 32.0
                 for k in h.unbound {
@@ -123,8 +123,8 @@ fn draw_help(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
 }
 
 /// A box over everything.
-fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App, b: tang.app.Box) {
-    let at = s.dialog_box()
+fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App, l: tang.app.Layer, b: tang.app.Box) {
+    let at = s.box_place(l)
     let w = at.w - 28.0
     over_all(mut v, look, at) { mut v =>
         let x = at.x + 14.0
@@ -133,7 +133,7 @@ fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App,
         if b.field is .Some(line) {
             let place = ui.Rect.new(x, at.y + 37.0, w, 30.0)
             frame(mut v, look, place, 0x51A2FF, 1.5)
-            write_line(mut v, look, line, ui.Rect.new(place.x + 9.0, place.y + 5.0, place.w - 18.0, 20.0), true, INK, ui.Font { size_pt: 14.0, face: TEXT })
+            write_line(mut v, look, line, ui.Rect.new(place.x + 9.0, place.y + 5.0, place.w - 18.0, 20.0), true, INK, ui.Font { size_pt: 15.0, face: TEXT })
         }
         for k in 0..b.lines.len() { write(mut v, look, b.lines[k], ui.Rect.new(x, at.y + 36.0 + k.to_f32() * tang.app.LINES_ROW, w, 18.0), DIM) }
         let rows = b.rows[0..b.shown()].to_vec()
@@ -142,7 +142,7 @@ fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App,
             if b.rows.len() > rows.len() { let last = rows.len() - 1; rows[last] = ("", "and ${b.rows.len() - last} more") }
             for k in 0..rows.len() { write(mut v, look, rows[k].1, ui.Rect.new(x, at.y + b.top() + k.to_f32() * b.row_h(), w, 18.0), INK) }
         }
-        if s.buttons() is .Some((no, yes, text)) {
+        if s.buttons_of(l) is .Some((no, yes, text)) {
             draw_button(mut v, look, no, "Cancel", false)
             draw_button(mut v, look, yes, text, true)
         }
@@ -151,32 +151,37 @@ fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App,
 
 fn draw_button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, text: str, is_blue: bool) {
     if is_blue { fill(mut v, look, at, BLUE, 5.0) }
-    write(mut v, look, text, ui.Rect.new(at.x, at.y + 4.0, at.w, 20.0), if is_blue { tang.look.ON } else { DIM }, ui.Font { size_pt: 14.0, align: .Center })
+    write(mut v, look, text, ui.Rect.new(at.x, at.y + 4.0, at.w, 20.0), if is_blue { tang.look.ON } else { DIM }, ui.Font { size_pt: 15.0, align: .Center })
 }
 
 fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
-    if s.top.form is .Some(f) { tang.form.draw(mut v, look, f, s.w, s.h) } else if s.top.has_help() { draw_help(mut v, look, s) } else if s.top.dialog is .Sites { draw_sites(mut v, look, s) } else if s.message_box() is .Some(b) { draw_box(mut v, look, s, b) }
+    if s.top.has_help() { draw_help(mut v, look, s) } else { draw_small(mut v, look, s, s.top) }
+}
+
+/// A dialog without a list and a preview, also one which is below another.
+fn draw_small(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App, l: tang.app.Layer) {
+    if l.form is .Some(f) { tang.form.draw(mut v, look, f, s.w, s.h) } else if l.dialog is .Sites { draw_sites(mut v, look, s, l.chosen) } else if s.box_of(l) is .Some(b) { draw_box(mut v, look, s, l, b) }
 }
 
 /// The web sites of Space F with their tiles, a line is between two groups.
-fn draw_sites(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
+fn draw_sites(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App, chosen: u64) {
     let (box, rows) = s.sites_place()
     let web = s.apps.sites
     over_all(mut v, look, box) { mut v =>
-        write(mut v, look, "Open web site", ui.Rect.new(box.x + 16.0, box.y + 11.0, box.w - 32.0, 20.0), WHITE, ui.Font { size_pt: 15.0, face: ui.FACE_BOLD })
+        write(mut v, look, "Open web site", ui.Rect.new(box.x + 16.0, box.y + 11.0, box.w - 32.0, 20.0), WHITE, ui.Font { size_pt: 16.0, face: ui.FACE_BOLD })
         let tiles: Vec<ui.Rect> = []
         for k in 0..rows.len() {
             let at = rows[k]
             let middle = at.y + at.h / 2.0
             if web.begins_group(k) { fill(mut v, look, ui.Rect.new(at.x, at.y - 5.0, at.w, 1.0), RIM) }
-            if k == s.top.chosen { fill(mut v, look, at, SELECTED, 6.0) }
+            if k == chosen { fill(mut v, look, at, SELECTED, 6.0) }
             let _ = draw_key(mut v, look, at.x + 8.0, middle - 10.0, web.sites[k].key)
             // Some keys are wider, the logos are below each other all the same.
             let x = at.x + 37.0
             let edge = std.f32.min(26.0, at.h)
             tiles.push(ui.Rect.new(x, middle - edge / 2.0, edge, edge))
             tang.browser.draw_letter(mut v, look, web.sites[k], tiles[k])
-            write(mut v, look, web.sites[k].name, ui.Rect.new(x + 34.0, middle - 10.0, at.x + at.w - x - 40.0, 20.0), INK, ui.Font { size_pt: 15.0, face: ui.FACE_BOLD })
+            write(mut v, look, web.sites[k].name, ui.Rect.new(x + 34.0, middle - 10.0, at.x + at.w - x - 40.0, 20.0), INK, ui.Font { size_pt: 16.0, face: ui.FACE_BOLD })
         }
         for k in 0..rows.len() { tang.browser.draw_logo(mut v, web, "pick site$k", web.sites[k], tiles[k]) }
     }
@@ -189,12 +194,12 @@ fn draw_page_choice(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk,
     let (box, view) = (s.pages_box(), s.pages_view())
     let places = s.page_places(l)
     over_all(mut v, look, box) { mut v =>
-        write(mut v, look, s.pages_title(l), ui.Rect.new(box.x + 12.0, box.y + 12.0, box.w - 24.0, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
+        write(mut v, look, s.pages_title(l), ui.Rect.new(box.x + 12.0, box.y + 12.0, box.w - 24.0, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Center })
         cut(mut v, "choice", view) { mut v =>
             for (i, place, at) in places {
                 let (x, y) = (place.x - view.x, place.y - view.y)
                 if i == chosen { frame(mut v, look, ui.Rect.new(x + 1.0, y + 1.0, place.w - 2.0, place.h - 2.0), MARK, 2.0) }
-                write(mut v, look, "Page ${i + 1}", ui.Rect.new(x, y + 8.0, place.w, 20.0), INK, ui.Font { size_pt: 14.0, align: .Center })
+                write(mut v, look, "Page ${i + 1}", ui.Rect.new(x, y + 8.0, place.w, 20.0), INK, ui.Font { size_pt: 15.0, align: .Center })
                 // It shows where a white page ends.
                 frame(mut v, look, ui.Rect.new(at.x - view.x - 1.0, at.y - view.y - 1.0, at.w + 2.0, at.h + 2.0), UNFOCUSED, 1.0)
             }
@@ -213,7 +218,7 @@ fn draw_crop(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tan
     let (box, view, c) = (s.crop_box(), s.crop_view(), l.crop.clone())
     let photo = d.photos.get(key)
     over_all(mut v, look, box) { mut v =>
-        let font = ui.Font { size_pt: 14.0 }
+        let font = ui.Font { size_pt: 15.0 }
         let x = box.x + 16.0
         let name = tang.files.last(path)
         write(mut v, look, name, ui.Rect.new(x, box.y + 12.0, box.w - 32.0, 20.0), WHITE, TITLE)
@@ -222,11 +227,11 @@ fn draw_crop(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tan
             let (_, _, w, h) = c.pixels()
             for (text, ink) in [("$w × $h", DIM), ("Ratio ${c.ratio_name()}", DIM), (c.corner_name(), BLUE)] {
                 write(mut v, look, text, ui.Rect.new(x, box.y + 13.0, box.x + box.w - x - 16.0, 20.0), ink, font)
-                x += v.measure_text(text, ui.Font { size_pt: 14.0, face: TEXT }) + 16.0
+                x += v.measure_text(text, ui.Font { size_pt: 15.0, face: TEXT }) + 16.0
             }
         } else {
             let text = if photo is .Some(p) { if p.is_broken() { "Could not read the picture" } else { "Loading ..." } } else { "Loading ..." }
-            write(mut v, look, text, ui.Rect.new(view.x, view.y + view.h / 2.0 - 10.0, view.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
+            write(mut v, look, text, ui.Rect.new(view.x, view.y + view.h / 2.0 - 10.0, view.w, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Center })
         }
         draw_foot(mut v, look, box, [("?", "keys"), ("a", "ratio"), ("↵", "save")])
         if photo is .Some(p) { if c.is_ready() && !p.is_broken() { let at = s.crop_place(c); picture(mut v, "cropped", view, at, p.image); draw_crop_frame(mut v, c, view, at) } }
@@ -285,10 +290,10 @@ fn draw_trim(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tan
         write(mut v, look, s.short(path), ui.Rect.new(box.x + 12.0, box.y + 12.0, box.w - 24.0, 20.0), WHITE, TITLE)
         draw_foot(mut v, look, box, [("h n", "0.1 s"), ("c t", "1 s"), ("⇥", "start or end"), ("␣", if t.plays() { "pause" } else { "play" }), ("⌫", "reset"), ("↵", "trim")])
         if !t.is_ready() {
-            write(mut v, look, "Loading ...", ui.Rect.new(at.frames.x, at.frames.y + at.frames.h / 2.0 - 10.0, at.frames.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
+            write(mut v, look, "Loading ...", ui.Rect.new(at.frames.x, at.frames.y + at.frames.h / 2.0 - 10.0, at.frames.w, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Center })
             return
         }
-        write(mut v, look, t.status(), ui.Rect.new(at.time.x, at.time.y + 32.0, at.time.w, 20.0), INK, ui.Font { size_pt: 13.0, align: .Center })
+        write(mut v, look, t.status(), ui.Rect.new(at.time.x, at.time.y + 32.0, at.time.w, 20.0), INK, ui.Font { size_pt: 14.0, align: .Center })
         let w = (at.frames.w - 4.0) / 3.0
         fill(mut v, look, at.frames, 0xD1D5DC, 0.0)
         for i: f32 in [0.0f32, 1.0, 2.0] { fill_exact(mut v, ui.Rect.new(at.frames.x + i * (w + 2.0), at.frames.y, w, at.frames.h), 0x000000) }

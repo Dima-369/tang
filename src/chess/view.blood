@@ -307,7 +307,7 @@ priv fn draw_buttons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Stat
 
 priv fn badge(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, q: tang.chess.game.Quality, x: f32, y: f32) {
     tint(mut v, ui.Rect.new(x, y, 26.0, 26.0), color_of(q), 1.0, 13.0)
-    if q.is_bad() { tang.paint.write(mut v, look, q.symbol(), ui.Rect.new(x, y + 5.0, 26.0, 17.0), tang.look.ON, ui.Font { size_pt: 13.0, face: ui.FACE_BOLD, align: .Center }) } else { pics.push(Pic { at: ui.Rect.new(x + 5.0, y + 5.0, 16.0, 16.0), id: s.art.icon(if q == .Best { "star" } else { "check" }) }) }
+    if q.is_bad() { tang.paint.write(mut v, look, q.symbol(), ui.Rect.new(x, y + 5.0, 26.0, 17.0), tang.look.ON, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD, align: .Center }) } else { pics.push(Pic { at: ui.Rect.new(x + 5.0, y + 5.0, 16.0, 16.0), id: s.art.icon(if q == .Best { "star" } else { "check" }) }) }
 }
 
 priv fn draw_feedback(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
@@ -364,14 +364,14 @@ priv fn draw_table(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State,
     wash(mut v, look, at, tang.paint.INK, 0.04, 10.0)
     let left = at.x + at.w - 12.0 - 46.0 * 5.0
     let heads = ["Acc.", "?!", "?", "??", "ACPL"]
-    for i in 0..5u64 { tang.paint.write(mut v, look, heads[i], ui.Rect.new(left + i.to_f32() * 46.0, at.y + 9.0, 46.0, 16.0), tang.paint.DIM, ui.Font { size_pt: 12.0 }) }
+    for i in 0..5u64 { tang.paint.write(mut v, look, heads[i], ui.Rect.new(left + i.to_f32() * 46.0, at.y + 9.0, 46.0, 16.0), tang.paint.DIM, ui.Font { size_pt: 13.0 }) }
     for white in [true, false] {
         let y = at.y + (if white { 29.0f32 } else { 53.0f32 })
         let sum = tang.chess.game.summary_of(s.plies.view_of(), white)
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x + 12.0, y + 5.0, 10.0, 10.0), fill: ui.Color.from_rgb(if white { 0xFFFFFF } else { 0x000000 }, 1.0), radius: 5.0, border_w: 1.0, border_color: ui.Color.from_rgb(0x888888, 0.6) })
         tang.paint.write(mut v, look, if s.is_practice { if white { "White" } else { "Black" } } else if white == s.is_white { "You" } else { s.name() }, ui.Rect.new(at.x + 30.0, y, left - at.x - 34.0, 19.0), tang.paint.INK, tang.paint.NAME)
         let cells = [(if sum.accuracy is .Some(a) { "$a%" } else { "–" }, tang.paint.INK), ("${sum.inaccuracies}", 0xD08700u32), ("${sum.mistakes}", 0xF54900u32), ("${sum.blunders}", 0xE7000Bu32), ("${sum.loss}", tang.paint.INK)]
-        for i in 0..5u64 { tang.paint.write(mut v, look, cells[i].0, ui.Rect.new(left + i.to_f32() * 46.0, y, 46.0, 19.0), cells[i].1, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }) }
+        for i in 0..5u64 { tang.paint.write(mut v, look, cells[i].0, ui.Rect.new(left + i.to_f32() * 46.0, y, 46.0, 19.0), cells[i].1, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }) }
     }
 }
 
@@ -454,7 +454,7 @@ priv fn draw_banner(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State
     let part = 1.0 + 2.7 * u * u * u + 1.7 * u * u
     let gone = std.f32.min(age.saturating_sub(BANNER_NS).to_f32() / FADE_NS.to_f32(), 1.0)
     let (color, icon) = match b.outcome { .Win => (0x00A63Eu32, "trophy"), .Loss => (0xE7000Bu32, "white-flag"), .Draw => (0x45556Cu32, "handshake") }
-    let font = ui.Font { size_pt: 20.0, face: ui.FACE_BOLD }
+    let font = ui.Font { size_pt: 21.0, face: ui.FACE_BOLD }
     let over = v.style(ui.Style { overlay: true, blocks_input: false, opacity: std.f32.min(t * 2.0, 1.0 - gone) })
     v.stack("banner", ui.Box { h: .Fill, style: over }) { mut v =>
         let w = std.f32.min(v.measure_text(b.text, font) + 84.0, board.w)
@@ -522,7 +522,7 @@ priv fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State
             let at = boxes[i]
             if rows[i].group != last {
                 last = rows[i].group.clone()
-                tang.paint.write(mut v, look, last, ui.Rect.new(x, at.y - 20.0, box.w - 40.0, 16.0), tang.paint.DIM, ui.Font { size_pt: 12.0 })
+                tang.paint.write(mut v, look, last, ui.Rect.new(x, at.y - 20.0, box.w - 40.0, 16.0), tang.paint.DIM, ui.Font { size_pt: 13.0 })
             }
             let after = tang.paint.draw_key(mut v, look, x, at.y + 4.0, rows[i].key)
             tang.paint.write(mut v, look, rows[i].text, ui.Rect.new(after + 6.0, at.y + 5.0, at.w - 50.0, 18.0), tang.paint.INK)

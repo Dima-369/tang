@@ -171,7 +171,7 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
             let is_own = vim.cursor >= r.from && (vim.cursor < r.to || (r.ends_line && vim.cursor == r.to))
             if is_own && has_keys && !is_one { tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, y, box.w, row_h), OWN) }
             if vim.has_numbers && r.begins_line {
-                let font = ui.Font { size_pt: 14.0, align: .Right }
+                let font = ui.Font { size_pt: 15.0, align: .Right }
                 tang.paint.write(mut v, DARK, "${line + 1}", ui.Rect.new(0.0, y + 1.0, left - tang.editor.vim.PAD, row_h), if line == own && !vim.is_glance { AMBER } else { NUMBER }, font)
             }
             if r.ends_line { line += 1 }
@@ -218,9 +218,9 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
             let count = if to - from < 1_000_000 { std.text.char_count(vim.text.text(from, to)) } else { to - from }
             let lines = vim.text.line_of(std.num.max(to, 1) - 1) - vim.text.line_of(from) + 1
             let text = "$count chars   $lines ${if lines == 1 { "line" } else { "lines" }}"
-            let w = v.measure_text(text, ui.Font { size_pt: 13.0, face: tang.paint.TEXT }) + 14.0
+            let w = v.measure_text(text, ui.Font { size_pt: 14.0, face: tang.paint.TEXT }) + 14.0
             tang.paint.fill(mut v, DARK, ui.Rect.new(box.w - w - 4.0, 4.0, w, 24.0), tang.paint.BLUE, 4.0)
-            tang.paint.write(mut v, DARK, text, ui.Rect.new(box.w - w - 4.0, 7.0, w, 18.0), tang.look.ON, ui.Font { size_pt: 13.0, align: .Center })
+            tang.paint.write(mut v, DARK, text, ui.Rect.new(box.w - w - 4.0, 7.0, w, 18.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
         }
     }
     if vim.panel() > 0.0 {
@@ -242,7 +242,7 @@ priv fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, w: f32, y
     tang.paint.write(mut v, look, label, ui.Rect.new(12.0, y, 70.0, 18.0), if has_keys { LINK } else { tang.paint.DIM })
     // All of it is selected, so a letter replaces it.
     if has_keys && is_fresh && !line.text.is_empty() { tang.paint.fill(mut v, look, ui.Rect.new(82.0, y - 1.0, std.f32.min(std.text.char_count(line.text).to_f32() * 8.0 + 8.0, w - 180.0), 20.0), SELECTION, 3.0) }
-    tang.paint.write_line(mut v, look, line, ui.Rect.new(84.0, y - 1.0, w - 180.0, 20.0), has_keys, INK, ui.Font { size_pt: 14.0, face: tang.paint.TEXT })
+    tang.paint.write_line(mut v, look, line, ui.Rect.new(84.0, y - 1.0, w - 180.0, 20.0), has_keys, INK, ui.Font { size_pt: 15.0, face: tang.paint.TEXT })
 }
 
 /// A piece of a row in a list, `back` is behind it.
@@ -301,14 +301,14 @@ priv fn push_colored(mut all: Vec<Piece>, vim: tang.editor.vim.Vim, from: u64, t
 const LIST_LEFT: f32 = 64.0
 
 priv fn draw_number(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, line: u64, y: f32, is_chosen: bool) {
-    tang.paint.write(mut v, look, "${line + 1}", ui.Rect.new(0.0, y + 1.0, LIST_LEFT - 12.0, 18.0), if is_chosen { AMBER } else { NUMBER }, ui.Font { size_pt: 13.0, align: .Right })
+    tang.paint.write(mut v, look, "${line + 1}", ui.Rect.new(0.0, y + 1.0, LIST_LEFT - 12.0, 18.0), if is_chosen { AMBER } else { NUMBER }, ui.Font { size_pt: 14.0, align: .Right })
 }
 
 priv fn draw_search(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, w: f32) {
     let s = vim.search
     let count = if s.hits.is_empty() { "0" } else { "${s.at + 1}/${s.hits.len()}" }
     draw_field(mut v, look, w, 8.0, "Search", s.query, true, false)
-    tang.paint.write(mut v, look, count, ui.Rect.new(w - 112.0, 8.0, 100.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 13.0, align: .Right })
+    tang.paint.write(mut v, look, count, ui.Rect.new(w - 112.0, 8.0, 100.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Right })
     let words = tang.search.terms("")
     for part in s.query.text.split(" ") { if !part.is_empty() { words.push(tang.search.Term { text: std.text.lower(part), is_excluded: false, starts: false, ends: false }) } }
     let first = vim.list_from()
@@ -347,20 +347,20 @@ const COMES_BACK: u32 = 0x0D542B
 
 priv fn draw_replace(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, w: f32) {
     let r = vim.replace
-    tang.paint.write(mut v, look, if r.scope.is_empty() { "Search and replace" } else { "Search and replace in ${r.scope}" }, ui.Rect.new(12.0, 7.0, w - 24.0, 18.0), 0xFFFFFF, ui.Font { size_pt: 14.0, align: .Center })
+    tang.paint.write(mut v, look, if r.scope.is_empty() { "Search and replace" } else { "Search and replace in ${r.scope}" }, ui.Rect.new(12.0, 7.0, w - 24.0, 18.0), 0xFFFFFF, ui.Font { size_pt: 15.0, align: .Center })
     draw_field(mut v, look, w, 32.0, "Search", r.query, !r.in_with, r.is_fresh)
     draw_field(mut v, look, w, 56.0, "Replace", r.with, r.in_with, r.is_fresh)
-    if r.options.is_regex { tang.paint.write(mut v, look, r"$1 first group, \n new line", ui.Rect.new(w - 232.0, 56.0, 220.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 12.0, align: .Right }) }
+    if r.options.is_regex { tang.paint.write(mut v, look, r"$1 first group, \n new line", ui.Rect.new(w - 232.0, 56.0, 220.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 13.0, align: .Right }) }
     let x: f32 = 12.0
     for (key, name, is_on) in [("⌘R", "Regex", r.options.is_regex), ("⌘I", "Match case", r.options.is_exact), ("⌘E", "Whole word", r.options.is_word), ("⌘G", "One row per line", r.is_grouped), ("⌘L", "Context lines", r.has_around)] {
         let wide = 40.0 + name.len().to_f32() * 6.6 + 10.0
         if is_on { tang.paint.fill(mut v, look, ui.Rect.new(x - 5.0, 80.0, wide, 20.0), SELECTION, 4.0) }
-        tang.paint.write(mut v, look, key, ui.Rect.new(x, 81.0, 34.0, 18.0), AMBER, ui.Font { size_pt: 12.0 })
-        tang.paint.write(mut v, look, name, ui.Rect.new(x + 30.0, 81.0, wide, 18.0), INK, ui.Font { size_pt: 12.0 })
+        tang.paint.write(mut v, look, key, ui.Rect.new(x, 81.0, 34.0, 18.0), AMBER, ui.Font { size_pt: 13.0 })
+        tang.paint.write(mut v, look, name, ui.Rect.new(x + 30.0, 81.0, wide, 18.0), INK, ui.Font { size_pt: 13.0 })
         x += wide + 8.0
     }
-    tang.paint.write(mut v, look, "Enter  replace all and close     ⇧Enter  this match     ↑↓  select     ⌘D  exclude     Tab  other field     Esc  close, single ones stay", ui.Rect.new(12.0, 104.0, w - 24.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 12.0 })
-    tang.paint.write(mut v, look, r.summary(), ui.Rect.new(12.0, 126.0, w - 24.0, 18.0), if r.found.error.is_empty() { tang.paint.DIM } else { 0xFF6467 }, ui.Font { size_pt: 13.0 })
+    tang.paint.write(mut v, look, "Enter  replace all and close     ⇧Enter  this match     ↑↓  select     ⌘D  exclude     Tab  other field     Esc  close, single ones stay", ui.Rect.new(12.0, 104.0, w - 24.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 13.0 })
+    tang.paint.write(mut v, look, r.summary(), ui.Rect.new(12.0, 126.0, w - 24.0, 18.0), if r.found.error.is_empty() { tang.paint.DIM } else { 0xFF6467 }, ui.Font { size_pt: 14.0 })
     let first = vim.list_from()
     let chosen = r.row()
     for k in 0..vim.listed() {
@@ -409,15 +409,15 @@ priv fn draw_menu(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang.
     let box = ui.Rect.new((w - wide) / 2.0, tang.editor.vim.MENU_TOP, wide, tang.editor.vim.MENU_HEAD + rows.to_f32() * tang.editor.vim.MENU_ROW + 8.0)
     tang.paint.fill(mut v, look, box, tang.paint.BG, 8.0)
     tang.paint.frame(mut v, look, box, tang.paint.RIM, 1.0)
-    tang.paint.write(mut v, look, m.title, ui.Rect.new(box.x + 14.0, box.y + 9.0, box.w - 28.0, 18.0), LINK, ui.Font { size_pt: 12.0 })
-    tang.paint.write_line(mut v, look, m.line, ui.Rect.new(box.x + 14.0, box.y + 28.0, box.w - 28.0, 20.0), true, INK, ui.Font { size_pt: 15.0, face: tang.paint.TEXT })
+    tang.paint.write(mut v, look, m.title, ui.Rect.new(box.x + 14.0, box.y + 9.0, box.w - 28.0, 18.0), LINK, ui.Font { size_pt: 13.0 })
+    tang.paint.write_line(mut v, look, m.line, ui.Rect.new(box.x + 14.0, box.y + 28.0, box.w - 28.0, 20.0), true, INK, ui.Font { size_pt: 16.0, face: tang.paint.TEXT })
     let first = m.shown_from(vim.menu_rows())
     for k in 0..rows {
         let i = m.shown[first + k]
         let y = box.y + tang.editor.vim.MENU_HEAD + k.to_f32() * tang.editor.vim.MENU_ROW
         if first + k == m.at { tang.paint.fill(mut v, look, ui.Rect.new(box.x + 6.0, y, box.w - 12.0, tang.editor.vim.MENU_ROW), tang.paint.BLUE, 4.0) }
-        tang.paint.write(mut v, look, m.rows[i].0, ui.Rect.new(box.x + 14.0, y + 3.0, 34.0, 22.0), INK, ui.Font { size_pt: 17.0 })
-        tang.paint.write(mut v, look, m.rows[i].1, ui.Rect.new(box.x + 50.0, y + 5.0, box.w - 64.0, 18.0), INK, ui.Font { size_pt: 14.0 })
+        tang.paint.write(mut v, look, m.rows[i].0, ui.Rect.new(box.x + 14.0, y + 3.0, 34.0, 22.0), INK, ui.Font { size_pt: 18.0 })
+        tang.paint.write(mut v, look, m.rows[i].1, ui.Rect.new(box.x + 50.0, y + 5.0, box.w - 64.0, 18.0), INK, ui.Font { size_pt: 15.0 })
     }
 }
 
@@ -428,7 +428,7 @@ priv fn draw_ask(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, key: str, a
         let box = ui.Rect.new(12.0, std.f32.max((at.h - h) / 2.0, 0.0), at.w - 24.0, h)
         tang.paint.fill(mut v, look, box, tang.paint.BG, 8.0)
         tang.paint.frame(mut v, look, box, tang.paint.RIM, 1.0)
-        tang.paint.write(mut v, look, title, ui.Rect.new(box.x + 16.0, box.y + 12.0, box.w - 32.0, 20.0), 0xFFFFFF, ui.Font { size_pt: 15.0 })
+        tang.paint.write(mut v, look, title, ui.Rect.new(box.x + 16.0, box.y + 12.0, box.w - 32.0, 20.0), 0xFFFFFF, ui.Font { size_pt: 16.0 })
         tang.paint.draw_keys(mut v, look, box.x + 16.0, box.y + 42.0, box.w - 32.0, rows)
     }
 }
@@ -439,7 +439,7 @@ priv fn draw_diff(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, d: tang.e
         for k in 0..std.num.min((at.h / 17.0).to_u64(), d.lines.len() - d.scroll) {
             let l = d.lines[d.scroll + k]
             let ink = if l.starts_with("+") { tang.paint.GREEN } else if l.starts_with("-") { 0xFF6467 } else if l.starts_with("@@") { SKY } else { tang.paint.INK }
-            tang.paint.write(mut v, DARK, l.replace("\t", "    "), ui.Rect.new(12.0, 32.0 + k.to_f32() * 17.0, at.w - 24.0, 17.0), ink, ui.Font { size_pt: 13.0 })
+            tang.paint.write(mut v, DARK, l.replace("\t", "    "), ui.Rect.new(12.0, 32.0 + k.to_f32() * 17.0, at.w - 24.0, 17.0), ink, ui.Font { size_pt: 14.0 })
         }
     }
 }
@@ -503,22 +503,25 @@ pub fn draw_pages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ed
     let has_names = s.pages.len() > 0 && s.pages[0].purpose is .Names
     if has_names { tang.paint.above(mut v, "names$id") { mut v => draw_names(mut v, look, s, w, h) } }
     if has_names && s.pages.len() == 1 && !s.quits { return }
-    tang.paint.shaded(mut v, look, "pages$id") { mut v =>
+    tang.paint.above(mut v, "pages$id") { mut v =>
         for i in 0..s.pages.len() {
             let p = s.pages[i]
             if p.purpose is .Names { continue }
-            let box = tang.editor.page_box(i, p.purpose, w, h)
-            let is_top = i + 1 == s.pages.len()
-            tang.paint.cut(mut v, "page$i", box) { mut v =>
-                let all = ui.Rect.new(0.0, 0.0, box.w, box.h)
-                let text = tang.editor.page_text(all, p.purpose)
-                tang.paint.fill(mut v, look, all, tang.paint.BG, 8.0)
-                tang.paint.frame(mut v, look, all, tang.paint.RIM, 1.0)
-                tang.paint.write(mut v, look, p.title, ui.Rect.new(16.0, 12.0, box.w - 32.0, 22.0), 0xFFFFFF, tang.paint.TITLE)
-                tang.paint.write(mut v, look, p.note, ui.Rect.new(box.w * 0.5, 14.0, box.w * 0.5 - 16.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 13.0, align: .Right })
-                tang.paint.write(mut v, look, if p.vim.mode == .Insert && !p.vim.is_one_line { "F3  normal mode, there Enter ${p.hint}    ESC  ${if p.vim.was_normal { "normal mode" } else { "closes" }}" } else { "Enter  ${p.hint}    ESC  closes" }, ui.Rect.new(16.0, box.h - 29.0, box.w - 32.0, 18.0), tang.paint.DIM)
-                draw_vim(mut v, "vim", p.vim, s.faces, text, is_top && !p.asks && !s.quits)
-                if p.asks { draw_ask(mut v, look, "ask", text, "Discard the text?", [("↵", "Discard it and close"), ("⎋", "Go on")]) }
+            // Each one makes those below it darker.
+            tang.paint.shaded(mut v, look, "shade$i") { mut v =>
+                let box = tang.editor.page_box(i, p.purpose, w, h)
+                let is_top = i + 1 == s.pages.len()
+                tang.paint.cut(mut v, "page$i", box) { mut v =>
+                    let all = ui.Rect.new(0.0, 0.0, box.w, box.h)
+                    let text = tang.editor.page_text(all, p.purpose)
+                    tang.paint.fill(mut v, look, all, tang.paint.BG, 8.0)
+                    tang.paint.frame(mut v, look, all, tang.paint.RIM, 1.0)
+                    tang.paint.write(mut v, look, p.title, ui.Rect.new(16.0, 12.0, box.w - 32.0, 22.0), 0xFFFFFF, tang.paint.TITLE)
+                    tang.paint.write(mut v, look, p.note, ui.Rect.new(box.w * 0.5, 14.0, box.w * 0.5 - 16.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Right })
+                    tang.paint.write(mut v, look, if p.vim.mode == .Insert && !p.vim.is_one_line { "F3  normal mode, there Enter ${p.hint}    ESC  ${if p.vim.was_normal { "normal mode" } else { "closes" }}" } else { "Enter  ${p.hint}    ESC  closes" }, ui.Rect.new(16.0, box.h - 29.0, box.w - 32.0, 18.0), tang.paint.DIM)
+                    draw_vim(mut v, "vim", p.vim, s.faces, text, is_top && !p.asks && !s.quits)
+                    if p.asks { tang.paint.cut(mut v, "dim", all) { mut v => let _ = v.paint_rect(ui.PaintRect { at: all, fill: ui.Color.from_rgb(0x000000, 0.5), radius: 8.0 }) }; draw_ask(mut v, look, "ask", text, "Discard the text?", [("↵", "Discard it and close"), ("⎋", "Go on")]) }
+                }
             }
         }
         if s.quits {
@@ -527,7 +530,7 @@ pub fn draw_pages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ed
             rows.push(("s", "Save all and quit"))
             rows.push(("q", "Quit without them"))
             rows.push(("⎋", "Stay"))
-            draw_ask(mut v, look, "quit", ui.Rect.new(w * 0.2, 0.0, w * 0.6, h), "There are unsaved edits", rows)
+            tang.paint.shaded(mut v, look, "quits") { mut v => draw_ask(mut v, look, "quit", ui.Rect.new(w * 0.2, 0.0, w * 0.6, h), "There are unsaved edits", rows) }
         }
     }
 }

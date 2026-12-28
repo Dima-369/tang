@@ -4,8 +4,8 @@ namespace tang.app
 
 /// The height of a row with a key.
 pub const KEY_ROW: f32 = 25.0
-const LIST_ROW: f32 = 21.0
-pub const LINES_ROW: f32 = 19.0
+const LIST_ROW: f32 = 22.0
+pub const LINES_ROW: f32 = 20.0
 /// More rows of a list are not shown.
 const LISTED: u64 = 12
 
@@ -30,8 +30,10 @@ fn message(title: str, sub: str, lines: Vec<str>, button: str) -> Box { Box { ti
 fn question(title: str, line: Line, button: str) -> Box { Box { title: title.clone(), field: .Some(line.clone()), button: button.clone() } }
 
 /// The small box of the open dialog. None when it has another form.
-pub fn App.message_box(s: App) -> Option<Box> {
-    match s.top.dialog {
+pub fn App.message_box(s: App) -> Option<Box> { s.box_of(s.top) }
+
+pub fn App.box_of(s: App, l: Layer) -> Option<Box> {
+    match l.dialog {
         .Trash { paths } => .Some(if paths.len() == 1 { message("Trash?", s.short(paths[0]), [], "Trash") } else { message("Trash?", "${paths.len()} marked paths", [tang.files.last(p) for p in paths], "Trash") })
         .Overwrite { names, is_copy, .. } => .Some(message("Confirm overriding ${if is_copy { "copy" } else { "move" }}", "The following ${if names.len() == 1 { "file already exists" } else { "${names.len()} files already exist" }} and will go to the trash:", names, "Overwrite"))
         .Restart => .Some(message("Restart the app?", "The code is compiled first, with an error the app stays open. The agents run on.", [], "Build and restart"))
@@ -42,17 +44,17 @@ pub fn App.message_box(s: App) -> Option<Box> {
         .Menu => { let f = s.apps.files.all[s.shown(s.active)].files; .Some(Box { title: if f.path().is_empty() { s.short(f.dir) } else { s.short(f.path()) }, rows: f.menu_rows() }) }
         .OpenWith { .. } => .Some(Box { title: "Open in image editor", rows: [(k.clone(), n.clone()) for (k, n) in EDITORS] })
         .CropRatio => .Some(Box { title: "Aspect ratio", rows: ratio_rows() })
-        .MarkKind => .Some(question("Mark files by extension", s.top.line, "Mark"))
+        .MarkKind => .Some(question("Mark files by extension", l.line, "Mark"))
         .Changes { renames, trashes, .. } => {
             let lines: Vec<str> = ["Trash:  \"$n\"" for n in trashes]
             for (a, b) in renames { lines.push("Rename:  \"$a\"  →  \"$b\"") }
             .Some(message(if lines.len() == 1 { "Confirm 1 file change" } else { "Confirm ${lines.len()} file changes" }, "The following changes will be applied:", lines, "Apply"))
         }
-        .PageNumber { count } => .Some(question("Select page (1 to $count)", s.top.line, "Select"))
+        .PageNumber { count } => .Some(question("Select page (1 to $count)", l.line, "Select"))
         .MiniHelp { title, rows } => .Some(Box { title: title.clone(), rows: rows.clone() })
-        .Rename { .. } => .Some(question("Rename", s.top.line, "Rename"))
-        .Create { dir } => .Some(question("New file in ${s.short(dir)} (end with / for a directory)", s.top.line, "Create"))
-        .Filter { is_name } => .Some(question(filter_title(is_name), s.top.line, "Filter"))
+        .Rename { .. } => .Some(question("Rename", l.line, "Rename"))
+        .Create { dir } => .Some(question("New file in ${s.short(dir)} (end with / for a directory)", l.line, "Create"))
+        .Filter { is_name } => .Some(question(filter_title(is_name), l.line, "Filter"))
         _ => .None
     }
 }

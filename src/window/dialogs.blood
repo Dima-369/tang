@@ -163,18 +163,27 @@ pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.top.dialog is .Pages { .. } { return s.pages_box() }
     if s.top.dialog is .Crop { .. } || s.top.dialog is .Trim { .. } { return s.crop_box() }
     if s.top.has_side() { return s.side_areas(s.top).box }
+    s.box_place(s.top)
+}
+
+/// Where the small box of a dialog is.
+pub fn App.box_place(s: App, l: Layer) -> ui.Rect {
     // The messages of the compiler are long.
-    let w = std.f32.min(if s.top.dialog is .Failed { .. } { 1300.0 } else { 560.0 }, s.w - 40.0)
-    let h = if s.message_box() is .Some(b) { b.h() } else { 0.0 }
+    let w = std.f32.min(if l.dialog is .Failed { .. } { 1300.0 } else { 560.0 }, s.w - 40.0)
+    let h = if s.box_of(l) is .Some(b) { b.h() } else { 0.0 }
     ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.5, 10.0), w, h)
 }
 
 /// Cancel and the blue button.
 pub fn App.buttons(s: App) -> Option<(ui.Rect, ui.Rect, str)> {
-    let .Some(parts) = s.message_box() else { return .None }
+    s.buttons_of(s.top)
+}
+
+pub fn App.buttons_of(s: App, l: Layer) -> Option<(ui.Rect, ui.Rect, str)> {
+    let .Some(parts) = s.box_of(l) else { return .None }
     let text = parts.button
     if text.is_empty() { return .None }
-    let (no, yes) = tang.pick_view.buttons(s.dialog_box(), text)
+    let (no, yes) = tang.pick_view.buttons(s.box_place(l), text)
     .Some((no, yes, text))
 }
 

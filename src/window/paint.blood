@@ -23,7 +23,7 @@ const GREEN: u32 = 0x05DF72
 const WEAK: u32 = 0x8D9096
 /// Kotlin Explorer draws letters bolder than macOS does, this weight is the nearest to it.
 pub const TEXT: u8 = ui.FACE_MEDIUM
-pub const NAME: ui.Font = ui.Font { size_pt: 14.0, face: TEXT }
+pub const NAME: ui.Font = ui.Font { size_pt: 15.0, face: TEXT }
 pub const MONO: u8 = ui.FACE_MONO
 /// The slot for the font of the terminals.
 pub const TERM: u8 = 26
@@ -81,7 +81,7 @@ fn fill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: 
 fn frame(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, w: f32) {
     let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: 6.0, border_w: w, border_color: rgb(look, color) })
 }
-fn write(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, at: ui.Rect, color: u32, font: ui.Font = ui.Font { size_pt: 13.0 }) {
+fn write(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, at: ui.Rect, color: u32, font: ui.Font = ui.Font { size_pt: 14.0 }) {
     let shown = if font.face == ui.FACE_REGULAR && !font.explicit_face { ui.Font { face: TEXT, ..font } } else { font }
     if at.w > 1.0 { let _ = v.paint_text(text, ui.PaintText { at, color: rgb(look, color), font: shown }) }
 }
@@ -130,7 +130,7 @@ fn icon(mut v: ui.View<tang.app.Msg>, d: Desk, id: str, clip: ui.Rect, at: ui.Re
 fn with_cursor(l: tang.app.Line) -> str { "${l.text[0..l.at]}▏${l.text[l.at..l.text.len()]}" }
 
 /// The text of a field with its cursor, or all of it selected.
-fn write_line(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, line: tang.app.Line, at: ui.Rect, has_keys: bool, color: u32, font: ui.Font = ui.Font { size_pt: 13.0, face: TEXT }) {
+fn write_line(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, line: tang.app.Line, at: ui.Rect, has_keys: bool, color: u32, font: ui.Font = ui.Font { size_pt: 14.0, face: TEXT }) {
     let is_all = has_keys && line.is_all
     if is_all { let w = std.f32.min(v.measure_text(line.text, font) + 4.0, at.w); fill(mut v, look, ui.Rect.new(at.x - 2.0, at.y - 1.0, w, at.h + 1.0), CHOSEN, 3.0) }
     write(mut v, look, if has_keys && !is_all { with_cursor(line) } else { line.text.clone() }, at, color, font)
@@ -167,14 +167,14 @@ fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, l
     let blue: u32 = 0x51A2FF
     write(mut v, look, label, ui.Rect.new(at.x, at.y - 1.0, at.w, 18.0), if has_keys { blue } else { DIM })
     write_line(mut v, look, line, ui.Rect.new(at.x, at.y + 20.0, at.w - 110.0, 20.0), has_keys, INK, NAME)
-    write(mut v, look, count, ui.Rect.new(at.x + at.w - 104.0, at.y + 20.0, 104.0, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Right })
+    write(mut v, look, count, ui.Rect.new(at.x + at.w - 104.0, at.y + 20.0, 104.0, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Right })
     fill(mut v, look, ui.Rect.new(at.x, at.y + 44.0, at.w, 2.0), if has_keys { blue } else { RIM })
 }
 
 /// Of a dialog.
-const TITLE: ui.Font = ui.Font { size_pt: 16.0, face: ui.FACE_BOLD }
-const FOOT_FONT: ui.Font = ui.Font { size_pt: 13.0, face: TEXT }
-const KEY_FONT: ui.Font = ui.Font { size_pt: 14.0, face: TEXT, align: .Center }
+const TITLE: ui.Font = ui.Font { size_pt: 17.0, face: ui.FACE_BOLD }
+const FOOT_FONT: ui.Font = ui.Font { size_pt: 14.0, face: TEXT }
+const KEY_FONT: ui.Font = ui.Font { size_pt: 15.0, face: TEXT, align: .Center }
 
 /// A key like on the keyboard, wider for a word. Returns where the next thing begins.
 fn draw_key(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, key: str) -> f32 {
@@ -200,7 +200,7 @@ fn draw_keys(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32,
     for k in 0..rows.len() {
         let top = y + k.to_f32() * tang.app.KEY_ROW
         // The title of a group.
-        if rows[k].0.is_empty() { write(mut v, look, rows[k].1, ui.Rect.new(x, top + 2.0, w, 17.0), DIM, ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD }); continue }
+        if rows[k].0.is_empty() { write(mut v, look, rows[k].1, ui.Rect.new(x, top + 2.0, w, 17.0), DIM, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }); continue }
         let at = x
         for one in rows[k].0.split(" ") { if !one.is_empty() { at = draw_key(mut v, look, at, top, one) } }
         write(mut v, look, rows[k].1, ui.Rect.new(x + left + 6.0, top + 1.0, w - left - 6.0, 18.0), INK, NAME)
@@ -210,7 +210,7 @@ fn draw_keys(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32,
 /// The keys which jump to a place, `x` and `y` are the corner of the text there and `h` its line.
 pub struct Tag { pub keys: str, pub x: f32, pub y: f32, pub h: f32 }
 
-const TAG_FONT: ui.Font = ui.Font { size_pt: 17.6, face: ui.FACE_BOLD, letter_spacing: 0.65 }
+const TAG_FONT: ui.Font = ui.Font { size_pt: 18.6, face: ui.FACE_BOLD, letter_spacing: 0.65 }
 
 /// The amber tags of Kotlin Explorer, the same in both modes. The first `typed` letters are pressed already and fade.
 /// `mono` is the slot of the font in a text of code. It has no bold letters, so they are drawn twice.
@@ -279,12 +279,12 @@ fn draw_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.pick.Li
         let y = k.to_f32() * l.row_h - l.scroll
         if k == l.at && !r.is_head { fill(mut v, look, ui.Rect.new(0.0, y, size.w, l.row_h), SELECTED, 4.0) }
         let at = y + (l.row_h - 20.0) / 2.0
-        if r.is_head { write(mut v, look, r.text, ui.Rect.new(10.0, at, size.w - 20.0, 20.0), 0x51A2FF, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }); continue }
-        if l.label_w > 0.0 { write(mut v, look, r.label, ui.Rect.new(0.0, at + 1.0, l.label_w - 10.0, 20.0), DIM, ui.Font { size_pt: 13.0, align: .Right }) }
+        if r.is_head { write(mut v, look, r.text, ui.Rect.new(10.0, at, size.w - 20.0, 20.0), 0x51A2FF, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }); continue }
+        if l.label_w > 0.0 { write(mut v, look, r.label, ui.Rect.new(0.0, at + 1.0, l.label_w - 10.0, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Right }) }
         let x = std.f32.max(l.label_w, 10.0)
-        let room = if r.detail.is_empty() { 0.0f32 } else { std.f32.min(v.measure_text(r.detail, ui.Font { size_pt: 13.0, face: TEXT }) + 16.0, size.w * 0.55) }
+        let room = if r.detail.is_empty() { 0.0f32 } else { std.f32.min(v.measure_text(r.detail, ui.Font { size_pt: 14.0, face: TEXT }) + 16.0, size.w * 0.55) }
         write(mut v, look, r.text, ui.Rect.new(x, at, size.w - x - room - 8.0, 20.0), INK, NAME)
-        write(mut v, look, r.detail, ui.Rect.new(size.w - room - 2.0, at + 1.0, room - 6.0, 20.0), DIM, ui.Font { size_pt: 13.0, align: .Right })
+        write(mut v, look, r.detail, ui.Rect.new(size.w - room - 2.0, at + 1.0, room - 6.0, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Right })
     }
 }
 
@@ -300,8 +300,9 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             if at.y > 0.0 { fill(mut v, look, ui.Rect.new(at.x, at.y - 0.5, at.w, 1.0), RIM) }
             if s.panes[i].program == .Files { draw_files(mut v, look, d, i) } else if s.has_app(i) {
                 let all = s.pane_rect(i)
-                let title = if s.panes[i].program == .Editor { if s.apps.editor.takes_text() { s.short(s.apps.editor.shown) } else { "No file. Enter on a text in the file explorer edits it." } } else { tang.frame.entry(s.panes[i].program).title }
-                if s.panes[i].program == .Editor && s.apps.editor.has_guide() {
+                if s.panes[i].program != .Editor { continue }
+                let title = if s.apps.editor.takes_text() { s.short(s.apps.editor.shown) } else { "No file. Enter on a text in the file explorer edits it." }
+                if s.apps.editor.has_guide() {
                     for (path, at) in s.apps.editor.parts(s.app_area(i)) {
                         let is_guide = path == tang.settings.GUIDE
                         let has_keys = i == s.active && is_guide == s.apps.editor.in_guide
@@ -360,6 +361,8 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             if s.crop_layer() is .Some(l) { cut(mut v, "crop", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_crop(mut v, look, d, l) } }
             if s.trim_layer() is .Some(l) { cut(mut v, "trim", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_trim(mut v, look, d, l) } }
             if s.sees_below() { cut(mut v, "below", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_side(mut v, look, d, s.below[s.below.len() - 1], false) } }
+            // Each one makes those below it darker.
+            for k in 0..s.below.len() { cut(mut v, "small$k", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_small(mut v, look, s, s.below[k]) } }
             if is_page_below && is_inside { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
             draw_dialog(mut v, look, s)
         }

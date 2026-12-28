@@ -74,7 +74,7 @@ fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tan
         let ink = if k == f.at || !f.in_preview { INK } else { WEAK }
         if f.thumbs != .No && e.kind.has_picture() && d.thumbs.get(key_of(f, f.shown[k])) is .Some(p) {
             let box = square(f, at)
-            if p.is_broken() { write(mut v, look, "${std.text.ascii_upper_str(tang.files.extension(e.name))} broken", ui.Rect.new(box.x, box.y + box.h - 26.0, box.w, 16.0), AMBER, ui.Font { size_pt: 12.0, align: .Center }) }
+            if p.is_broken() { write(mut v, look, "${std.text.ascii_upper_str(tang.files.extension(e.name))} broken", ui.Rect.new(box.x, box.y + box.h - 26.0, box.w, 16.0), AMBER, ui.Font { size_pt: 13.0, align: .Center }) }
         }
         if f.thumbs == .Grid {
             write(mut v, look, e.name, ui.Rect.new(at.x + 6.0, at.y + tang.explorer.THUMB + 10.0, at.w - 12.0, 17.0), ink, ui.Font { size_pt: 11.5, align: .Center })
@@ -140,14 +140,15 @@ fn draw_thumbs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: t
 
 fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.explorer.Explorer, area: ui.Rect, has_keys: bool) {
     let f = p.files
-    fill(mut v, look, area, DEEP, 6.0)
+    // The same ground as the text, else a darker strip is seen beside it.
+    if f.kind() == .Text { fill(mut v, tang.editor.paint.DARK, area, tang.editor.paint.BACK, 6.0) } else { fill(mut v, look, area, DEEP, 6.0) }
     frame(mut v, look, area, if has_keys { BLUE } else { 0x333333 }, if has_keys { 2.0 } else { 1.0 })
     let .Some(e) = f.entry() else { return }
     let entry = f.all[e]
     if f.has_pages() { draw_bar(mut v, look, tang.explorer.text_bar(p, area)); return }
     if entry.kind.has_picture() {
         if d.photos.get(key_of(f, e)) is .Some(p) {
-            if p.is_broken() { write(mut v, look, "No picture", ui.Rect.new(area.x, area.y + area.h / 2.0 - 10.0, area.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center }) }
+            if p.is_broken() { write(mut v, look, "No picture", ui.Rect.new(area.x, area.y + area.h / 2.0 - 10.0, area.w, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Center }) }
         }
         return
     }
@@ -211,8 +212,8 @@ fn draw_pdf(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang
         if !pdf.error.is_empty() {
             fill(mut v, look, ui.Rect.new(12.0, 8.0, area.w - 24.0, 50.0), MARKED, 6.0)
             write(mut v, look, pdf.error, ui.Rect.new(28.0, 23.0, area.w - 56.0, 20.0), INK, NAME)
-        } else if pdf.pages.is_empty() { write(mut v, look, if pdf.is_office { "Converting Office document to PDF..." } else { "Loading PDF preview..." }, ui.Rect.new(0.0, 20.0, area.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center }) }
-        if has_label { write(mut v, look, "Total pages: ${pdf.pages.len()}", ui.Rect.new(0.0, 11.0, area.w, 20.0), INK, ui.Font { size_pt: 14.0, align: .Center }) }
+        } else if pdf.pages.is_empty() { write(mut v, look, if pdf.is_office { "Converting Office document to PDF..." } else { "Loading PDF preview..." }, ui.Rect.new(0.0, 20.0, area.w, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Center }) }
+        if has_label { write(mut v, look, "Total pages: ${pdf.pages.len()}", ui.Rect.new(0.0, 11.0, area.w, 20.0), INK, ui.Font { size_pt: 15.0, align: .Center }) }
     }
     cut(mut v, "sheets$id", view) { mut v =>
         for (i, at) in seen {
@@ -220,7 +221,7 @@ fn draw_pdf(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang
             if has_label { write(mut v, look, "Page ${i + 1}", ui.Rect.new(8.0, y, x - 8.0, 20.0), INK, NAME) }
             let made = page_of(d, pdf, i)
             if made is .None { fill(mut v, look, ui.Rect.new(x, y, at.w, at.h), UNFOCUSED, 4.0) }
-            if made is .Some(p) { if p.is_broken() { write(mut v, look, "This page can not be drawn", ui.Rect.new(x, y + 20.0, at.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center }) } }
+            if made is .Some(p) { if p.is_broken() { write(mut v, look, "This page can not be drawn", ui.Rect.new(x, y + 20.0, at.w, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Center }) } }
         }
     }
     for (i, at) in seen {

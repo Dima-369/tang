@@ -5,9 +5,8 @@ const DOTS: u64 = 8
 
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, _has_keys: bool, id: str) {
     let at = places(area)
-    tang.paint.write(mut v, look, if s.follows { "Process List (Following output)" } else { "Process List" }, ui.Rect.new(area.x, area.y + 12.0, area.w, 28.0), tang.paint.INK, ui.Font { size_pt: 20.0, face: ui.FACE_SEMIBOLD, align: .Center })
     if s.rows.is_empty() {
-        tang.paint.write(mut v, look, "Nothing was started yet", ui.Rect.new(area.x, at.list.y + 40.0, area.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+        tang.paint.write(mut v, look, "Nothing was started yet", ui.Rect.new(area.x, at.list.y + 40.0, area.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 15.0, align: .Center })
         return
     }
     let rows = s.places()
@@ -19,6 +18,12 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
     }
     let inside = ui.Rect.new(at.output.x + 2.0, at.output.y + 2.0, at.output.w - 13.0, at.output.h - 4.0)
     tang.paint.cut(mut v, "${id}output", inside) { mut v => draw_output(mut v, look, s, inside) }
+    if s.follows {
+        tang.paint.cut(mut v, "${id}follows", ui.Rect.new(inside.x + inside.w - 150.0, inside.y + 6.0, 140.0, 24.0)) { mut v =>
+            tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, 140.0, 24.0), tang.paint.BLUE, 5.0)
+            tang.paint.write(mut v, look, "Following output", ui.Rect.new(0.0, 3.0, 140.0, 18.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
+        }
+    }
 }
 
 fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r: Row, at: ui.Rect) {
@@ -31,7 +36,7 @@ fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r: Row
             let text = if r.is_thread { "!" } else { "$code" }
             let w = std.f32.max(v.measure_text(text, tang.paint.NAME) + 12.0, 22.0)
             tang.paint.fill(mut v, look, ui.Rect.new(at.x + 28.0 - w / 2.0, middle - 11.0, w, 22.0), tang.paint.RED, 11.0)
-            tang.paint.write(mut v, look, text, ui.Rect.new(at.x + 28.0 - w / 2.0, middle - 9.0, w, 18.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
+            tang.paint.write(mut v, look, text, ui.Rect.new(at.x + 28.0 - w / 2.0, middle - 9.0, w, 18.0), tang.look.ON, ui.Font { size_pt: 15.0, align: .Center })
         }
     } else {
         for i in 0..DOTS {
@@ -43,7 +48,7 @@ fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r: Row
         }
     }
     for k in 0..r.lines.len() { line(mut v, look, r.lines[k], at.x + ICON_W, at.y + 12.0 + k.to_f32() * LINE, at.w - ICON_W - TIME_W + 16.0, ink) }
-    tang.paint.write(mut v, look, r.time(s.now), ui.Rect.new(at.x + at.w - TIME_W + 12.0, middle - 9.0, TIME_W - 24.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Right })
+    tang.paint.write(mut v, look, r.time(s.now), ui.Rect.new(at.x + at.w - TIME_W + 12.0, middle - 9.0, TIME_W - 24.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 15.0, align: .Right })
 }
 
 /// In the font which the lines were wrapped with.
