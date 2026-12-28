@@ -4,15 +4,15 @@
 
 # tang
 
-**Files, text, web, mail, terminals and chess in one fast window. All with the keyboard.**
+**Files, text, web, mail, feeds, calendar, terminals and chess in one fast window. All with the keyboard.**
 
 Written in [Blood](https://blood-lang.org) · macOS on Apple Silicon
 
-[Why](#why) · [What it can do](#what-it-can-do) · [Get started](#get-started) · [Keys](#keys) · [How it works](#how-it-works)
+[Why](#why) · [What it can do](#what-it-can-do) · [Get started](#get-started) · [Keyboard](#keyboard) · [How it works](#how-it-works)
 
 </div>
 
-<img src="docs/panes.webp" alt="Three panes: pictures with a large preview, a web page and more pictures">
+<img src="docs/panes.webp" alt="Three panes: code in the text editor, feeds with their pictures, and photos in the file explorer">
 
 > [!NOTE]
 > tang is made for one person and shaped by their habits. It works every day, but keys and settings change without notice.
@@ -33,23 +33,26 @@ focus to lose: one plain state decides what each key does. The test felt so quic
   Only what is on the screen is wrapped and colored, so the size of a file hardly matters.
 - **Web.** WebKit in a pane, with keys for links, tabs, history and a dark mode. Pages go on running below the dialogs.
 - **Agents and terminals.** Claude Code sessions with their changes, files and shells beside them.
-- **Mail**, **chess** against Maia with explanations by Stockfish, a dialog for **Spotify**, and Git without leaving the files.
+- **Mail**, and **Google Calendar** with the weeks and the events of a day, to add, edit and delete them.
+- **Feeds** of blogs and channels of YouTube, and **Hacker News** with its comments.
+- **Passwords** in a KeePass file, with TOTP codes, a generator and older versions.
+- **Money and days.** What you earn, spend, invest and owe (needs a server of your own), and the days which are left in each country for the 183 day rule.
+- **Chess** against Maia with explanations by Stockfish.
+- **Everywhere:** a dialog for Spotify, the history of the clipboard without passwords, your own web sites with their own logins, and Git without
+  leaving the files.
 - **Up to four panes**, light by day and dark after sunset, and everything is where it was after a restart.
 
-<table>
-<tr>
-<td width="50%"><img src="docs/editor.webp" alt="The editor with the list of a search"></td>
-<td width="50%"><img src="docs/pdf.webp" alt="A PDF in the light mode"></td>
-</tr>
-<tr>
-<td align="center">Each hit of a search in its colors</td>
-<td align="center">All pages of a PDF, light by day</td>
-</tr>
-</table>
+<img src="docs/editor.webp" alt="The editor with the list of a search">
 
-<img src="docs/actions.webp" alt="The actions for a picture">
+<p align="center">Each hit of a search in its colors</p>
 
-<p align="center"><code>z</code> shows what can be done with a file</p>
+<img src="docs/pdf.webp" alt="A PDF in the light mode">
+
+<p align="center">All pages of a PDF, light by day</p>
+
+<img src="docs/calendar.webp" alt="The calendar with its weeks">
+
+<p align="center">The calendar, with invented events</p>
 
 ## Get started
 
@@ -67,43 +70,15 @@ Some parts use other programs when they are there: `brew install ripgrep` for th
 
 Chess against Maia needs its networks, `maia-1100.pb.gz` to `maia-1900.pb.gz`, in `~/.config/tang/chess/`. Without them Stockfish plays.
 
-Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an explanation of each beside it.
+Settings are in `~/.config/tang/settings.toml`. tang opens them with an explanation of each beside it.
 
 For Google Calendar make a client of the type Desktop in the Google Cloud console and run `tools/google-login.py client.json` once. The login is kept
 in the keychain.
 
-## Keys
+## Keyboard
 
-`?` shows all keys of the place where you are, also in dialogs.
-
-| Key | |
-|---|---|
-| `Enter` / `Esc` | Edit the file in the preview / back to the list |
-| `z` | More for the selected file |
-| `o` | New file, or with `/` at the end a directory |
-| `e` | Size of a file, a directory or all marked ones |
-| `2` | One more pane, up to four |
-| `=` | The browser |
-| `Space N H` | Everything you have copied, in any app. Passwords are left out |
-| `Space F` | Your web sites, listed at the left. `⎋` or `O` picks one, `⌘ ⌥ ↓` goes to the next, `⌘ E` edits the list. `A` in the browser adds the open page |
-| `Space K` | Chess |
-| `I` | Jump to a file by its path |
-| `Space T G` / `Space W F` | Find files / lines with all of the words |
-| `R` / `S` | Move / copy to the other pane |
-| `Space T U` / `Space T P` / `Space T R` | Recent directories / those of zoxide / what tang changed last |
-| `Space =` | The directory in a new tab of kitty |
-| `Space C` | Git: commit, push, pull |
-| `Space T O` | What runs in the background |
-| `Space H E` | The last 100 notifications |
-| `Space T F` | Feeds: what is new in blogs and on channels of YouTube |
-| `Space T C` | Google Calendar: the weeks and the events of the day, to add, edit and delete them |
-| `Space Y` | Hacker News with its comments, `B` searches |
-| `Space T J` | What you earn, spend, invest and owe, in six buckets. Needs an own server, see `[finance]` in the settings |
-| `Space T Y` | Your trips and the days which are left in each country, for the 183 day rule |
-| `Space T .` | Your passwords in a KeePass file, with TOTP codes, a password generator and older versions |
-| `Space H T` | Wrap long lines or not, in the editor and the changes of the agents |
-| `Space W N` | Light or dark |
-| `Space H R` | Build tang and restart it when that worked |
+All keys are tuned for **Programmer Dvorak**. They are chosen by where they lie on that layout, not by their letters, so on QWERTY many of them
+are in odd places. `?` shows all keys of the place where you are, also in dialogs.
 
 ## How it works
 

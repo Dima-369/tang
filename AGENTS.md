@@ -88,10 +88,21 @@ its tests are beside it.
 
 ## An app beside the files
 
-`src/window/frame.blood` connects it: `State.new`, `takes_text`, `input` (returns `Ask`s), `tick`, `rest`, `KEYS` and `draw`.
-Its I/O is a part of its own beside it (`chess/serve`, `mail/run`, `agents/serve`), with one call in `serve` of `src/main.blood`.
+Each app says in one place what it is: `pub fn app() -> tang.frame.Entry` in its own folder, with its name, key, texts, `keys`, `draw`, `input`
+(returns `Ask`s), `tick`, `rest` and, when it needs them, `takes_text`, `leader`, `question`, `is_private` and others. `ALL` in `src/window/frame.blood`
+lists the apps. The help, the keys of Space, the session and the panes are made from it, so there is no other list to change.
+Its I/O is a part of its own beside it (`chess/serve`, `mail/run`, `agents/serve`): a field of `Services`, with one call in `Services.serve`.
+
+- Rows of different heights: `tang.scroll.Rows` knows where each one is, which are seen and which one is below the mouse. No app counts that itself.
+- A secret text is marked itself: `is_secret` of `open_text` and `open_copy`, `Ask.CopySecret` for a copy. Then it is never in a history, in a search
+  which is kept, or sent to DeepL, whichever app it came from.
+- No app writes its name at the top. Its area begins at the upper edge, only the editor has a line above it.
+- A dialog above another one makes that one darker: `over_all` and `shaded` do it. The lower one stays seen.
 
 ## The main loop
+
+`src/services.blood` has all what works beside the window in one struct: `Services.start`, `serve` and `stop`. A new part gets a field there and a line in
+each. `System` is the one name for what `main` provides. Low functions still name only what they need, so that their signature says what they touch.
 
 `run` in `main.blood` only calls the parts in their order. A part has `start`, `serve` (in every round, never waits, true when something has to be
 drawn), `rest` (so many ms it can wait, `tang.app.LONG` when it needs nothing) and `stop`. A new part goes into the list of the rests, there is no other
