@@ -1,0 +1,49 @@
+/// A side which is scrolled: it glides to where it should be, and while c, t, v or m is held it gets faster like in
+/// Kotlin Explorer. Pure.
+namespace tang.scroll
+
+pub struct Scroll {
+    pub y: f32 = 0.0
+    pub goal: f32 = 0.0
+    speed: f32 = 0.0
+    held: str = ""
+}
+
+/// One of c, t, v and m is pressed.
+pub fn Scroll.hold(mut s: Scroll, ch: str) { s.held = ch.clone() }
+pub fn Scroll.release(mut s: Scroll, ch: str) { if ch.is_empty() || ch == s.held { s.held = "" } }
+
+/// The wheel, without gliding.
+pub fn Scroll.by(mut s: Scroll, dy: f32) { s.goal += dy; s.y = s.goal; s.speed = 0.0 }
+/// Glides there.
+pub fn Scroll.to(mut s: Scroll, y: f32) { s.goal = y; s.speed = 0.0 }
+/// Is there at once.
+pub fn Scroll.jump(mut s: Scroll, y: f32) { s.to(y); s.y = y }
+
+/// So that what is at `top` with the height `h` is in the middle of `room`.
+pub fn Scroll.center(mut s: Scroll, top: f32, h: f32, room: f32) { s.to(top - room / 2.0 + h / 2.0) }
+
+/// Only as far as needed until all of it is in sight.
+pub fn Scroll.reveal(mut s: Scroll, top: f32, h: f32, room: f32) {
+    if top < s.goal || h > room { s.to(top) } else if top + h > s.goal + room { s.to(top + h - room) }
+}
+
+/// `most` is the last place, the height of all without the room. True when it has moved.
+pub fn Scroll.tick(mut s: Scroll, dt: f32, most: f32) -> bool {
+    let before = s.y
+    let steps = dt / 0.016
+    if !s.held.is_empty() {
+        let fast: f32 = if s.held == "t" || s.held == "c" { 27.0 } else { 80.0 }
+        let by: f32 = if s.held == "t" || s.held == "m" { 6.0 } else { -6.0 }
+        s.speed = std.f32.max(std.f32.min(s.speed + by * steps, fast), -fast)
+    } else if s.speed != 0.0 {
+        s.speed *= std.f32.exp(-0.2877 * steps)
+        if s.speed.abs() < 0.3 { s.speed = 0.0 }
+    }
+    if s.speed != 0.0 { s.y += s.speed * steps; s.goal = s.y }
+    s.goal = std.f32.max(std.f32.min(s.goal, most), 0.0)
+    s.y = if s.speed != 0.0 { s.goal } else { tang.pick.glide(s.y, s.goal, dt) }
+    s.y != before
+}
+
+pub fn Scroll.moves(s: Scroll) -> bool { s.speed != 0.0 || !s.held.is_empty() || s.y != s.goal }

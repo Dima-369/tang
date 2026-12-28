@@ -1,0 +1,224 @@
+/// The Notifications History of Kotlin Explorer: what was said at the top right since the start, the newest one first.
+/// Pure. `App.say` adds them, they are not kept over a restart.
+namespace tang.notices
+
+/// The oldest ones go.
+const MOST: u64 = 100
+const MANY: i64 = 6
+const GAP: f32 = 8.0
+/// Around the text of a row.
+const PAD: f32 = 12.0
+const LINE: f32 = 18.0
+/// The red circle of an error.
+const MARK_W: f32 = 24.0
+const TITLE_LINES: u64 = 3
+const TEXT_LINES: u64 = 6
+
+pub struct Row {
+    pub id: u64
+    pub text: str
+    pub is_error: bool
+    /// As it is wrapped in the list.
+    title: Vec<str> = []
+    more: Vec<str> = []
+}
+
+/// The first line is the title.
+pub fn Row.parts(r: Row) -> (str, str) {
+    let cut = std.text.find(r.text, "\n") catch { _ => return (r.text.clone(), "") }
+    (r.text[0..cut].clone(), r.text[cut + 1..r.text.len()].trim().clone())
+}
+
+fn Row.h(r: Row) -> f32 { std.num.max(r.title.len() + r.more.len(), 1).to_f32() * LINE + (if r.more.is_empty() { 0.0f32 } else { 4.0 }) + PAD * 2.0 }
+
+pub struct State {
+    /// The newest one first.
+    pub rows: Vec<Row> = []
+    made: u64 = 0
+    /// The ID of the selected one, so that it stays selected when others come.
+    pub picked: u64 = 0
+    /// The text at the right has the keys.
+    pub in_text: bool = false
+    list: tang.scroll.Scroll = tang.scroll.Scroll {}
+    side: tang.scroll.Scroll = tang.scroll.Scroll {}
+    /// The text of the selected one, wrapped for this row, width and letter.
+    title: Vec<str> = []
+    lines: Vec<str> = []
+    made_for: (u64, f32, f32)
+    rows_for: (f32, f32)
+}
+
+pub fn State.new() -> State { State { made_for: (0, 0.0, 0.0), rows_for: (0.0, 0.0) } }
+
+/// The same again is not a new one while it is the newest.
+pub fn State.add(mut s: State, text: str, is_error: bool) {
+    if !s.rows.is_empty() && s.rows[0].text == text && s.rows[0].is_error == is_error { return }
+    s.made += 1
+    s.rows.insert(0, Row { id: s.made, text: text.clone(), is_error }) catch { _ => return }
+    s.rows.truncate(MOST)
+    if s.at() is .None { s.picked = s.made }
+}
+
+/// Begins at the newest one.
+pub fn State.open(mut s: State) {
+    s.in_text = false
+    s.picked = if s.rows.is_empty() { 0 } else { s.rows[0].id }
+    s.list.jump(0.0)
+}
+
+pub fn State.at(s: State) -> Option<u64> {
+    for i in 0..s.rows.len() { if s.rows[i].id == s.picked { return .Some(i) } }
+    .None
+}
+
+fn State.tops(s: State) -> (Vec<f32>, f32) {
+    let out: Vec<f32> = []
+    let y: f32 = 0.0
+    for r in s.rows { out.push(y); y += r.h() + GAP }
+    (out, std.f32.max(y - GAP, 0.0))
+}
+
+fn State.text_h(s: State) -> f32 { (s.title.len() + s.lines.len()).to_f32() * LINE + (if s.lines.is_empty() { 0.0f32 } else { LINE }) + PAD * 2.0 }
+
+/// Bold letters are a bit wider than those which were measured.
+priv const BOLD: f32 = 0.92
+
+priv fn short(text: str, face: tang.editor.face.Face, w: f32, most: u64) -> Vec<str> {
+    if text.is_empty() { return [] }
+    let lines = tang.processes.wrapped(text, face, w)
+    if lines.len() > most {
+        lines.truncate(most)
+        lines[most - 1] = "${lines[most - 1].trim()}…"
+    }
+    lines
+}
+
+/// Wraps what is new. True when something was.
+fn State.fit(mut s: State, face: tang.editor.face.Face, area: ui.Rect) -> bool {
+    let at = tang.processes.places(area)
+    let any = false
+    if s.rows_for != (at.list.w, face.space()) {
+        s.rows_for = (at.list.w, face.space())
+        for i in 0..s.rows.len() { s.rows[i].title.clear() }
+    }
+    for i in 0..s.rows.len() {
+        if !s.rows[i].title.is_empty() { continue }
+        let (title, more) = s.rows[i].parts()
+        let w = at.list.w - PAD * 2.0
+        s.rows[i].title = short(if title.is_empty() { "[no title]" } else { title }, face, (w - (if s.rows[i].is_error { MARK_W } else { 0.0 })) * BOLD, TITLE_LINES)
+        s.rows[i].more = short(more, face, w, TEXT_LINES)
+        any = true
+    }
+    let wanted = (s.picked, at.output.w, face.space())
+    if wanted == s.made_for { return any }
+    if wanted.0 != s.made_for.0 { s.side.jump(0.0) }
+    s.made_for = wanted
+    s.title.clear()
+    s.lines.clear()
+    if s.at() is .Some(i) {
+        let (title, more) = s.rows[i].parts()
+        s.title = tang.processes.wrapped(title, face, (at.output.w - 40.0) * BOLD)
+        if !more.is_empty() { s.lines = tang.processes.wrapped(more, face, at.output.w - 40.0) }
+    }
+    true
+}
+
+fn State.pick(mut s: State, i: i64, area: ui.Rect) {
+    if s.rows.is_empty() { return }
+    let k = std.num.max(std.num.min(i, s.rows.len().to_i64() - 1), 0).to_u64()
+    s.picked = s.rows[k].id
+    let (tops, _) = s.tops()
+    s.list.center(tops[k], s.rows[k].h(), tang.processes.places(area).list.h)
+}
+
+pub fn State.tick(mut s: State, dt: f32, area: ui.Rect, face: tang.editor.face.Face) -> bool {
+    let any = s.fit(face, area)
+    let at = tang.processes.places(area)
+    let (_, whole) = s.tops()
+    let a = s.list.tick(dt, whole - at.list.h)
+    let b = s.side.tick(dt, s.text_h() - at.output.h)
+    any || a || b
+}
+
+pub fn State.rest(s: State) -> u64 { if s.list.moves() || s.side.moves() { 8 } else { tang.app.LONG } }
+
+// The input.
+
+@derive(Copy, Eq)
+enum Does { Text, Leave, Copy, Up, Down, More, Less, Top, Bottom }
+
+const KEYS: [tang.keys.Key<Does>; 9] = [
+    tang.keys.Key { on: "↵", text: "Select notification text", does: .Text },
+    tang.keys.Key { on: "esc", text: "Deselect notification text", does: .Leave },
+    tang.keys.Key { on: "j", text: "Copy notification content", does: .Copy },
+    tang.keys.Key { on: "c", text: "Go one notification up or scroll up", does: .Up },
+    tang.keys.Key { on: "t", text: "Go one notification down or scroll down", does: .Down },
+    tang.keys.Key { on: "m", text: "Go 6 notifications down or scroll down more", does: .More },
+    tang.keys.Key { on: "v", text: "Go 6 notifications up or scroll up more", does: .Less },
+    tang.keys.Key { on: "↖", text: "", does: .Top },
+    tang.keys.Key { on: "↘", text: "", does: .Bottom },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Notifications", KEYS)] }
+
+fn State.copied(s: State) -> Vec<tang.frame.Ask> {
+    let .Some(i) = s.at() else { return [] }
+    let (title, more) = s.rows[i].parts()
+    // Without `say`, which would be the newest one here.
+    if more.is_empty() { return [.Copy { text: title }, tang.frame.say("Copied")] }
+    [.Dialog { dialog: .Copy { choices: [
+        tang.app.Choice { key: "a", label: "All", value: "$title\n\n$more" },
+        tang.app.Choice { key: "t", label: "Title", value: title },
+        tang.app.Choice { key: "s", label: "Subtitle", value: more },
+    ] } }]
+}
+
+fn State.run(mut s: State, does: Does, ch: str, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let i = (s.at() ?? 0).to_i64()
+    match does {
+        .Text => s.in_text = !(s.at() is .None)
+        .Leave => { s.in_text = false; s.side.release("") }
+        .Copy => return s.copied()
+        .Up | .Down | .More | .Less => if s.in_text { s.side.hold(ch) } else {
+            s.pick(i + (match does { .Up => -1i64, .Down => 1, .More => MANY, _ => -MANY }), area)
+        }
+        .Top => if s.in_text { s.side.to(0.0) } else { s.pick(0, area) }
+        .Bottom => if s.in_text { s.side.to(1.0e9) } else { s.pick(s.rows.len().to_i64() - 1, area) }
+    }
+    []
+}
+
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let at = tang.processes.places(area)
+    match ev.kind {
+        .Text { text } => {
+            let out: Vec<tang.frame.Ask> = []
+            for c in text.chars() {
+                let ch = tang.app.letter_of(.Char { ch: c })
+                if tang.keys.find(KEYS, ch) is .Some(does) { out.append_move(s.run(does, ch, area)) }
+            }
+            return out
+        }
+        .Key { key, .. } => {
+            // Space D and Space B come as these.
+            let does: Option<Does> = match key { .Enter => .Some(.Text), .Escape => .Some(.Leave), .Home => .Some(.Top), .End => .Some(.Bottom), .Up => .Some(.Up), .Down => .Some(.Down), _ => .None }
+            if does is .Some(x) {
+                if s.in_text && (x == .Up || x == .Down) { let y = s.side.goal + (if x == .Up { -LINE * 3.0 } else { LINE * 3.0 }); s.side.to(y); return [] }
+                return s.run(x, "", area)
+            }
+        }
+        .KeyUp { key } => s.side.release(std.text.lower(tang.app.letter_of(key)))
+        .Blur => s.side.release("")
+        .Wheel { dy, .. } => if tang.app.inside(at.list, ev.x, ev.y) { s.list.by(dy) } else { s.side.by(dy) }
+        .Down { .. } => {
+            if tang.app.inside(at.output, ev.x, ev.y) { s.in_text = !(s.at() is .None); return [] }
+            if !tang.app.inside(at.list, ev.x, ev.y) { return [] }
+            s.in_text = false
+            let y = ev.y - at.list.y + s.list.y
+            let (tops, _) = s.tops()
+            for i in 0..s.rows.len() { if y >= tops[i] && y < tops[i] + s.rows[i].h() { s.picked = s.rows[i].id } }
+        }
+        _ => {}
+    }
+    []
+}

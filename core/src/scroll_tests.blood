@@ -1,0 +1,34 @@
+namespace tang.scroll_tests
+
+test "a held key gets faster, slows down after it and stays inside" {
+    let s = tang.scroll.Scroll {}
+    s.hold("t")
+    for _ in 0..10 { let _ = s.tick(0.016, 10_000.0) }
+    let first = s.y
+    assert first > 100.0 && s.moves()
+    // Another key does not end it.
+    s.release("c")
+    let _ = s.tick(0.016, 10_000.0)
+    assert s.y > first + 20.0
+    s.release("t")
+    for _ in 0..60 { let _ = s.tick(0.016, 10_000.0) }
+    assert !s.moves()
+    s.hold("v")
+    for _ in 0..100 { let _ = s.tick(0.016, 10_000.0) }
+    assert s.y == 0.0
+}
+
+test "it glides to a goal, also to one behind the end" {
+    let s = tang.scroll.Scroll {}
+    s.to(1.0e9)
+    for _ in 0..200 { let _ = s.tick(0.016, 300.0) }
+    assert s.y == 300.0 && !s.moves()
+    s.reveal(310.0, 20.0, 100.0)
+    assert s.goal == 300.0
+    s.reveal(100.0, 20.0, 100.0)
+    assert s.goal == 100.0
+    s.reveal(190.0, 20.0, 100.0)
+    assert s.goal == 110.0
+    s.center(500.0, 20.0, 100.0)
+    assert s.goal == 460.0
+}
