@@ -62,11 +62,15 @@ tools/build.sh
 ```
 
 Some parts use other programs when they are there: `brew install ripgrep` for the search in files, `tmux` for the agents, `ffmpeg` for videos,
-`lc0` and `stockfish` for chess, LibreOffice for the pages of Office files.
+`lc0` and `stockfish` for chess, LibreOffice for the pages of Office files,
+`yt-dlp` to save videos of the feeds and their words.
 
 Chess against Maia needs its networks, `maia-1100.pb.gz` to `maia-1900.pb.gz`, in `~/.config/tang/chess/`. Without them Stockfish plays.
 
 Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an explanation of each beside it.
+
+For Google Calendar make a client of the type Desktop in the Google Cloud console and run `tools/google-login.py client.json` once. The login is kept
+in the keychain.
 
 ## Keys
 
@@ -103,7 +107,7 @@ Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an e
 ## How it works
 
 - **The state is pure.** Each app is a struct and a function from a key to a new state, without files or network. That is why
-  about 300 tests need no window.
+  over 400 tests need no window.
 - **The main loop never waits.** Decoding, searching, mail and coloring are on threads. An idle window needs no CPU.
 - **C only where macOS wants it.** `native` has the bridge to PDFKit, WebKit, QuickLook and the sound, and tree-sitter.
 
