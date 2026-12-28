@@ -149,7 +149,8 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Saved { path } => s.saved(path)
         .Help => s.open_help()
         .TextHelp => { s.open_help(); s.top.of_text = true }
-        .Window { key } => if tang.keys.find(WINDOW, key) is .Some(does) { s.in_window(does) }
+        // Beside the settings is their explanation, not another pane.
+        .Window { key } => if key == "w" && s.program() == .Editor && s.apps.editor.has_guide() && s.apps.editor.pages.is_empty() { s.apps.editor.in_guide = !s.apps.editor.in_guide } else if tang.keys.find(WINDOW, key) is .Some(does) { s.in_window(does) }
         .Quit => s.wishes.push(.Quit)
     }
 }

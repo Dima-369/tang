@@ -193,3 +193,36 @@ test "wrong settings are not saved, the cursor goes to the first error" {
     // Without the zero it is the text of the disk again, but an edited one.
     assert s.apps.editor.jobs.len() == 1
 }
+
+test "beside the settings is the explanation, w goes there and enter takes one over" {
+    let s = app()
+    let path = tang.settings.path("/home")
+    s.do_ask(.Edit { path: path.clone() })
+    answer(mut s, path, "[look]\nmode = \"dark\"\n", 1)
+    let _ = s.tick(1_000_000_000, 0.016)
+    assert s.apps.editor.has_guide() && s.panes.len() == 1
+    text(mut s, "w")
+    assert s.apps.editor.in_guide
+    // Nothing is typed there.
+    text(mut s, "x")
+    text(mut s, "o")
+    let .Some(g) = s.apps.editor.find(tang.settings.GUIDE) else { assert false; return }
+    assert content(s, g) == tang.settings.docs() && s.apps.editor.unsaved().is_empty()
+    let to = std.text.find(tang.settings.docs(), "tab_width")?
+    s.apps.editor.docs[g].vim.cursor = to
+    key(mut s, .Enter)
+    assert !s.apps.editor.in_guide
+    assert content(s, 0) == "[look]\nmode = \"dark\"\n\n[editor]\ntab_width = 4\n"
+    text(mut s, "ww")
+    assert !s.apps.editor.in_guide
+    let (left, right) = { let p = s.apps.editor.parts(s.app_area(0)); (p[0].1, p[1].1) }
+    s.input(ui.InputEvent { kind: .Down { clicks: 1, button: .Left }, x: right.x + 90.0, y: right.y + 40.0, rect: left, mods: ui.Mods {}, time_ns: 0 })
+    assert s.apps.editor.in_guide
+    text(mut s, "w")
+    // Both go together.
+    s.apps.editor.docs[0].vim.wants.clear()
+    key(mut s, .Escape)
+    key(mut s, .Enter)
+    let _ = s.tick(2_000_000_000, 0.016)
+    assert s.apps.editor.docs.is_empty()
+}

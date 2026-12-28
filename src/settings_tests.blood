@@ -64,3 +64,30 @@ test "the editor gets the place of the error" {
     let .Some((end, _)) = tang.settings.check("[email]\naddress = \"a") else { assert false; return }
     assert end >= 8 && end <= 20
 }
+
+test "the explanation is a file which can be used, with every setting" {
+    let docs = tang.settings.docs()
+    assert tang.settings.check(docs) is .None
+    for part in ["[email]", "[[email.folder]]", "deepl = \"keychain:deepl\"", "# One of auto, light, dark.", "# A whole number from 1 to 16.", "$$USER"] { assert docs.contains(part) }
+    // Without a file everything has the value of the explanation.
+    let (none, fresh) = (tang.settings.parse("", "/home")?, tang.settings.Settings {})
+    assert none.engine == fresh.engine && none.mode == fresh.mode && none.tab_width == fresh.tab_width && none.latitude == fresh.latitude && none.longitude == fresh.longitude
+    assert none.email == fresh.email && none.agents.command == fresh.agents.command
+}
+
+test "a setting is taken over once, in its table" {
+    let docs = tang.settings.docs()
+    let at = std.text.find(docs, "How many spaces") catch { _ => 0 }
+    assert tang.settings.key_at(docs, at) == .Some(("editor", "tab_width"))
+    assert tang.settings.key_at(docs, docs.len()) is .None
+    let (one, value) = tang.settings.with_key("# mine\n", "editor", "tab_width")
+    assert one == "# mine\n\n[editor]\ntab_width = 4\n" && one[value..value + 1] == "4"
+    let (two, _) = tang.settings.with_key("$one\n[look]\nmode = \"dark\"\n", "editor", "tab_width")
+    assert two == "$one\n[look]\nmode = \"dark\"\n"
+    let (three, place) = tang.settings.with_key("[look]\nmode = \"dark\"\n\n[chess]\n", "look", "latitude")
+    assert three == "[look]\nmode = \"dark\"\nlatitude = 40.4168\n\n[chess]\n" && three[place..place + 2] == "40"
+    // A second folder does not have what the first one has.
+    let folders = "[[email.folder]]\nserver = [\"a\"]\npill = \"x\"\n[[email.folder]]\nserver = [\"b\"]\n"
+    let (four, _) = tang.settings.with_key(folders, "email.folder", "pill")
+    assert four.ends_with("server = [\"b\"]\npill = \"\"\n")
+}

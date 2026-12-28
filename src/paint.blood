@@ -833,6 +833,14 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             if s.panes[i].program == .Files { draw_files(mut v, look, d, i) } else if s.has_app(i) {
                 let all = s.pane_rect(i)
                 let title = if s.panes[i].program == .Editor { if s.apps.editor.takes_text() { s.short(s.apps.editor.shown) } else { "No file. Enter on a text in the file explorer edits it." } } else { tang.frame.title(s.panes[i].program) }
+                if s.panes[i].program == .Editor && s.apps.editor.has_guide() {
+                    for (path, at) in s.apps.editor.parts(s.app_area(i)) {
+                        let is_guide = path == tang.settings.GUIDE
+                        let has_keys = i == s.active && is_guide == s.apps.editor.in_guide
+                        write(mut v, look, if is_guide { "All settings, only to read   w other side   ↵ take over" } else { "$title   w all settings   ␣ s save" }, ui.Rect.new(at.x + 4.0, all.y + 10.0, at.w - 4.0, 17.0), if has_keys { WHITE } else { DIM })
+                    }
+                    continue
+                }
                 write(mut v, look, title, ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
             } else {
                 let all = s.pane_rect(i)

@@ -3,50 +3,8 @@
 /// Each version which could be read is kept in `backups` beside it. A value like "keychain:NAME" is read from the keychain.
 namespace tang.settings
 
-pub const TEMPLATE: str = r#"# Settings of tang, with passwords and API keys: keep it out of public repositories.
-# The editor of tang only saves it when everything is right. It is read again then, and every version is kept in ~/.config/tang/backups.
-#
-# Instead of a password you can write "keychain:NAME", after storing it once with:
-#   security add-generic-password -s NAME -a "$USER" -w
-
-[email]
-address = ""
-password = ""
-imap = ""            # like "imap.gmail.com"
-smtp = ""            # like "smtp.gmail.com", only to send. It has to speak TLS from the start (port 465), not STARTTLS (587)
-# user = ""          # when the login is not the address
-# name = ""          # your name in the mails you send
-# imap_port = 993
-# smtp_port = 465
-# thread_senders = [] # mails of these addresses are marked with their whole thread
-# Without folders here all folders of the server are listed. "kind" is inbox, trash, sent, all or folder.
-# [[email.folder]]
-# name = "Inbox"
-# kind = "inbox"
-# server = ["INBOX"] # more than one are shown as one list
-# sync = true        # every 2 minutes, else only while it is shown
-# new = true         # shown by pressing Space T E again
-# pill = ""          # a short text at each mail of this folder
-
-[agents]
-projects = []        # directories, like ["~/Developer/tang"]
-command = "claude"   # started in a new thread
-
-[chess]
-engine = "/opt/homebrew/bin/stockfish"
-
-[look]
-mode = "auto"        # light by day and dark from sunset to sunrise, or always "light" or "dark"
-latitude = 40.4168   # Madrid
-longitude = -3.7038
-
-[editor]
-tab_width = 4
-
-[api_keys]
-# deepl = "keychain:deepl" # the key a in a text translates with it, without one the variable DEEPL_API_KEY counts
-# anthropic = "keychain:anthropic"
-"#
+/// All settings with their explanation are in `src/settings_docs.blood`, the file has only what differs.
+pub const TEMPLATE: str = "# Only what you set yourself. Everything there is stands on the right, w goes there and Enter takes a setting over.\n"
 
 /// `kind` is inbox, trash, sent, all or folder.
 @derive(Eq)
@@ -77,59 +35,63 @@ struct Fault { line: u64, text: str }
 
 /// Reads the tables and remembers everything which is wrong. It never says a value, that could be a password.
 /// `nth` counts the tables of the same name, from 1.
-struct Reader { source: str, doc: toml.Value, table: str = "", nth: u64 = 1, known: Vec<str> = [], faults: Vec<Fault> = [] }
+struct Reader { source: str, doc: toml.Value, table: str = "", nth: u64 = 1, faults: Vec<Fault> = [] }
 
 fn Reader.fault(mut r: Reader, key: str, text: str) {
     r.faults.push(Fault { line: line_of(r.source, r.table, key, r.nth), text: text.clone() })
 }
 
-/// What is under a key of the table, which is known from now on.
-fn Reader.at(mut r: Reader, key: str) -> Option<toml.Value> {
-    r.known.push(key.clone())
+/// What is under a key of the table.
+fn Reader.at(r: Reader, key: str) -> Option<toml.Value> {
     let .Some(t) = r.doc.get_table(r.table) else { return .None }
     t.get(key)
 }
 
 fn Reader.open(mut r: Reader, table: str) {
     r.table = table.clone()
-    r.known.clear()
     if r.doc.get(table) is .Some(v) { if !(v is .Table(_)) { r.fault("", "$table must be a table, [$table]") } }
 }
 
-/// All keys of the table were asked for, so any other one is a typing mistake.
+/// Any other key is a typing mistake.
 fn Reader.close(mut r: Reader) {
     let .Some(t) = r.doc.get_table(r.table) else { return }
+    let known = keys_of(r.table)
+    if r.table == "email" { known.push("folder") }
     if t is .Table(entries) {
-        for e in entries { if !r.known.contains(e.key) { r.fault(e.key, "${e.key} is unknown, there is ${std.text.join(r.known, ", ")}") } }
+        for e in entries { if !known.contains(e.key) { r.fault(e.key, "${e.key} is unknown, there is ${std.text.join(known, ", ")}") } }
     }
 }
 
-fn Reader.text(mut r: Reader, key: str, other: str) -> str {
-    let .Some(v) = r.at(key) else { return other.clone() }
-    if v is .Str(s) { return s.clone() }
-    r.fault(key, "$key must be a text in quotes")
-    other.clone()
+/// What the table of all settings says about a key.
+fn Reader.field(r: Reader, key: str) -> Field { field(r.table, key) ?? Field { table: r.table.clone(), key: key.clone(), kind: .Text, value: "", about: "" } }
+
+fn Reader.text(mut r: Reader, key: str) -> str {
+    let f = r.field(key)
+    let .Some(v) = r.at(key) else { return f.text() }
+    if v is .Str(s) {
+        if f.all.is_empty() || ", ${f.all},".contains(", $s,") { return s.clone() }
+    }
+    r.fault(key, "$key must be ${f.allowed()}")
+    f.text()
 }
 
-fn Reader.one_of(mut r: Reader, key: str, all: Vec<str>) -> str {
-    let s = r.text(key, all[0])
-    if !all.contains(s) { r.fault(key, "$key must be one of ${std.text.join(all, ", ")}") }
-    s
-}
-
-fn Reader.whole(mut r: Reader, key: str, other: i64, least: i64, most: i64) -> i64 {
+fn Reader.whole(mut r: Reader, key: str) -> i64 {
+    let f = r.field(key)
+    let other = std.text.parse_i64(f.value) catch { _ => 0 }
     let .Some(v) = r.at(key) else { return other }
-    if v is .Int(n) { if n >= least && n <= most { return n } }
-    r.fault(key, "$key must be a whole number from $least to $most")
+    if v is .Int(n) { if n >= f.least && n <= f.most { return n } }
+    r.fault(key, "$key must be ${f.allowed()}")
     other
 }
 
 /// Also without a decimal point.
-fn Reader.number(mut r: Reader, key: str, other: f64, most: f64) -> f64 {
+fn Reader.number(mut r: Reader, key: str) -> f64 {
+    let f = r.field(key)
+    let other = std.num.parse_f64(f.value) catch { _ => 0.0 }
     let .Some(v) = r.at(key) else { return other }
     let n: Option<f64> = match v { .Float(x) => .Some(x), .Int(k) => .Some(k.to_f64()), _ => .None }
-    if n is .Some(x) { if x >= -most && x <= most { return x } }
-    r.fault(key, "$key must be a number from -${most.to_i64()} to ${most.to_i64()}")
+    if n is .Some(x) { if x >= -f.most.to_f64() && x <= f.most.to_f64() { return x } }
+    r.fault(key, "$key must be ${f.allowed()}")
     other
 }
 
@@ -140,14 +102,15 @@ fn Reader.texts(mut r: Reader, key: str) -> Vec<str> {
         for x in items { if x is .Str(s) { out.push(s.clone()) } }
         if out.len() == items.len() { return out }
     }
-    r.fault(key, "$key must be a list of texts, like [\"a\", \"b\"]")
+    r.fault(key, "$key must be ${r.field(key).allowed()}")
     []
 }
 
 fn Reader.flag(mut r: Reader, key: str) -> bool {
-    let .Some(v) = r.at(key) else { return false }
+    let f = r.field(key)
+    let .Some(v) = r.at(key) else { return f.value == "true" }
     if v is .Bool(b) { return b }
-    r.fault(key, "$key must be true or false")
+    r.fault(key, "$key must be ${f.allowed()}")
     false
 }
 
@@ -184,8 +147,6 @@ priv fn line_of(source: str, table: str, key: str, nth: u64) -> u64 {
     head
 }
 
-const TABLES: [str; 6] = ["email", "agents", "chess", "look", "editor", "api_keys"]
-
 /// Everything is checked: the types, the ranges, and that each key exists. The error is the first one in the file.
 pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     let r = Reader { source: source.clone(), doc: toml.parse(source)? }
@@ -193,7 +154,7 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
         let names: Vec<str> = []
         for e in entries { names.push(e.key.clone()) }
         let known: Vec<str> = []
-        for t in TABLES { known.push(t.clone()) }
+        for t in TABLES { if !t.name.contains(".") { known.push(t.name.clone()) } }
         for name in names {
             r.table = name.clone()
             if !known.contains(name) { r.fault("", "$name is unknown, there is ${std.text.join(known, ", ")}") }
@@ -202,8 +163,8 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     let s = Settings {}
     r.open("email")
     s.email = Email {
-        address: r.text("address", ""), password: r.text("password", ""), imap: r.text("imap", ""), smtp: r.text("smtp", ""), user: r.text("user", ""), name: r.text("name", "")
-        imap_port: r.whole("imap_port", 993, 1, 65_535).to_u32(), smtp_port: r.whole("smtp_port", 465, 1, 65_535).to_u32(), thread_senders: r.texts("thread_senders")
+        address: r.text("address"), password: r.text("password"), imap: r.text("imap"), smtp: r.text("smtp"), user: r.text("user"), name: r.text("name")
+        imap_port: r.whole("imap_port").to_u32(), smtp_port: r.whole("smtp_port").to_u32(), thread_senders: r.texts("thread_senders")
     }
     let folders = r.tables("folder")
     r.close()
@@ -213,32 +174,34 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
         one.open("email.folder")
         let server = one.texts("server")
         if server.is_empty() { one.fault("server", "server must name at least one folder, like [\"INBOX\"]") }
+        let name = one.text("name")
+        if name.is_empty() && !server.is_empty() { name = server[0].clone() }
         s.email.folders.push(EmailFolder {
-            name: one.text("name", if server.is_empty() { "" } else { server[0].clone() }), kind: one.one_of("kind", ["folder", "inbox", "trash", "sent", "all"])
-            is_synced: one.flag("sync"), is_new: one.flag("new"), pill: one.text("pill", ""), server
+            name, kind: one.text("kind")
+            is_synced: one.flag("sync"), is_new: one.flag("new"), pill: one.text("pill"), server
         })
         one.close()
         for f in one.faults { r.faults.push(Fault { line: f.line, text: "${f.text} in [[email.folder]] ${s.email.folders.len()}" }) }
     }
     r.open("agents")
     for dir in r.texts("projects") { s.agents.projects.push(if dir.starts_with("~/") { "$home${dir[1..dir.len()]}" } else { dir.clone() }) }
-    s.agents.command = r.text("command", "claude")
+    s.agents.command = r.text("command")
     r.close()
     r.open("chess")
-    s.engine = r.text("engine", "/opt/homebrew/bin/stockfish")
+    s.engine = r.text("engine")
     r.close()
     r.open("look")
-    s.mode = r.one_of("mode", ["auto", "light", "dark"])
-    s.latitude = r.number("latitude", 40.4168, 90.0)
-    s.longitude = r.number("longitude", -3.7038, 180.0)
+    s.mode = r.text("mode")
+    s.latitude = r.number("latitude")
+    s.longitude = r.number("longitude")
     r.close()
     r.open("editor")
-    s.tab_width = r.whole("tab_width", 4, 1, 16).to_u64()
+    s.tab_width = r.whole("tab_width").to_u64()
     r.close()
     r.open("api_keys")
-    s.deepl = r.text("deepl", "")
+    s.deepl = r.text("deepl")
     // Their names are free.
-    if r.doc.get_table("api_keys") is .Some(t) { if t is .Table(entries) { for e in entries { let _ = r.text(e.key, "") } } }
+    if r.doc.get_table("api_keys") is .Some(t) { if t is .Table(entries) { for e in entries { let _ = r.text(e.key) } } }
     if !r.faults.is_empty() {
         let first: u64 = 0
         for i in 1..r.faults.len() { if r.faults[i].line < r.faults[first].line { first = i } }

@@ -3,7 +3,7 @@ namespace tang.app
 
 /// The edited file in the pane with its place, also when it has not the keys.
 pub fn App.edited(s: App, i: u64) -> Option<(str, ui.Rect)> {
-    if s.panes[i].program == .Editor && s.apps.editor.takes_text() { return .Some((s.apps.editor.shown.clone(), tang.editor.pane_area(s.app_area(i)))) }
+    if s.panes[i].program == .Editor && s.apps.editor.takes_text() { return .Some(s.apps.editor.parts(s.app_area(i))[0].clone()) }
     if s.panes[i].program != .Files { return .None }
     let path = s.panes[i].files.path()
     if s.apps.editor.find(path) is .None { return .None }
@@ -103,6 +103,9 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
     match ev.kind {
         .Wheel { .. } => {
             for i in 0..s.panes.len() {
+                if s.panes[i].program == .Editor && s.apps.editor.has_guide() {
+                    for (path, area) in s.apps.editor.parts(s.app_area(i)) { if inside(area, ev.x, ev.y) { let _ = s.apps.editor.doc_input(path, ev, area); return true } }
+                }
                 if s.edited(i) is .Some((path, area)) && inside(area, ev.x, ev.y) {
                     let _ = s.apps.editor.doc_input(path, ev, area)
                     return true
@@ -111,6 +114,9 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
             return false
         }
         .Down { .. } => for i in 0..s.panes.len() {
+            if s.panes[i].program == .Editor && s.apps.editor.has_guide() {
+                for (path, area) in s.apps.editor.parts(s.app_area(i)) { if inside(area, ev.x, ev.y) { s.apps.editor.in_guide = path == tang.settings.GUIDE } }
+            }
             if s.edited(i) is .Some((path, area)) && inside(area, ev.x, ev.y) {
                 s.active = i
                 if s.panes[i].program == .Files { s.panes[i].files.in_preview = true }

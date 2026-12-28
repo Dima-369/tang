@@ -88,6 +88,8 @@ pub struct Search {
 }
 
 pub struct Vim {
+    /// Nothing changes the text.
+    pub is_fixed: bool = false
     pub text: tang.editor.buffer.Buffer
     pub cursor: u64 = 0
     pub mode: Mode = .Normal
@@ -254,6 +256,7 @@ pub fn Vim.set_colors(mut v: Vim, move spans: Vec<Span>, known: u64) {
 }
 
 fn Vim.change(mut v: Vim, from: u64, to: u64, text: [u8]) {
+    if v.is_fixed { return }
     if from == to && text.len == 0 { return }
     let change = Change { at: from, removed: v.text.slice(from, to), added: text.len }
     v.put(from, to, text)
@@ -308,6 +311,13 @@ pub fn Vim.show(mut v: Vim, faces: Faces, to: u64) {
     v.go(at)
     v.follow(faces)
     v.slide = 0.0
+}
+
+/// True when it was going to type, which a fixed text does not.
+pub fn Vim.reads_only(mut v: Vim) -> bool {
+    let types = v.mode == .Insert
+    if types { v.to_normal() }
+    types
 }
 
 fn Vim.end_selection(mut v: Vim) { if v.is_visual() { v.to_normal() } }

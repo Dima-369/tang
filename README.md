@@ -24,7 +24,7 @@ It is light by day and dark from sunset to sunrise in Madrid (`[look]` in the se
 
 `I` jumps to a file by its path, `Space T G` finds files below the directory and `Space W F` lines with all of the words, both with ripgrep (`brew install ripgrep`). There `⌘ E` leaves one extension, `⌘ F` the files with a name, `⌘ T` jumps to a file with matches and `⌃ C` has the last searches.
 `R` and `S` move and copy to the directory of the other pane, `Space U` has the last used paths. Replaced files go to the trash.
-Settings are in `~/.config/tang/settings.toml` (`Space H S`), never in this repository. It can be a link, like into private dotfiles. The history is beside it.
+Settings are in `~/.config/tang/settings.toml` (`Space H S`, with all settings explained beside it), never in this repository. It can be a link, like into private dotfiles. The history is beside it.
 
 Enter plays a sound (MP3, M4A, WAV, FLAC, OGG, Opus), Space - opens the player.
 

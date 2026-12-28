@@ -23,8 +23,13 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
   `player`, `transfer`, `hunt` (the searches), `help`, `dialogs` and `window_keys`. All are the namespace `tang.app`.
 - A dialog is a `Layer` (`layer.blood`) with its own field, list and preview. `s.open(...)` puts it above the one which is open, `s.close()` takes only
   that one away, `s.close_all()` all. Answers which come later find their layer by an ID, never by "the open one".
+- The file explorer is also a tab of the agents (Cmd O): `guest.blood` swaps the files of the tab into the pane while it is seen. So ask
+  `App.has_files(i)` whether a pane shows files, `in_file_list()` whether they have the keys and `files_rect(i)` where they are, never `program == .Files`.
+- Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
 - `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
 - The preview of a text and the editor share how rows are placed (`editor/vim.blood`), so Enter and Escape move nothing. A test holds that.
+- The text input: `editor/vim.blood` (state and movements), `vim_keys`, `vim_replace` (Cmd R, the pure part is `core/src/replace.blood`), `vim_menu` (lists over the text),
+  `translate` (DeepL on a thread, tests use `TANG_DEEPL_URL`). What it can not do itself is a `Want`, `host.blood` does it.
 - Spotify: `core/src/spotify.blood` (what plays, the AppleScript) and `spotify_bridge.blood` (the talk with the extension) are pure, `src/spotify_run.blood`
   has the threads, the socket (`native/spotify.m`, port 5077) and the files in `~/.config/tang/spotify`. `spicetify/tang-bridge.js` is installed with
   `just spotify`, also after a change. For tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
@@ -62,7 +67,7 @@ I/O is in `serve` of `src/main.blood`: keep there only one call to a function in
 - Text is measured in `main.blood` with `sh.measure_text`, not while drawing. Mono text needs only one width.
 - At most 256 pictures are on the GPU, 200 of them are thumbnails.
 - Movements glide: `x += (to - x) * (1 - exp(-18 * min(dt, 0.02)))`.
-- Settings: every key is read through `Reader` in `src/settings.blood`. A wrong type, a value out of range or an unknown key is an error with its line, then the last good settings stay. A message never holds a value, it could be a password.
+- Settings: a new key is one `Field` in `src/settings_docs.blood` with its type, default, limits and text. The check of the file and the explanation beside it (Space H S) both come from there. It is read through `Reader` in `src/settings.blood`. A wrong type, a value out of range or an unknown key is an error with its line, then the last good settings stay. A message never holds a value, it could be a password.
 - Each app is drawn in its own group (`group$i` in `paint.draw`), its paints would be lost behind the icons of the bar otherwise.
 - Keys are tables of `tang.keys.Key` (`core/src/keys.blood`): the key, its text for the help and what it does as an enum of the app, `match` over it has the code. Never compare a key by hand when a table can have it, and never write a help text elsewhere. `src/window_keys.blood` has those of the window and after Space.
 - What needs neither the window nor C belongs into `core`, its tests are kept and take no time.

@@ -1,0 +1,142 @@
+/// All settings with their explanations. `parse` checks the file with this table and `docs` is written from it, so what is
+/// shown beside the file is always what counts.
+namespace tang.settings
+
+@derive(Copy, Eq) enum Kind { Text, Texts, Flag, Whole, Number }
+
+/// `value` is what counts without the key, as it is written in the file. `example` is shown instead when that says more.
+/// `all` are the only texts which are allowed.
+struct Field { table: str, key: str, kind: Kind, value: str, about: str, example: str = "", all: str = "", least: i64 = 0, most: i64 = 0 }
+
+struct Table { name: str, about: str }
+
+const TABLES: [Table; 7] = [
+    Table { name: "email", about: "The email app" },
+    Table { name: "email.folder", about: "One folder in the email app, repeat this part for each. Without any all folders of the server are listed" },
+    Table { name: "agents", about: "The agents app" },
+    Table { name: "chess", about: "The chess app" },
+    Table { name: "look", about: "Light and dark" },
+    Table { name: "editor", about: "The text editor" },
+    Table { name: "api_keys", about: "Keys of services, other names are allowed too" },
+]
+
+const FIELDS: [Field; 24] = [
+    Field { table: "email", key: "address", kind: .Text, value: "\"\"", about: "Your address, also the login" },
+    Field { table: "email", key: "password", kind: .Text, value: "\"\"", example: "\"keychain:mail\"", about: "Itself or its name in the keychain" },
+    Field { table: "email", key: "imap", kind: .Text, value: "\"\"", example: "\"imap.gmail.com\"", about: "The server to read" },
+    Field { table: "email", key: "smtp", kind: .Text, value: "\"\"", example: "\"smtp.gmail.com\"", about: "The server to send. It has to speak TLS from the start (port 465), not STARTTLS (587)" },
+    Field { table: "email", key: "user", kind: .Text, value: "\"\"", about: "The login, when it is not the address" },
+    Field { table: "email", key: "name", kind: .Text, value: "\"\"", about: "Your name in the mails you send" },
+    Field { table: "email", key: "imap_port", kind: .Whole, value: "993", least: 1, most: 65_535, about: "The port to read" },
+    Field { table: "email", key: "smtp_port", kind: .Whole, value: "465", least: 1, most: 65_535, about: "The port to send" },
+    Field { table: "email", key: "thread_senders", kind: .Texts, value: "[]", example: "[\"someone@example.org\"]", about: "Mails of these addresses are marked with their whole thread" },
+    Field { table: "email.folder", key: "server", kind: .Texts, value: "[]", example: "[\"INBOX\"]", about: "Its name on the server. Several are shown as one list" },
+    Field { table: "email.folder", key: "name", kind: .Text, value: "\"\"", example: "\"Inbox\"", about: "Its title, without one the name on the server" },
+    Field { table: "email.folder", key: "kind", kind: .Text, value: "\"folder\"", all: "folder, inbox, trash, sent, all", about: "What it is for" },
+    Field { table: "email.folder", key: "sync", kind: .Flag, value: "false", about: "Read again every 2 minutes, else only while it is shown" },
+    Field { table: "email.folder", key: "new", kind: .Flag, value: "false", about: "Shown by Space T E while the email app is open already" },
+    Field { table: "email.folder", key: "pill", kind: .Text, value: "\"\"", about: "A short text at each mail of this folder" },
+    Field { table: "agents", key: "projects", kind: .Texts, value: "[]", example: "[\"~/Developer/tang\"]", about: "Directories which are always in the sidebar, until they are closed there" },
+    Field { table: "agents", key: "command", kind: .Text, value: "\"claude\"", about: "What is started in a new thread" },
+    Field { table: "chess", key: "engine", kind: .Text, value: "\"/opt/homebrew/bin/stockfish\"", about: "The program which computes the moves" },
+    Field { table: "look", key: "mode", kind: .Text, value: "\"auto\"", all: "auto, light, dark", about: "Auto is light by day and dark from sunset to sunrise" },
+    Field { table: "look", key: "latitude", kind: .Number, value: "40.4168", most: 90, about: "Where the sun rises and sets, this is Madrid" },
+    Field { table: "look", key: "longitude", kind: .Number, value: "-3.7038", most: 180, about: "East is positive, west is negative" },
+    Field { table: "editor", key: "tab_width", kind: .Whole, value: "4", least: 1, most: 16, about: "How many spaces a tab is wide" },
+    Field { table: "api_keys", key: "deepl", kind: .Text, value: "\"\"", example: "\"keychain:deepl\"", about: "The key A in a text translates with it. Without one the variable DEEPL_API_KEY counts" },
+    Field { table: "api_keys", key: "anthropic", kind: .Text, value: "\"\"", example: "\"keychain:anthropic\"", about: "Not used yet" },
+]
+
+fn field(table: str, key: str) -> Option<Field> {
+    for f in FIELDS { if f.table == table && f.key == key { return .Some(f.clone()) } }
+    .None
+}
+
+fn keys_of(table: str) -> Vec<str> { [f.key.clone() for f in FIELDS if f.table == table] }
+
+/// A text of `value` without its quotes.
+fn Field.text(f: Field) -> str { if f.value.len() < 2 { "" } else { f.value[1..f.value.len() - 1].clone() } }
+
+/// What is allowed, for the messages and the explanation.
+fn Field.allowed(f: Field) -> str {
+    if !f.all.is_empty() { return "one of ${f.all}" }
+    match f.kind {
+        .Text => "a text in quotes"
+        .Texts => "a list of texts, like [\"a\", \"b\"]"
+        .Flag => "true or false"
+        .Whole => "a whole number from ${f.least} to ${f.most}"
+        .Number => "a number from -${f.most} to ${f.most}"
+    }
+}
+
+priv fn head_of(table: str) -> str { if table == "email.folder" { "[[$table]]" } else { "[$table]" } }
+
+/// The path of the explanations in the editor, no file has it.
+pub const GUIDE: str = "All settings"
+
+/// Everything there is, as a file which could be used itself.
+pub fn docs() -> str {
+    let out = "# Everything there is. On the left is only what you have set.\n# w goes to the other side, Enter takes the setting at the cursor over to the left.\n#\n# Instead of a password \"keychain:NAME\" is allowed, after storing it once with:\n#   security add-generic-password -s NAME -a \"$$USER\" -w\n#\n# Every version of the file is kept in ~/.config/tang/backups.\n"
+    for t in TABLES {
+        out.push("\n# ${t.about}.\n${head_of(t.name)}\n")
+        for f in FIELDS {
+            if f.table != t.name { continue }
+            out.push("\n# ${f.about}.\n")
+            out.push("# ${capital(f.allowed())}${if f.example.is_empty() { "" } else { ", ${f.value} without it" }}.\n")
+            out.push("${f.key} = ${if f.example.is_empty() { f.value } else { f.example }}\n")
+        }
+    }
+    out
+}
+
+priv fn capital(text: str) -> str { "${std.text.ascii_upper_str(text[0..1].clone())}${text[1..text.len()]}" }
+
+/// The table and the key at this place, in a comment the next one below.
+pub fn key_at(source: str, at: u64) -> Option<(str, str)> {
+    let table = ""
+    let from: u64 = 0
+    for l in source.split("\n") {
+        let line = l.trim()
+        let end = from + l.len()
+        if line.starts_with("[") { table = line.replace("[", "").replace("]", "") } else if end >= at && !line.starts_with("#") && !table.is_empty() {
+            if (try std.text.find(line, " = ")) is .Ok(to) { return .Some((table, line[0..to].clone())) }
+        }
+        from = end + 1
+    }
+    .None
+}
+
+/// The file with this key, and where its value begins. It is only written when it is not there yet.
+pub fn with_key(source: str, table: str, key: str) -> (str, u64) {
+    let .Some(f) = field(table, key) else { return (source.clone(), 0) }
+    let line = "$key = ${if f.example.is_empty() { f.value } else { f.example }}"
+    let inside = false
+    // Behind the last line of the table which is not empty.
+    let end: Option<u64> = .None
+    let found: Option<u64> = .None
+    let from: u64 = 0
+    for l in source.split("\n") {
+        let text = l.trim()
+        if text.starts_with("[") {
+            inside = text.starts_with(head_of(table))
+            // Of several folders the last one counts.
+            if inside { found = .None }
+        }
+        if inside && !text.is_empty() {
+            end = .Some(from + l.len())
+            if text.starts_with("$key ") || text.starts_with("$key=") { found = .Some(from + (std.text.find(l, "=") catch { _ => 0 })) }
+        }
+        from += l.len() + 1
+    }
+    if found is .Some(at) {
+        let to = at + 1
+        while to < source.len() && source.byte(to) == ' ' { to += 1 }
+        return (source.clone(), to)
+    }
+    let value = key.len() + 3
+    if end is .Some(at) { return ("${source[0..at]}\n$line${source[at..source.len()]}", at + 1 + value) }
+    let before = source.trim_end().clone()
+    if !before.is_empty() { before.push("\n\n") }
+    before.push("${head_of(table)}\n")
+    ("$before$line\n", before.len() + value)
+}

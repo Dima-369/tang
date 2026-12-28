@@ -8,6 +8,8 @@ const NEVER: u64 = 0xFFFF_FFFF_FFFF_FFFF
 /// Above it a text has no colors, the thread would take too long and too much memory for them.
 const MAX_COLORED: u64 = 12_000_000
 pub const FOOT: f32 = 26.0
+/// Below it there is no room for two texts side by side.
+const NARROW: f32 = 760.0
 
 /// The file on the disk, compared with the one which was read.
 @derive(Copy, Eq, Show) pub enum Side { Same, Changed, Gone }
@@ -41,6 +43,9 @@ pub struct Doc {
     /// The version of the disk is wanted, although there are edits.
     takes_disk: bool = false
 }
+
+/// The explanation of all settings, no file has it.
+pub fn Doc.is_guide(d: Doc) -> bool { d.path == tang.settings.GUIDE }
 
 /// Read and with colors, so that nothing flashes when it takes the place of the preview. Large files get them later.
 pub fn Doc.is_ready(d: Doc, now: u64) -> bool { !d.is_loading && (d.vim.has_colors || d.vim.language.is_empty() || (d.since != 0 && now - d.since > COLORS_NS)) }
@@ -76,6 +81,8 @@ pub struct State {
     pub docs: Vec<Doc> = []
     /// The path of the one in the Text Editor.
     pub shown: str = ""
+    /// The keys are in the explanation beside the settings.
+    pub in_guide: bool = false
     pub pages: Vec<Page> = []
     pub faces: tang.editor.vim.Faces
     /// Asks what to do with the edits before the program ends.
@@ -164,6 +171,41 @@ pub fn State.open_from(mut s: State, path: str, top: u64, hidden: f32) {
 pub fn State.show(mut s: State, path: str) {
     s.open(path)
     s.shown = path.clone()
+    s.in_guide = false
+    if tang.settings.is_path(path) && s.find(tang.settings.GUIDE) is .None {
+        let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(tang.settings.docs())))
+        vim.is_fixed = true
+        vim.language = "toml"
+        s.docs.push(Doc { path: tang.settings.GUIDE.clone(), vim: move vim, is_loading: false })
+    }
+}
+
+/// The settings are open with their explanation at the right.
+pub fn State.has_guide(s: State) -> bool { tang.settings.is_path(s.shown) && !(s.find(s.shown) is .None) && !(s.find(tang.settings.GUIDE) is .None) }
+
+/// The texts in the pane of the Text Editor with their places, the one with the keys comes first.
+pub fn State.parts(s: State, area: ui.Rect) -> Vec<(str, ui.Rect)> {
+    let all = pane_area(area)
+    if !s.has_guide() { return [(s.shown.clone(), all)] }
+    if all.w < NARROW { return [(if s.in_guide { tang.settings.GUIDE.clone() } else { s.shown.clone() }, all)] }
+    let w = std.f32.floor(all.w / 2.0)
+    let left = (s.shown.clone(), ui.Rect.new(all.x, all.y, w - 6.0, all.h))
+    let right = (tang.settings.GUIDE.clone(), ui.Rect.new(all.x + w + 6.0, all.y, all.w - w - 6.0, all.h))
+    if s.in_guide { [right, left] } else { [left, right] }
+}
+
+/// Takes the setting at the cursor of the explanation over into the file.
+priv fn State.take_setting(mut s: State) -> tang.frame.Ask {
+    let (.Some(g), .Some(i)) = (s.find(tang.settings.GUIDE), s.find(s.shown)) else { return tang.frame.fail("The settings are not open") }
+    if s.docs[i].is_loading { return tang.frame.fail("The settings are still read") }
+    let from = s.docs[g].vim.text.text(0, s.docs[g].vim.text.len())
+    let .Some((table, key)) = tang.settings.key_at(from, s.docs[g].vim.cursor) else { return tang.frame.fail("There is no setting below the cursor") }
+    let old = s.docs[i].vim.text.text(0, s.docs[i].vim.text.len())
+    let (text, at) = tang.settings.with_key(old, table, key)
+    if text != old { s.docs[i].vim.set_text(std.bytes.of_str(text)) }
+    s.docs[i].vim.show(s.faces, at)
+    s.in_guide = false
+    tang.frame.say(if text == old { "$key is set already" } else { "Took over $key, Space S saves" })
 }
 
 /// With the cursor at the first of the `words` in this line, the first one is 1.
@@ -192,14 +234,14 @@ priv fn State.close(mut s: State, path: str) {
         let (rows, first) = d.vim.seen(s.faces)
         s.left = .Some((path.clone(), rows[0].from, -first))
     }
-    if s.shown == path { s.shown = "" }
+    if s.shown == path { s.shown = ""; s.in_guide = false }
 }
 
 /// Lets those go which nobody edits, except the ones in `kept`.
 pub fn State.tidy(mut s: State, kept: Vec<str>) {
     let gone: Vec<str> = []
     for d in s.docs {
-        if !d.is_edited() && !d.is_saving && d.question == .Nothing && d.path != s.shown && !kept.contains(d.path) { gone.push(d.path.clone()) }
+        if !d.is_edited() && !d.is_saving && d.question == .Nothing && d.path != s.shown && !kept.contains(d.path) && !(d.is_guide() && s.has_guide()) { gone.push(d.path.clone()) }
     }
     for path in gone { s.close(path) }
 }
@@ -215,7 +257,7 @@ pub fn State.unsaved(s: State) -> Vec<str> {
 /// Where the cursor is in the open files, for the next start.
 pub fn State.cursors(s: State) -> Vec<(str, u64)> {
     let out: Vec<(str, u64)> = []
-    for d in s.docs { out.push((d.path.clone(), if d.is_loading { s.places.get(d.path) ?? 0 } else { d.vim.cursor })) }
+    for d in s.docs { if !d.is_guide() { out.push((d.path.clone(), if d.is_loading { s.places.get(d.path) ?? 0 } else { d.vim.cursor })) } }
     out
 }
 
@@ -247,6 +289,7 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
     if ev.kind is .Key { key: .Enter, repeat: true } && s.docs[i].vim.mode == .Normal { return [] }
     s.docs[i].vim.set_area(s.faces, text_area(area, s.docs[i].side != .Same))
     s.docs[i].vim.input(s.faces, ev)
+    if s.docs[i].vim.is_fixed && s.docs[i].vim.reads_only() { return [tang.frame.say("Only to read, Enter takes the setting over")] }
     let asks: Vec<tang.frame.Ask> = []
     let left: Vec<tang.editor.vim.Want> = []
     for w in std.mem.take(mut s.docs[i].vim.wants) {
@@ -256,17 +299,17 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
             .Window { key } => asks.push(.Window { key: key.clone() })
             .Field { title, line } => s.open_line(title, line.text, line.at, .Panel { path: path.clone() })
             .Link { url } => asks.push(.Open { path: url.clone() })
-            .Enter => if s.docs[i].is_edited() { s.docs[i].question = .Save } else {
+            .Enter => if s.docs[i].is_guide() { let ask = s.take_setting(); return [move ask] } else if s.docs[i].is_edited() { s.docs[i].question = .Save } else {
                 s.close(path)
                 asks.push(tang.frame.say("No changes made"))
                 return asks
             }
-            .Escape => if s.docs[i].is_edited() { s.docs[i].question = .Discard } else {
+            .Escape => if s.docs[i].is_guide() { s.in_guide = false; return asks } else if s.docs[i].is_edited() { s.docs[i].question = .Discard } else {
                 s.close(path)
                 return asks
             }
-            .Disk => if s.docs[i].side == .Same { asks.push(tang.frame.say("${s.docs[i].name()} is the same on disk")) } else { s.docs[i].question = .Disk }
-            .Leader { first, key } => if first.is_empty() && key == "s" { if s.save(i, false) is .Some(ask) { asks.push(move ask) } } else if first == "t" && key == "n" {
+            .Disk => if s.docs[i].is_guide() {} else if s.docs[i].side == .Same { asks.push(tang.frame.say("${s.docs[i].name()} is the same on disk")) } else { s.docs[i].question = .Disk }
+            .Leader { first, key } => if first.is_empty() && key == "s" { if s.save(if s.docs[i].is_guide() { s.find(s.shown) ?? i } else { i }, false) is .Some(ask) { asks.push(move ask) } } else if first == "t" && key == "n" {
                 let text = s.docs[i].vim.selected_text()
                 let language = s.docs[i].vim.language.clone()
                 s.open_copy(text, language, s.docs[i].vim.has_numbers)
@@ -589,8 +632,7 @@ pub fn State.input(mut _s: State, _ev: ui.InputEvent, _area: ui.Rect) -> Vec<tan
 
 /// The pane, the others move in `move_on`.
 pub fn State.tick(mut s: State, _now: u64, _dt: f32, area: ui.Rect) -> bool {
-    let path = s.shown.clone()
-    s.place(path, pane_area(area))
+    for (path, at) in s.parts(area) { s.place(path, at) }
     false
 }
 
@@ -616,7 +658,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
     }
     if now - s.looked_at > LOOK_NS {
         s.looked_at = now
-        for d in s.docs { if !d.is_loading && !d.is_saving { s.jobs.push(.Look { path: d.path.clone() }) } }
+        for d in s.docs { if !d.is_loading && !d.is_saving && !d.is_guide() { s.jobs.push(.Look { path: d.path.clone() }) } }
     }
     any
 }
