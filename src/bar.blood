@@ -1,0 +1,95 @@
+/// The modeline of Kotlin Explorer, but at the top, right below the menu bar of macOS.
+namespace bfiles.bar
+
+pub const H: f32 = 30.0
+priv const GAP: f32 = 24.0
+priv const ICON: f32 = 15.0
+priv const FUCHSIA: u32 = 0xED6AFF
+/// The colors are those of `bfiles.paint`.
+pub const HELP: str = "help D1D5DC"
+pub const KNIGHT: str = "knight D1D5DC"
+
+@derive(Copy, Eq, Show)
+pub enum Item { Sound, Chess, Help, Moon }
+
+/// From the right to the left, as wide as their icons. The sound is at the left.
+pub fn place(item: Item, w: f32) -> ui.Rect {
+    match item {
+        .Moon => ui.Rect.new(w - 28.0, 0.0, 20.0, H)
+        .Help => ui.Rect.new(w - 28.0 - GAP - ICON, 0.0, ICON, H)
+        .Chess => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0, 0.0, ICON, H)
+        .Sound => ui.Rect.new(8.0, 0.0, std.f32.max(w * 0.6, 1.0), H)
+    }
+}
+
+/// The icons take clicks a bit beside them too.
+pub fn hit(x: f32, y: f32, w: f32) -> Option<Item> {
+    if y < 0.0 || y >= H { return .None }
+    for item in [Item.Moon, Item.Help, Item.Chess, Item.Sound] {
+        let at = place(item, w)
+        if x >= at.x - 8.0 && x < at.x + at.w + 8.0 { return .Some(item) }
+    }
+    .None
+}
+
+/// `day` counts from 1970, the first new moon here was on 2022-01-02.
+pub fn moon(day: i64) -> str {
+    let round: f64 = 29.53
+    let days = (day - 18_994).to_f64()
+    let rest = days - (days / round).to_i64().to_f64() * round
+    match (rest / (round / 8.0)).to_i64() { 1 => "🌒", 2 => "🌓", 3 => "🌔", 4 => "🌕", 5 => "🌖", 6 => "🌗", 7 => "🌘", _ => "🌑" }
+}
+
+/// At most `most` characters, the middle is left out.
+pub fn short(name: str, most: u64) -> str {
+    let ends: Vec<u64> = []
+    for i in 0..name.len() + 1 { if std.text.is_char_boundary(name, i) { ends.push(i) } }
+    let n = ends.len() - 1
+    if n <= most { return name.clone() }
+    let left = most / 2
+    "${name[0..ends[left]]}…${name[ends[n - (most - left - 1)]..name.len()]}"
+}
+
+/// The icons at the left, each with its size.
+pub fn sound_icons(p: bfiles.sound.Player) -> Vec<(str, f32)> {
+    let plays = p.state == .Playing
+    let color = if plays { "ED6AFF" } else { "7D8086" }
+    let out: Vec<(str, f32)> = [(if !plays { "circle-pause $color" } else if p.is_quiet { "volume-1 $color" } else { "volume-2 $color" }, 18.0f32)]
+    if p.is_random { out.push(("shuffle $color", 14.0f32)) }
+    if p.loops { out.push(("refresh-cw $color", 16.0f32)) }
+    out
+}
+
+pub fn keys(p: bfiles.sound.Player) -> Vec<str> {
+    let out: Vec<str> = [HELP.clone(), KNIGHT.clone()]
+    for (key, _) in sound_icons(p) { out.push(key.clone()) }
+    out
+}
+
+/// The part below the icons.
+pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.app.App) {
+    bfiles.paint.fill(mut v, look, ui.Rect.new(0.0, H - 1.0, s.w, 1.0), bfiles.paint.RIM)
+    let x: f32 = 8.0
+    for (_, side) in sound_icons(s.sound) { x += side + 6.0 }
+    if !s.sound.path.is_empty() {
+        let name = bfiles.files.last(s.sound.path)
+        let end = std.text.rfind(name, ".") catch { _ => name.len() }
+        let text = "${short(name[0..end].clone(), 45)}   ${bfiles.sound.clock(s.sound.at)} / ${bfiles.sound.clock(s.sound.all)}"
+        bfiles.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, std.f32.max(s.w * 0.6 - x, 1.0), 18.0), if s.sound.state == .Playing { FUCHSIA } else { bfiles.paint.DIM })
+    }
+    let at = place(.Moon, s.w)
+    bfiles.paint.write(mut v, look, moon(s.today), ui.Rect.new(at.x, 6.0, at.w + 6.0, 18.0), bfiles.paint.WHITE)
+}
+
+pub fn draw_icons(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: bfiles.paint.Desk) {
+    let clip = ui.Rect.new(0.0, 0.0, d.app.w, H)
+    let x: f32 = 8.0
+    for (key, side) in sound_icons(d.app.sound) {
+        bfiles.paint.icon(mut v, d, "bar-$key", clip, ui.Rect.new(x, (H - side) / 2.0, side, side), key)
+        x += side + 6.0
+    }
+    for item in [Item.Chess, Item.Help] {
+        let at = place(item, d.app.w)
+        bfiles.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, (H - ICON) / 2.0, ICON, ICON), if item == .Help { HELP } else { KNIGHT })
+    }
+}

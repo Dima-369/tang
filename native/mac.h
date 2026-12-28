@@ -21,6 +21,9 @@ int32_t fx_write_private(const uint8_t *path, uint64_t len, const uint8_t *data,
 // What the keychain has under this name, with the `security` tool. Returns the length, 0 when there is nothing.
 uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap);
 
+// The window without a frame and its three buttons, over the whole screen below the menu bar or over its left half.
+void fx_place_window(int32_t is_half);
+
 int32_t fx_trash(const uint8_t *path, uint64_t len);
 int32_t fx_open(const uint8_t *path, uint64_t len);
 int32_t fx_reveal(const uint8_t *path, uint64_t len);

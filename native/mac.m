@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #import <ImageIO/ImageIO.h>
 #import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #include "mac.h"
@@ -288,5 +289,35 @@ uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap
         if (task.terminationStatus != 0 || n > cap) return 0;
         memcpy(out, bytes, n);
         return n;
+    }
+}
+
+static __weak NSWindow *borderless;
+
+// A window without a frame gets no keys unless it says so. The class of the window can not be changed, AppKit observes it.
+static void allow_keys(SEL name) {
+    Method method = class_getInstanceMethod(NSWindow.class, name);
+    BOOL (*before)(id, SEL) = (BOOL(*)(id, SEL))method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^BOOL(NSWindow *window) {
+        return window == borderless || before(window, name);
+    }));
+}
+
+void fx_place_window(int32_t is_half) {
+    @autoreleasepool {
+        if (!borderless) {
+            for (NSWindow *window in NSApp.windows) if (window.styleMask & NSWindowStyleMaskTitled) { borderless = window; break; }
+            if (!borderless) return;
+            allow_keys(@selector(canBecomeKeyWindow));
+            allow_keys(@selector(canBecomeMainWindow));
+            NSResponder *had_keys = borderless.firstResponder;
+            borderless.styleMask = NSWindowStyleMaskBorderless | NSWindowStyleMaskMiniaturizable;
+            borderless.hasShadow = NO;
+            [borderless makeFirstResponder:had_keys];
+            if (borderless.visible) [borderless makeKeyAndOrderFront:nil];
+        }
+        NSRect at = (borderless.screen ?: NSScreen.mainScreen).visibleFrame;
+        if (is_half) at.size.width = floor(at.size.width / 2);
+        [borderless setFrame:at display:YES];
     }
 }

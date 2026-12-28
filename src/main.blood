@@ -432,9 +432,9 @@ priv fn hear(mut d: bfiles.paint.Desk) -> bool needs { std.sys.Fs, std.sys.Clock
     if code == 1 { return false }
     if code == 2 || code == 3 {
         let state: bfiles.sound.State = if code == 2 { .Playing } else { .Paused }
-        // Only what is seen: the seconds, and each pixel of the bar.
+        // Only what is seen: the seconds at the top, and each pixel of the bar in the dialog.
         let step = if d.app.sound.cover_w > 0.0 { 1_000 } else { std.num.max(std.num.min(all / 600, 1_000), 1) }
-        let moved = d.app.sound.state != state || (d.app.dialog is .Sound && (d.app.sound.at / step != at / step || d.app.sound.at / 1_000 != at / 1_000))
+        let moved = d.app.sound.state != state || d.app.sound.at / 1_000 != at / 1_000 || (d.app.dialog is .Sound && d.app.sound.at / step != at / step)
         d.app.sound.state = state
         d.app.sound.at = at
         d.app.sound.all = all
@@ -470,7 +470,7 @@ priv fn plan_cover(mut d: bfiles.paint.Desk, mut b: Busy, photos: std.sync.Chann
 priv fn need_icon(mut d: bfiles.paint.Desk, mut sh: ui.Window, key: str) needs { ui.WindowHost, bfiles.mac.Pictures } {
     if d.icons.get_cloned_str(key) is .Some(_) { return }
     let is_big = key.starts_with("big ")
-    let made = bfiles.mac.svg(bfiles.icons.svg(if is_big { key[4..key.len()].clone() } else { key.clone() }), if is_big { 72 } else { 48 })
+    let made = bfiles.mac.svg(bfiles.icons.svg(if is_big { key[4..key.len()].clone() } else { key.clone() }, d.app.look.is_light), if is_big { 72 } else { 48 })
     let id = if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }
     d.icons.insert(key.clone(), id)
 }
@@ -491,6 +491,7 @@ priv fn icons_of(mut keys: Vec<str>, p: bfiles.app.Pane, list: ui.Rect, preview:
 
 priv fn need_icons(mut d: bfiles.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, bfiles.mac.Pictures } {
     let keys: Vec<str> = [bfiles.icons.MARK.clone(), bfiles.icons.CORNER_DOC.clone(), bfiles.icons.CORNER_VIDEO.clone()]
+    for key in bfiles.bar.keys(d.app.sound) { keys.push(key.clone()) }
     for i in 0..d.app.panes.len() {
         let (list, preview) = d.app.areas(i)
         icons_of(mut keys, d.app.panes[i], list, preview)
@@ -660,6 +661,8 @@ priv fn fulfil(mut d: bfiles.paint.Desk, mut shells: Vec<ui.terminal.LocalSessio
         for wish in now {
             match wish {
                 .List { pane } => list(mut d.app, pane)
+                .SwitchLook => d.mode.choose(!d.app.look.is_light)
+                .Place { is_half } => bfiles.mac.Mac.place_window(if is_half { 1 } else { 0 })
                 .Trash { paths } => {
                     let failed: u64 = 0
                     for p in paths { if bfiles.mac.Mac.trash(p[0..p.len()]) == 0 { failed += 1 } }
@@ -774,6 +777,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     let sh = ui.Window.open(W, H, "bfiles", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
+    bfiles.mac.Mac.place_window(0)
     let wall = std.time.Timestamp { ns: std.time.wall_ns() }
     let here = std.time.local(wall) catch { _ => std.time.utc(wall) }
     let d = bfiles.paint.Desk {
@@ -826,6 +830,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
         let resized = size.w != d.app.w || size.h != d.app.h
         d.app.w = size.w
         d.app.h = size.h
+        d.app.today = (std.time.wall_ns() / 1_000_000_000 + d.offset) / 86_400
         let now = std.sys.Clock.now()
         // After a rest the first frame is one like all others, else half of a movement would be over in it.
         let dt = if rested { 0.016 } else { std.f32.min((now - before).to_f32() / 1.0e9, 0.05) }
@@ -847,6 +852,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
                 source.error = ""
             }
         }
+        changed = follow_sun(mut d, mut sh, settings) || changed
         changed = serve(mut d, settings, mut sh, mut chess) || changed
         // Not after every key.
         if d.app.is_dirty && now - kept_at > KEEP_NS {
@@ -933,6 +939,21 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     std.sync.Channel.release(move e)
     std.sync.Channel.release(move done)
     0
+}
+
+/// True when the mode has changed.
+priv fn follow_sun(mut d: bfiles.paint.Desk, mut sh: ui.Window, settings: bfiles.settings.Settings) -> bool needs { std.sys.Clock, ui.WindowHost } {
+    let is_night = bfiles.look.is_night(std.time.wall_ns() / 1_000_000_000, settings.latitude, settings.longitude)
+    let is_light = d.mode.is_light(settings.mode, is_night)
+    if is_light == d.app.look.is_light { return false }
+    d.app.look.is_light = is_light
+    let _ = sh.set_theme(if is_light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
+    d.term.set_theme(if is_light { ui.terminal.ThemeKind.Light } else { ui.terminal.ThemeKind.Dark })
+    // They are drawn again in the other colors.
+    for (_, image) in d.icons.entries() { sh.release_image(image) }
+    d.icons.clear()
+    bfiles.chess_serve.show_look(mut d.app.apps.chess, mut sh, d.app.look)
+    true
 }
 
 /// What the apps need from the system, in every round. It must never wait. True when something has to be drawn.

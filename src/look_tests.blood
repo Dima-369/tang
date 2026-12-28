@@ -1,0 +1,39 @@
+namespace bfiles.look_tests
+
+const DAY: i64 = 86_400
+
+/// Minutes after midnight in UTC at which it gets light and dark in Madrid.
+priv fn day_of(day: i64) -> (i64, i64) {
+    let (up, down): (i64, i64) = (0, 0)
+    for k in 1..1440 {
+        let was = bfiles.look.is_night(day * DAY + (k.to_i64() - 1) * 60, 40.4168, -3.7038)
+        let is = bfiles.look.is_night(day * DAY + k.to_i64() * 60, 40.4168, -3.7038)
+        if was && !is { up = k.to_i64() }
+        if !was && is { down = k.to_i64() }
+    }
+    (up, down)
+}
+
+test "sunrise and sunset in Madrid" {
+    // 2026-12-28: 8:37 and 17:56 on the clock, one hour less in UTC.
+    let (up, down) = day_of(20_815)
+    assert (up - 457).abs() <= 3 && (down - 1016).abs() <= 3
+    // 2026-06-21: 6:44 and 21:48, two hours less in UTC.
+    let (early, late) = day_of(20_625)
+    assert (early - 284).abs() <= 3 && (late - 1188).abs() <= 3
+}
+
+test "the choice of the user holds until the sun changes" {
+    let m = bfiles.look.Mode {}
+    assert m.is_light("auto", false) && !m.is_light("dark", false)
+    m.choose(false)
+    assert !m.is_light("auto", false)
+    assert !m.is_light("auto", true)
+    assert m.is_light("auto", false)
+}
+
+test "colors keep their hue and never leave their range" {
+    assert bfiles.look.light(0x262626) == 0xFFFFFF && bfiles.look.light(bfiles.look.ON) == bfiles.look.ON
+    assert bfiles.look.light(0x102030) == 0xCFDFEF
+    assert bfiles.look.light(0x00FF01) == 0x00FF01
+}

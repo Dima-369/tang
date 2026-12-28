@@ -88,6 +88,13 @@ priv fn uploaded(mut sh: ui.Window, text: str, w: u32, h: u32) -> ui.ImageId nee
     sh.upload_image(m.pixels.view_of(), w.to_u64(), h.to_u64())
 }
 
+/// The icons are drawn again in the color of the mode.
+pub fn show_look(mut s: bfiles.chess.State, mut sh: ui.Window, look: bfiles.look.Look) needs { ui.WindowHost } {
+    s.look = look
+    for icon in std.mem.replace(mut s.art.icons, []) { sh.release_image(icon) }
+    s.is_loading = true
+}
+
 /// True while there is more.
 priv fn make_pictures(mut s: bfiles.chess.State, mut sh: ui.Window, until: u64) -> bool needs { std.sys.Clock, ui.WindowHost, bfiles.mac.Pictures } {
     while std.sys.Clock.now() < until {
@@ -100,7 +107,9 @@ priv fn make_pictures(mut s: bfiles.chess.State, mut sh: ui.Window, until: u64) 
             let is_one = bfiles.chess_rules.kind(p) != 0 && bfiles.chess_rules.kind(p) < 7
             s.art.small.push(if is_one { uploaded(mut sh, bfiles.chess_pieces.small_svg(p), 56, 56) } else { ui.ImageId.none() })
         } else if s.art.icons.len() < bfiles.chess.ICONS.len() {
-            s.art.icons.push(uploaded(mut sh, bfiles.chess_pieces.icon_svg(bfiles.chess.ICONS[s.art.icons.len()], "FFFFFF"), 60, 60))
+            let name = bfiles.chess.ICONS[s.art.icons.len()]
+            let color = if s.look.is_light && !bfiles.chess.is_on_color(name) { "000000" } else { "FFFFFF" }
+            s.art.icons.push(uploaded(mut sh, bfiles.chess_pieces.icon_svg(name, color), 60, 60))
         } else if s.art.glow == ui.ImageId.none() {
             s.art.glow = uploaded(mut sh, bfiles.chess_pieces.CHECK_SVG, 100, 100)
             return false
