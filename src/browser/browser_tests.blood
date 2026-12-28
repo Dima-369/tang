@@ -81,3 +81,21 @@ test "the zoom and the dark mode belong to the site, and all of it is kept" {
     next.resume(std.json.decode<Memory>(text)?)
     assert next.tabs[0].label() == "Mine" && next.zoom("https://a.de") == 110 && next.is_light_site("https://a.de") && next.tabs[0].view == 0
 }
+
+test "an arrow scrolls until it is let go, and cmd c asks for the selected text" {
+    let s = State.new()
+    let area = ui.Rect.new(0.0, 0.0, 900.0, 600.0)
+    s.open("http://127.0.0.1/", false)
+    s.wishes.clear()
+    let ev = ui.InputEvent { kind: .Key { key: .Down, repeat: false }, x: 0.0, y: 0.0, rect: area, mods: ui.Mods {}, time_ns: 0 }
+    let _ = s.input(ev, area)
+    assert s.held == "t"
+    ev.kind = .KeyUp { key: .Down }
+    let _ = s.input(ev, area)
+    assert s.held == ""
+    s.wishes.clear()
+    ev.kind = .Key { key: .Char { ch: 'c' }, repeat: false }
+    ev.mods = ui.Mods { cmd: true }
+    let _ = s.input(ev, area)
+    assert s.wishes == [Wish.Script { js: "String(getSelection())", what: .Selected }]
+}
