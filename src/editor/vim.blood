@@ -55,6 +55,8 @@ pub enum Want {
 pub struct Faces { pub text: tang.editor.face.Face, pub mono: tang.editor.face.Face }
 
 priv struct Change { at: u64, removed: Vec<u8>, added: u64 }
+/// `is_exact` for the begin and the end of a paste, both count also when they are on one line.
+@derive(Copy) struct Mark { at: u64, is_exact: bool = false }
 priv struct Step { cursor: u64, rev: u64, changes: Vec<Change> }
 /// An edit for the thread which colors.
 pub struct Splice { pub from: u64, pub to: u64, pub text: Vec<u8> }
@@ -123,7 +125,8 @@ pub struct Vim {
     last_rev: u64 = 0
     undo: Vec<Step> = []
     redo: Vec<Step> = []
-    places: Vec<u64> = []
+    /// Where the text was changed, for the arrows left and right.
+    places: Vec<Mark> = []
     place: Option<u64> = .None
     goal: Option<f32> = .None
     /// It was in the normal mode before, so Escape goes back there.
@@ -267,7 +270,8 @@ priv fn moved(at: u64, from: u64, to: u64, added: u64) -> u64 {
 priv fn Vim.put(mut v: Vim, from: u64, to: u64, text: [u8]) {
     v.text.replace(from, to, text)
     let n = text.len
-    for i in 0..v.places.len() { v.places[i] = moved(v.places[i], from, to, n) }
+    // The end of a paste stays where it is when the next one begins there.
+    for i in 0..v.places.len() { if !(v.places[i].is_exact && v.places[i].at <= from) { v.places[i].at = moved(v.places[i].at, from, to, n) } }
     v.top = std.num.min(moved(v.top, from, to, n), v.text.len())
     if v.syntax != 0 {
         v.spans = shifted(v.spans, Moved { from, to, added: n })
@@ -788,12 +792,43 @@ priv fn Vim.is_same_line(v: Vim, a: u64, z: u64) -> bool {
 }
 
 priv fn Vim.note_place(mut v: Vim) {
+    let n = v.places.len()
+    let is_same = n > 0 && !v.places[n - 1].is_exact && v.is_same_line(v.places[n - 1].at, v.cursor)
+    if is_same { v.places[n - 1].at = v.cursor; v.place = .None } else { v.add_place(Mark { at: v.cursor }) }
+}
+
+/// The begin and the end of a paste, so that arrow left goes back to where the cursor was before it.
+fn Vim.note_paste(mut v: Vim, from: u64) {
+    v.add_place(Mark { at: from, is_exact: true })
+    v.add_place(Mark { at: v.cursor, is_exact: true })
+}
+
+priv fn Vim.add_place(mut v: Vim, m: Mark) {
     v.place = .None
     let n = v.places.len()
-    if n > 0 && v.is_same_line(v.places[n - 1], v.cursor) { v.places[n - 1] = v.cursor } else {
-        v.places.push(v.cursor)
-        if n + 1 > MAX_PLACES { let _ = try v.places.remove(0) }
-    }
+    if n > 0 && v.places[n - 1].at == m.at { v.places[n - 1].is_exact = v.places[n - 1].is_exact || m.is_exact; return }
+    v.places.push(m)
+    if n + 1 > MAX_PLACES { let _ = try v.places.remove(0) }
+}
+
+/// Those of the last time, to keep them.
+fn Vim.changes(v: Vim) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for m in v.places { out.push(m.at) }
+    out
+}
+
+/// Those of the last time. The file can be another one by now.
+fn Vim.put_places(mut v: Vim, all: Vec<u64>) {
+    v.places = []
+    for at in all { v.places.push(Mark { at: v.whole_letter(at) }) }
+}
+
+/// The begin of the letter at a place from outside.
+priv fn Vim.whole_letter(v: Vim, to: u64) -> u64 {
+    let at = std.num.min(to, v.text.len())
+    while at > 0 && at < v.text.len() && (v.text.byte(at) & 0xC0) == 0x80 { at -= 1 }
+    at
 }
 
 priv fn Vim.go_to_change(mut v: Vim, forward: bool) {
@@ -808,11 +843,14 @@ priv fn Vim.go_to_change(mut v: Vim, forward: bool) {
             k -= 1
         }
         if k >= n { return }
-        if !v.is_same_line(v.places[k], from) { break }
+        let m = v.places[k]
+        // After typing and Escape the cursor is one before the newest place, which would only move it by one.
+        let is_newest = v.place is .None && k + 1 == n
+        if !v.is_same_line(m.at, from) || m.is_exact && m.at != from && !is_newest { break }
     }
     v.place = .Some(k)
     v.end_selection()
-    v.go(v.places[k])
+    v.go(v.places[k].at)
 }
 
 priv fn Vim.letter(mut v: Vim, faces: Faces, ch: str) {
@@ -1002,6 +1040,9 @@ priv fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
         .NextPane => v.wants.push(.Window { key: "w" })
         .OtherPane => v.wants.push(.Window { key: "W" })
         .Spotify => v.wants.push(.Window { key: "-" })
+        .Single => v.wants.push(.Window { key: "1" })
+        .Open => v.wants.push(.Window { key: "2" })
+        .Half => v.wants.push(.Window { key: "4" })
     }
 }
 

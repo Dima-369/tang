@@ -22,6 +22,10 @@ pub struct Place {
 @derive(std.Json)
 pub struct Spot { path: str, cursor: u64 }
 
+/// Where a file was changed.
+@derive(std.Json)
+pub struct Changed { path: str, places: Vec<u64> }
+
 /// A mail which is written and not sent.
 @derive(std.Json)
 pub struct Draft {
@@ -51,6 +55,7 @@ pub struct Session {
     @std.Json(default: true) site: str,
     @std.Json(default: true) site_login: str,
     @std.Json(default: true) cursors: Vec<Spot>,
+    @std.Json(default: true) changed: Vec<Changed>,
     @std.Json(default: true) mail_folder: str,
     @std.Json(default: true) mail: str,
     @std.Json(default: true) mail_preview: bool,
@@ -82,10 +87,12 @@ pub fn of(s: tang.app.App, mode: tang.look.Mode) -> Session {
     for p in s.ring { ring.push(name_of(p)) }
     let cursors: Vec<Spot> = []
     for (path, cursor) in s.apps.editor.cursors() { cursors.push(Spot { path: path.clone(), cursor }) }
+    let changed: Vec<Changed> = []
+    for (path, places) in s.apps.editor.changes() { changed.push(Changed { path: path.clone(), places: places.clone() }) }
     let m = s.apps.mail.place_of()
     Session {
         panes, active: s.active, is_half: s.is_half, ring, marked: s.apps.files.marked.clone(), is_light: mode.chosen, was_night: mode.was_night
-        edited: s.apps.editor.shown.clone(), site: s.apps.sites.shown.clone(), site_login: s.apps.sites.shown_login.clone(), cursors, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, draft: draft_of(s.apps.mail)
+        edited: s.apps.editor.shown.clone(), site: s.apps.sites.shown.clone(), site_login: s.apps.sites.shown_login.clone(), cursors, changed, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, draft: draft_of(s.apps.mail)
     }
 }
 
@@ -127,6 +134,7 @@ pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
     mode.chosen = x.is_light
     mode.was_night = x.was_night
     for c in x.cursors { s.apps.editor.put_cursor(c.path, c.cursor) }
+    for c in x.changed { s.apps.editor.put_changes(c.path, c.places) }
     if !x.edited.is_empty() { s.apps.editor.show(x.edited) }
     s.apps.mail.resume(tang.mail.Last { folder: x.mail_folder.clone(), mail: x.mail.clone(), in_preview: x.mail_preview })
     if x.draft is .Some(d) {

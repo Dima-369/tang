@@ -562,3 +562,31 @@ test "space h t switches the wrapping, and the cursor stays in sight" {
     keys(mut v, "s<s>ht")
     assert v.wraps && v.left == 0.0 && v.seen(faces()).0.len() > 3
 }
+
+test "arrow left after a paste goes to where the cursor was before it, also on the same line" {
+    let v = of("one two\nthree\nfour")
+    keys(mut v, "nnnk")
+    v.paste(faces(), "12345")
+    assert v.cursor == 8
+    keys(mut v, "<l>")
+    assert v.cursor == 3
+    keys(mut v, "<r>")
+    assert v.cursor == 8
+    keys(mut v, "tdk")
+    v.paste(faces(), "a\nb\n")
+    let end = v.cursor
+    keys(mut v, "<l>")
+    assert v.cursor == 13
+    keys(mut v, "<l>")
+    assert v.cursor == 8
+    keys(mut v, "<r><r>")
+    assert v.cursor == end
+    // Two at once: each has its own place.
+    let w = of("")
+    w.paste(faces(), "ab")
+    w.paste(faces(), "cd")
+    keys(mut w, "<l>")
+    assert w.cursor == 2
+    keys(mut w, "<l>")
+    assert w.cursor == 0
+}

@@ -242,3 +242,44 @@ test "w stays in the settings, W goes to the next pane" {
     text(mut s, "W")
     assert s.active == 1 && s.apps.editor.in_guide
 }
+
+test "the arrows know the changes of a file which was closed, but not those which were thrown away" {
+    let s = app()
+    key(mut s, .Enter)
+    answer(mut s, "/home/a/one.txt", "a\nb\nc\nd", 1)
+    text(mut s, "uX")
+    key(mut s, .Escape)
+    key(mut s, .Escape)
+    key(mut s, .Enter)
+    let _ = s.tick(1, 0.01)
+    assert s.apps.editor.docs.is_empty() && s.apps.editor.changes().is_empty()
+    // Shorter than it was when it was changed.
+    s.apps.editor.put_changes("/home/a/one.txt", [2, 90])
+    key(mut s, .Enter)
+    answer(mut s, "/home/a/one.txt", "a\nb\nc\nd", 1)
+    key(mut s, .Left)
+    assert s.apps.editor.docs[0].vim.cursor == 7
+    key(mut s, .Left)
+    assert s.apps.editor.docs[0].vim.cursor == 2
+    key(mut s, .Right)
+    assert s.apps.editor.docs[0].vim.cursor == 7
+}
+
+test "1, 2 and 4 are for the panes beside the settings, not behind a text over everything" {
+    let s = app()
+    let path = tang.settings.path("/home")
+    s.do_ask(.Edit { path: path.clone() })
+    answer(mut s, path, "[look]\nmode = \"dark\"\n", 1)
+    let _ = s.tick(1_000_000_000, 0.016)
+    text(mut s, "2")
+    assert s.panes.len() == 2
+    s.active = 0
+    text(mut s, "4")
+    assert s.is_half
+    text(mut s, "w")
+    text(mut s, "1")
+    assert s.panes.len() == 1 && content(s, 0) == "[look]\nmode = \"dark\"\n"
+    s.apps.editor.open_shown("x", "y", "z", 0)
+    text(mut s, "2")
+    assert s.panes.len() == 1
+}

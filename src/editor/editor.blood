@@ -12,6 +12,8 @@ const MAX_COLORED: u64 = 12_000_000
 pub const FOOT: f32 = 26.0
 /// Below it there is no room for two texts side by side.
 const NARROW: f32 = 760.0
+/// So many files keep where they were changed.
+const MAX_CHANGED: u64 = 50
 
 /// The file on the disk, compared with the one which was read.
 @derive(Copy, Eq, Show) pub enum Side { Same, Changed, Gone }
@@ -104,6 +106,8 @@ pub struct State {
     pub asks: Vec<tang.frame.Ask> = []
     /// Where the cursor was, by the path.
     places: std.Map<str, u64> = std.Map.new<str, u64>()
+    /// Where the closed files were changed, for the arrows left and right. The one which was closed last is the last.
+    changed: Vec<(str, Vec<u64>)> = []
     /// The one which was closed last, with its first row on the screen and how much of it was hidden.
     pub left: Option<(str, u64, f32)> = .None
     looked_at: u64 = 0
@@ -250,6 +254,8 @@ priv fn State.close(mut s: State, path: str) {
     let .Ok(d) = try s.docs.remove(i) else { return }
     if d.vim.syntax != 0 { s.closed.push(d.vim.syntax) }
     if !d.is_loading { s.places.insert(path.clone(), d.vim.cursor) }
+    // Edits which were thrown away have no place in the file.
+    if !d.is_loading && !d.is_edited() { s.put_changes(path, d.vim.changes()) }
     if !d.is_loading {
         let (rows, first) = d.vim.seen(s.faces)
         s.left = .Some((path.clone(), rows[0].from, -first))
@@ -279,6 +285,20 @@ pub fn State.cursors(s: State) -> Vec<(str, u64)> {
     let out: Vec<(str, u64)> = []
     for d in s.docs { if !d.is_guide() { out.push((d.path.clone(), if d.is_loading { s.places.get(d.path) ?? 0 } else { d.vim.cursor })) } }
     out
+}
+
+/// Where the files were changed, for the next start.
+pub fn State.changes(s: State) -> Vec<(str, Vec<u64>)> {
+    let out: Vec<(str, Vec<u64>)> = []
+    for (path, all) in s.changed { if s.find(path) is .None { out.push((path.clone(), all.clone())) } }
+    for d in s.docs { if !d.is_guide() && !d.is_loading && !d.vim.places.is_empty() { out.push((d.path.clone(), d.vim.changes())) } }
+    out
+}
+
+pub fn State.put_changes(mut s: State, path: str, all: Vec<u64>) {
+    for i in 0..s.changed.len() { if s.changed[i].0 == path { let _ = s.changed.try_remove(i); break } }
+    if !all.is_empty() { s.changed.push((path.clone(), all.clone())) }
+    if s.changed.len() > MAX_CHANGED { let _ = s.changed.try_remove(0) }
 }
 
 pub fn State.put_cursor(mut s: State, path: str, at: u64) { s.places.insert(path.clone(), at) }
@@ -473,6 +493,7 @@ priv fn State.loaded(mut s: State, path: str, move file: tang.editor.disk.Loaded
         let is_small = file.text.len() <= MAX_COLORED
         s.docs[i].vim = tang.editor.vim.Vim.of(move file.text)
         s.docs[i].vim.has_numbers = true
+        for (of, all) in s.changed { if of == path { s.docs[i].vim.put_places(all) } }
         if is_small { s.docs[i].vim.language = language }
         let at = s.places.get(path) ?? 0
         let from = s.docs[i].from
@@ -623,7 +644,8 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
         match want {
             .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
             .Help => asks.push(.TextHelp)
-            .Window { key } => asks.push(.Window { key: key.clone() })
+            // The panes are behind it.
+            .Window { key } => if !"124".contains(key) { asks.push(.Window { key: key.clone() }) }
             .Field { title, line } => { s.open_line(title, line.text, line.at, .Panel { path: "" }); return asks }
             .Link { url } => asks.push(.Open { path: url.clone() })
             .Enter => {
