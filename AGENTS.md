@@ -53,13 +53,14 @@ its tests are beside it.
   `translate` (DeepL on a thread, tests use `TANG_DEEPL_URL`). What it can not do itself is a `Want`, `host.blood` does it.
 - The colors: `native/syntax.c` on its own thread, a new language is a file in `native/grammars`, one in `native/tree-sitter/queries`, rules in `syntax_colors.h`
   and a line in `languages` and `language_of`. CSV and TSV have no parser, their columns are counted. Lines in the list of a search are asked for with `listed_parts`.
-- The trail of the cursor is `editor/smear.blood`, with the numbers of Zed. It only draws, the cursor itself is always at its place.
+- The trail of the cursor is `editor/smear.blood`, with the numbers of Kitty or Zed (`cursor_trail` in the settings). It only draws, the cursor itself is always at its place. It is a light veil: a solid one like in Neovide covers the text, the user does not want it.
 - Spotify: `core/src/spotify/spotify.blood` (what plays, the AppleScript) and `bridge.blood` (the talk with the extension) are pure, `src/spotify/run.blood`
   has the threads, the socket (`native/spotify.m`, port 5077) and the files in `~/.config/tang/spotify`. `spicetify/tang-bridge.js` is installed with
   `just spotify`, also after a change. For tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
 - Every field is a `tang.app.Line`. Cmd A, C, X and V are in `window/field.blood` for all of them: a new field of an app has to be named in `Apps.line` and `Apps.put_line`. Draw it with `write_line`.
 - `Z R` crops a picture: `core/src/crop.blood` is the rectangle in pixels of the picture, `window/crop.blood` the keys and the mouse, ImageMagick writes the new file.
-- The cursor of the editor moves like in Neovide (`editor/smear.blood`), with its numbers. The letter below it is drawn above the trail.
+- `z v` trims (`window/trim.blood`, `core/src/trim.blood`). `native/video.m` gives single frames from macOS, reads on without jumps while it plays, and asks ffmpeg for what macOS can not read. Only one thread may use it.
+- What is painted after a child group (`cut`, `picture`) is not seen, so paint first and then the pictures.
 - The browser: `browser/browser.blood` is pure (tabs, keys, history), `run.blood` has the pages, `native/web.m` the views of WebKit and `native/web/page.js`
 - A site of Space F with a `login` has cookies of its own (`store_of` in `native/web.m`). The store follows from the name, so another way to make it would log everybody out. Tabs opened from such a page keep its login.
 - The size of the window is `w.vp()`. `w.draft.vp()` is that of the last drawing and stays wrong after the start.

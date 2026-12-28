@@ -246,3 +246,52 @@ priv fn draw_part(mut v: ui.View<tang.app.Msg>, h: tang.crop.Handle, left: f32, 
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - half, from, w, to - from), fill: color })
     }
 }
+
+/// The video which is trimmed: what is seen now between the pictures 0.1 s before and after it, and the time below. Green is
+/// what stays, the filled circle is the edge which the keys move.
+fn draw_trim(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tang.app.Layer) {
+    let s = d.app
+    let .Trim { path } = l.dialog else { return }
+    let (box, at, t) = (s.crop_box(), s.trim_places(), l.trim.clone())
+    over_all(mut v, look, box) { mut v =>
+        write(mut v, look, s.short(path), ui.Rect.new(box.x + 12.0, box.y + 12.0, box.w - 24.0, 20.0), WHITE, TITLE)
+        draw_foot(mut v, look, box, [("h n", "0.1 s"), ("c t", "1 s"), ("⇥", "start or end"), ("␣", if t.plays() { "pause" } else { "play" }), ("⌫", "reset"), ("↵", "trim")])
+        if !t.is_ready() {
+            write(mut v, look, "Loading ...", ui.Rect.new(at.frames.x, at.frames.y + at.frames.h / 2.0 - 10.0, at.frames.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
+            return
+        }
+        write(mut v, look, t.status(), ui.Rect.new(at.time.x, at.time.y + 32.0, at.time.w, 20.0), INK, ui.Font { size_pt: 13.0, align: .Center })
+        let w = (at.frames.w - 4.0) / 3.0
+        fill(mut v, look, at.frames, 0xD1D5DC, 0.0)
+        for i: f32 in [0.0f32, 1.0, 2.0] { fill_exact(mut v, ui.Rect.new(at.frames.x + i * (w + 2.0), at.frames.y, w, at.frames.h), 0x000000) }
+        // Before the pictures, what is painted after a group of its own is not seen.
+        draw_time(mut v, t, at.time)
+        for (i, key) in [(0.0f32, d.film.before.clone()), (1.0f32, d.film.now.clone()), (2.0f32, d.film.after.clone())] {
+            let room = ui.Rect.new(at.frames.x + i * (w + 2.0), at.frames.y, w, at.frames.h)
+            let .Some(p) = d.frames.get(key) else { continue }
+            if p.is_broken() { continue }
+            // It fills its room, what is too much is cut off on both sides.
+            let by = std.f32.max(room.w / p.w.to_f32(), room.h / p.h.to_f32())
+            let (pw, ph) = (p.w.to_f32() * by, p.h.to_f32() * by)
+            picture(mut v, "frame${i.to_u64()}", room, ui.Rect.new(room.x + (room.w - pw) / 2.0, room.y + (room.h - ph) / 2.0, pw, ph), p.image)
+        }
+    }
+}
+
+priv fn time_x(t: tang.trim.Trim, at: ui.Rect, ms: u64) -> f32 { at.x + (ms.to_f64() / t.length.to_f64()).to_f32() * at.w }
+
+priv fn draw_time(mut v: ui.View<tang.app.Msg>, t: tang.trim.Trim, at: ui.Rect) {
+    let (from, to, mid) = (time_x(t, at, t.start), time_x(t, at, t.end), at.y + at.h / 2.0)
+    fill_exact(mut v, at, 0x4B5563, 6.0)
+    fill_exact(mut v, ui.Rect.new(from, at.y, std.f32.max(to - from, 4.0), at.h), 0x22C55E, 6.0)
+    let white = ui.Color.from_rgb(0xFFFFFF, 1.0)
+    let chosen = if t.is_end { to } else { from }
+    for x in [from, to] {
+        if x == chosen && !t.plays() { continue }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 8.0, mid - 8.0, 16.0, 16.0), fill: ui.Color.clear(), radius: 8.0, border_w: 2.5, border_color: white })
+    }
+    if t.plays() { fill_exact(mut v, ui.Rect.new(time_x(t, at, t.at) - 1.5, at.y, 3.0, at.h), 0xFFFFFF) } else {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(chosen - 14.0, mid - 14.0, 28.0, 28.0), fill: ui.Color.from_rgb(0x000000, 0.6), radius: 14.0 })
+        fill_exact(mut v, ui.Rect.new(chosen - 11.5, mid - 11.5, 23.0, 23.0), 0xFFFFFF, 11.5)
+    }
+}

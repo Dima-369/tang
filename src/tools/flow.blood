@@ -24,6 +24,8 @@ pub enum After {
     Size
     /// The output is the length of this video, now it is cut.
     Split { path: str }
+    /// Then `temp` is the video, `ms` long, until then it is made.
+    Trimmed { from: str, temp: str, to: str, ms: u64 }
     /// The lines of the output are directories to pick one from.
     PickDirectory
     /// Asks whether this file is still needed.
@@ -61,6 +63,21 @@ fn App.flow_task(mut s: App) {
     s.task = .Some(Task { title: "${f.plan.what}...", lines: [s.short(f.plan.dir)], since: s.now })
 }
 
+/// The file which is made by the newest flow and its length, when it trims.
+pub fn App.trim_runs(s: App) -> Option<(str, u64)> {
+    if s.flows.is_empty() { return .None }
+    if s.flows[s.flows.len() - 1].plan.after is .Trimmed { temp, ms, .. } { .Some((temp.clone(), ms)) } else { .None }
+}
+
+/// How far the video is which is trimmed, for the box at the bottom.
+pub fn App.trim_progress(mut s: App, percent: u64) {
+    if s.is_building || s.flows.is_empty() { return }
+    let f = s.flows[s.flows.len() - 1]
+    if !(f.plan.after is .Trimmed { .. }) { return }
+    let lines: Vec<str> = [s.short(f.plan.dir), "$percent %"]
+    if s.task is .Some(t) { let next = t.clone(); next.lines = lines; s.task = .Some(next) }
+}
+
 /// The answer of a program.
 pub fn App.flow_done(mut s: App, done: tang.tools.Done) {
     match done {
@@ -81,6 +98,7 @@ pub fn App.flow_done(mut s: App, done: tang.tools.Done) {
             let _ = s.flows.try_remove(i)
             s.flow_task()
             let words = "${out.trim()}\n${err.trim()}".trim().clone()
+            if plan.after is .Trimmed { temp, .. } { if code != 0 { s.wishes.push(.Forget { paths: [temp.clone(), progress_of(temp)] }) } }
             if code == 0 { s.go_on(plan, out, words) } else { s.say(if words.is_empty() { "${plan.what} failed" } else { words }, true) }
             // Also after a push which failed, the commit before it is there.
             if plan.after == .Look { s.apps.agents.look_again(plan.dir) }
@@ -101,6 +119,7 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str) {
             s.wishes.push(.ListAll)
         }
         .Show { path } => s.wishes.push(.Show { path: path.clone() })
+        .Trimmed { from, temp, to, .. } => s.wishes.push(.Trimmed { from: from.clone(), temp: temp.clone(), to: to.clone(), title: plan.title.clone() })
         .CopyWord => {
             let word = out.trim().split(" ")[0].clone()
             s.wishes.push(.Copy { text: word.clone() })

@@ -52,10 +52,10 @@ const FILES: [tang.keys.Key<InFiles>; 40] = [
     tang.keys.Key { on: "a", text: "Copy the SHA-256 hash of the file", does: .Hash },
 ]
 
-@derive(Copy, Eq) enum InMenu { Thumbs, Newest, ByExtension, Reveal, Hash, Trashed, Names, Zip, Volumes, Properties, FirstPage, ToSound, SplitVideo, Merge, InZed, ToPicture, CopyPicture, OpenWith, Crop, RotateLeft, RotateRight, Sort }
+@derive(Copy, Eq) enum InMenu { Thumbs, Newest, ByExtension, Reveal, Hash, Trashed, Names, Zip, Volumes, Properties, FirstPage, ToSound, SplitVideo, Trim, Merge, InZed, ToPicture, CopyPicture, OpenWith, Crop, RotateLeft, RotateRight, Sort }
 
 /// The keys of Z. Which of them are there depends on the selected file.
-const MENU: [tang.keys.Key<InMenu>; 22] = [
+const MENU: [tang.keys.Key<InMenu>; 23] = [
     tang.keys.Key { on: "⇥", text: "Cycle left side file thumbnails: No, List, Grid", does: .Thumbs },
     tang.keys.Key { on: "=", text: "Browse to volumes", does: .Volumes },
     tang.keys.Key { on: "b", text: "Select the last modified file", does: .Newest },
@@ -70,6 +70,7 @@ const MENU: [tang.keys.Key<InMenu>; 22] = [
     tang.keys.Key { on: "p", text: "Open first PDF page as a picture", does: .FirstPage },
     tang.keys.Key { on: "i", text: "Show PDF properties", does: .Properties },
     tang.keys.Key { on: "z", text: "Convert to MP3", does: .ToSound },
+    tang.keys.Key { on: "v", text: "Trim video", does: .Trim },
     tang.keys.Key { on: "k", text: "Split into 7s segments", does: .SplitVideo },
     tang.keys.Key { on: "z", text: "Convert to PNG", does: .ToPicture },
     tang.keys.Key { on: "c", text: "Copy the picture to the clipboard", does: .CopyPicture },
@@ -81,7 +82,7 @@ const MENU: [tang.keys.Key<InMenu>; 22] = [
 ]
 
 priv fn InMenu.group(m: InMenu) -> str {
-    match m { .Sort => "View", .Properties | .FirstPage => "PDF", .ToSound => "Sound", .SplitVideo => "Video", .ToPicture | .CopyPicture | .OpenWith | .Crop | .RotateLeft | .RotateRight => "Image", _ => "Actions" }
+    match m { .Sort => "View", .Properties | .FirstPage => "PDF", .ToSound => "Sound", .SplitVideo | .Trim => "Video", .ToPicture | .CopyPicture | .OpenWith | .Crop | .RotateLeft | .RotateRight => "Image", _ => "Actions" }
 }
 
 /// Whether it can be done with the selected file.
@@ -92,7 +93,7 @@ fn Files.offers(f: Files, does: InMenu) -> bool {
         .Hash => has && f.kind() != .Directory
         .Properties | .FirstPage => f.is_pdf()
         .ToSound => f.kind() == .Audio || is_video(f.name())
-        .SplitVideo => is_video(f.name())
+        .SplitVideo | .Trim => is_video(f.name())
         .ToPicture | .CopyPicture | .OpenWith | .Crop | .RotateLeft | .RotateRight => f.kind() == .Photo
         .Thumbs | .Trashed | .Volumes | .Sort => true
     }

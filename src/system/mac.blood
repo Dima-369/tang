@@ -7,6 +7,9 @@ pub shareable extern service Pictures {
     fn facts(path: [u8], mut out: [u8]) -> u64 = "fx_sound_facts"
     fn svg(text: [u8], w: u32, h: u32) -> u64 = "fx_svg"
     fn drawing(which: u32, w: u32, h: u32) -> u64 = "fx_drawing"
+    fn video_length(path: [u8]) -> u64 = "fx_video_length"
+    fn video_frame(path: [u8], ms: u64, edge: u32, is_playing: i32, mut w: u32, mut h: u32) -> u64 = "fx_video_frame"
+    fn video_done() = "fx_video_done"
     fn take(picture: u64, mut out: [u8]) -> i32 = "fx_picture_take"
 }
 
@@ -48,6 +51,14 @@ pub fn picture_of(path: str, edge: u32) -> Option<Made> needs { Pictures } {
     let handle = Pictures.picture(path[0..path.len()], edge, mut w, mut h, mut full_w, mut full_h)
     let made = taken(handle, w, h)?
     .Some(Made { image: made, w: full_w, h: full_h })
+}
+
+/// What a video shows at this time.
+pub fn frame_of(path: str, ms: u64, edge: u32, is_playing: i32) -> Option<image.Image> needs { Pictures } {
+    let w: u32 = 0
+    let h: u32 = 0
+    let handle = Pictures.video_frame(path[0..path.len()], ms, edge, is_playing, mut w, mut h)
+    taken(handle, w, h)
 }
 
 /// The tile, the badges and the bar of the player.

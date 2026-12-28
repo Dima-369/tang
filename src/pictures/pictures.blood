@@ -8,11 +8,13 @@ struct Busy {
     photo: str = ""
     ahead: str = ""
     thumbs: Vec<str> = []
+    /// A frame of a video is read.
+    has_film: bool = false
     /// Until when the pixels of the last picture stay with the thread.
     keeps: bool = false
 }
 
-fn Busy.any(b: Busy) -> bool { !b.photo.is_empty() || !b.ahead.is_empty() || !b.thumbs.is_empty() }
+fn Busy.any(b: Busy) -> bool { !b.photo.is_empty() || !b.ahead.is_empty() || !b.thumbs.is_empty() || b.has_film }
 
 fn Busy.rest(b: Busy) -> u64 { if b.any() { tang.app.SOON } else { tang.app.LONG } }
 
@@ -35,7 +37,7 @@ fn job(f: tang.explorer.Files, i: u64, edge: u32, is_thumb: bool, keep: bool) ->
 
 /// The threads which make the pictures.
 /// Three lanes, so that the picture someone looks at never waits for the small ones.
-linear struct Makers { photos: tang.worker.Lane<tang.photo.Job>, ahead: tang.worker.Lane<tang.photo.Job>, thumbs: tang.worker.Lane<tang.photo.Job>, done: std.sync.Channel<tang.photo.Done> }
+linear struct Makers { photos: tang.worker.Lane<tang.photo.Job>, ahead: tang.worker.Lane<tang.photo.Job>, thumbs: tang.worker.Lane<tang.photo.Job>, films: tang.worker.Lane<tang.photo.Job>, done: std.sync.Channel<tang.photo.Done> }
 
 fn Makers.start() -> Makers needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
     let done = std.sync.Channel.new<tang.photo.Done>(32)
@@ -45,18 +47,22 @@ fn Makers.start() -> Makers needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, 
     photos.add(std.sys.Thread.spawn(photos.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() }))
     ahead.add(std.sys.Thread.spawn(ahead.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() }))
     for _ in 0..2 { thumbs.add(std.sys.Thread.spawn(thumbs.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() })) }
-    Makers { photos: move photos, ahead: move ahead, thumbs: move thumbs, done: move done }
+    let films = tang.worker.Lane.new<tang.photo.Job>(4)
+    films.add(std.sys.Thread.spawn(films.ends(done, 0u8), { move e => tang.photo.film_worker(e.jobs, e.done); e.close() }))
+    Makers { photos: move photos, ahead: move ahead, thumbs: move thumbs, films: move films, done: move done }
 }
 
 fn Makers.stop(move m: Makers) {
-    let Makers { photos, ahead, thumbs, done } = move m
+    let Makers { photos, ahead, thumbs, films, done } = move m
     std.sync.Channel.close(done)
     photos.close()
     ahead.close()
     thumbs.close()
+    films.close()
     photos.stop()
     ahead.stop()
     thumbs.stop()
+    films.stop()
     std.sync.Channel.release(move done)
 }
 
@@ -146,6 +152,15 @@ fn collect(mut d: tang.paint.Desk, mut b: Busy, mut sh: ui.Window, done: std.syn
         let .Ok(x) = move got else { return any }
         any = true
         let key = x.key.clone()
+        if x.film != .No {
+            b.has_film = false
+            if x.film == .Length { d.app.trim_length(x.path, x.length); continue }
+            // Someone has closed it meanwhile.
+            if x.path != d.film.path { continue }
+            if !(x.film is .Side { .. }) && x.made is .Some(_) { d.film.now = key.clone() }
+            d.frames.put(mut sh, key, x)
+            continue
+        }
         if x.facts is .Some(facts) { d.facts.insert(key.clone(), facts.clone()) }
         if x.is_thumb {
             let left: Vec<str> = []
@@ -211,6 +226,44 @@ fn plan_crop(mut d: tang.paint.Desk, mut b: Busy, photos: tang.worker.Lane<tang.
     photos.ask(tang.photo.Job { key: key.clone(), path: path.clone(), edge, is_own: tang.files.is_own_photo(path) })
 }
 
+/// So sharp are the frames of a video.
+const FILM_EDGE: u32 = 1280
+
+fn film_job(key: str, path: str, film: tang.photo.Film) -> tang.photo.Job { tang.photo.Job { key: key.clone(), path: path.clone(), edge: FILM_EDGE, is_own: false, film } }
+
+/// The frame of the video which is trimmed, then the ones beside it. One at a time, so while a key is held the ones between are
+/// left out.
+fn plan_film(mut d: tang.paint.Desk, mut b: Busy, mut sh: ui.Window, films: tang.worker.Lane<tang.photo.Job>) needs { ui.WindowHost } {
+    let layer = d.app.trim_layer()
+    let path = if layer is .Some(l) { if l.dialog is .Trim { path } { path.clone() } else { "" } } else { "" }
+    if path != d.film.path {
+        d.frames.clear(mut sh)
+        d.film = tang.paint.Film { path: path.clone() }
+        films.ask(tang.photo.Job { key: "", path: "", edge: 0, is_own: false, film: .End })
+    }
+    let .Some(l) = layer else { return }
+    if b.has_film { return }
+    let t = l.trim
+    if !t.is_ready() { b.has_film = true; films.ask(film_job("", path, .Length)); return }
+    let ms = t.frame()
+    let now = tang.paint.film_key(path, ms)
+    if d.frames.get(now) is .Some(p) { d.frames.touch(now); if !p.is_broken() { d.film.now = now } } else {
+        b.has_film = true
+        films.ask(film_job(now, path, if t.plays() { tang.photo.Film.Playing { ms } } else { tang.photo.Film.At { ms } }))
+        return
+    }
+    if t.plays() { return }
+    let step = tang.trim.STEP.to_u64()
+    for is_after in [false, true] {
+        let has = if is_after { ms + step <= t.length } else { ms >= step }
+        let beside = if is_after { ms + step } else { ms.saturating_sub(step) }
+        let key = if has { tang.paint.film_key(path, beside) } else { "" }
+        if has && d.frames.get(key) is .None { b.has_film = true; films.ask(film_job(key, path, .Side { ms: beside })); return }
+        d.frames.touch(key)
+        if is_after { d.film.after = key } else { d.film.before = key }
+    }
+}
+
 /// The icons are drawn when they are seen for the first time.
 fn need_icon(mut d: tang.paint.Desk, mut sh: ui.Window, key: str) needs { ui.WindowHost, tang.mac.Pictures } {
     if d.icons.get_cloned_str(key) is .Some(_) { return }
@@ -259,6 +312,7 @@ fn drawn(mut sh: ui.Window, which: u32, w: u32, h: u32) -> ui.ImageId needs { ui
 
 /// After the panes are where they belong: reads what is new to see, and asks for the pictures.
 fn Makers.serve(m: Makers, mut b: Busy, mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
+    plan_film(mut d, mut b, mut sh, m.films)
     plan_crop(mut d, mut b, m.photos)
     plan_cover(mut d, mut b, m.photos)
     plan_spotify(d, mut b, m)

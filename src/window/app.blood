@@ -57,6 +57,10 @@ pub enum Wish {
     Names { dir: str, renames: Vec<(str, str)>, trashes: Vec<str> }
     /// Another line for the sites in the settings.
     AddSite { line: str }
+    /// The original goes to the trash and `temp` takes its place.
+    Trimmed { from: str, temp: str, to: str, title: str }
+    /// Files which tang has made and nobody needs.
+    Forget { paths: Vec<str> }
     /// Ends the work with this key in the process list.
     Kill { key: str }
     Quit
@@ -196,6 +200,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     let k = s.shown(s.active)
     let any = s.apps.files.hold_on(k, now, dt)
     any = s.settle_notes() || any
+    any = s.top.trim.tick(now) || any
     s.settle_explorers()
     for i in 0..s.panes.len() {
         if s.leads_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
@@ -314,9 +319,9 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26, .Sites => 27, .Crop { .. } => 28, .CropRatio => 29 }
+    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26, .Sites => 27, .Crop { .. } => 28, .CropRatio => 29, .Trim { .. } => 30 }
     // The edited text of a pane and each vim dialog are places of their own.
-    (dialog + (if s.edits() { 30 } else { 0 }) + s.apps.editor.pages.len() * 60 + s.below.len() * 6_000, s.leader is .Off, s.program(), s.active)
+    (dialog + (if s.edits() { 40 } else { 0 }) + s.apps.editor.pages.len() * 80 + s.below.len() * 8_000, s.leader is .Off, s.program(), s.active)
 }
 
 /// The release names the key without Shift, so for a sign like the question mark any release has to do.
@@ -408,9 +413,10 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
         .Key { key, .. } => { s.apps.files.mute(); s.key(key, ev.mods) }
         .Down { clicks, .. } => s.down(ev, clicks)
         .Move if s.top.dialog is .Crop { .. } => s.crop_move(ev.x, ev.y)
+        .Move if s.top.trim.is_held => s.trim_seek(ev.x)
         .Move => if s.held_pane() is .Some(p) { s.give_files(p, ev) }
         .Wheel { dy, .. } => s.wheel(ev, dy)
-        .KeyUp { .. } | .Up { .. } | .Cancel | .Blur => { s.top.crop.release(); s.apps.files.released(ev) }
+        .KeyUp { .. } | .Up { .. } | .Cancel | .Blur => { s.top.crop.release(); s.top.trim.is_held = false; s.apps.files.released(ev) }
         _ => {}
     }
 }
@@ -424,7 +430,7 @@ pub const SOON: u64 = 12
 
 /// The longest pause in ms until something of the window or of its apps has to go on.
 pub fn App.rest(s: App) -> u64 {
-    if s.is_moving() { return FRAME }
+    if s.is_moving() || s.top.trim.plays() { return FRAME }
     let hunts = s.top.hunt.is_busy || (s.sees_below() && s.below[s.below.len() - 1].hunt.is_busy)
     if hunts || s.sound.state == .Loading { return SOON }
     let ms = if s.sound.state == .Playing { if s.top.dialog is .Sound { 50 } else { 250 } } else if !s.notes.is_empty() { 200 } else { LONG }

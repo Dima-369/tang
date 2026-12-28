@@ -1,0 +1,95 @@
+/// Z V: trims a video, like in Kotlin Explorer. What is kept is in `core/src/trim.blood`, the frames come from `native/video.m`.
+namespace tang.app
+
+/// ffmpeg writes these as they were, all others become an MP4.
+const TRIM_KINDS: [str; 3] = ["mp4", "mov", "m4v"]
+
+fn trim_help() -> Vec<(str, str)> {
+    [("h n", "Move the start or the end by 0.1 s, also with ← and →"), ("c t", "Move it 1 s later or earlier, also with ↑ and ↓"), ("⇥", "Switch between start and end"), ("␣", "Play or pause, the keys then move in the video"), ("⌫", "The whole video again")
+        ("↵", "Trim, the original goes to the trash")]
+}
+
+/// The layer with the video, also below a small box.
+pub fn App.trim_layer(s: App) -> Option<Layer> {
+    if s.top.dialog is .Trim { .. } { return .Some(s.top.clone()) }
+    if s.top.has_side() || s.below.is_empty() || !(s.below[s.below.len() - 1].dialog is .Trim { .. }) { return .None }
+    .Some(s.below[s.below.len() - 1].clone())
+}
+
+/// The three frames and the line of the time.
+@derive(Copy)
+pub struct TrimPlaces { pub frames: ui.Rect, pub time: ui.Rect }
+
+pub fn App.trim_places(s: App) -> TrimPlaces {
+    let box = s.crop_box()
+    let frames = ui.Rect.new(box.x + 12.0, box.y + 44.0, std.f32.max(box.w - 24.0, 20.0), std.f32.max(box.h - 44.0 - 108.0, 20.0))
+    TrimPlaces { frames, time: ui.Rect.new(frames.x, frames.y + frames.h + 8.0, frames.w, 26.0) }
+}
+
+/// The length was read, 0 when it is no video.
+pub fn App.trim_length(mut s: App, path: str, length: u64) {
+    let .Trim { path: open } = s.top.dialog else { return }
+    if open != path { return }
+    if length == 0 { s.close(); s.say("Could not read the video ${tang.files.last(path)}", true) } else { s.top.trim.begin(length) }
+}
+
+fn App.trim_seek(mut s: App, x: f32) {
+    let at = s.trim_places().time
+    let now = s.now
+    s.top.trim.seek((x - at.x) / at.w, now)
+}
+
+fn App.trim_down(mut s: App, x: f32, y: f32) {
+    if s.top.trim.is_ready() && inside(s.trim_places().time, x, y) { s.top.trim.is_held = true; s.trim_seek(x) }
+}
+
+fn App.trim_letter(mut s: App, ch: str) {
+    if !s.top.trim.is_ready() { return }
+    let now = s.now
+    match ch {
+        "h" => s.top.trim.step(-tang.trim.STEP, now)
+        "n" | "l" => s.top.trim.step(tang.trim.STEP, now)
+        "c" => s.top.trim.step(tang.trim.FAR, now)
+        "t" => s.top.trim.step(-tang.trim.FAR, now)
+        _ => {}
+    }
+}
+
+fn App.trim_key(mut s: App, key: ui.KeyIn) {
+    if !s.top.trim.is_ready() { return }
+    let now = s.now
+    match key {
+        .Left => s.trim_letter("h")
+        .Right => s.trim_letter("n")
+        .Up => s.trim_letter("c")
+        .Down => s.trim_letter("t")
+        .Tab => s.top.trim.switch()
+        .Space => s.top.trim.toggle(now)
+        .Backspace | .Delete => s.top.trim.whole()
+        .Enter => s.save_trim()
+        _ => {}
+    }
+}
+
+fn App.save_trim(mut s: App) {
+    let .Trim { path } = s.top.dialog else { return }
+    let from = path.clone()
+    let t = s.top.trim.clone()
+    if t.kept() == t.length { s.say("Nothing is cut off yet", true); return }
+    let (dir, name) = (tang.files.parent(from) ?? "/", tang.files.last(from))
+    let kind = std.text.lower(tang.files.extension(name))
+    let stays = false
+    for k in TRIM_KINDS { stays = stays || k == kind }
+    let stem = tang.files.stem(name)
+    let to = if stays { name.clone() } else { s.apps.files.all[s.shown(s.active)].files.free_name(stem, "mp4") }
+    // Hidden, so that nobody takes it for the video until it is done.
+    let temp = tang.files.join(dir, ".$stem.trimming.${if stays { kind } else { "mp4" }}")
+    let step: Vec<str> = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", "${tang.trim.seconds(t.start)}", "-t", tang.trim.seconds(t.kept()), "-i", from.clone()]
+    // A video of a phone with 10 bits would be one which QuickTime can not play.
+    for a in ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-progress", progress_of(temp), temp.clone()] { step.push(a.clone()) }
+    s.close()
+    s.start_flow(Plan { what: "Trim $name", title: "Trimmed $to to ${tang.trim.seconds(t.kept())} s", dir: dir.clone(), steps: [step], after: .Trimmed { from, temp, to: tang.files.join(dir, to), ms: t.kept() } })
+}
+
+/// Where ffmpeg writes how far it is.
+pub fn progress_of(temp: str) -> str { "$temp.txt" }

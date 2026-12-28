@@ -45,6 +45,9 @@ pub struct Desk {
     pub thumbs: tang.shelf.Shelf
     /// The pages of the PDFs which are seen.
     pub pages: tang.shelf.Shelf
+    /// The frames of the video which is trimmed.
+    pub frames: tang.shelf.Shelf
+    pub film: Film = Film {}
     pub term: ui.terminal.PaneState
     /// Seconds between the clock on the wall and UTC.
     pub offset: i64 = 0
@@ -54,6 +57,11 @@ pub struct Desk {
     pub mode: tang.look.Mode = tang.look.Mode {}
     pub facts: std.Map<str, tang.sound.Facts> = std.Map.new<str, tang.sound.Facts>()
 }
+
+/// The names of the frames on their shelf, the last ones stay until the next ones are there.
+pub struct Film { pub path: str = "", pub before: str = "", pub now: str = "", pub after: str = "" }
+
+pub fn film_key(path: str, ms: u64) -> str { "$path|$ms" }
 
 /// The drawings of the player.
 @derive(Copy)
@@ -350,6 +358,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
         } else if s.top.has_side() { draw_side(mut v, look, d, s.top, true) } else {
             if s.pages_layer() is .Some(l) { cut(mut v, "choices", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_page_choice(mut v, look, d, l) } }
             if s.crop_layer() is .Some(l) { cut(mut v, "crop", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_crop(mut v, look, d, l) } }
+            if s.trim_layer() is .Some(l) { cut(mut v, "trim", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_trim(mut v, look, d, l) } }
             if s.sees_below() { cut(mut v, "below", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_side(mut v, look, d, s.below[s.below.len() - 1], false) } }
             if is_page_below && is_inside { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
             draw_dialog(mut v, look, s)
@@ -360,7 +369,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
     v.on_input() { move e =>
         match e.kind {
             .Text { .. } | .Key { .. } | .KeyUp { .. } | .Down { .. } | .Up { .. } | .Cancel | .Wheel { .. } | .Blur => ui.Reply<tang.app.Msg>.Send(tang.app.Msg.Input { ev: e.clone() })
-            .Move if s.is_dragging() || s.has_app(s.active) || s.top.dialog is .Crop { .. } => ui.Reply<tang.app.Msg>.Send(tang.app.Msg.Input { ev: e.clone() })
+            .Move if s.is_dragging() || s.has_app(s.active) || s.top.dialog is .Crop { .. } || s.top.trim.is_held => ui.Reply<tang.app.Msg>.Send(tang.app.Msg.Input { ev: e.clone() })
             _ => .Pass
         }
     }

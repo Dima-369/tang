@@ -1,0 +1,111 @@
+/// The part of a video which is kept when it is trimmed, like in Kotlin Explorer. All times are milliseconds.
+namespace tang.trim
+
+/// The keys move by the first one, with up and down by the second one.
+pub const STEP: i64 = 100
+pub const FAR: i64 = 1_000
+/// No video gets shorter than this.
+const LEAST: u64 = 100
+/// While it plays, there are about 30 pictures in a second.
+const FRAME: u64 = 33
+
+pub struct Trim {
+    /// Of the whole video, 0 until it is known.
+    pub length: u64 = 0
+    pub start: u64 = 0
+    pub end: u64 = 0
+    /// What is seen.
+    pub at: u64 = 0
+    /// The keys and the mouse move the end, not the start.
+    pub is_end: bool = false
+    /// It plays since this time of the clock, in nanoseconds, from this place.
+    since: Option<(u64, u64)> = .None
+    /// The mouse is held on the line of the time.
+    pub is_held: bool = false
+}
+
+pub fn Trim.is_ready(t: Trim) -> bool { t.length > 0 }
+pub fn Trim.plays(t: Trim) -> bool { !(t.since is .None) }
+/// How long the new video is.
+pub fn Trim.kept(t: Trim) -> u64 { t.end - t.start }
+
+pub fn Trim.begin(mut t: Trim, length: u64) { t = Trim { length, end: length } }
+
+priv fn moved(from: u64, by: i64, least: u64, most: u64) -> u64 { std.num.min(std.num.max(from.to_i64() + by, least.to_i64()).to_u64(), std.num.max(most, least)) }
+
+/// Moves the start or the end. While it plays only the place in the video, so the part stays.
+pub fn Trim.step(mut t: Trim, by: i64, now: u64) {
+    if t.plays() { let to = moved(t.at, by, t.start, t.end); t.go(to, now); return }
+    let from = if t.is_end { t.end } else { t.start }
+    t.put(moved(from, by, 0, t.length))
+}
+
+priv fn Trim.put(mut t: Trim, to: u64) {
+    if t.length <= LEAST { return }
+    if t.is_end { t.end = std.num.min(std.num.max(to, t.start + LEAST), t.length) } else { t.start = std.num.min(to, t.end - LEAST) }
+    t.at = if t.is_end { t.end } else { t.start }
+}
+
+priv fn Trim.go(mut t: Trim, to: u64, now: u64) {
+    t.at = to
+    t.since = .Some((now, to))
+}
+
+/// The mouse on the line of the time, `part` is from 0 to 1.
+pub fn Trim.seek(mut t: Trim, part: f32, now: u64) {
+    let to = (std.f32.clamp(part, 0.0, 1.0).to_f64() * t.length.to_f64()).to_u64()
+    if t.plays() { t.go(std.num.min(std.num.max(to, t.start), t.end), now) } else { t.put(to) }
+}
+
+pub fn Trim.switch(mut t: Trim) {
+    t.is_end = !t.is_end
+    if !t.plays() { t.at = if t.is_end { t.end } else { t.start } }
+}
+
+pub fn Trim.whole(mut t: Trim) {
+    t.stop()
+    t.start = 0
+    t.end = t.length
+    t.at = 0
+}
+
+pub fn Trim.stop(mut t: Trim) { t.since = .None }
+
+/// At the end only the last tenth is played again, so that the end can be tried.
+pub fn Trim.toggle(mut t: Trim, now: u64) {
+    if t.plays() { t.stop(); return }
+    let from = if t.at + STEP.to_u64() >= t.end { t.end - t.kept() / 10 } else { std.num.max(t.at, t.start) }
+    t.go(from, now)
+}
+
+/// True while it plays. It stops at the end, which is what the keys move then.
+pub fn Trim.tick(mut t: Trim, now: u64) -> bool {
+    let .Some((since, from)) = t.since else { return false }
+    t.at = from + now.saturating_sub(since) / 1_000_000
+    if t.at >= t.end { t.at = t.end; t.is_end = true; t.stop() }
+    true
+}
+
+/// Which picture of the video is needed, so that the same one is not read for every millisecond.
+pub fn Trim.frame(t: Trim) -> u64 {
+    let by = if t.plays() { FRAME } else { STEP.to_u64() }
+    std.num.min((if t.plays() { t.at } else { t.at + by / 2 }) / by * by, t.length)
+}
+
+pub fn seconds(ms: u64) -> str {
+    let part = "${ms % 1000 / 10}"
+    "${ms / 1000}.${if part.len() < 2 { "0" } else { "" }}$part"
+}
+
+/// Everything as it is in the new video, which begins at 0.
+pub fn Trim.status(t: Trim) -> str {
+    let all = seconds(t.kept())
+    "start 0.00s · end ${all}s · frame ${seconds(t.at.saturating_sub(t.start))}s / ${all}s · editing ${if t.is_end { "end" } else { "start" }}${if t.plays() { " · ▶" } else { "" }}"
+}
+
+/// The last `out_time_us` which ffmpeg has written, in percent of `all`.
+pub fn percent(progress: str, all: u64) -> u64 {
+    let out: u64 = 0
+    for l in progress.split("\n") { if l.starts_with("out_time_us=") { out = std.text.parse_u64(l[12..l.len()].trim()) catch { _ => out } } }
+    if all == 0 { 0 } else { std.num.min(out / 10 / all, 100) }
+}

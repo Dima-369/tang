@@ -157,7 +157,7 @@ pub struct Vim {
     pub asked_lines: Vec<u64> = []
     /// Behind the cursor, see `tang.editor.smear`.
     pub smear: tang.editor.smear.Smear = tang.editor.smear.Smear {}
-    pub has_smear: bool = true
+    pub trail: tang.editor.smear.Trail = .Kitty
 }
 
 /// The field of the search, above its list.
@@ -647,12 +647,12 @@ pub fn Vim.cursor_box(v: Vim, faces: Faces, rows: Vec<tang.editor.rows.Row>, fir
 
 priv fn Vim.smear_on(mut v: Vim, faces: Faces, dt: f32) -> bool {
     if v.is_glance { return false }
-    if !v.has_smear { v.smear.rest(); return false }
+    if v.trail == .No { v.smear.rest(); return false }
     let (rows, first) = v.seen(faces)
     let .Some(box) = v.cursor_box(faces, rows, first) else { return v.smear.is_moving }
     let places: Vec<u64> = []
     for r in rows { places.push(r.from) }
-    v.smear.step(box, places, first, ROW, dt)
+    v.smear.step(box, places, first, ROW, dt, v.trail)
 }
 
 /// Nothing moves and nothing is still searched.

@@ -18,7 +18,12 @@ pub struct Job {
     pub is_thumb: bool = false
     /// Keeps all pixels for the next size, while someone zooms.
     pub keep: bool = false
+    pub film: Film = .No
 }
+
+/// What is needed of a video, the times are milliseconds. `Side` is beside the frame which is seen.
+@derive(Copy, Eq)
+pub enum Film { No, Length, At { ms: u64 }, Side { ms: u64 }, Playing { ms: u64 }, End }
 
 pub struct Done {
     pub key: str
@@ -29,6 +34,10 @@ pub struct Done {
     pub made: Option<image.Image> = .None
     pub ms: u64 = 0
     pub facts: Option<tang.sound.Facts> = .None
+    pub path: str = ""
+    pub film: Film = .No
+    /// The answer to `Film.Length`.
+    pub length: u64 = 0
 }
 
 /// The orientation 1 to 8 which the camera wrote into a JPEG.
@@ -193,6 +202,29 @@ priv fn work(job: Job, mut kept: Kept) -> Done needs { std.sys.Fs, std.sys.Clock
     if !job.is_thumb && tang.files.kind_of(job.path) == .Audio { done.facts = tang.sound.read(job.path) }
     done.ms = (std.sys.Clock.now() - began) / 1_000_000
     done
+}
+
+priv fn film(job: Job) -> Done needs { std.sys.Clock, tang.mac.Pictures } {
+    let began = std.sys.Clock.now()
+    let done = Done { key: job.key.clone(), is_thumb: false, path: job.path.clone(), film: job.film }
+    if job.film == .Length { done.length = tang.mac.Pictures.video_length(job.path[0..job.path.len()]); return done }
+    let (ms, is_playing) = match job.film { .At { ms } | .Side { ms } => (ms, 0i32), .Playing { ms } => (ms, 1i32), _ => (0u64, 0i32) }
+    let made = tang.mac.frame_of(job.path, ms, job.edge, is_playing)
+    if move made is .Some(m) {
+        done.w = m.w
+        done.h = m.h
+        done.made = .Some(m)
+    }
+    done.ms = (std.sys.Clock.now() - began) / 1_000_000
+    done
+}
+
+/// Only one of these, a video is read by one thread. Runs until the jobs are closed.
+pub fn film_worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { std.sys.Clock, tang.mac.Pictures } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        if job.film == .End { tang.mac.Pictures.video_done() } else if out.send(film(job)) is .Err(_) { return }
+    }
 }
 
 /// Runs until the jobs are closed.

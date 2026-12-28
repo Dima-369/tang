@@ -160,7 +160,7 @@ pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.top.dialog is .Play { return s.play_place().box }
     if s.top.has_help() { return s.help_box() }
     if s.top.dialog is .Pages { .. } { return s.pages_box() }
-    if s.top.dialog is .Crop { .. } { return s.crop_box() }
+    if s.top.dialog is .Crop { .. } || s.top.dialog is .Trim { .. } { return s.crop_box() }
     if s.top.has_side() { return s.side_areas(s.top).box }
     // The messages of the compiler are long.
     let w = std.f32.min(if s.top.dialog is .Failed { .. } { 1300.0 } else { 560.0 }, s.w - 40.0)
@@ -189,6 +189,7 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
     }
     if s.top.dialog is .Pages { .. } { s.pages_down(x, y, clicks); return }
     if s.top.dialog is .Crop { .. } { s.crop_down(x, y); return }
+    if s.top.dialog is .Trim { .. } { s.trim_down(x, y); return }
     if s.buttons() is .Some((no, yes, _)) {
         if inside(no, x, y) { s.dialog_key(.Escape, ui.Mods {}) } else if inside(yes, x, y) { s.dialog_key(.Enter, ui.Mods {}) }
         return
@@ -227,6 +228,7 @@ fn App.dialog_letter(mut s: App, ch: str) {
         .Menu => { s.menu_letter(ch); return }
         .Crop { .. } => { s.crop_letter(ch); return }
         .CropRatio => { s.take_ratio(ch); return }
+        .Trim { .. } => { s.trim_letter(ch); return }
         .Sites => { s.site_key(ch); return }
         .OpenWith { path } => {
             let from = path.clone()
@@ -284,6 +286,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         return
     }
     if s.top.dialog is .Crop { .. } { s.crop_key(key, mods); return }
+    if s.top.dialog is .Trim { .. } { s.trim_key(key); return }
     if key is .Enter {
         if s.top.dialog is .Sites || s.top.dialog is .CropRatio { return }
         if s.top.dialog is .Sound || s.top.dialog is .Spotify { return }

@@ -1,0 +1,62 @@
+namespace tang.app
+
+priv fn trimming(name: str) -> App {
+    let s = App.new("/home", "/v", "")
+    s.wishes = []
+    s.open(.Trim { path: "/v/$name" })
+    s.trim_length("/v/other.mp4", 5_000)
+    assert !s.top.trim.is_ready()
+    s.trim_length("/v/$name", 20_000)
+    s
+}
+
+test "the keys of the trim dialog" {
+    let s = trimming("a.mp4")
+    for ch in ["c", "c", "n", "h", "t"] { s.dialog_letter(ch) }
+    assert s.top.trim.start == 1_000
+    s.dialog_key(.Tab, ui.Mods {})
+    s.dialog_key(.Left, ui.Mods {})
+    assert s.top.trim.end == 19_900
+    s.dialog_key(.Space, ui.Mods {})
+    assert s.top.trim.plays()
+    let at = s.trim_places().time
+    s.dialog_down(at.x + at.w / 2.0, at.y + 5.0, 1)
+    assert s.top.trim.at == 10_000 && s.top.trim.end == 19_900
+    s.dialog_key(.Backspace, ui.Mods {})
+    assert !s.top.trim.plays() && s.top.trim.kept() == 20_000
+    // The whole video is not written again.
+    s.dialog_key(.Enter, ui.Mods {})
+    assert s.top.dialog is .Trim { .. } && s.flows.is_empty()
+    s.dialog_key(.Escape, ui.Mods {})
+    assert s.top.dialog is .Nothing
+}
+
+test "enter trims into a hidden file, which then takes the place of the video" {
+    let s = trimming("a b.mov")
+    s.dialog_letter("c")
+    s.dialog_key(.Enter, ui.Mods {})
+    assert s.top.dialog is .Nothing && s.flows.len() == 1
+    let .Tool { job } = s.wishes[0] else { assert false; return }
+    let .Run { id, args, .. } = job else { assert false; return }
+    assert args.contains("/v/.a b.trimming.mov") && args.contains("1.00") && args.contains("19.00")
+    s.wishes = []
+    s.flow_done(.Ran { id, code: 0, out: "", err: "" })
+    assert s.wishes == [Wish.Trimmed { from: "/v/a b.mov", temp: "/v/.a b.trimming.mov", to: "/v/a b.mov", title: "Trimmed a b.mov to 19.00 s" }]
+}
+
+test "a failed trim leaves only the original" {
+    let s = trimming("a.webm")
+    s.dialog_letter("c")
+    s.dialog_key(.Enter, ui.Mods {})
+    let id = s.flows[0].id
+    s.wishes = []
+    s.flow_done(.Ran { id, code: 1, out: "", err: "no space" })
+    assert s.wishes == [Wish.Forget { paths: ["/v/.a.trimming.mp4", "/v/.a.trimming.mp4.txt"] }]
+}
+
+test "no video closes the dialog" {
+    let s = App.new("/home", "/v", "")
+    s.open(.Trim { path: "/v/a.mp4" })
+    s.trim_length("/v/a.mp4", 0)
+    assert s.top.dialog is .Nothing && s.notes[0].is_error
+}

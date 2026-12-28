@@ -1,0 +1,49 @@
+namespace tang.trim.tests
+
+const SECOND: u64 = 1_000_000_000
+
+test "the keys move the start or the end, they never cross" {
+    let t = tang.trim.Trim {}
+    t.begin(16_000)
+    t.step(-100, 0)
+    assert t.start == 0 && t.kept() == 16_000
+    t.step(1_000, 0)
+    t.step(100, 0)
+    assert t.start == 1_100 && t.at == 1_100
+    t.switch()
+    assert t.at == 16_000
+    t.step(1_000, 0)
+    t.step(-1_000, 0)
+    assert t.end == 15_000 && t.status() == "start 0.00s · end 13.90s · frame 13.90s / 13.90s · editing end"
+    t.seek(0.0, 0)
+    assert t.end == 1_200 && t.kept() == 100
+    t.whole()
+    assert t.start == 0 && t.end == 16_000 && t.at == 0
+}
+
+test "it plays to the end, then only the last tenth again" {
+    let t = tang.trim.Trim {}
+    t.begin(10_000)
+    t.step(1_000, 0)
+    t.toggle(5 * SECOND)
+    assert t.tick(6 * SECOND) && t.at == 2_000 && t.frame() == 1_980
+    // The part stays when someone jumps.
+    t.step(1_000, 6 * SECOND)
+    t.seek(0.0, 6 * SECOND)
+    assert t.start == 1_000 && t.at == 1_000 && t.plays()
+    assert t.tick(16 * SECOND) && !t.plays() && t.at == 10_000 && t.is_end && !t.tick(17 * SECOND)
+    t.toggle(20 * SECOND)
+    assert t.at == 9_100
+}
+
+test "a picture for each tenth of a second" {
+    let t = tang.trim.Trim {}
+    t.begin(1_234)
+    t.switch()
+    assert t.frame() == 1_200 && tang.trim.seconds(1_234) == "1.23" && tang.trim.seconds(61_050) == "61.05"
+}
+
+test "how far ffmpeg is" {
+    assert tang.trim.percent("frame=1\nout_time_us=N/A\nout_time_us=500000\nprogress=continue\nout_time_us=1500000\n", 3_000) == 50
+    assert tang.trim.percent("", 3_000) == 0 && tang.trim.percent("out_time_us=9000000", 3_000) == 100
+}
