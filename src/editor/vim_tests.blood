@@ -522,3 +522,26 @@ test "Cmd U and Cmd 9 switch the font of this text, also in the panels, and the 
     hit(mut v, .Char { ch: '9' }, true)
     assert !v.is_mono && v.replace.is_open
 }
+
+priv fn click(mut v: tang.editor.vim.Vim, x: f32, shift: bool = false) {
+    let mods = ui.Mods {}
+    mods.shift = shift
+    let at = ui.InputEvent { kind: .Down { clicks: 1, button: .Left }, x: v.area.x + x, y: v.area.y + 5.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods, time_ns: 0 }
+    v.input(faces(), at)
+    v.input(faces(), ui.InputEvent { kind: .Up { button: .Left }, ..at })
+}
+
+test "a click ends the selection, with Shift it takes its end there" {
+    let v = of("eins zwei drei")
+    keys(mut v, "o")
+    hit(mut v, .Char { ch: 'a' }, true)
+    assert v.is_visual()
+    click(mut v, 52.0)
+    assert !v.is_visual() && v.selection() is .None && v.cursor == 5
+    v.mode = .Visual
+    v.anchor = 5
+    click(mut v, 82.0, true)
+    assert v.is_visual() && v.selected_text() == "zwei"
+    click(mut v, 2.0)
+    assert !v.is_visual() && v.cursor == 0
+}

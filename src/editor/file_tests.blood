@@ -226,3 +226,16 @@ test "beside the settings is the explanation, w goes there and enter takes one o
     let _ = s.tick(2_000_000_000, 0.016)
     assert s.apps.editor.docs.is_empty()
 }
+
+test "w stays in the settings, W goes to the next pane" {
+    let s = app()
+    let path = tang.settings.path("/home")
+    s.do_ask(.Edit { path: path.clone() })
+    answer(mut s, path, "[look]\nmode = \"dark\"\n", 1)
+    s.add_pane(.Files, tang.app.Files.new("/d", ""))
+    let _ = s.tick(1_000_000_000, 0.016)
+    text(mut s, "w")
+    assert s.active == 0 && s.apps.editor.in_guide
+    text(mut s, "W")
+    assert s.active == 1 && s.apps.editor.in_guide
+}

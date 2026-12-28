@@ -634,8 +634,8 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
             if v.click_over(faces, ev.y) { return }
             if v.take_bar(faces, ev.x, ev.y) { return }
             let at = v.place_of(faces, ev.x, ev.y)
-            // A click takes the end of the selection there.
-            let extends = v.is_visual() && clicks == 1
+            // A click ends the selection, with Shift it takes its end there.
+            let extends = v.is_visual() && clicks == 1 && ev.mods.shift
             if !extends { if v.is_visual() { v.to_normal() }; v.anchor = at }
             v.go(at)
             v.is_dragging = true
@@ -913,6 +913,7 @@ priv fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
         .NextChange => v.go_to_change(true)
         .Translate => v.open_translate()
         .NextPane => v.wants.push(.Window { key: "w" })
+        .OtherPane => v.wants.push(.Window { key: "W" })
         .Spotify => v.wants.push(.Window { key: "-" })
     }
 }
