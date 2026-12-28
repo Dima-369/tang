@@ -612,7 +612,7 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
                 let has_keys = i == s.active && !f.in_preview
                 cut(mut v, "list$i", list) { mut v => draw_list(mut v, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
                 draw_thumbs(mut v, d, f, "$i", list, false)
-                draw_inside(mut v, d, s.panes[i], "$i", preview)
+                if s.edited(i) is .Some((path, area)) { bfiles.editor.paint.draw_doc(mut v, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, d, s.panes[i], "$i", preview) }
             } else if s.has_app(i) {
                 bfiles.frame.draw(mut v, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.dialog is .Nothing, "app$i")
             } else {
@@ -623,6 +623,7 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
             }
         }
         if s.dialog is .Sound { draw_sound(mut v, d) } else if s.has_side() { draw_side(mut v, d) } else { draw_dialog(mut v, s) }
+        bfiles.editor.paint.draw_pages(mut v, s.apps.editor, s.w, s.h)
         draw_pill(mut v, s)
     }
     v.on_input() { move e =>

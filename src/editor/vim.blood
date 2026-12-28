@@ -43,6 +43,7 @@ priv struct Change { at: u64, removed: Vec<u8>, added: u64 }
 priv struct Step { cursor: u64, rev: u64, changes: Vec<Change> }
 /// An edit for the thread which colors.
 pub struct Splice { pub from: u64, pub to: u64, pub text: Vec<u8> }
+@derive(Copy) pub struct Moved { pub from: u64, pub to: u64, pub added: u64 }
 @derive(Copy) pub struct Span { pub from: u64, pub to: u64, pub style: u8 }
 
 @derive(Eq) pub enum Leader { Off, Waits { first: str } }
@@ -110,15 +111,23 @@ pub struct Vim {
     is_free: bool = false
     /// Where the text is drawn, without the numbers.
     pub area: ui.Rect = ui.Rect.new(0.0, 0.0, 600.0, 400.0)
-    // For the colors, see `host.blood`.
-    pub language: u32 = 0
+    /// For the colors, see `bfiles.editor.host`. Without a language there are none.
+    pub language: str = ""
     pub syntax: u64 = 0
+    /// These are not yet with the thread.
     pub splices: Vec<Splice> = []
+    /// How many the thread has got.
     pub sent: u64 = 0
     pub spans: Vec<Span> = []
-    pub spans_from: u64 = 0
-    pub spans_to: u64 = 0
+    /// The edits which the colors do not know yet, the last one is the number `sent`.
+    pub unseen: Vec<Moved> = []
+    pub waits_for_colors: bool = false
+    /// What was on the screen when the colors were asked for.
+    pub asked: Option<(u64, u64, u64)> = .None
 }
+
+/// The panel above the text.
+pub fn Search.height(s: Search) -> f32 { if !s.is_open { 0.0 } else if s.replaces { 82.0 } else { 34.0 } }
 
 pub fn Vim.of(move text: bfiles.editor.buffer.Buffer) -> Vim { Vim { text, was_normal: true } }
 
@@ -132,7 +141,13 @@ pub fn Vim.typing(text: str) -> Vim {
 pub fn Vim.is_visual(v: Vim) -> bool { v.mode == .Visual || v.mode == .VisualLine }
 /// A key means a letter now, so none may act on the window.
 pub fn Vim.is_busy(v: Vim) -> bool { v.mode != .Normal || !(v.leader is .Off) || !(v.jump is .Off) || v.search.is_open }
-priv fn Vim.face(v: Vim, f: Faces) -> view bfiles.editor.face.Face { if v.is_mono { f.mono } else { f.text } }
+pub fn Vim.face(v: Vim, f: Faces) -> view bfiles.editor.face.Face { if v.is_mono { f.mono } else { f.text } }
+
+pub fn Vim.is_dragging(v: Vim) -> bool { v.is_dragging }
+
+pub fn Vim.leader_text(v: Vim) -> str {
+    match v.leader { .Off => "", .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
+}
 
 priv fn Vim.say(mut v: Vim, text: str, is_error: bool = false) { v.wants.push(.Say { text: text.clone(), is_error }) }
 
@@ -153,20 +168,36 @@ priv fn Vim.put(mut v: Vim, from: u64, to: u64, text: [u8]) {
     let n = text.len
     for i in 0..v.places.len() { v.places[i] = moved(v.places[i], from, to, n) }
     v.top = std.num.min(moved(v.top, from, to, n), v.text.len())
-    let spans: Vec<Span> = Vec.with_capacity(v.spans.len() + 1)
-    for s in v.spans {
-        if s.to <= from || (s.from >= to && s.from > from) {
-            let by_end = s.to <= from
-            spans.push(if by_end { s } else { Span { from: s.from - (to - from) + n, to: s.to - (to - from) + n, style: s.style } })
+    if v.syntax != 0 {
+        v.spans = shifted(v.spans, Moved { from, to, added: n })
+        v.splices.push(Splice { from, to, text: text.to_vec() })
+    }
+}
+
+/// What is typed in a word has its color until the thread knows better.
+priv fn shifted(spans: Vec<Span>, m: Moved) -> Vec<Span> {
+    let out: Vec<Span> = Vec.with_capacity(spans.len() + 1)
+    let (from, to, n) = (m.from, m.to, m.added)
+    for s in spans {
+        if s.to <= from && s.to < to || s.to < from { out.push(s) } else if s.from >= to && s.from > from {
+            out.push(Span { from: s.from - (to - from) + n, to: s.to - (to - from) + n, style: s.style })
         } else {
-            // What is typed in a word has its color until the thread knows better.
             let a = std.num.min(s.from, from)
             let z = if s.to >= to { s.to - (to - from) + n } else { from }
-            if z > a { spans.push(Span { from: a, to: z, style: s.style }) }
+            if z > a { out.push(Span { from: a, to: z, style: s.style }) }
         }
     }
-    v.spans = move spans
-    if v.syntax != 0 { v.splices.push(Splice { from, to, text: text.to_vec() }) }
+    out
+}
+
+/// The colors of the text after `known` edits.
+pub fn Vim.set_colors(mut v: Vim, move spans: Vec<Span>, known: u64) {
+    let first = v.sent - v.unseen.len()
+    let left: Vec<Moved> = []
+    for i in 0..v.unseen.len() { if first + i >= known { left.push(v.unseen[i]) } }
+    for m in left { spans = shifted(spans, m) }
+    v.unseen = left
+    v.spans = spans
 }
 
 priv fn Vim.change(mut v: Vim, from: u64, to: u64, text: [u8]) {
@@ -244,6 +275,8 @@ pub fn Vim.selection(v: Vim) -> Option<(u64, u64)> {
     .Some((a, bfiles.editor.words.right_of(v.text, z)))
 }
 
+pub fn Vim.selected_text(v: Vim) -> str { if v.selection() is .Some((a, z)) { v.text.text(a, z) } else { "" } }
+
 priv fn Vim.w(v: Vim) -> f32 { std.f32.max(v.area.w, 40.0) }
 
 priv fn Vim.move_rows(mut v: Vim, faces: Faces, down: bool, count: u64) {
@@ -308,6 +341,13 @@ priv fn Vim.follow(mut v: Vim, faces: Faces) {
     v.is_free = false
 }
 
+/// After the widths of letters are known better.
+pub fn Vim.rewrap(mut v: Vim, faces: Faces) {
+    if v.is_free { return }
+    v.follow(faces)
+    v.slide = 0.0
+}
+
 /// By the wheel, the cursor stays where it is.
 pub fn Vim.scroll(mut v: Vim, faces: Faces, dy: f32) {
     let face = v.face(faces)
@@ -350,7 +390,8 @@ priv fn Vim.place_of(v: Vim, faces: Faces, x: f32, y: f32) -> u64 {
 /// Its place is new when the pane or the numbers became wider.
 pub fn Vim.set_area(mut v: Vim, faces: Faces, box: ui.Rect) {
     let left = PAD + v.gutter(faces)
-    let area = ui.Rect.new(box.x + left, box.y + PAD, std.f32.max(box.w - left - PAD, 1.0), std.f32.max(box.h - PAD * 2.0, 1.0))
+    let top = PAD + v.search.height()
+    let area = ui.Rect.new(box.x + left, box.y + top, std.f32.max(box.w - left - PAD, 1.0), std.f32.max(box.h - top - PAD, 1.0))
     if area == v.area { return }
     v.area = area
     if !v.is_free { v.follow(faces); v.slide = 0.0 }
