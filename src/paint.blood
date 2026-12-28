@@ -17,8 +17,22 @@ const RED: u32 = 0xE7000B
 const GREEN: u32 = 0x05DF72
 
 const WEAK: u32 = 0x8D9096
-pub const NAME: ui.Font = ui.Font { size_pt: 14.0 }
+/// Kotlin Explorer draws letters bolder than macOS does, this weight is the nearest to it.
+pub const TEXT: u8 = ui.FACE_MEDIUM
+pub const NAME: ui.Font = ui.Font { size_pt: 14.0, face: TEXT }
 pub const MONO: u8 = ui.FACE_MONO
+/// The slot for the font of the terminals.
+pub const TERM: u8 = 26
+/// The mark of a search with its text, the light mode knows them by these numbers.
+const FOUND: u32 = 0x9F2D01
+const FOUND_INK: u32 = 0xF3F4F7
+
+pub fn use_font(mut t: ui.terminal.PaneState) {
+    t.mono_face = TERM
+    t.bold_face = TERM
+    t.italic_face = TERM
+    t.bold_italic_face = TERM
+}
 
 /// All that is on the screen.
 pub struct Desk {
@@ -73,7 +87,8 @@ fn frame(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color:
     let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: 6.0, border_w: w, border_color: rgb(look, color) })
 }
 fn write(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, at: ui.Rect, color: u32, font: ui.Font = ui.Font { size_pt: 13.0 }) {
-    if at.w > 1.0 { let _ = v.paint_text(text, ui.PaintText { at, color: rgb(look, color), font }) }
+    let shown = if font.face == ui.FACE_REGULAR && !font.explicit_face { ui.Font { face: TEXT, ..font } } else { font }
+    if at.w > 1.0 { let _ = v.paint_text(text, ui.PaintText { at, color: rgb(look, color), font: shown }) }
 }
 
 /// A picture which may reach over the edges of `clip`: it hangs on the right and lower end of boxes which end where it ends.
@@ -234,39 +249,24 @@ fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: 
     frame(mut v, look, area, if has_keys { BLUE } else { 0x333333 }, if has_keys { 2.0 } else { 1.0 })
     let .Some(e) = f.entry() else { return }
     let entry = f.all[e]
-    let top = ui.Rect.new(area.x + 12.0, area.y + 8.0, area.w - 24.0, 17.0)
-    write(mut v, look, entry.name, top, WHITE, ui.Font { size_pt: 13.0 })
-    let info = if entry.kind == .Directory { "${p.inner.all.len()} entries" } else { tang.files.human(entry.size) }
     if entry.kind.has_picture() {
         if d.photos.get(key_of(f, e)) is .Some(p) {
-            if p.is_broken() { info = "$info   no picture" } else {
-                info = "$info   ${p.w} x ${p.h}   ${(f.zoom * 100.0 + 0.5).to_u64()} %   read in ${p.ms} ms"
-            }
-        } else { info = "$info   reading ..." }
+            if p.is_broken() { write(mut v, look, "No picture", ui.Rect.new(area.x, area.y + area.h / 2.0 - 10.0, area.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center }) }
+        }
+        return
     }
-    write(mut v, look, "$info   ${time(entry.modified, d.offset)}", ui.Rect.new(top.x, top.y + 18.0, top.w, 16.0), DIM, ui.Font { size_pt: 11.5 })
-    if entry.kind.has_picture() { return }
     if entry.kind == .Audio {
         let .Some(facts) = d.facts.get_cloned_str(key_of(f, e)) else { return }
-        let y = area.y + 50.0
+        let y = area.y + 12.0
         if d.photos.get(key_of(f, e)) is .Some(p) { if !p.is_broken() { y += cover_size(p, area).h + 12.0 } }
         for (name, value) in tang.sound.rows(entry.name, facts) {
-            write(mut v, look, name, ui.Rect.new(top.x, y, 96.0, 17.0), DIM)
-            write(mut v, look, value, ui.Rect.new(top.x + 100.0, y, top.w - 100.0, 17.0), INK)
+            write(mut v, look, name, ui.Rect.new(area.x + 12.0, y, 96.0, 17.0), DIM)
+            write(mut v, look, value, ui.Rect.new(area.x + 112.0, y, area.w - 124.0, 17.0), INK)
             y += 29.0
         }
         return
     }
     draw_bar(mut v, look, tang.app.text_bar(p, area))
-}
-
-/// The lines of a text.
-fn draw_text(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: tang.app.Files, w: f32, h: f32) {
-    let first = f.line.to_u64()
-    let rows = (h / tang.app.LINE).to_u64() + 2
-    for k in first..std.num.min(first + rows, f.lines.len()) {
-        write(mut v, look, f.lines[k], ui.Rect.new(0.0, (k.to_f32() - f.line) * tang.app.LINE, w, tang.app.LINE), INK, ui.Font { size_pt: 11.5, face: MONO })
-    }
 }
 
 fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64) {
@@ -373,7 +373,7 @@ fn draw_picture(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: 
     if f.all[e].kind == .Audio {
         if d.photos.get(key_of(f, e)) is .Some(p) {
             let size = cover_size(p, area)
-            if !p.is_broken() { picture(mut v, "cover$i", tang.app.picture_box(area), ui.Rect.new(area.x + 12.0, area.y + 50.0, size.w, size.h), p.image) }
+            if !p.is_broken() { picture(mut v, "cover$i", tang.app.picture_box(area), ui.Rect.new(area.x + 12.0, area.y + 12.0, size.w, size.h), p.image) }
         }
         return
     }
@@ -386,10 +386,13 @@ fn draw_picture(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: 
 /// What is in the preview: a text, a directory or a picture.
 fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.app.Pane, i: str, preview: ui.Rect) {
     let f = p.files
-    if f.entry() is .Some(_) && !f.kind().is_read() {
+    if f.kind() == .Directory {
         let text = tang.app.text_box(preview)
-        cut(mut v, "text$i", text) { mut v => if f.kind() == .Directory { draw_list(mut v, look, d, p.inner, ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) } else { draw_text(mut v, look, f, text.w, text.h) } }
-        if f.kind() == .Directory { draw_thumbs(mut v, look, d, p.inner, "in$i", text, true) }
+        cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }
+        draw_thumbs(mut v, look, d, p.inner, "in$i", text, true)
+    } else if p.glance is .Some(g) {
+        tang.editor.paint.draw_vim(mut v, "glance$i", g.vim, d.app.apps.editor.faces, tang.editor.glance.area_of(preview), false)
+        cut(mut v, "bar$i", preview) { mut v => draw_bar(mut v, tang.look.Look {}, tang.app.text_bar(p, ui.Rect.new(0.0, 0.0, preview.w, preview.h))) }
     }
     draw_picture(mut v, look, d, f, i, preview)
 }
@@ -471,7 +474,27 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
     }
 }
 
-fn draw_help_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, top: f32, w: f32, rows: Vec<tang.app.HelpRow>) -> f32 {
+/// A text with the marks of a search.
+fn write_found(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, query: str, at: ui.Rect) {
+    let from: u64 = 0
+    let x = at.x
+    let parts = tang.search.marks(text, query)
+    parts.push((text.len(), text.len()))
+    for (a, z) in parts {
+        for (start, end, is_found) in [(from, a, false), (a, z, true)] {
+            if end <= start { continue }
+            let part = text[start..end].clone()
+            let left = v.measure_text(text[0..start].clone(), NAME)
+            let w = v.measure_text(text[0..end].clone(), NAME) - left
+            x = at.x + left
+            if is_found { fill(mut v, look, ui.Rect.new(x, at.y, w, at.h), FOUND) }
+            write(mut v, look, part, ui.Rect.new(x, at.y, std.f32.min(w + 2.0, at.x + at.w - x), at.h), if is_found { FOUND_INK } else { INK }, NAME)
+        }
+        from = z
+    }
+}
+
+fn draw_help_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, top: f32, w: f32, rows: Vec<tang.app.HelpRow>, query: str) -> f32 {
     let y = top
     for r in rows {
         if r.keys.is_empty() {
@@ -481,7 +504,7 @@ fn draw_help_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, to
         }
         let at = x + 4.0
         for k in r.keys { at = draw_key(mut v, look, at, y + 4.0, k) }
-        write(mut v, look, r.text, ui.Rect.new(at + 6.0, y + 4.0, x + w - at - 6.0, 20.0), INK, NAME)
+        write_found(mut v, look, r.text, query, ui.Rect.new(at + 6.0, y + 4.0, x + w - at - 6.0, 20.0))
         y += 28.0
     }
     y
@@ -493,6 +516,8 @@ fn draw_help(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
     let h = s.help()
     over_all(mut v, look, box) { mut v =>
         let is_small = s.dialog is .Keys(_)
+        // One letter is a key.
+        let query = if s.line.text.trim().len() < 2 { "" } else { s.line.text.clone() }
         let wide = box.w * (if is_small { 0.6 } else { 0.5 })
         draw_field(mut v, look, ui.Rect.new(box.x + (box.w - wide) / 2.0, box.y + 12.0, wide, 48.0), if is_small { "Leader" } else { "Query" }, s.line, "", true)
         if !is_small { draw_foot(mut v, look, box, [("↓", "scroll down"), ("↑", "scroll up")]) }
@@ -503,8 +528,8 @@ fn draw_help(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
         }
         cut(mut v, "help", view) { mut v =>
             let half = if is_small { view.w - 12.0 } else { (view.w - 28.0) / 2.0 }
-            let _ = draw_help_rows(mut v, look, 0.0, -s.help_scroll, half, h.left)
-            let y = draw_help_rows(mut v, look, half + 16.0, -s.help_scroll, half, h.right)
+            let _ = draw_help_rows(mut v, look, 0.0, -s.help_scroll, half, h.left, query)
+            let y = draw_help_rows(mut v, look, half + 16.0, -s.help_scroll, half, h.right, query)
             if !h.unbound.is_empty() {
                 write(mut v, look, h.unbound_title, ui.Rect.new(half + 16.0, y + 8.0, half, 20.0), WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD })
                 let x = half + 16.0
@@ -592,16 +617,17 @@ fn draw_pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
             // As wide as its text.
             let orange = ui.Color.from_rgb(0xF54900, 1.0)
             let box = v.style(ui.Style { bg: .Some(orange), radius: 6.0, shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: 0.4 })
-            let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font { size_pt: 24.0 } })
+            let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font { size_pt: 24.0, face: TEXT } })
             v.col("leader", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 42.0 } }) { mut v =>
                 v.col("box", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 }, style: box }) { mut v => v.text("keys", leader, ink) }
             }
         }
         if !s.note.is_empty() {
-            let w = std.f32.min(460.0, s.w - 24.0)
-            let at = ui.Rect.new(s.w - w - 12.0, 12.0, w, 36.0)
-            fill(mut v, look, at, if s.is_error { RED } else { BLUE }, 6.0)
-            write(mut v, look, s.note, ui.Rect.new(at.x + 12.0, at.y + 9.0, w - 24.0, 18.0), tang.look.ON)
+            let box = v.style(ui.Style { bg: .Some(rgb(look, if s.is_error { RED } else { BLUE })), radius: 6.0 })
+            let ink = v.style(ui.Style { color: .Some(rgb(look, tang.look.ON)), font: ui.Font { size_pt: 14.0, face: TEXT } })
+            v.col("note", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top: 12.0, right: 12.0, left: 12.0 } }) { mut v =>
+                v.col("box", ui.Box { w: .Hug, h: .Hug, max_w: 460.0, pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0 }, style: box }) { mut v => v.text("text", s.note, ink) }
+            }
         }
     }
 }
@@ -618,7 +644,8 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             if at.y > tang.bar.H { fill(mut v, look, ui.Rect.new(at.x, at.y - 0.5, at.w, 1.0), RIM) }
             if s.panes[i].program == .Files { draw_files(mut v, look, d, i) } else if s.has_app(i) {
                 let all = s.pane_rect(i)
-                write(mut v, look, tang.frame.title(s.panes[i].program), ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
+                let title = if s.panes[i].program == .Editor { if s.apps.editor.takes_text() { s.short(s.apps.editor.shown) } else { "No file. Enter on a text in the file explorer edits it." } } else { tang.frame.title(s.panes[i].program) }
+                write(mut v, look, title, ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
             } else {
                 let all = s.pane_rect(i)
                 let hint = if i == s.active && s.types_in_terminal { "esc leaves it, cmd f goes to the files" } else { "enter types, space for the apps" }

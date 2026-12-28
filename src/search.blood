@@ -64,3 +64,26 @@ pub fn cost(fields: Vec<str>, wanted: Vec<Term>) -> Option<u64> {
 }
 
 pub fn matches(text: str, query: str) -> bool { cost([text.clone()], terms(query)) is .Some(_) }
+
+/// Where the words of the query are, in order and never over each other.
+pub fn marks(text: str, query: str) -> Vec<(u64, u64)> {
+    let low = std.text.lower(text)
+    // A letter which has another length in lower case would move them.
+    if low.len() != text.len() { return [] }
+    let is_marked: Vec<bool> = Vec.filled(low.len() + 1, false)
+    for t in terms(query) {
+        let from: u64 = 0
+        while !t.is_excluded && from + t.text.len() <= low.len() {
+            let at = from + (std.text.find(low[from..low.len()], t.text) catch { _ => break })
+            from = at + t.text.len()
+            for i in at..from { is_marked[i] = true }
+        }
+    }
+    let out: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    for i in 0..is_marked.len() {
+        if i > 0 && is_marked[i - 1] && !is_marked[i] { out.push((start, i)) }
+        if is_marked[i] && (i == 0 || !is_marked[i - 1]) { start = i }
+    }
+    out
+}

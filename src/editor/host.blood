@@ -4,11 +4,13 @@ namespace tang.editor.host
 /// The slots of the fonts, without ligatures and pairs of letters which are closer together.
 pub const TEXT_SLOT: u8 = 24
 pub const MONO_SLOT: u8 = 25
-const PLAIN: str = "-kern,-liga,-calt,-clig,-dlig"
+const PLAIN: str = "-kern,-liga,-calt,-clig,-dlig,tnum"
 const MEASURED: u64 = 16
 /// So long a frame waits for a small file or for the colors after a key.
 const FILE_NS: u64 = 3_000_000
 const COLORS_US: u32 = 1_500
+/// The first colors of a preview, so that it is not white for a moment.
+const FIRST_US: u32 = 8_000
 /// Above it the thread needs longer than that.
 const MAX_AWAITED: u64 = 500_000
 const MAX_SPANS: u64 = 16_384
@@ -28,6 +30,10 @@ pub linear struct Host {
     done: std.sync.Channel<tang.editor.disk.Done>
     thread: Option<std.sys.Thread<u8>>
     has_fonts: bool
+    /// The texts of the previews which have colors.
+    glances: Vec<u64>
+    /// A preview still waits for its colors.
+    pub waits: bool
     room: Vec<u64>
 }
 
@@ -51,7 +57,7 @@ pub fn Host.start() -> Host needs { std.sys.Host, std.sys.Threads, tang.editor.d
             .None
         }
     }
-    Host { jobs: move jobs, done: move done, thread: move thread, has_fonts: false, room: Vec.filled(MAX_SPANS, 0u64) }
+    Host { jobs: move jobs, done: move done, thread: move thread, has_fonts: false, glances: [], waits: false, room: Vec.filled(MAX_SPANS, 0u64) }
 }
 
 /// Ends after the last file is written.
@@ -72,7 +78,7 @@ priv fn width(sh: ui.Window, text: str, slot: u8) -> f32 needs { ui.WindowHost }
 }
 
 priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str) -> tang.editor.face.Face needs { ui.WindowHost } {
-    let _ = sh.font(slot, name, 0)
+    let _ = sh.font(slot, name, 1)
     let _ = sh.font_features(slot, PLAIN)
     let face = tang.editor.face.Face.fixed(slot, width(sh, "n", slot))
     for c in 32..127u32 {
@@ -83,15 +89,58 @@ priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str) -> tang.editor.face.F
     face
 }
 
+priv fn Host.need_fonts(mut h: Host, mut s: tang.editor.State, mut sh: ui.Window) needs { ui.WindowHost } {
+    if h.has_fonts { return }
+    h.has_fonts = true
+    let tab = s.faces.text.tab
+    s.faces = tang.editor.vim.Faces { text: fresh_face(mut sh, TEXT_SLOT, ".AppleSystemUIFont"), mono: fresh_face(mut sh, MONO_SLOT, "Menlo") }
+    let _ = s.set_tab(tab)
+    for i in 0..s.docs.len() { s.docs[i].vim.rewrap(s.faces) }
+}
+
+/// The texts in the previews, after they were read. True when one looks different.
+pub fn Host.show_glances(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+    let s = std.mem.replace(mut app.apps.editor, tang.editor.State.new(""))
+    let changed = false
+    let now: Vec<u64> = []
+    h.waits = false
+    for i in 0..app.panes.len() {
+        let (_, preview) = app.areas(i)
+        let line = app.panes[i].files.line
+        if app.panes[i].program == .Files { changed = h.show_glance(mut app.panes[i].glance, mut s, preview, line, mut now, mut sh) || changed }
+    }
+    if app.has_side() {
+        let line = app.side.files.line
+        changed = h.show_glance(mut app.side.glance, mut s, app.side_areas().preview, line, mut now, mut sh) || changed
+    }
+    for id in h.glances { if !now.contains(id) { Syntax.close(id) } }
+    h.glances = move now
+    app.apps.editor = move s
+    changed
+}
+
+priv fn Host.show_glance(mut h: Host, mut glance: Option<tang.editor.glance.Glance>, mut s: tang.editor.State, preview: ui.Rect, line: f32, mut now: Vec<u64>, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+    let had = std.mem.replace(mut glance, .None)
+    let .Some(g) = move had else { return false }
+    h.need_fonts(mut s, mut sh)
+    g.place(s.faces, preview, line)
+    let changed = learn(g.vim, mut s.faces, sh)
+    if changed {
+        g.forget()
+        g.place(s.faces, preview, line)
+    }
+    changed = h.color(mut g.vim, s.faces, if g.vim.syntax == 0 { FIRST_US } else { COLORS_US }) || changed
+    h.waits = h.waits || g.vim.waits_for_colors
+    if g.vim.syntax != 0 { now.push(g.vim.syntax) }
+    glance = .Some(move g)
+    changed
+}
+
 /// Once per frame. True when something has to be drawn.
 pub fn Host.serve(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
     let s = std.mem.replace(mut app.apps.editor, tang.editor.State.new(""))
     let changed = false
-    if !h.has_fonts && !(s.docs.is_empty() && s.pages.is_empty()) {
-        h.has_fonts = true
-        s.faces = tang.editor.vim.Faces { text: fresh_face(mut sh, TEXT_SLOT, ".AppleSystemUIFont"), mono: fresh_face(mut sh, MONO_SLOT, "Menlo") }
-        for i in 0..s.docs.len() { s.docs[i].vim.rewrap(s.faces) }
-    }
+    if !(s.docs.is_empty() && s.pages.is_empty()) { h.need_fonts(mut s, mut sh) }
     let waits = false
     let jobs = std.mem.take(mut s.jobs)
     for job in move jobs {

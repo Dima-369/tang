@@ -1,0 +1,50 @@
+/// The start of a text as the preview shows it, with the letters, the numbers and the colors of the editor.
+namespace tang.editor.glance
+
+/// Around it is the frame of the preview.
+const EDGE: f32 = 2.0
+
+pub struct Glance {
+    pub vim: tang.editor.vim.Vim
+    /// Where its rows begin, for the width and the tab they were made for.
+    rows: Vec<u64> = []
+    made_w: f32 = 0.0
+    made_tab: f32 = 0.0
+}
+
+pub fn Glance.of(path: str, data: [u8]) -> Glance {
+    let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(data))
+    vim.has_numbers = true
+    vim.is_glance = true
+    vim.is_free = true
+    vim.language = tang.editor.language_of(path)
+    Glance { vim: move vim }
+}
+
+pub fn area_of(preview: ui.Rect) -> ui.Rect {
+    ui.Rect.new(preview.x + EDGE, preview.y + EDGE, std.f32.max(preview.w - EDGE * 2.0, 1.0), std.f32.max(preview.h - EDGE * 2.0, 1.0))
+}
+
+/// The height of all rows with the room around them.
+pub fn Glance.height(g: Glance) -> f32 { g.rows.len().to_f32() * tang.editor.vim.ROW + tang.editor.vim.PAD * 2.0 + EDGE * 2.0 }
+
+/// The rows are made again, because letters have another width.
+pub fn Glance.forget(mut g: Glance) { g.made_w = 0.0 }
+
+/// Scrolls to `line`, counted in rows.
+pub fn Glance.place(mut g: Glance, faces: tang.editor.vim.Faces, preview: ui.Rect, line: f32) {
+    g.vim.set_area(faces, area_of(preview))
+    if g.made_w != g.vim.area.w || g.made_tab != faces.text.tab {
+        g.made_w = g.vim.area.w
+        g.made_tab = faces.text.tab
+        let n = tang.editor.rows.near(g.vim.text, g.vim.face(faces), g.vim.area.w, 0, 0, g.vim.text.len() + 1)
+        let rows: Vec<u64> = Vec.with_capacity(n.rows.len())
+        for r in n.rows { rows.push(r.from) }
+        g.rows = move rows
+    }
+    let most = std.f32.max((g.height() - preview.h) / tang.editor.vim.ROW, 0.0)
+    let at = std.f32.max(std.f32.min(line, most), 0.0)
+    let i = std.num.min(at.to_u64(), g.rows.len().saturating_sub(1))
+    g.vim.top = if g.rows.is_empty() { 0 } else { g.rows[i] }
+    g.vim.hidden = (at - i.to_f32()) * tang.editor.vim.ROW
+}

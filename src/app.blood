@@ -10,7 +10,7 @@ pub const THUMB_ROW: f32 = 64.0
 pub const ROW_THUMB: f32 = 58.0
 pub const THUMB: f32 = 90.0
 pub const CELL_H: f32 = 122.0
-pub const LINE: f32 = 17.0
+pub const LINE: f32 = 20.0
 /// One line of a name.
 pub const NAME_LINE: f32 = 18.0
 const MIN_ZOOM: f32 = 0.15
@@ -162,7 +162,6 @@ pub struct Files {
     pub line: f32 = 0.0
     /// The line after the text was read, from the last start.
     pub want_line: f32 = 0.0
-    pub lines: Vec<str> = []
     pub lines_of: str = ""
     pub columns: u64 = 1
 }
@@ -256,10 +255,10 @@ fn Files.move_by(mut f: Files, by: i64) {
 }
 
 /// `inner` is the directory in the preview, when one is selected.
-pub struct Pane { pub program: Program = .Files, pub files: Files, pub inner: Files = Files.new("", "") }
+pub struct Pane { pub program: Program = .Files, pub files: Files, pub inner: Files = Files.new("", ""), pub glance: Option<tang.editor.glance.Glance> = .None }
 
 /// The height of all what the preview can scroll.
-pub fn Pane.preview_h(p: Pane) -> f32 { if p.files.kind() == .Directory { p.inner.whole() } else { p.files.lines.len().to_f32() * LINE } }
+pub fn Pane.preview_h(p: Pane) -> f32 { if p.files.kind() == .Directory { p.inner.whole() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 } }
 
 /// What the mouse holds. `grab` is where in the thumb of the scrollbar.
 @derive(Eq)
@@ -380,7 +379,7 @@ pub fn App.areas(s: App, i: u64) -> (ui.Rect, ui.Rect) {
 }
 
 /// The part of the preview for a picture, below its name.
-pub fn picture_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 1.0, area.y + 48.0, area.w - 2.0, std.f32.max(area.h - 49.0, 1.0)) }
+pub fn picture_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 1.0, area.y + 1.0, area.w - 2.0, std.f32.max(area.h - 2.0, 1.0)) }
 
 fn Files.per_row(f: Files) -> u64 { if f.thumbs == .Grid { f.columns } else { 1 } }
 
@@ -404,7 +403,7 @@ pub fn Files.row_at(f: Files, y: f32) -> u64 {
     low
 }
 
-pub fn text_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 12.0, area.y + 50.0, area.w - 26.0, std.f32.max(area.h - 60.0, 1.0)) }
+pub fn text_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 12.0, area.y + 8.0, area.w - 26.0, std.f32.max(area.h - 16.0, 1.0)) }
 
 /// The height of all rows.
 fn Files.whole(f: Files) -> f32 {
@@ -432,7 +431,7 @@ pub fn list_bar(f: Files, list: ui.Rect) -> Option<Bar> {
 pub fn text_bar(p: Pane, area: ui.Rect) -> Option<Bar> {
     if p.files.kind().is_read() { return .None }
     let text = text_box(area)
-    bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h(), p.files.line * LINE)
+    bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h() - 16.0, p.files.line * LINE)
 }
 
 // Changes of the place.
@@ -905,7 +904,7 @@ pub fn App.is_moving(s: App) -> bool { s.held.len() > 0 }
 
 /// The list glides to the selected entry, and nothing leaves its range.
 fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, dt: f32) -> bool {
-    let last = std.f32.max((preview_h - text_box(preview).h) / LINE, 0.0)
+    let last = std.f32.max((preview_h - preview.h) / LINE, 0.0)
     f.line = std.f32.max(std.f32.min(f.line, last), 0.0)
     f.columns = std.num.max((list.w / (THUMB + 14.0)).to_u64(), 1)
     let most = std.f32.max(f.whole() - list.h, 0.0)

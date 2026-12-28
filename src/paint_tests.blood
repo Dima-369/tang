@@ -17,14 +17,20 @@ test "trackpad and mouse reach the list, the text and the scrollbar of a drawn w
     let all: Vec<tang.files.Entry> = []
     for n in 0..500 { all.push(tang.files.Entry { name: "f$n", kind: .Text, size: 1, modified: 0 }) }
     d.app.panes[0].files.fill(move all)
-    for n in 0..500 { d.app.panes[0].files.lines.push("line $n") }
+    let long = ""
+    for n in 0..500 { long.push("line $n\n") }
+    let g = tang.editor.glance.Glance.of("/home/pics/f0", std.bytes.of_str(long).view_of())
+    let (_, preview) = d.app.areas(0)
+    g.place(d.app.apps.editor.faces, preview, 0.0)
+    assert g.height() == 501.0 * 20.0 + 20.0
+    d.app.panes[0].glance = .Some(move g)
     let _ = d.app.tick(1, 1.0)
     let w = ui.Scene.open<tang.app.Msg>(512, 1280.0, 769.0)
     let shell = ui.FakeShell {}
     let _ = w.step_with(d, mut shell, ui.OutlineText {}, tang.paint.draw)
     w.input_with(mut d, .Wheel { x: 200.0, y: 300.0, dy: 330.0 }, tang.paint.draw, on)
     assert d.app.panes[0].files.scroll == 330.0 && d.app.panes[0].files.line == 0.0
-    w.input_with(mut d, .Wheel { x: 900.0, y: 300.0, dy: 34.0 }, tang.paint.draw, on)
+    w.input_with(mut d, .Wheel { x: 900.0, y: 300.0, dy: 40.0 }, tang.paint.draw, on)
     assert d.app.panes[0].files.scroll == 330.0 && d.app.panes[0].files.line == 2.0
     // The scrollbar is at the left.
     w.input_with(mut d, .Down { x: 6.0, y: 400.0 }, tang.paint.draw, on)

@@ -6,7 +6,6 @@ const W: f32 = 1400.0
 const H: f32 = 860.0
 const FONT_PT: f32 = 13.0
 const TEXT_MAX: u64 = 262_144
-const LINES_MAX: u64 = 5_000
 /// The history is saved at most this often.
 const KEEP_NS: u64 = 5_000_000_000
 const LOOK_NS: u64 = 2_000_000_000
@@ -39,16 +38,6 @@ priv fn read_start(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { st
 priv fn is_binary(data: [u8]) -> bool {
     for b in data { if b == 0 { return true } }
     false
-}
-
-priv fn lines_of(data: [u8]) -> Vec<str> {
-    if is_binary(data) { return ["No text"] }
-    let out: Vec<str> = []
-    for line in std.text.from_utf8_lossy(data).split("\n") {
-        if out.len() >= LINES_MAX { break }
-        out.push(line.replace("\t", "    ").replace("\r", ""))
-    }
-    out
 }
 
 priv fn width(sh: ui.Window, name: str) -> f32 needs { ui.WindowHost } { sh.measure_text(name, tang.paint.NAME.size_pt, tang.paint.NAME.face, "") }
@@ -115,7 +104,7 @@ priv fn peek(mut p: tang.app.Pane, last: std.Map<str, str>) -> bool needs { std.
     if p.files.lines_of == key { return false }
     p.files.lines_of = key
     let path = p.files.path()
-    let next: Vec<str> = match p.files.all[e].kind {
+    p.glance = match p.files.all[e].kind {
         .Directory => {
             let all = tang.files.list(path, shows) catch { _ => [] }
             let name = last.get(path) ?? ""
@@ -125,15 +114,15 @@ priv fn peek(mut p: tang.app.Pane, last: std.Map<str, str>) -> bool needs { std.
             // Only what was selected there is marked.
             if name.is_empty() || inner.name() != name { inner.at = inner.shown.len() }
             p.inner = move inner
-            []
+            .None
         }
         .Text => {
             let data = read_start(path) catch { _ => std.bytes.Bytes.new() }
-            lines_of(data.view_of())
+            let shown = if is_binary(data.view_of()) { std.bytes.of_str("No text").view_of() } else { data.view_of() }
+            .Some(tang.editor.glance.Glance.of(path, shown))
         }
-        _ => []
+        _ => .None
     }
-    p.files.lines = next
     if p.files.want_line > 0.0 { p.files.line = p.files.want_line; p.files.want_line = 0.0 }
     true
 }
@@ -190,9 +179,9 @@ priv fn go_to(mut s: tang.app.App, typed: str) needs { std.sys.Fs } {
 
 priv fn metrics(sh: ui.Window) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     let base = ui.terminal.CellMetrics.default_mono()
-    let w = sh.measure_text("MMMMMMMMMM", FONT_PT, tang.paint.MONO, "") / 10.0
+    let w = sh.measure_text("MMMMMMMMMM", FONT_PT, tang.paint.TERM, "") / 10.0
     let m = ui.terminal.CellMetrics { cell_w: if w > 2.0 { w } else { base.cell_w }, scale_factor: 2.0, ..base }
-    if sh.font_metrics(FONT_PT, tang.paint.MONO) is .Some(f) {
+    if sh.font_metrics(FONT_PT, tang.paint.TERM) is .Some(f) {
         if f.valid() { return ui.terminal.CellMetrics { cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..m } }
     }
     m
@@ -788,6 +777,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>
 priv fn fresh_term(sh: ui.Window) -> ui.terminal.PaneState needs { ui.WindowHost } {
     let term = ui.terminal.PaneState.new(30, 90, .Dark)
     term.set_metrics(metrics(sh), FONT_PT)
+    tang.paint.use_font(mut term)
     let none: Vec<ui.terminal.PaneAction> = []
     term.feed(tang.agents.LOOK, 0, mut none)
     term.feed(tang.agents.BRIGHT, 0, mut none)
@@ -844,6 +834,11 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     if !sh.is_open() { return 2 }
     defer sh.close()
     tang.mac.Mac.place_window(0)
+    // All digits are as wide as each other, so that nothing moves when a number changes.
+    for face in [ui.FACE_REGULAR, tang.paint.TEXT, ui.FACE_SEMIBOLD, ui.FACE_BOLD] { let _ = sh.font_features(face, "tnum") }
+    // It has the icons. Without it the slot is the font of the system.
+    let has_term = sh.font(tang.paint.TERM, "Monaco Nerd Font Mono", 0)
+    if !has_term { let _ = sh.font(tang.paint.TERM, "Menlo", 0) }
     let wall = std.time.Timestamp { ns: std.time.wall_ns() }
     let here = std.time.local(wall) catch { _ => std.time.utc(wall) }
     let d = tang.paint.Desk {
@@ -951,6 +946,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         plan_cover(mut d, mut b, makers.photos)
         for i in 0..d.app.panes.len() { if d.app.panes[i].program == .Files { changed = peek(mut d.app.panes[i], d.app.remembered) || changed } }
         if d.app.has_side() { changed = peek(mut d.app.side, d.app.remembered) || changed }
+        changed = editor.show_glances(mut d.app, mut sh) || changed
         keep_in_sight(mut d)
         need_icons(mut d, mut sh)
         plan(d, mut b, makers)
@@ -1008,6 +1004,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         let wait: u64 = if d.app.is_moving() || lively > 0 || w.wants_frame() { 8 } else if b.any() || moving.is_on { 12 } else if d.app.sound.state == .Loading { 12 } else if d.app.sound.state == .Playing { if d.app.dialog is .Sound { 50 } else { 250 } } else if !d.app.note.is_empty() { 200 } else { 2_000 }
         for p in d.app.panes { wait = std.num.min(wait, d.app.apps.rest(p.program)) }
         wait = std.num.min(wait, d.app.apps.editor.rest())
+        if editor.waits { wait = std.num.min(wait, 8) }
         if script.is_on() { wait = std.num.min(wait, script.rest(now)) }
         rested = wait > 12
         let open = {
