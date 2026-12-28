@@ -1,3 +1,4 @@
+#import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
 #import <Network/Network.h>
@@ -246,5 +247,17 @@ int32_t fx_mail_uuid(uint8_t *out, uint64_t cap) {
         if (cap < text.length) return 0;
         memcpy(out, text.bytes, text.length);
         return (int32_t)text.length;
+    }
+}
+
+int32_t fx_mail_link(const uint8_t *url, uint64_t len, int32_t is_page) {
+    @autoreleasepool {
+        // No browser opens while it is tested.
+        if (trusted) return 1;
+        NSString *text = text_of(url, len);
+        NSURL *to = is_page ? [NSURL fileURLWithPath:text] : [NSURL URLWithString:text];
+        NSString *scheme = to.scheme.lowercaseString;
+        if (!to || (!is_page && ![scheme isEqualToString:@"https"] && ![scheme isEqualToString:@"http"])) return 0;
+        return [NSWorkspace.sharedWorkspace openURL:to];
     }
 }

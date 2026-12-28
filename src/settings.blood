@@ -13,7 +13,20 @@ pub const TEMPLATE: str = r#"# Settings of bfiles. This file is only on this Mac
 address = ""
 password = ""
 imap = ""            # like "imap.gmail.com"
-smtp = ""            # like "smtp.gmail.com", only to send
+smtp = ""            # like "smtp.gmail.com", only to send. It has to speak TLS from the start (port 465), not STARTTLS (587)
+# user = ""          # when the login is not the address
+# name = ""          # your name in the mails you send
+# imap_port = 993
+# smtp_port = 465
+# thread_senders = [] # mails of these addresses are marked with their whole thread
+# Without folders here all folders of the server are listed. "kind" is inbox, trash, sent, all or folder.
+# [[email.folder]]
+# name = "Inbox"
+# kind = "inbox"
+# server = ["INBOX"] # more than one are shown as one list
+# sync = true        # every 2 minutes, else only while it is shown
+# new = true         # shown by pressing Space T E again
+# pill = ""          # a short text at each mail of this folder
 
 [agents]
 projects = []        # directories, like ["~/Developer/bfiles"]
@@ -29,7 +42,15 @@ tab_width = 4
 # anthropic = "keychain:anthropic"
 "#
 
-pub struct Email { pub address: str = "", pub password: str = "", pub imap: str = "", pub smtp: str = "" }
+/// `kind` is inbox, trash, sent, all or folder.
+@derive(Eq)
+pub struct EmailFolder { pub name: str, pub kind: str = "folder", pub server: Vec<str> = [], pub is_synced: bool = false, pub is_new: bool = false, pub pill: str = "" }
+@derive(Eq)
+pub struct Email {
+    pub address: str = "", pub password: str = "", pub imap: str = "", pub smtp: str = "", pub user: str = "", pub name: str = "", pub imap_port: u32 = 993, pub smtp_port: u32 = 465
+    pub thread_senders: Vec<str> = []
+    pub folders: Vec<EmailFolder> = []
+}
 pub struct Agents { pub projects: Vec<str> = [], pub command: str = "claude" }
 pub struct Settings {
     pub email: Email = Email {}
@@ -42,10 +63,33 @@ pub fn path(home: str) -> str { "${bfiles.store.dir(home)}/settings.toml" }
 
 priv fn text(t: Option<toml.Value>, key: str, other: str) -> str { if t is .Some(v) { v.get_str(key) ?? other.clone() } else { other.clone() } }
 
+priv fn texts(t: toml.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in t.get_array(key) ?? [] { if x is .Str(text) { out.push(text.clone()) } }
+    out
+}
+
+priv fn port(t: toml.Value, key: str, other: i64) -> u32 { std.num.min(std.num.max(t.get_int(key) ?? other, 1), 65_535).to_u32() }
+
+priv fn email_of(t: Option<toml.Value>) -> Email {
+    let .Some(e) = t else { return Email {} }
+    let folders: Vec<EmailFolder> = []
+    for x in e.get_array("folder") ?? [] {
+        let server = texts(x, "server")
+        if server.is_empty() { continue }
+        folders.push(EmailFolder {
+            name: x.get_str("name") ?? server[0].clone(), kind: x.get_str("kind") ?? "folder", server, is_synced: x.get_bool("sync") ?? false, is_new: x.get_bool("new") ?? false, pill: x.get_str("pill") ?? ""
+        })
+    }
+    Email {
+        address: e.get_str("address") ?? "", password: e.get_str("password") ?? "", imap: e.get_str("imap") ?? "", smtp: e.get_str("smtp") ?? "", user: e.get_str("user") ?? "", name: e.get_str("name") ?? ""
+        imap_port: port(e, "imap_port", 993), smtp_port: port(e, "smtp_port", 465), thread_senders: texts(e, "thread_senders"), folders
+    }
+}
+
 /// The error says where the file is wrong.
 pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     let doc = toml.parse(source)?
-    let email = doc.get_table("email")
     let agents = doc.get_table("agents")
     let projects: Vec<str> = []
     if agents is .Some(a) {
@@ -55,7 +99,7 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     }
     let width: i64 = if doc.get_table("editor") is .Some(e) { e.get_int("tab_width") ?? 4 } else { 4 }
     Settings {
-        email: Email { address: text(email, "address", ""), password: text(email, "password", ""), imap: text(email, "imap", ""), smtp: text(email, "smtp", "") }
+        email: email_of(doc.get_table("email"))
         agents: Agents { projects, command: text(agents, "command", "claude") }
         engine: text(doc.get_table("chess"), "engine", "/opt/homebrew/bin/stockfish")
         tab_width: std.num.min(std.num.max(width, 1), 16).to_u64()

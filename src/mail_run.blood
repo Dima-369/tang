@@ -1,0 +1,133 @@
+/// Between the mail app and the system: starts its threads when it is opened for the first time, brings jobs to them
+/// and news back, and does what only the window can do.
+namespace bfiles.mail_run
+
+const EVERY: i64 = 120
+
+pub struct Links {
+    net: std.sync.Channel<bfiles.mail_post.Job>
+    disk: std.sync.Channel<bfiles.mail_post.Errand>
+    news: std.sync.Channel<bfiles.mail_post.News>
+    threads: Vec<std.sys.Thread<u8>> = []
+    minute: i64 = 0
+    text: str = ""
+}
+
+pub fn Links.new() -> Links { Links { net: std.sync.Channel.new<bfiles.mail_post.Job>(256), disk: std.sync.Channel.new<bfiles.mail_post.Errand>(256), news: std.sync.Channel.new<bfiles.mail_post.News>(256) } }
+
+priv fn start(mut l: Links) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, bfiles.mail_net.Post } {
+    let jobs = l.net.with_receiver { r => r.share() }
+    match std.sys.Thread.spawn((move jobs, move l.news.sink()), { move ends =>
+        let (r, s) = move ends
+        bfiles.mail_post.serve_net(r, s)
+        std.sync.Receiver.release(move r)
+        std.sync.Sink.release(move s)
+        0u8
+    }) {
+        .Ok(t) => l.threads.push(move t)
+        .Err(e) => {
+            let (r, s) = move e.arg
+            std.sync.Receiver.release(move r)
+            std.sync.Sink.release(move s)
+        }
+    }
+    let errands = l.disk.with_receiver { r => r.share() }
+    match std.sys.Thread.spawn((move errands, move l.news.sink()), { move ends =>
+        let (r, s) = move ends
+        bfiles.mail_post.serve_disk(r, s)
+        std.sync.Receiver.release(move r)
+        std.sync.Sink.release(move s)
+        0u8
+    }) {
+        .Ok(t) => l.threads.push(move t)
+        .Err(e) => {
+            let (r, s) = move e.arg
+            std.sync.Receiver.release(move r)
+            std.sync.Sink.release(move s)
+        }
+    }
+}
+
+/// Nothing waits for a server while the app quits. What was not done yet is done at the next start.
+pub fn Links.finish(move l: Links) needs { std.sys.Threads, bfiles.mail_net.Post } {
+    let Links { net, disk, news, threads, .. } = move l
+    std.sync.Channel.close(net)
+    std.sync.Channel.close(disk)
+    std.sync.Channel.close(news)
+    if !threads.is_empty() { bfiles.mail_net.Post.stop() }
+    for t in move threads { let _ = std.sys.Thread.join(move t) }
+    std.sync.Channel.release(move net)
+    std.sync.Channel.release(move disk)
+    std.sync.Channel.release(move news)
+}
+
+/// In every round of the main loop, it never waits. True when something has to be drawn, and what the app wants.
+pub fn serve(mut l: Links, mut s: bfiles.mail.State, email: bfiles.settings.Email, mut sh: ui.Window) -> (bool, Vec<bfiles.frame.Ask>) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, ui.WindowHost, bfiles.mail_net.Post, bfiles.mac.Pictures } {
+    let asks: Vec<bfiles.frame.Ask> = []
+    if !s.is_open { return (false, asks) }
+    let changed = false
+    let ns = std.time.wall_ns()
+    s.wall = ns / 1_000_000_000
+    if s.wall / 60 != l.minute {
+        l.minute = s.wall / 60
+        let t = std.time.Timestamp { ns }
+        let here = std.time.local(t) catch { _ => std.time.utc(t) }
+        s.today = std.time.days_from_civil(here.date)
+        // Also "vor 5 Minuten" in the preview.
+        changed = true
+    }
+    if s.icons.is_empty() {
+        for k in 0..bfiles.mail_draw.TURN + bfiles.mail_draw.TURNS {
+            let made = bfiles.mac.svg(bfiles.mail_draw.svg(k), 48)
+            s.icons.push(if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() })
+        }
+        for font in [bfiles.mail_layout.PLAIN, bfiles.mail_layout.BOLD, bfiles.mail_layout.TITLE] {
+            for c in 32u32..256 { measure(mut s, sh, bfiles.mail_layout.letter(font, c)) }
+        }
+        changed = true
+    }
+    changed = s.set_account(email) || changed
+    if !s.has_account() { return (changed, asks) }
+    if l.threads.is_empty() { start(mut l) }
+    if s.wall - s.synced >= EVERY || s.synced > s.wall { s.sync(false) }
+    loop {
+        match l.news.try_recv() {
+            .Ok(x) => {
+                asks.append_move(s.hear(move x))
+                changed = true
+            }
+            .Err(_) => break
+        }
+    }
+    if s.wants_paste {
+        s.wants_paste = false
+        let text = sh.clipboard_read() ?? ""
+        if s.takes_text() { asks.append_move(s.type_in(text)) } else if text.trim().starts_with("/") || text.trim().starts_with("~") { asks.push(.Show { path: text.trim() }) } else { asks.push(bfiles.frame.fail("The clipboard has no path which exists")) }
+        changed = true
+    }
+    if !s.letters.is_empty() {
+        for x in std.mem.replace(mut s.letters, std.Set.new<u64>()).items() { measure(mut s, sh, x) }
+        if s.needs_sheet { let _ = s.lay_out() }
+        changed = true
+    }
+    // What does not fit into the channel stays for the next round.
+    while !s.jobs.is_empty() && l.net.len() < 200 { if move (try s.jobs.remove(0)) is .Ok(j) { let _ = l.net.try_send(move j) } }
+    while !s.errands.is_empty() && l.disk.len() < 200 { if move (try s.errands.remove(0)) is .Ok(j) { let _ = l.disk.try_send(move j) } }
+    while !s.links.is_empty() { if (try s.links.remove(0)) is .Ok(url) { let _ = l.disk.try_send(.Link { url }) } }
+    let text = bfiles.mail_draw.updated(s)
+    if text != l.text {
+        l.text = text
+        changed = true
+    }
+    (changed, asks)
+}
+
+priv fn measure(mut s: bfiles.mail.State, sh: ui.Window, x: u64) needs { ui.WindowHost } {
+    let (font, c) = bfiles.mail_layout.font_and_char(x)
+    let f = bfiles.mail_layout.FONTS[font.to_u64()]
+    let one = ""
+    std.text.push_scalar(mut one, c)
+    // Alone a space may have no width, and most letters are a bit narrower beside others.
+    let w = (sh.measure_text("n$one${one}n", f.size_pt, f.face, "") - sh.measure_text("nn", f.size_pt, f.face, "")) / 2.0
+    s.widths.put(font, c, std.f32.max(w, 0.0))
+}

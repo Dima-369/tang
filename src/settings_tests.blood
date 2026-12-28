@@ -11,3 +11,12 @@ test "a wrong file says in which line" {
     let r = try bfiles.settings.parse("a = 1\nb = \n", "/home")
     if r is .Err(e) { assert e.line == 2 } else { assert false }
 }
+
+test "folders of the mails" {
+    let source = "[email]\naddress = \"a@example.org\"\nimap = \"i\"\nsmtp_port = 2465\nthread_senders = [\"x@example.org\"]\n[[email.folder]]\nname = \"Alle\"\nkind = \"all\"\nserver = [\"INBOX\", \"Sent\"]\nsync = true\n[[email.folder]]\nname = \"leer\"\n"
+    let s = try bfiles.settings.parse(source, "/home")
+    let .Ok(x) = s else { assert false; return }
+    assert x.email.imap_port == 993 && x.email.smtp_port == 2465
+    assert x.email.folders.len() == 1
+    assert x.email.folders[0].server.len() == 2 && x.email.folders[0].is_synced && !x.email.folders[0].is_new
+}

@@ -20,3 +20,5 @@ int64_t fx_mail_decode(const uint8_t *name, uint64_t name_len, const uint8_t *da
 // Appended in one piece, so that two threads can write. Only this user can read it, the directory is made.
 int32_t fx_mail_append(const uint8_t *path, uint64_t len, const uint8_t *data, uint64_t data_len);
 int32_t fx_mail_uuid(uint8_t *out, uint64_t cap);
+// Opens a link of the web, or with `is_page` a file in the browser. Does nothing while a certificate for tests is set.
+int32_t fx_mail_link(const uint8_t *url, uint64_t len, int32_t is_page);

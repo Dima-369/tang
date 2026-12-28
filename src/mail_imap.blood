@@ -124,6 +124,9 @@ priv fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"",
 
 pub fn Imap.has(i: Imap, cap: str) -> bool { i.caps.contains(" $cap ") }
 
+pub fn none() -> Imap { Imap { wire: bfiles.mail_wire.none() } }
+pub fn Imap.is_open(i: Imap) -> bool { i.wire.is_open() }
+
 pub fn login(host: str, port: u32, user: str, password: str) -> Imap needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
     let i = Imap { wire: bfiles.mail_wire.open(host, port)?, secret: password.clone() }
     let made = try i.greet(user, password)
@@ -160,6 +163,7 @@ priv fn Imap.greet(mut i: Imap, user: str, password: str) needs { bfiles.mail_ne
 }
 
 pub fn Imap.close(mut i: Imap) needs { bfiles.mail_net.Post } {
+    if !i.is_open() { return }
     let _ = try i.send("Z LOGOUT\r\n")
     i.wire.close()
 }

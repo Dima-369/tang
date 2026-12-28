@@ -225,9 +225,12 @@ class Imap(socketserver.StreamRequestHandler):
                             out += b" RFC822.SIZE %d" % len(raw)
                         if "BODYSTRUCTURE" in want:
                             out += b" BODYSTRUCTURE " + structure(raw)
-                        if "BODY.PEEK[HEADER]" in want:
-                            head = raw[: raw.index(b"\r\n\r\n") + 4]
-                            out += b" BODY[HEADER] {%d}\r\n" % len(head) + head
+                        fields = re.search(r"BODY\.PEEK\[HEADER\.FIELDS \(([^)]*)\)\]", want)
+                        if fields:
+                            head = re.sub(rb"\r\n([ \t])", lambda m: b"\x00" + m.group(1), raw[: raw.index(b"\r\n\r\n")])
+                            names = fields.group(1).encode().split()
+                            head = b"".join(l.replace(b"\x00", b"\r\n") + b"\r\n" for l in head.split(b"\r\n") if l.split(b":")[0].upper() in names) + b"\r\n"
+                            out += b" BODY[HEADER.FIELDS (%s)] {%d}\r\n" % (b" ".join(names), len(head)) + head
                         if "BODY.PEEK[]" in want:
                             out += b" BODY[] {%d}\r\n" % len(raw) + raw
                         self.say(out + b")")
