@@ -539,13 +539,14 @@ priv fn State.looked(mut s: State, path: str, stamp: Option<tang.editor.disk.Sta
 // The dialogs over everything.
 
 /// The selection, or without one the text of the clipboard. Enter copies it.
-pub fn State.open_copy(mut s: State, selected: str, language: str = "", has_numbers: bool = false) {
+pub fn State.open_copy(mut s: State, selected: str, language: str = "", has_numbers: bool = false, is_secret: bool = false) {
     let is_new = selected.is_empty()
     let title = if !is_new { "Selection" } else if s.pages.is_empty() { "Edit Clipboard" } else { "Clipboard" }
     let hint = if s.pages.is_empty() { "copies the text and closes" } else { "copies the text and closes, the dialog below stays as it is" }
     let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(selected)))
     vim.language = language.clone()
     vim.has_numbers = has_numbers
+    vim.is_secret = is_secret
     s.pages.push(Page { title, hint, vim: move vim, purpose: .Clipboard, loads: is_new })
 }
 
@@ -561,11 +562,12 @@ priv fn State.open_line(mut s: State, title: str, text: str, at: u64, purpose: P
 }
 
 /// For an app: its text comes back with `tang.frame.Apps.written`.
-pub fn State.open_text(mut s: State, title: str, text: str, program: tang.app.Program, tag: str) {
-    // The notes of KeePass are mostly opened to read them.
-    let vim = if program == .KeePass { tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text))) } else { tang.editor.vim.Vim.typing(text) }
+pub fn State.open_text(mut s: State, title: str, text: str, program: tang.app.Program, tag: str, is_secret: bool = false) {
+    // A secret text is mostly opened to read it.
+    let vim = if is_secret { tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text))) } else { tang.editor.vim.Vim.typing(text) }
     // The name of a tab or the line of a site, so Enter takes it at once.
     vim.is_one_line = program == .Browser
+    vim.is_secret = is_secret
     s.pages.push(Page { title: title.clone(), hint: "takes the text", vim: move vim, purpose: .App { program, tag: tag.clone() } })
 }
 
@@ -655,7 +657,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
                 if s.pages[i].purpose is .Names { asks.push(.Named { text }); return asks }
                 let .Ok(page) = try s.pages.pop() else { return asks }
                 match page.purpose {
-                    .Clipboard => { asks.push(.Copy { text }); asks.push(tang.frame.say("Copied")) }
+                    .Clipboard => { asks.push(if page.vim.is_secret { .CopySecret { text } } else { .Copy { text } }); asks.push(tang.frame.say("Copied")) }
                     .Field => asks.push(.Typed { text, at })
                     .Shown | .Names => {}
                     .NewFile { path } => asks.push(.Create { path: path.clone(), text })
@@ -671,7 +673,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
             .Leader { first, key } => if first == "t" && key == "n" {
                 let text = s.pages[i].vim.selected_text()
                 let language = s.pages[i].vim.language.clone()
-                s.open_copy(text, language, s.pages[i].vim.has_numbers)
+                s.open_copy(text, language, s.pages[i].vim.has_numbers, s.pages[i].vim.is_secret)
                 return asks
             } else if first.is_empty() && key == "-" { asks.push(.Leader { first: "", key: "-" }) } else { asks.push(tang.frame.fail("␣ $first $key does nothing in a dialog")) }
             .Disk => {}

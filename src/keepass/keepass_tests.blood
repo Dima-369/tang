@@ -244,6 +244,27 @@ test "it is only in one pane, and never the previous app" {
     assert s.program() == .Agents
 }
 
+test "the notes stay secret in every vim dialog" {
+    let s = tang.app.App.new("/home", "/home", "")
+    s.switch_to(.KeePass)
+    s.do_ask(.Write { title: "Notes", text: "code one", tag: "b", is_secret: true })
+    let top = s.apps.editor.pages.len() - 1
+    assert s.apps.editor.pages[top].vim.is_secret && s.apps.editor.pages[top].vim.mode == .Normal
+    // Also its selection in the next dialog.
+    letters(mut s, "v")
+    key(mut s, .Space)
+    letters(mut s, "tn")
+    assert s.apps.editor.pages.len() == top + 2
+    assert s.apps.editor.pages[top + 1].vim.is_secret
+    s.wishes.clear()
+    key(mut s, .Enter)
+    assert s.wishes.len() == 1 && s.wishes[0] is .CopySecret { .. }
+    // Nothing of it goes to DeepL, or into the history of searches.
+    letters(mut s, "fa")
+    key(mut s, .Enter)
+    for w in s.apps.editor.pages[top].vim.wants { assert !(w is .Translate { .. }) && !(w is .Searched { .. }) }
+}
+
 test "in the window a password is only copied concealed" {
     let s = tang.app.App.new("/home", "/home", "")
     s.switch_to(.KeePass)
