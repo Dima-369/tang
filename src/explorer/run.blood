@@ -17,7 +17,7 @@ fn is_binary(data: [u8]) -> bool {
 }
 
 /// The text or the entries of the selected file. `last` is what was selected in each directory.
-fn peek(mut p: tang.app.Explorer, last: std.Map<str, str>) -> bool needs { std.sys.Fs } {
+fn peek(mut p: tang.explorer.Explorer, last: std.Map<str, str>) -> bool needs { std.sys.Fs } {
     let .Some(e) = p.files.entry() else { return false }
     let shows = p.files.shows_hidden
     let key = "${tang.paint.key_of(p.files, e)} $shows"
@@ -28,7 +28,7 @@ fn peek(mut p: tang.app.Explorer, last: std.Map<str, str>) -> bool needs { std.s
         .Directory => {
             let all = tang.files.list(path, shows) catch { _ => [] }
             let name = last.get(path) ?? ""
-            let inner = tang.app.Files.new(path, name)
+            let inner = tang.explorer.Files.new(path, name)
             inner.thumbs = inner_thumbs(p.files.thumbs)
             inner.fill(move all)
             // Only what was selected there is marked.
@@ -48,16 +48,16 @@ fn peek(mut p: tang.app.Explorer, last: std.Map<str, str>) -> bool needs { std.s
 }
 
 fn list(mut s: tang.app.App, id: str) needs { std.sys.Fs } {
-    let .Some(k) = s.explorer(id) else { return }
-    let dir = s.explorers[k].files.dir.clone()
-    let shows = s.explorers[k].files.shows_hidden
+    let .Some(k) = s.apps.files.find(id) else { return }
+    let dir = s.apps.files.all[k].files.dir.clone()
+    let shows = s.apps.files.all[k].files.shows_hidden
     let all = tang.files.list(dir, shows) catch {
         _ => {
             s.say("Failed to list ${s.short(dir)}", true)
             []
         }
     }
-    s.explorers[k].files.fill(move all)
+    s.apps.files.all[k].files.fill(move all)
 }
 
 fn list_all(mut s: tang.app.App) needs { std.sys.Fs } { for id in s.seen_explorers() { list(mut s, id) } }
@@ -74,7 +74,7 @@ fn rename(mut s: tang.app.App, from: str, to: str) needs { std.sys.Fs } {
         return
     }
     let i = s.active
-    s.explorers[s.shown(i)].files.want = tang.files.last(to)
+    s.apps.files.all[s.shown(i)].files.want = tang.files.last(to)
     list_all(mut s)
 }
 
@@ -121,16 +121,16 @@ fn list_side(mut s: tang.app.App, depth: u64, path: str, only_dirs: bool, is_jum
         s.fill_side(depth, "/", [])
         return
     }
-    let all = tang.files.list(dir, s.explorers[s.shown(s.active)].files.shows_hidden) catch { _ => [] }
+    let all = tang.files.list(dir, s.apps.files.all[s.shown(s.active)].files.shows_hidden) catch { _ => [] }
     tang.files.sorted(mut all, .Name)
     let used: std.Map<str, u64> = std.Map.new<str, u64>()
-    for i in 0..s.recent.len() { if (tang.files.parent(s.recent[i]) ?? "") == dir { used.insert(tang.files.last(s.recent[i]), i) } }
+    for i in 0..s.apps.files.recent.len() { if (tang.files.parent(s.apps.files.recent[i]) ?? "") == dir { used.insert(tang.files.last(s.apps.files.recent[i]), i) } }
     let found: Vec<(u64, u64)> = []
     let words = tang.search.terms(name)
     for i in 0..all.len() {
         if only_dirs && all[i].kind != .Directory { continue }
         let .Some(cost) = tang.search.cost([all[i].name.clone()], words) else { continue }
-        let place = used.get(all[i].name) ?? (s.recent.len() + i)
+        let place = used.get(all[i].name) ?? (s.apps.files.recent.len() + i)
         found.push((if is_jump { cost * 1_000_000 + place } else { place }, i))
     }
     found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => a.0.cmp(b.0) })
@@ -149,10 +149,10 @@ fn show_side(mut s: tang.app.App, depth: u64, path: str) needs { std.sys.Fs } {
 
 fn open_recent(mut s: tang.app.App, use: tang.app.PickUse) needs { std.sys.Fs } {
     let only_dirs = use is .Target
-    let here = s.explorers[s.shown(s.active)].files.dir.clone()
-    let selected = s.explorers[s.shown(s.active)].files.path()
+    let here = s.apps.files.all[s.shown(s.active)].files.dir.clone()
+    let selected = s.apps.files.all[s.shown(s.active)].files.path()
     let items: Vec<str> = []
-    for p in s.recent {
+    for p in s.apps.files.recent {
         if (!only_dirs && (p == here || p == selected)) || !(if only_dirs { is_dir(p) } else { is_there(p) }) { continue }
         items.push(p.clone())
     }
@@ -211,35 +211,35 @@ fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, tang.m
     if failed > 0 { s.say("Failed to move or copy $failed", true) } else { s.say(m.text) }
     for (from, to) in m.pairs {
         if is_there(from) || !is_there(to) { continue }
-        for i in 0..s.recent.len() { s.recent[i] = tang.store.moved(s.recent[i], from, to) }
+        for i in 0..s.apps.files.recent.len() { s.apps.files.recent[i] = tang.store.moved(s.apps.files.recent[i], from, to) }
         let marked: Vec<str> = []
-        for p in s.marked { if p != from { marked.push(p.clone()) } }
-        s.marked = marked
+        for p in s.apps.files.marked { if p != from { marked.push(p.clone()) } }
+        s.apps.files.marked = marked
         s.is_dirty = true
     }
     m.pairs = []
     // What was unmarked by copying stays marked, like in Kotlin Explorer.
     list_all(mut s)
-    for i in 0..s.panes.len() { s.explorers[s.shown(i)].files.lines_of = "" }
+    for i in 0..s.panes.len() { s.apps.files.all[s.shown(i)].files.lines_of = "" }
     true
 }
 
 /// The preview has no room for a grid.
-fn inner_thumbs(t: tang.app.Thumbs) -> tang.app.Thumbs { if t == .Grid { .List } else { t } }
+fn inner_thumbs(t: tang.explorer.Thumbs) -> tang.explorer.Thumbs { if t == .Grid { .List } else { t } }
 
 /// The previews of all file explorers which are seen, also of those in dialogs. True when one is new.
 fn peek_all(mut s: tang.app.App) -> bool needs { std.sys.Fs } {
     let any = false
-    for i in 0..s.panes.len() { if s.has_files(i) { any = peek(mut s.explorers[s.shown(i)], s.remembered) || any } }
-    if s.top.has_side() { any = peek(mut s.top.side, s.remembered) || any }
-    if s.sees_below() { let k = s.below.len() - 1; any = peek(mut s.below[k].side, s.remembered) || any }
+    for i in 0..s.panes.len() { if s.has_files(i) { any = peek(mut s.apps.files.all[s.shown(i)], s.apps.files.remembered) || any } }
+    if s.top.has_side() { any = peek(mut s.top.side, s.apps.files.remembered) || any }
+    if s.sees_below() { let k = s.below.len() - 1; any = peek(mut s.below[k].side, s.apps.files.remembered) || any }
     any
 }
 
 /// Lists the directories again which have changed on the disk.
 fn list_news(mut s: tang.app.App, mut folders: tang.folders.Folders) -> bool needs { std.sys.Fs, tang.folders.Native, ui.WindowHost } {
-    let ids = [s.explorers[s.shown(i)].id.clone() for i in 0..s.panes.len()]
-    let news = folders.look([s.explorers[s.shown(i)].files.dir.clone() for i in 0..s.panes.len()], s.now)
+    let ids = [s.apps.files.all[s.shown(i)].id.clone() for i in 0..s.panes.len()]
+    let news = folders.look([s.apps.files.all[s.shown(i)].files.dir.clone() for i in 0..s.panes.len()], s.now)
     for i in news { list(mut s, ids[i]) }
     !news.is_empty()
 }

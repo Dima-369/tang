@@ -1,4 +1,4 @@
-/// The search for files and texts below a directory, with its filter. ripgrep runs in `src/files/finder.blood`.
+/// The search for files and texts below a directory, with its filter. ripgrep runs in `src/explorer/finder.blood`.
 namespace tang.app
 
 /// So many searches are kept.
@@ -19,13 +19,13 @@ fn Layer.finds_files(l: Layer) -> bool { l.dialog is .Pick { use } && use is .Fi
 
 /// Below the shown directory, from other apps below home.
 fn App.find_file(mut s: App) {
-    let dir = if s.in_file_list() { s.explorers[s.shown(s.active)].files.dir.clone() } else { s.home.clone() }
-    s.open_hunt(dir, .File, tang.finder.Shows { hidden: s.in_file_list() && s.explorers[s.shown(s.active)].files.shows_hidden })
+    let dir = if s.in_file_list() { s.apps.files.all[s.shown(s.active)].files.dir.clone() } else { s.home.clone() }
+    s.open_hunt(dir, .File, tang.finder.Shows { hidden: s.in_file_list() && s.apps.files.all[s.shown(s.active)].files.shows_hidden })
 }
 
 fn App.find_text(mut s: App) {
     let for_agents = s.program() == .Agents
-    let dir = if for_agents { s.apps.agents.dir() } else if s.in_file_list() { s.explorers[s.shown(s.active)].files.dir.clone() } else { "" }
+    let dir = if for_agents { s.apps.agents.dir() } else if s.in_file_list() { s.apps.files.all[s.shown(s.active)].files.dir.clone() } else { "" }
     if dir.is_empty() { s.say("The search in files starts in the file explorer or in a project of the agents", true); return }
     s.open_hunt(dir, .Text { for_agents }, tang.finder.Shows {})
 }
@@ -81,10 +81,10 @@ pub fn App.found(mut s: App, move done: tang.finder.Done) {
             let rows: Vec<tang.pick.Row> = Vec.with_capacity(paths.len())
             let first = std.Map.new<str, bool>()
             let start = if s.top.hunt.dir == "/" { "/" } else { "${s.top.hunt.dir}/" }
-            for p in s.recent { if p.starts_with(start) { first.insert(p[start.len()..p.len()].clone(), false) } }
+            for p in s.apps.files.recent { if p.starts_with(start) { first.insert(p[start.len()..p.len()].clone(), false) } }
             for p in paths { if first.contains(p) { first.insert(p.clone(), true) } }
             // What was used last is on top.
-            for p in s.recent { if p.starts_with(start) && (first.get(p[start.len()..p.len()]) ?? false) { rows.push(tang.pick.Row { text: p[start.len()..p.len()].clone() }) } }
+            for p in s.apps.files.recent { if p.starts_with(start) && (first.get(p[start.len()..p.len()]) ?? false) { rows.push(tang.pick.Row { text: p[start.len()..p.len()].clone() }) } }
             for p in paths { if !first.contains(p) { rows.push(tang.pick.Row { text: p.clone() }) } }
             if s.top.hunt.has_spare {
                 s.top.spare = tang.pick.List { rows: move rows, has_paths: true }

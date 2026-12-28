@@ -28,15 +28,27 @@ pub enum Ask {
     /// A key of the window, like `w` for the next pane.
     Window { key: str }
     Quit
+    // These come from the files.
+    /// The directory of the file explorer with this ID has to be read.
+    List { id: str }
+    Reveal { path: str }
+    GoToClipboard
+    Play { path: str }
+    /// The text in the preview gets the keys.
+    EditPreview { path: str }
+    /// Moves or copies what is marked, `to_other` to the other pane.
+    Transfer { is_copy: bool, to_other: bool }
+    Jump
+    Dialog { dialog: tang.app.Dialog }
 }
 
 pub fn say(text: str) -> Ask { .Say { text: text.clone(), is_error: false } }
 pub fn fail(text: str) -> Ask { .Say { text: text.clone(), is_error: true } }
 
-pub struct Apps { pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State }
+pub struct Apps { pub files: tang.explorer.State, pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State }
 
 pub fn Apps.new(home: str) -> Apps {
-    Apps { chess: tang.chess.State.new(home), mail: tang.mail.State.new(home), agents: tang.agents.State.new(home), editor: tang.editor.State.new(home) }
+    Apps { files: tang.explorer.State.new(home), chess: tang.chess.State.new(home), mail: tang.mail.State.new(home), agents: tang.agents.State.new(home), editor: tang.editor.State.new(home) }
 }
 
 pub fn Apps.takes_text(a: Apps, p: tang.app.Program) -> bool {
@@ -78,12 +90,12 @@ pub fn Apps.tick(mut a: Apps, p: tang.app.Program, now: u64, dt: f32, area: ui.R
 }
 
 pub fn Apps.rest(a: Apps, p: tang.app.Program) -> u64 {
-    match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), _ => 2_000 }
+    match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), .Files => a.files.rest(), .Terminal => tang.app.LONG }
 }
 
 /// For the help. The files are of the window.
 pub fn keys(p: tang.app.Program) -> Vec<tang.keys.Group> {
-    match p { .Chess => tang.chess.keys(), .Mail => tang.mail.keys(), .Agents => tang.agents.keys(), .Editor => tang.editor.vim.keys(), .Files => tang.app.files_groups(), .Terminal => [tang.keys.Group { title: "Terminal" }] }
+    match p { .Chess => tang.chess.keys(), .Mail => tang.mail.keys(), .Agents => tang.agents.keys(), .Editor => tang.editor.vim.keys(), .Files => tang.explorer.keys(), .Terminal => [tang.keys.Group { title: "Terminal" }] }
 }
 
 pub fn title(p: tang.app.Program) -> str {

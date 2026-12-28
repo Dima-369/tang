@@ -20,7 +20,7 @@ priv fn cmd(mut s: tang.app.App, ch: u8) { send(mut s, .Key { key: .Char { ch: c
 priv fn fill(mut s: tang.app.App) {
     let all: Vec<tang.files.Entry> = [tang.files.Entry { name: "a.txt", kind: .Text }, tang.files.Entry { name: "b.jpg", kind: .Photo }, tang.files.Entry { name: "sub", kind: .Directory }]
     let i = s.active
-    s.explorers[s.shown(i)].files.fill(move all)
+    s.apps.files.all[s.shown(i)].files.fill(move all)
     tick(mut s)
 }
 priv fn tab(s: tang.app.App) -> str {
@@ -31,28 +31,28 @@ priv fn tab(s: tang.app.App) -> str {
 
 test "cmd o shows the files of the project in a tab and the pane keeps its own" {
     let s = app()
-    assert !s.in_file_list() && s.explorers[s.shown(0)].files.dir == "/home/own"
+    assert !s.in_file_list() && s.apps.files.all[s.shown(0)].files.dir == "/home/own"
     cmd(mut s, 'o')
-    assert s.in_file_list() && s.explorers[s.shown(0)].files.dir == "/a" && tab(s) == "a"
-    assert s.wishes.contains(tang.app.Wish.List { id: s.explorers[s.shown(0)].id.clone() })
+    assert s.in_file_list() && s.apps.files.all[s.shown(0)].files.dir == "/a" && tab(s) == "a"
+    assert s.wishes.contains(tang.app.Wish.List { id: s.apps.files.all[s.shown(0)].id.clone() })
     fill(mut s)
     text(mut s, "n")
-    assert s.explorers[s.shown(0)].files.dir == "/a/sub" && tab(s) == "sub"
+    assert s.apps.files.all[s.shown(0)].files.dir == "/a/sub" && tab(s) == "sub"
     // The session has the own files of the pane.
     assert s.own_files(0).dir == "/home/own"
     // The other project has a tab of its own.
     key(mut s, .Escape)
     assert !s.in_file_list() && s.apps.agents.focus == .Sidebar
     text(mut s, "t")
-    assert s.explorers[s.shown(0)].files.dir == "/home/own"
+    assert s.apps.files.all[s.shown(0)].files.dir == "/home/own"
     cmd(mut s, 'o')
-    assert s.explorers[s.shown(0)].files.dir == "/b"
+    assert s.apps.files.all[s.shown(0)].files.dir == "/b"
     s.switch_to(.Files)
-    assert s.explorers[s.shown(0)].files.dir == "/home/own"
+    assert s.apps.files.all[s.shown(0)].files.dir == "/home/own"
     s.show_dir("/home/other", "")
     s.switch_to(.Agents)
     tick(mut s)
-    assert s.explorers[s.shown(0)].files.dir == "/b" && s.own_files(0).dir == "/home/other"
+    assert s.apps.files.all[s.shown(0)].files.dir == "/b" && s.own_files(0).dir == "/home/other"
 }
 
 test "a text opens a tab beside the files, a picture is shown in them" {
@@ -64,7 +64,7 @@ test "a text opens a tab beside the files, a picture is shown in them" {
     assert tab(s) == "a.txt" && !s.in_file_list()
     s.apps.agents.open_file("/a/pics/.x.png", 0)
     tick(mut s)
-    assert tab(s) == "pics" && s.explorers[s.shown(0)].files.want == ".x.png" && s.explorers[s.shown(0)].files.shows_hidden
+    assert tab(s) == "pics" && s.apps.files.all[s.shown(0)].files.want == ".x.png" && s.apps.files.all[s.shown(0)].files.shows_hidden
     let .Some(d) = s.apps.agents.desk() else { assert false; return }
     assert s.apps.agents.desks[d].tabs.len() == 3
 }
@@ -75,11 +75,11 @@ test "the search of the files gets the letters, cmd w closes the tab" {
     fill(mut s)
     text(mut s, "b")
     text(mut s, "2w")
-    assert s.explorers[s.shown(0)].files.search.text == "2w" && s.panes.len() == 1
+    assert s.apps.files.all[s.shown(0)].files.search.text == "2w" && s.panes.len() == 1
     key(mut s, .Escape)
-    assert s.in_file_list() && s.explorers[s.shown(0)].files.search.text == ""
+    assert s.in_file_list() && s.apps.files.all[s.shown(0)].files.search.text == ""
     cmd(mut s, 'w')
-    assert s.explorers[s.shown(0)].files.dir == "/home/own" && s.explorers.len() == 1 && s.panes.len() == 1
+    assert s.apps.files.all[s.shown(0)].files.dir == "/home/own" && s.apps.files.all.len() == 1 && s.panes.len() == 1
 }
 
 test "2 opens a pane beside the agents, from the sidebar, the changes and the files" {
@@ -88,7 +88,7 @@ test "2 opens a pane beside the agents, from the sidebar, the changes and the fi
         if way == 1 { cmd(mut s, 'e') } else if way == 2 { cmd(mut s, 'o') }
         text(mut s, "2")
         assert s.panes.len() == 2 && s.program() == .Files
-        assert s.explorers[s.shown(1)].files.dir == (if way == 2 { "/a" } else { "/home/own" })
+        assert s.apps.files.all[s.shown(1)].files.dir == (if way == 2 { "/a" } else { "/home/own" })
         s.close_pane()
         tick(mut s)
         assert s.own_files(0).dir == "/home/own"

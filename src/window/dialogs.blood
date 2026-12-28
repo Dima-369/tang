@@ -69,7 +69,7 @@ fn App.confirm_picker(mut s: App) {
     match was {
         .Open | .File => s.wishes.push(.Show { path })
         .Text { for_agents } => if for_agents { s.apps.agents.open_file(path, line) } else {
-            s.use_path(path)
+            s.apps.files.use_path(path)
             s.apps.editor.show_line(path, line, words)
             s.switch_to(.Editor)
         }
@@ -105,11 +105,11 @@ fn App.picker_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 /// Glides to the selected row. True while it moves.
 fn Layer.settle(mut l: Layer, at: Side, dt: f32) -> bool {
     let moved = l.side.files.settle(at.list, at.preview, l.side.preview_h(), dt)
-    l.side.inner.scroll = l.side.files.line * LINE
+    l.side.inner.scroll = l.side.files.line * tang.explorer.LINE
     if l.has_path() { moved } else { l.picker.settle(at.list.h, dt) }
 }
 
-pub fn picker_bar(l: Layer, list: ui.Rect) -> Option<Bar> { bar(ui.Rect.new(list.x + list.w + 2.0, list.y, 6.0, list.h), l.picker.height(), l.picker.scroll) }
+pub fn picker_bar(l: Layer, list: ui.Rect) -> Option<tang.app.Bar> { tang.app.bar(ui.Rect.new(list.x + list.w + 2.0, list.y, 6.0, list.h), l.picker.height(), l.picker.scroll) }
 
 fn App.side_down(mut s: App, x: f32, y: f32, clicks: u32) {
     let at = s.side_areas(s.top)
@@ -136,7 +136,7 @@ fn App.side_down(mut s: App, x: f32, y: f32, clicks: u32) {
 
 fn App.side_wheel(mut s: App, x: f32, y: f32, dy: f32) {
     let at = s.side_areas(s.top)
-    if inside(at.preview, x, y) { s.top.side.files.line += dy / LINE } else if s.top.dialog is .Pick { .. } {
+    if inside(at.preview, x, y) { s.top.side.files.line += dy / tang.explorer.LINE } else if s.top.dialog is .Pick { .. } {
         s.top.picker.wheel(dy)
     } else {
         s.top.side.files.is_free = true
@@ -152,7 +152,7 @@ fn App.box_parts(s: App) -> (u64, bool, str) {
         .Trash { paths } => (if paths.len() > 1 { std.num.min(paths.len(), 12) } else { 0 }, true, "Trash")
         .Overwrite { names, .. } => (std.num.min(names.len(), 12), true, "Overwrite")
         .Copy { choices } => (choices.len(), false, "")
-        .Menu => (menu_rows().len(), false, "")
+        .Menu => (tang.explorer.menu_rows().len(), false, "")
         .Restart => (0, true, "Build and restart")
         .Failed { lines } => (lines.len(), false, "")
         .Rename { .. } => (0, true, "Rename")
@@ -204,7 +204,7 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
         let row = (y - s.dialog_box().y - 46.0) / 24.0
         if row < 0.0 { return }
         let key = ""
-        if s.top.dialog is .Copy { choices } { if row.to_u64() < choices.len() { key = choices[row.to_u64()].key.clone() } } else if row.to_u64() < MENU.len() { key = MENU[row.to_u64()].on.clone() }
+        if s.top.dialog is .Copy { choices } { if row.to_u64() < choices.len() { key = choices[row.to_u64()].key.clone() } } else if row.to_u64() < tang.explorer.MENU.len() { key = tang.explorer.MENU[row.to_u64()].on.clone() }
         if !key.is_empty() { s.dialog_letter(key) }
         return
     }
@@ -228,7 +228,7 @@ fn App.dialog_letter(mut s: App, ch: str) {
     match s.top.dialog {
         .Rename { .. } => s.top.line.type_in(ch)
         .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
-        .Menu => { if tang.keys.find(MENU, ch) is .Some(does) { s.in_menu(does) }; return }
+        .Menu => { if tang.keys.find(tang.explorer.MENU, ch) is .Some(does) { s.in_menu(does) }; return }
         .Help | .Keys(_) => { s.top.line.type_in(ch); s.top.scroll_to = 0.0 }
         .Transfer { .. } => { s.top.line.type_in(ch); s.target_changed() }
         .Pick { .. } => { s.top.line.type_in(ch); s.query_changed() }
@@ -245,7 +245,7 @@ fn App.dialog_letter(mut s: App, ch: str) {
     }
     if copied is .Some((label, value)) {
         s.close()
-        if label == "Contents" { s.wishes.push(.CopyContents { path: s.explorers[s.shown(s.active)].files.path() }) } else {
+        if label == "Contents" { s.wishes.push(.CopyContents { path: s.apps.files.all[s.shown(s.active)].files.path() }) } else {
             s.say("Copied $value")
             s.wishes.push(.Copy { text: value })
         }
@@ -302,8 +302,16 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         return
     }
     if key is .Tab && s.top.dialog is .Menu {
-        s.in_menu(.Thumbs)
+        s.in_menu(tang.explorer.InMenu.Thumbs)
         return
     }
     if s.top.dialog is .Rename { .. } { s.top.line.key(key, mods) }
+}
+
+/// The keys of Z.
+fn App.in_menu(mut s: App, does: tang.explorer.InMenu) {
+    let k = s.shown(s.active)
+    let closes = s.apps.files.in_menu(k, does)
+    s.do_files()
+    if closes { s.close() }
 }

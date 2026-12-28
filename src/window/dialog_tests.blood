@@ -5,7 +5,7 @@ priv fn entry(name: str, kind: tang.files.Kind) -> tang.files.Entry { tang.files
 priv fn app() -> tang.app.App {
     let s = tang.app.App.new("/home", "/home/a", "")
     s.wishes.clear()
-    s.explorers[s.shown(0)].files.fill([entry("one.txt", .Text), entry("two.txt", .Text)])
+    s.apps.files.all[s.shown(0)].files.fill([entry("one.txt", .Text), entry("two.txt", .Text)])
     s
 }
 
@@ -27,8 +27,8 @@ test "s asks where to copy, enter wishes it and nothing is done before" {
 test "the marked files move to the other pane, R stays in this directory" {
     let s = app()
     text(mut s, "yy2")
-    s.explorers[s.shown(1)].files.dir = "/home/b"
-    s.explorers[s.shown(1)].files.fill([entry("x", .Text)])
+    s.apps.files.all[s.shown(1)].files.dir = "/home/b"
+    s.apps.files.all[s.shown(1)].files.fill([entry("x", .Text)])
     s.active = 0
     text(mut s, "r")
     assert s.top.line.text == "~/b/"
@@ -48,7 +48,7 @@ test "a click beside a dialog closes it, one in it does not" {
         assert !(s.top.dialog is .Nothing)
         click(mut s, b.x - 5.0, b.y - 5.0)
         assert s.top.dialog is .Nothing
-        assert s.explorers[s.shown(0)].files.at == 0
+        assert s.apps.files.all[s.shown(0)].files.at == 0
     }
 }
 
@@ -102,7 +102,7 @@ priv fn asked(s: tang.app.App) -> tang.finder.Job {
 
 test "space t g finds files below the directory, the last used ones first" {
     let s = app()
-    s.recent = ["/home/a/src/z.txt", "/home/b/other"]
+    s.apps.files.recent = ["/home/a/src/z.txt", "/home/b/other"]
     key(mut s, .Space)
     text(mut s, "tg")
     assert asked(s) == .Files { id: 1, dir: "/home/a", shows: tang.finder.Shows {}, is_home: false }
@@ -243,7 +243,7 @@ test "the search in texts: filter by file, jump to a file, exact text and the la
 
 test "a dialog above another one gives it back as it was" {
     let s = app()
-    s.recent = ["/home/b", "/home/c"]
+    s.apps.files.recent = ["/home/b", "/home/c"]
     text(mut s, "s")
     text(mut s, "new")
     s.open_picker("Select directory", ["/home/b", "/home/c"], .Target)

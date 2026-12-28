@@ -37,7 +37,7 @@ priv fn broken(sh: ui.Window, name: str, w: f32) -> Vec<str> needs { ui.WindowHo
 }
 
 /// Breaks the long names of a list, only when it has another place or other entries than before.
-priv fn fit(mut f: tang.app.Files, list_w: f32, breaks: bool, sh: ui.Window) -> bool needs { ui.WindowHost } {
+priv fn fit(mut f: tang.explorer.Files, list_w: f32, breaks: bool, sh: ui.Window) -> bool needs { ui.WindowHost } {
     let does = breaks && f.thumbs != .Grid
     let key = "$list_w $does ${f.sort} ${f.thumbs} ${f.has_thumbs}"
     if f.broken_for == key { return false }
@@ -55,11 +55,11 @@ priv fn fit_all(mut s: tang.app.App, sh: ui.Window) -> bool needs { ui.WindowHos
     for i in 0..s.panes.len() {
         let (list, _) = s.areas(i)
         let breaks = s.panes.len() == 1
-        any = fit(mut s.explorers[s.shown(i)].files, list.w, breaks, sh) || any
-        let thumbs = inner_thumbs(s.explorers[s.shown(i)].files.thumbs)
-        if s.explorers[s.shown(i)].inner.thumbs != thumbs {
-            s.explorers[s.shown(i)].inner.thumbs = thumbs
-            s.explorers[s.shown(i)].inner.measure()
+        any = fit(mut s.apps.files.all[s.shown(i)].files, list.w, breaks, sh) || any
+        let thumbs = inner_thumbs(s.apps.files.all[s.shown(i)].files.thumbs)
+        if s.apps.files.all[s.shown(i)].inner.thumbs != thumbs {
+            s.apps.files.all[s.shown(i)].inner.thumbs = thumbs
+            s.apps.files.all[s.shown(i)].inner.measure()
             any = true
         }
     }
@@ -117,10 +117,10 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                     let failed: u64 = 0
                     for p in paths { if tang.mac.Mac.trash(p[0..p.len()]) == 0 { failed += 1 } }
                     let left: Vec<str> = []
-                    for m in d.app.marked { if !paths.contains(m) { left.push(m.clone()) } }
-                    d.app.marked = left
+                    for m in d.app.apps.files.marked { if !paths.contains(m) { left.push(m.clone()) } }
+                    d.app.apps.files.marked = left
                     let i = d.app.active
-                    d.app.explorers[d.app.shown(i)].files.in_preview = false
+                    d.app.apps.files.all[d.app.shown(i)].files.in_preview = false
                     list_all(mut d.app)
                     if failed > 0 { d.app.say("Failed to trash $failed", true) } else { d.app.say("Trashed ${paths.len()}") }
                 }
@@ -332,9 +332,9 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     finder.stop()
     folders.stop()
     spotify.stop()
-    let last_dir = d.app.explorers[d.app.shown(d.app.active)].files.dir.clone()
-    let last_name = d.app.explorers[d.app.shown(d.app.active)].files.name()
-    if !last_name.is_empty() { d.app.remembered.insert(last_dir, last_name); d.app.is_dirty = true }
+    let last_dir = d.app.apps.files.all[d.app.shown(d.app.active)].files.dir.clone()
+    let last_name = d.app.apps.files.all[d.app.shown(d.app.active)].files.name()
+    if !last_name.is_empty() { d.app.apps.files.remembered.insert(last_dir, last_name); d.app.apps.files.is_dirty = true }
     keep(mut d.app)
     tang.chess.serve.stop()
     agents.stop(mut d.app.apps.agents)

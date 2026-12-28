@@ -81,7 +81,7 @@ pub fn of(s: tang.app.App, mode: tang.look.Mode) -> Session {
     for (path, cursor) in s.apps.editor.cursors() { cursors.push(Spot { path: path.clone(), cursor }) }
     let m = s.apps.mail.place_of()
     Session {
-        panes, active: s.active, is_half: s.is_half, ring, marked: s.marked.clone(), is_light: mode.chosen, was_night: mode.was_night
+        panes, active: s.active, is_half: s.is_half, ring, marked: s.apps.files.marked.clone(), is_light: mode.chosen, was_night: mode.was_night
         edited: s.apps.editor.shown.clone(), cursors, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, draft: draft_of(s.apps.mail)
     }
 }
@@ -104,7 +104,7 @@ pub fn parse(text: str) -> Option<Session> {
 pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
     s.panes.clear()
     for p in x.panes {
-        let f = tang.app.Files.new(p.dir, p.name)
+        let f = tang.explorer.Files.new(p.dir, p.name)
         f.search = tang.app.Line.of(p.search)
         f.sort = match p.sort { "size" => .Size, "modified" => .Modified, _ => .Name }
         f.thumbs = match p.thumbs { "no" => .No, "grid" => .Grid, _ => .List }
@@ -118,7 +118,7 @@ pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
     let ring: Vec<tang.app.Program> = []
     for name in x.ring { let p = program_of(name); if !ring.contains(p) { ring.push(p) } }
     if !ring.is_empty() { s.ring = ring }
-    s.marked = x.marked.clone()
+    s.apps.files.marked = x.marked.clone()
     mode.chosen = x.is_light
     mode.was_night = x.was_night
     for c in x.cursors { s.apps.editor.put_cursor(c.path, c.cursor) }
@@ -132,7 +132,7 @@ pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
         s.apps.mail.dialog = .Write
     }
     for i in 0..s.panes.len() {
-        if s.panes[i].program == .Terminal { s.wishes.push(.Terminal { dir: s.explorers[s.shown(i)].files.dir.clone() }); s.types_in_terminal = i == s.active }
+        if s.panes[i].program == .Terminal { s.wishes.push(.Terminal { dir: s.apps.files.all[s.shown(i)].files.dir.clone() }); s.types_in_terminal = i == s.active }
     }
 }
 
@@ -140,9 +140,9 @@ pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
 pub fn settle(x: Session, mut s: tang.app.App) {
     for i in 0..std.num.min(x.panes.len(), s.panes.len()) {
         let p = x.panes[i]
-        if s.explorers[s.shown(i)].files.name() != p.name || p.name.is_empty() { continue }
-        s.explorers[s.shown(i)].files.in_preview = p.in_preview
-        s.explorers[s.shown(i)].files.want_line = p.line
-        if p.scroll is .Some(y) { s.explorers[s.shown(i)].files.scroll = y; s.explorers[s.shown(i)].files.is_free = true }
+        if s.apps.files.all[s.shown(i)].files.name() != p.name || p.name.is_empty() { continue }
+        s.apps.files.all[s.shown(i)].files.in_preview = p.in_preview
+        s.apps.files.all[s.shown(i)].files.want_line = p.line
+        if p.scroll is .Some(y) { s.apps.files.all[s.shown(i)].files.scroll = y; s.apps.files.all[s.shown(i)].files.is_free = true }
     }
 }

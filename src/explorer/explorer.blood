@@ -1,0 +1,134 @@
+/// The file explorers, an app like the others of `src/window/frame.blood`, but there are several of them: one for each
+/// pane and one for each tab of the agents with files. `k` says which one, `src/window/explorers.blood` where it is seen.
+/// Pure: what the window or the system has to do is in `asks`.
+namespace tang.explorer
+
+pub struct State {
+    pub home: str
+    pub all: Vec<Explorer> = []
+    /// The marked paths, across all directories.
+    pub marked: Vec<str> = []
+    /// What was selected last in each directory.
+    pub remembered: std.Map<str, str> = std.Map.new<str, str>()
+    /// The last used paths, the newest first.
+    pub recent: Vec<str> = []
+    /// The two above have to be saved.
+    pub is_dirty: bool = false
+    /// The keys which act as long as they are held.
+    pub held: Vec<str> = []
+    pub asks: Vec<tang.frame.Ask> = []
+    mouse: Mouse = Mouse {}
+    now: u64 = 0
+}
+
+pub fn State.new(home: str) -> State { State { home: home.clone() } }
+
+/// `~/Downloads` instead of the whole path.
+pub fn short(home: str, path: str) -> str {
+    if path == home { "~" } else if path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else { path.clone() }
+}
+
+fn State.say(mut s: State, text: str, is_error: bool = false) { s.asks.push(.Say { text: text.clone(), is_error }) }
+
+pub fn State.find(s: State, id: str) -> Option<u64> {
+    for k in 0..s.all.len() { if s.all[k].id == id { return .Some(k) } }
+    .None
+}
+
+/// Reads its directory again.
+pub fn State.ask_list(mut s: State, k: u64) { s.asks.push(.List { id: s.all[k].id.clone() }) }
+
+/// Used now, so it is the first one in the history.
+pub fn State.use_path(mut s: State, path: str) { if tang.store.remember(mut s.recent, path) { s.is_dirty = true } }
+
+/// Shows another directory.
+pub fn State.go(mut s: State, k: u64, dir: str, want: str) {
+    s.use_path(dir)
+    s.is_dirty = true
+    let old = s.all[k].files.dir.clone()
+    let name = s.all[k].files.name()
+    if !name.is_empty() { s.remembered.insert(old, name) }
+    let f = s.all[k].files.twin()
+    f.dir = dir.clone()
+    f.want = if want.is_empty() { s.remembered.get(dir) ?? "" } else { want.clone() }
+    f.is_wide = s.all[k].files.is_wide
+    f.before_grid = s.all[k].files.before_grid
+    s.all[k].files = move f
+    s.ask_list(k)
+}
+
+pub fn State.to_edge(mut s: State, k: u64, end: bool) {
+    if s.all[k].files.in_preview { s.all[k].files.line = if end { 1.0e9 } else { 0.0 } } else {
+        let n = s.all[k].files.shown.len()
+        s.all[k].files.pick(if end { n.saturating_sub(1) } else { 0 })
+    }
+}
+
+/// The search has the keys.
+pub fn State.takes_text(s: State, k: u64) -> bool { s.all[k].files.is_searching }
+
+pub fn State.input(mut s: State, k: u64, ev: ui.InputEvent, all: ui.Rect, faces: tang.editor.vim.Faces) {
+    match ev.kind {
+        .Text { text } => {
+            s.mouse.is_muted = true
+            if s.takes_text(k) { s.all[k].files.search.type_in(text); s.searched(k) } else { s.letter(k, text) }
+        }
+        .Key { key, repeat } => {
+            s.mouse.is_muted = true
+            let is_letter = ev.mods.cmd && key is .Char { .. }
+            if s.takes_text(k) && !is_letter { s.search_key(k, key, ev.mods) } else { s.key(k, key, ev.mods, repeat) }
+        }
+        .Down { clicks, .. } => s.down(k, all, faces, ev.x, ev.y, clicks)
+        .Move => s.drag(k, all, faces, ev.x, ev.y)
+        .Wheel { dy, .. } => s.wheel(k, all, ev.x, ev.y, dy)
+        _ => {}
+    }
+}
+
+priv fn State.search_key(mut s: State, k: u64, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Escape => {
+            s.all[k].files.search = tang.app.Line {}
+            s.all[k].files.is_searching = false
+        }
+        .Enter => s.all[k].files.is_searching = false
+        _ => s.all[k].files.search.key(key, mods)
+    }
+    s.searched(k)
+}
+
+/// The end of a key or of a drag counts wherever it happens.
+pub fn State.released(mut s: State, ev: ui.InputEvent) {
+    match ev.kind {
+        .KeyUp { key } => {
+            let ch = std.text.ascii_lower_str(tang.app.letter_of(key))
+            let kept: Vec<str> = []
+            for h in s.held { if h != ch { kept.push(h.clone()) } }
+            s.held = kept
+        }
+        .Up { .. } | .Cancel => s.mouse.drag = .Nothing
+        .Blur => s.held.clear()
+        _ => {}
+    }
+}
+
+/// A key was for something else, so the rest of a swing of the trackpad does not count.
+pub fn State.mute(mut s: State) { s.mouse.is_muted = true }
+
+/// The held keys, for the one which has them.
+pub fn State.hold_on(mut s: State, k: u64, now: u64, dt: f32) -> bool {
+    s.now = now
+    for ch in s.held.clone() { s.hold(k, ch, dt) }
+    !s.held.is_empty()
+}
+
+/// One which is seen in `all`. True when something has to be drawn.
+pub fn State.settle(mut s: State, k: u64, all: ui.Rect, dt: f32) -> bool {
+    let (list, preview) = s.all[k].files.areas(all)
+    let h = s.all[k].preview_h()
+    let any = s.all[k].files.settle(list, preview, h, dt)
+    s.all[k].inner.scroll = s.all[k].files.line * LINE
+    any
+}
+
+pub fn State.rest(s: State) -> u64 { if s.held.is_empty() { tang.app.LONG } else { tang.app.FRAME } }

@@ -1,0 +1,149 @@
+/// What the keys of `src/explorer/keys.blood` do with the selected and the marked files.
+namespace tang.explorer
+
+const MIN_ZOOM: f32 = 0.15
+const MAX_ZOOM: f32 = 60.0
+/// Kotlin Explorer steps every 20 ms while a key is held: 0.05 of the zoom and 20 pixels.
+const ZOOM_PER_S: f32 = 2.5
+const MOVE_PER_S: f32 = 500.0
+const LINES_PER_S: f32 = 45.0
+
+pub fn State.is_marked(s: State, path: str) -> bool { s.marked.contains(path) }
+
+fn State.ask_trash(mut s: State, k: u64) {
+    let f = s.all[k].files
+    let paths: Vec<str> = []
+    for p in s.marked { if (tang.files.parent(p) ?? "") == f.dir { paths.push(p.clone()) } }
+    if paths.is_empty() && !f.path().is_empty() { paths.push(f.path()) }
+    if paths.is_empty() { s.say("No file selected to trash", true) } else { s.asks.push(.Dialog { dialog: .Trash { paths } }) }
+}
+
+fn State.ask_copy(mut s: State, k: u64) {
+    let f = s.all[k].files
+    let path = f.path()
+    if path.is_empty() {
+        s.say("No entry selected", true)
+        return
+    }
+    let name = f.name()
+    let kind = f.kind()
+    let home = short(s.home, path)
+    let choices: Vec<tang.app.Choice> = [tang.app.Choice { key: "b", label: "Base", value: name.clone() }]
+    let stem = tang.files.stem(name)
+    if stem != name { choices.push(tang.app.Choice { key: "n", label: "Base no extension", value: stem }) }
+    if name.contains(" ") || name.contains("'") { choices.push(tang.app.Choice { key: "q", label: "Quoted", value: tang.files.quoted(name) }) }
+    choices.push(tang.app.Choice { key: "j", label: "Home", value: home })
+    choices.push(tang.app.Choice { key: "f", label: "Full", value: path.clone() })
+    if path.contains(" ") || path.contains("'") { choices.push(tang.app.Choice { key: "u", label: "Full quoted", value: tang.files.quoted(path) }) }
+    if kind == .Text { choices.push(tang.app.Choice { key: "o", label: "Contents", value: "" }) }
+    s.asks.push(.Dialog { dialog: .Copy { choices } })
+}
+
+/// True when the menu closes.
+fn State.in_menu(mut s: State, k: u64, does: InMenu) -> bool {
+    match does {
+        .Sort => {
+            let next = match s.all[k].files.sort { .Name => tang.files.Sort.Size, .Size => tang.files.Sort.Modified, .Modified => tang.files.Sort.Name }
+            s.all[k].files.sort = next
+            s.all[k].files.is_new = true
+            s.all[k].files.want = s.all[k].files.name()
+            s.ask_list(k)
+            return false
+        }
+        .Thumbs => {
+            s.all[k].files.is_free = false
+            s.all[k].files.is_new = true
+            s.all[k].files.thumbs = match s.all[k].files.thumbs { .No => Thumbs.List, .List => .Grid, .Grid => .No }
+            s.all[k].files.measure()
+            return false
+        }
+        .Newest => {
+            let best: Option<u64> = .None
+            for n in 0..s.all[k].files.shown.len() {
+                let time = s.all[k].files.all[s.all[k].files.shown[n]].modified
+                let is_later = if best is .Some(b) { time > s.all[k].files.all[s.all[k].files.shown[b]].modified } else { true }
+                if is_later { best = .Some(n) }
+            }
+            if best is .Some(n) { s.all[k].files.pick(n) }
+        }
+        .Reveal => { let path = s.all[k].files.path(); if !path.is_empty() { s.asks.push(.Reveal { path }) } }
+        .Trashed => { let dir = "${s.home}/.Trash"; s.go(k, dir, "") }
+    }
+    true
+}
+
+fn State.mark(mut s: State, k: u64) {
+    let path = s.all[k].files.path()
+    if path.is_empty() { return }
+    let kept: Vec<str> = []
+    for p in s.marked { if p != path { kept.push(p.clone()) } }
+    if kept.len() == s.marked.len() { kept.push(path) }
+    s.marked = kept
+    s.all[k].files.move_by(1)
+}
+
+fn State.mark_all(mut s: State, k: u64) {
+    let dir = s.all[k].files.dir.clone()
+    let kept: Vec<str> = []
+    for p in s.marked { if (tang.files.parent(p) ?? "") != dir { kept.push(p.clone()) } }
+    if kept.len() == s.marked.len() {
+        for n in s.all[k].files.shown { kept.push(tang.files.join(dir, s.all[k].files.all[n].name)) }
+        s.say("Marked ${s.all[k].files.shown.len()} paths")
+    } else { s.say("Unmarked ${s.marked.len() - kept.len()} paths") }
+    s.marked = kept
+}
+
+fn State.enter_dir(mut s: State, k: u64) {
+    let path = s.all[k].files.path()
+    if s.all[k].files.kind() == .Directory && !path.is_empty() { s.go(k, path, "") }
+}
+
+fn State.dir_back(mut s: State, k: u64) {
+    let dir = s.all[k].files.dir.clone()
+    if tang.files.parent(dir) is .Some(up) { s.go(k, up, tang.files.last(dir)) } else { s.say("No parent directory to go back", true) }
+}
+
+fn State.enter(mut s: State, k: u64) {
+    let path = s.all[k].files.path()
+    if path.is_empty() {
+        s.say("No selected file to open", true)
+        return
+    }
+    if s.all[k].files.kind() != .Directory { s.use_path(path) }
+    match s.all[k].files.kind() {
+        .Directory => s.enter_dir(k)
+        .Other => s.asks.push(.Open { path })
+        .Audio => s.asks.push(.Play { path })
+        .Text => s.asks.push(.EditPreview { path })
+        _ => {
+            if s.all[k].files.in_preview {
+                s.all[k].files.reset_view()
+                s.say("Reset image zoom and translation")
+            } else { s.all[k].files.in_preview = true }
+        }
+    }
+}
+
+fn State.hold(mut s: State, k: u64, ch: str, dt: f32) {
+    if s.all[k].files.kind().has_picture() {
+        let zoom = s.all[k].files.zoom
+        match ch {
+            "m" => s.all[k].files.zoom = std.f32.min(zoom + ZOOM_PER_S * dt, MAX_ZOOM)
+            "v" => s.all[k].files.zoom = std.f32.max(zoom - ZOOM_PER_S * dt, MIN_ZOOM)
+            "h" => s.all[k].files.x += MOVE_PER_S * dt
+            "n" => s.all[k].files.x -= MOVE_PER_S * dt
+            "c" => s.all[k].files.y += MOVE_PER_S * dt
+            _ => s.all[k].files.y -= MOVE_PER_S * dt
+        }
+    } else {
+        let by = match ch { "t" => LINES_PER_S, "c" => -LINES_PER_S, "m" => LINES_PER_S * 4.0, "v" => -LINES_PER_S * 4.0, _ => 0.0 }
+        s.all[k].files.line += by * dt
+    }
+}
+
+fn State.searched(mut s: State, k: u64) {
+    let name = s.all[k].files.name()
+    s.all[k].files.is_free = false
+    s.all[k].files.is_new = true
+    s.all[k].files.refresh(name)
+}

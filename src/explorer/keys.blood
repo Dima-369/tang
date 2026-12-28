@@ -1,5 +1,5 @@
 /// The keys of the file explorer.
-namespace tang.app
+namespace tang.explorer
 
 @derive(Copy, Eq)
 enum InFiles {
@@ -59,103 +59,100 @@ const MENU: [tang.keys.Key<InMenu>; 5] = [
 ]
 
 pub fn menu_rows() -> Vec<(str, str)> { tang.keys.group("", MENU).rows }
-pub fn files_groups() -> Vec<tang.keys.Group> { [tang.keys.group("File Explorer", FILES), tang.keys.group("File Explorer Transient", MENU)] }
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("File Explorer", FILES), tang.keys.group("File Explorer Transient", MENU)] }
 
 /// These act as long as they are held while the preview has the keys.
 priv fn is_held_key(ch: str) -> bool { match ch { "c" | "t" | "v" | "m" | "h" | "n" => true, _ => false } }
 
-fn App.files_letter(mut s: App, ch: str) {
-    if s.explorers[s.shown(s.active)].files.in_preview && is_held_key(ch) {
+fn State.letter(mut s: State, k: u64, ch: str) {
+    if s.all[k].files.in_preview && is_held_key(ch) {
         if !s.held.contains(ch) {
             s.held.push(ch.clone())
             // The first step at once, also for a short press.
-            s.hold(ch, 0.02)
+            s.hold(k, ch, 0.02)
         }
         return
     }
-    if tang.keys.find(FILES, ch) is .Some(does) { s.in_files(does) }
+    if tang.keys.find(FILES, ch) is .Some(does) { s.in_files(k, does) }
 }
 
-fn App.files_key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
+fn State.key(mut s: State, k: u64, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
     if mods.ctrl && key is .Char { .. } {
-        let ch = letter_of(key)
-        if s.explorers[s.shown(s.active)].files.in_preview && is_held_key(ch) { s.files_letter(ch) }
+        let ch = tang.app.letter_of(key)
+        if s.all[k].files.in_preview && is_held_key(ch) { s.letter(k, ch) }
         return
     }
-    let .Some(does) = find_key(FILES, key, mods) else { return }
+    let .Some(does) = tang.app.find_key(FILES, key, mods) else { return }
     if repeat && does == .Enter { return }
-    s.in_files(does)
+    s.in_files(k, does)
 }
 
-fn App.in_files(mut s: App, does: InFiles) {
-    let i = s.active
-    let is_grid = s.explorers[s.shown(i)].files.thumbs == .Grid
-    let columns = s.explorers[s.shown(i)].files.columns.to_i64()
+fn State.in_files(mut s: State, k: u64, does: InFiles) {
+    let is_grid = s.all[k].files.thumbs == .Grid
+    let columns = s.all[k].files.columns.to_i64()
     match does {
-        .Up => s.explorers[s.shown(i)].files.move_by(if is_grid { -columns } else { -1 })
-        .Down => s.explorers[s.shown(i)].files.move_by(if is_grid { columns } else { 1 })
-        .Up6 => s.explorers[s.shown(i)].files.move_by(-6)
-        .Down6 => s.explorers[s.shown(i)].files.move_by(6)
-        .Left => if is_grid { s.explorers[s.shown(i)].files.move_by(-1) } else { s.dir_back() }
-        .Right => if is_grid { s.explorers[s.shown(i)].files.move_by(1) } else { s.enter_dir() }
+        .Up => s.all[k].files.move_by(if is_grid { -columns } else { -1 })
+        .Down => s.all[k].files.move_by(if is_grid { columns } else { 1 })
+        .Up6 => s.all[k].files.move_by(-6)
+        .Down6 => s.all[k].files.move_by(6)
+        .Left => if is_grid { s.all[k].files.move_by(-1) } else { s.dir_back(k) }
+        .Right => if is_grid { s.all[k].files.move_by(1) } else { s.enter_dir(k) }
         // The arrows never hold, their release has another name.
-        .ArrowUp => if s.explorers[s.shown(i)].files.in_preview { s.hold("c", 0.04) } else { s.in_files(.Up) }
-        .ArrowDown => if s.explorers[s.shown(i)].files.in_preview { s.hold("t", 0.04) } else { s.in_files(.Down) }
-        .Back => s.dir_back()
-        .Enter => s.enter()
+        .ArrowUp => if s.all[k].files.in_preview { s.hold(k, "c", 0.04) } else { s.in_files(k, .Up) }
+        .ArrowDown => if s.all[k].files.in_preview { s.hold(k, "t", 0.04) } else { s.in_files(k, .Down) }
+        .Back => s.dir_back(k)
+        .Enter => s.enter(k)
         .Escape => {
             s.held.clear()
-            if s.explorers[s.shown(i)].files.in_preview { s.explorers[s.shown(i)].files.in_preview = false } else if !s.explorers[s.shown(i)].files.search.text.is_empty() {
-                s.explorers[s.shown(i)].files.search = Line {}
-                s.searched()
+            if s.all[k].files.in_preview { s.all[k].files.in_preview = false } else if !s.all[k].files.search.text.is_empty() {
+                s.all[k].files.search = tang.app.Line {}
+                s.searched(k)
             }
         }
-        .Wide => s.explorers[s.shown(i)].files.is_wide = !s.explorers[s.shown(i)].files.is_wide
+        .Wide => s.all[k].files.is_wide = !s.all[k].files.is_wide
         .Search => {
-            s.explorers[s.shown(i)].files.is_searching = true
-            s.explorers[s.shown(i)].files.in_preview = false
+            s.all[k].files.is_searching = true
+            s.all[k].files.in_preview = false
         }
         .Hidden => {
-            let shows = !s.explorers[s.shown(i)].files.shows_hidden
-            s.explorers[s.shown(i)].files.shows_hidden = shows
-            s.ask_list(i)
+            let shows = !s.all[k].files.shows_hidden
+            s.all[k].files.shows_hidden = shows
+            s.ask_list(k)
             s.say(if shows { "Dotfiles are shown" } else { "Dotfiles are hidden" })
         }
-        .Mark => s.mark()
-        .MarkAll => s.mark_all()
+        .Mark => s.mark(k)
+        .MarkAll => s.mark_all(k)
         .UnmarkAll => {
             if s.marked.is_empty() { s.say("There are no files to unmark", true) } else {
                 s.say("Unmarked ${s.marked.len()} paths across all directories")
                 s.marked.clear()
             }
         }
-        .Trash => s.ask_trash()
-        .MoveOver => s.ask_transfer(false, true)
-        .MoveHere => s.ask_transfer(false, false)
-        .CopyOver => s.ask_transfer(true, true)
-        .CopyHere => s.ask_transfer(true, false)
-        .Copy => s.ask_copy()
+        .Trash => s.ask_trash(k)
+        .MoveOver => s.asks.push(.Transfer { is_copy: false, to_other: true })
+        .MoveHere => s.asks.push(.Transfer { is_copy: false, to_other: false })
+        .CopyOver => s.asks.push(.Transfer { is_copy: true, to_other: true })
+        .CopyHere => s.asks.push(.Transfer { is_copy: true, to_other: false })
+        .Copy => s.ask_copy(k)
         .Rename => {
-            let from = s.explorers[s.shown(i)].files.path()
+            let from = s.all[k].files.path()
             if from.is_empty() { s.say("No file selected to rename", true) } else {
-                let name = Line.of(tang.files.last(from))
-                s.open(.Rename { from })
-                s.top.line = move name
+                s.asks.push(.Dialog { dialog: .Rename { from } })
             }
         }
-        .Open => { let path = s.explorers[s.shown(i)].files.path(); if !path.is_empty() { s.wishes.push(.Open { path }) } }
+        .Open => { let path = s.all[k].files.path(); if !path.is_empty() { s.asks.push(.Open { path }) } }
         .Grid => {
-            s.explorers[s.shown(i)].files.is_free = false
-            s.explorers[s.shown(i)].files.is_new = true
-            if is_grid { s.explorers[s.shown(i)].files.thumbs = s.explorers[s.shown(i)].files.before_grid } else {
-                s.explorers[s.shown(i)].files.before_grid = s.explorers[s.shown(i)].files.thumbs
-                s.explorers[s.shown(i)].files.thumbs = .Grid
+            s.all[k].files.is_free = false
+            s.all[k].files.is_new = true
+            if is_grid { s.all[k].files.thumbs = s.all[k].files.before_grid } else {
+                s.all[k].files.before_grid = s.all[k].files.thumbs
+                s.all[k].files.thumbs = .Grid
             }
-            s.explorers[s.shown(i)].files.measure()
+            s.all[k].files.measure()
         }
-        .Menu => s.open(.Menu)
-        .Jump => s.open_jump()
-        .Paste => s.wishes.push(.GoToClipboard)
+        .Menu => s.asks.push(.Dialog { dialog: .Menu })
+        .Jump => s.asks.push(.Jump)
+        .Paste => s.asks.push(.GoToClipboard)
         .Missing => s.say("This key is only in Kotlin Explorer")
         .Held => {}
     }

@@ -1,0 +1,43 @@
+/// Clicks and the wheel, before an app gets them.
+namespace tang.app
+
+pub fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+fn App.down(mut s: App, ev: ui.InputEvent, clicks: u32) {
+    let (x, y) = (ev.x, ev.y)
+    if !(s.top.dialog is .Nothing) {
+        s.dialog_down(x, y, clicks)
+        return
+    }
+    if tang.bar.hit(x, y, s) is .Some(item) {
+        match item { .Sound => s.open(.Sound), .Spotify => s.open(.Spotify), .Agents => s.switch_to(.Agents), .Chess => s.switch_to(.Chess), .Help => s.open_help(), .Moon => {} }
+        return
+    }
+    if y >= s.h - tang.bar.H { return }
+    for i in 0..s.panes.len() { if inside(s.pane_rect(i), x, y) { s.active = i } }
+    let i = s.active
+    if s.panes[i].program == .Terminal {
+        s.types_in_terminal = true
+        return
+    }
+    if !s.has_files(i) || !inside(s.files_rect(i), x, y) { return }
+    if s.has_app(i) { s.apps.agents.to_tabs() }
+    s.give_files(i, ev)
+}
+
+fn App.wheel(mut s: App, ev: ui.InputEvent, dy: f32) {
+    if s.top.has_help() { s.top.scroll_to += dy; s.top.scroll += dy; return }
+    if s.top.has_side() { s.side_wheel(ev.x, ev.y, dy); return }
+    if !(s.top.dialog is .Nothing) { return }
+    for i in 0..s.panes.len() { if s.has_files(i) && inside(s.files_rect(i), ev.x, ev.y) { s.give_files(i, ev) } }
+}
+
+/// The mouse holds something of the files, which can be in another pane than the active one.
+fn App.held_pane(s: App) -> Option<u64> {
+    if !s.apps.files.is_dragging() { return .None }
+    for i in 0..s.panes.len() { if s.apps.files.holds(s.shown(i)) { return .Some(i) } }
+    .None
+}
+
+pub fn App.is_dragging(s: App) -> bool { s.apps.files.is_dragging() || s.selects_text() }
+pub fn App.is_scrolling(s: App) -> bool { s.apps.files.is_scrolling() }

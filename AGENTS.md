@@ -19,19 +19,21 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 
 ## Folders
 
-Each app has a folder in `src`: `files`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`. `window` has the panes, the dialogs, the keys of all apps and
+Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`. `window` has the panes, the dialogs, the keys of all apps and
 `frame`, `pictures` what is decoded and kept on the GPU, `settings` the file of the user, `system` all else from macOS (threads, shell, menu bar, saving).
 `core/src` has the same folders for what needs neither a window nor C. A file is named without its folder: `tang.mail.post` is `src/mail/post.blood`,
 its tests are beside it.
 
 ## Where what is
 
-- `window/app.blood` has the state and the input. Its parts are `files/list` (`Files`, `Explorer` and `Pane`), `files/do` (what is done with files), `panes`, `files/mouse`,
-  `sound/player`, `transfer`, `hunt` (the searches), `help`, `dialogs` and `keys`. All are the namespace `tang.app`.
+- `window/app.blood` has the state and the input of the window. Its parts are `panes`, `explorers` (which files are seen where), `mouse`, `dialogs`, `transfer`,
+  `hunt` (the searches), `help`, `keys` and `sound/player`. All are the namespace `tang.app`.
+- The file explorer is `tang.explorer`, `App.apps.files`: `list` (`Files` and `Explorer`), `explorer` (its state and input), `keys`, `do` and `mouse`. It does not
+  know the window. What it wants is an `Ask` like those of the other apps, after a call from the window `s.do_files()` does them.
 - A dialog is a `Layer` (`layer.blood`) with its own field, list and preview. `s.open(...)` puts it above the one which is open, `s.close()` takes only
   that one away, `s.close_all()` all. Answers which come later find their layer by an ID, never by "the open one".
-- Each file explorer is an `Explorer` with an ID in `App.explorers` (`explorers.blood`), a pane or a tab of the agents (Cmd O) only shows one.
-  Get it with `s.explorers[s.shown(i)]`. Ask `has_files(i)` whether a pane shows files, `in_file_list()` whether they have the keys and `files_rect(i)`
+- There are several file explorers, each an `Explorer` with an ID in `apps.files.all`. A pane or a tab of the agents (Cmd O) only shows one.
+  Get it with `s.apps.files.all[s.shown(i)]`. Ask `has_files(i)` whether a pane shows files, `in_file_list()` whether they have the keys and `files_rect(i)`
   where they are, never `program == .Files`.
 - Notifications are a list (`notes.blood`), `s.say(text, is_error)` adds one, the same text again only stays longer.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
@@ -55,7 +57,7 @@ Its I/O is a part of its own beside it (`chess/serve`, `mail/run`, `agents/serve
 
 `run` in `main.blood` only calls the parts in their order. A part has `start`, `serve` (in every round, never waits, true when something has to be
 drawn), `rest` (so many ms it can wait, `tang.app.LONG` when it needs nothing) and `stop`. A new part goes into the list of the rests, there is no other
-place which decides how long the window sleeps. The parts of the window: `pictures`, `shell`, `files/run` (lists, previews, moving), `sound/run`,
+place which decides how long the window sleeps. The parts of the window: `pictures`, `shell`, `explorer/run` (lists, previews, moving), `sound/run`,
 `keep` (what is saved), `settings` (`Live`), `folders`, `finder`, `spotify/run`, `tray` and `editor/host`.
 
 ## Blood

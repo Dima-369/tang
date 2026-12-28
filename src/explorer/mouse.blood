@@ -1,0 +1,124 @@
+/// Clicks, the wheel and the scrollbars of the files.
+namespace tang.explorer
+
+/// Events of one swing of the trackpad are closer together.
+const SWING_NS: u64 = 100_000_000
+
+/// What the mouse holds. `grab` is where in the thumb of the scrollbar.
+@derive(Eq)
+pub enum Drag { Nothing, Picture { id: str }, Bar { id: str, is_text: bool, grab: f32 } }
+
+pub struct Mouse {
+    drag: Drag = .Nothing
+    /// Where a picture was taken.
+    from_x: f32 = 0.0
+    from_y: f32 = 0.0
+    wheel_at: u64 = 0
+    /// A key was pressed, so the rest of the swing of the trackpad does not count.
+    is_muted: bool = false
+}
+
+/// The one of the text or of the directory in the preview.
+fn State.preview_bar(s: State, k: u64, all: ui.Rect, faces: tang.editor.vim.Faces) -> Option<tang.app.Bar> {
+    if s.all[k].glance is .Some(g) { return g.vim.bar(faces) }
+    let (_, preview) = s.all[k].files.areas(all)
+    text_bar(s.all[k], preview)
+}
+
+/// Takes the scrollbar at this place. Beside its thumb, the thumb jumps there.
+fn State.take_bar(mut s: State, k: u64, all: ui.Rect, faces: tang.editor.vim.Faces, x: f32, y: f32) -> bool {
+    let (list, _) = s.all[k].files.areas(all)
+    for is_text in [false, true] {
+        let found = if is_text { s.preview_bar(k, all, faces) } else { list_bar(s.all[k].files, list) }
+        let .Some(b) = found else { continue }
+        if !tang.app.inside(ui.Rect.new(b.track.x - 3.0, b.track.y, b.track.w + 6.0, b.track.h), x, y) { continue }
+        let grab = if y >= b.thumb.y && y < b.thumb.y + b.thumb.h { y - b.thumb.y } else { b.thumb.h / 2.0 }
+        s.mouse.drag = .Bar { id: s.all[k].id.clone(), is_text, grab }
+        s.move_bar(k, all, faces, is_text, y - grab)
+        return true
+    }
+    false
+}
+
+fn State.move_bar(mut s: State, k: u64, all: ui.Rect, faces: tang.editor.vim.Faces, is_text: bool, top: f32) {
+    let (list, _) = s.all[k].files.areas(all)
+    let found = if is_text { s.preview_bar(k, all, faces) } else { list_bar(s.all[k].files, list) }
+    let .Some(b) = found else { return }
+    let part = (top - b.track.y) / std.f32.max(b.track.h - b.thumb.h, 1.0)
+    let to = std.f32.max(std.f32.min(part, 1.0), 0.0) * b.most
+    let had = if is_text { std.mem.replace(mut s.all[k].glance, .None) } else { Option<tang.editor.glance.Glance>.None }
+    if move had is .Some(g) {
+        g.vim.go_to_part(faces, std.f32.max(std.f32.min(part, 1.0), 0.0))
+        s.all[k].files.line = g.line_at(g.vim.top, g.vim.hidden)
+        s.all[k].glance = .Some(move g)
+        return
+    }
+    if is_text { s.all[k].files.line = to / LINE } else {
+        s.all[k].files.is_free = true
+        s.all[k].files.scroll = to
+    }
+}
+
+fn State.down(mut s: State, k: u64, all: ui.Rect, faces: tang.editor.vim.Faces, x: f32, y: f32, clicks: u32) {
+    if s.take_bar(k, all, faces, x, y) { return }
+    let (list, preview) = s.all[k].files.areas(all)
+    if tang.app.inside(preview, x, y) && s.all[k].files.kind().has_picture() {
+        s.all[k].files.in_preview = true
+        if clicks == 2 { s.all[k].files.reset_view() }
+        s.mouse.drag = .Picture { id: s.all[k].id.clone() }
+        s.mouse.from_x = x
+        s.mouse.from_y = y
+        return
+    }
+    if !tang.app.inside(list, x, y) { return }
+    s.all[k].files.in_preview = false
+    let below = y - list.y + s.all[k].files.scroll
+    if below >= s.all[k].files.whole() { return }
+    let row = s.all[k].files.row_at(below)
+    let at = if s.all[k].files.thumbs == .Grid {
+        row * s.all[k].files.columns + std.num.min(((x - list.x) / (list.w / s.all[k].files.columns.to_f32())).to_u64(), s.all[k].files.columns - 1)
+    } else { row }
+    if at < s.all[k].files.shown.len() {
+        s.all[k].files.pick(at)
+        // It is seen already, so the rows stay under the mouse.
+        s.all[k].files.is_free = true
+        if clicks == 2 { s.enter(k) }
+    }
+}
+
+fn State.wheel(mut s: State, k: u64, all: ui.Rect, x: f32, y: f32, dy: f32) {
+    let still_swings = s.mouse.is_muted && s.now.saturating_sub(s.mouse.wheel_at) < SWING_NS
+    s.mouse.wheel_at = s.now
+    if still_swings { return }
+    s.mouse.is_muted = false
+    let (list, preview) = s.all[k].files.areas(all)
+    if x < list.x + list.w + PAD * 0.5 {
+        s.all[k].files.is_free = true
+        s.all[k].files.scroll += dy
+        return
+    }
+    if !tang.app.inside(preview, x, y) { return }
+    if s.all[k].files.kind().has_picture() {
+        // By a part of the size, so that it feels the same when far in.
+        let zoom = s.all[k].files.zoom * std.f32.exp(-dy * 0.01)
+        s.all[k].files.zoom = std.f32.max(std.f32.min(zoom, MAX_ZOOM), MIN_ZOOM)
+    } else { s.all[k].files.line += dy / LINE }
+}
+
+/// The mouse moves while it holds something.
+fn State.drag(mut s: State, k: u64, all: ui.Rect, faces: tang.editor.vim.Faces, x: f32, y: f32) {
+    if s.mouse.drag is .Bar { is_text, grab, .. } {
+        let (text, top) = (is_text, y - grab)
+        s.move_bar(k, all, faces, text, top)
+    } else if s.mouse.drag is .Picture { .. } {
+        s.all[k].files.x += (x - s.mouse.from_x) / s.all[k].files.zoom
+        s.all[k].files.y += (y - s.mouse.from_y) / s.all[k].files.zoom
+        s.mouse.from_x = x
+        s.mouse.from_y = y
+    }
+}
+
+pub fn State.is_dragging(s: State) -> bool { !(s.mouse.drag is .Nothing) }
+/// It holds something of this one.
+pub fn State.holds(s: State, k: u64) -> bool { match s.mouse.drag { .Nothing => false, .Picture { id } | .Bar { id, .. } => id == s.all[k].id } }
+pub fn State.is_scrolling(s: State) -> bool { s.now.saturating_sub(s.mouse.wheel_at) < SWING_NS }

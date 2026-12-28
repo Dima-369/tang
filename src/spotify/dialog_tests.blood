@@ -15,12 +15,12 @@ test "- opens Spotify from anywhere, its rows are clicked, and without a track n
     assert s.spotify.commands == [tang.spotify.Command.Seek { seconds: -30 }, .Shuffle { on: true }]
     let rows = s.spotify_rows()
     let (_, _, at) = rows[1]
-    s.down(at.x + 30.0, at.y + 5.0, 1)
+    s.down(ui.InputEvent { kind: .Down { clicks: 1, button: .Left }, x: at.x + 30.0, y: at.y + 5.0, rect: at, mods: ui.Mods {}, time_ns: 0 }, 1)
     assert s.spotify.commands[2] == .Next
     let box = s.spotify_box()
     let (key, _, last) = rows[7]
     assert key == "x" && last.y + last.h < box.y + box.h && s.spotify_cover().y + 300.0 < at.y - 24.0
-    s.down(2.0, 2.0, 1)
+    s.down(ui.InputEvent { kind: .Down { clicks: 1, button: .Left }, x: 2.0, y: 2.0, rect: at, mods: ui.Mods {}, time_ns: 0 }, 1)
     assert s.top.dialog is .Nothing
 }
 
@@ -32,13 +32,13 @@ test "a query is played from the history, or searched, and Spotify stays open be
     s.spotify.history = [entry("chill"), entry("rock")]
     type_in(mut s, "-broc")
     assert s.top.dialog is .Play && s.top.picker.shown.len() == 1
-    s.key(.Enter, ui.Mods {}, false)
+    s.key(.Enter, ui.Mods {})
     assert s.top.dialog is .Spotify && s.spotify.bridge.sends[0].contains("spotify:track:rock")
     type_in(mut s, "broc")
-    s.key(.Enter, ui.Mods { cmd: true }, false)
+    s.key(.Enter, ui.Mods { cmd: true })
     assert s.spotify.bridge.sends[1].contains("\"search\",\"query\":\"roc\"")
     type_in(mut s, "b")
-    s.key(.Down, ui.Mods {}, false)
+    s.key(.Down, ui.Mods {})
     s.command(.Char { ch: 'd' }, ui.Mods { cmd: true })
     assert s.spotify.history.len() == 1 && s.top.picker.at == 0 && s.spotify.history[0].query == "chill"
 }

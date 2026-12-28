@@ -17,7 +17,7 @@ fn Busy.any(b: Busy) -> bool { !b.photo.is_empty() || !b.ahead.is_empty() || !b.
 fn Busy.rest(b: Busy) -> u64 { if b.any() { tang.app.SOON } else { tang.app.LONG } }
 
 /// The picture is read as large as it is on the screen, then twice, four times ... as large while someone zooms in.
-fn wanted_edge(box: ui.Rect, p: Option<tang.shelf.Picture>, f: tang.app.Files, scale: f32) -> u32 {
+fn wanted_edge(box: ui.Rect, p: Option<tang.shelf.Picture>, f: tang.explorer.Files, scale: f32) -> u32 {
     let base = std.num.max((std.f32.max(box.w, box.h) * scale / 256.0).to_u32() + 1, 1) * 256
     let .Some(known) = p else { return base }
     if known.is_broken() { return 0 }
@@ -28,7 +28,7 @@ fn wanted_edge(box: ui.Rect, p: Option<tang.shelf.Picture>, f: tang.app.Files, s
     std.num.min(std.num.min(edge, tang.photo.MAX_EDGE), std.num.max(known.w, known.h))
 }
 
-fn job(f: tang.app.Files, i: u64, edge: u32, is_thumb: bool, keep: bool) -> tang.photo.Job {
+fn job(f: tang.explorer.Files, i: u64, edge: u32, is_thumb: bool, keep: bool) -> tang.photo.Job {
     let name = f.all[i].name
     tang.photo.Job { key: tang.paint.key_of(f, i), path: tang.files.join(f.dir, name), edge, is_own: tang.files.is_own_photo(name), is_thumb, keep }
 }
@@ -75,15 +75,15 @@ fn plan(d: tang.paint.Desk, mut b: Busy, m: Makers) {
         let i = (s.active + step) % s.panes.len()
         if !s.has_files(i) { continue }
         let (list, preview) = s.areas(i)
-        plan_pane(d, mut b, m, s.explorers[s.shown(i)], list, preview, step == 0 && !s.top.has_side() && !s.sees_below(), true)
+        plan_pane(d, mut b, m, s.apps.files.all[s.shown(i)], list, preview, step == 0 && !s.top.has_side() && !s.sees_below(), true)
     }
 }
 
-fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.app.Explorer, list: ui.Rect, preview: ui.Rect, is_first: bool, has_list: bool) {
+fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.explorer.Explorer, list: ui.Rect, preview: ui.Rect, is_first: bool, has_list: bool) {
     let scale: f32 = 2.0
     let f = p.files
     // A cover is at most 300 wide.
-    let box = if f.kind() == .Audio { ui.Rect.new(0.0, 0.0, 300.0, 300.0) } else { tang.app.picture_box(preview) }
+    let box = if f.kind() == .Audio { ui.Rect.new(0.0, 0.0, 300.0, 300.0) } else { tang.explorer.picture_box(preview) }
     if f.entry() is .Some(e) {
         if f.all[e].kind.is_read() && b.photo.is_empty() {
             let key = tang.paint.key_of(f, e)
@@ -112,13 +112,13 @@ fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.app.Explorer, l
         if (is_inner && f.kind() != .Directory) || (!is_inner && !has_list) { continue }
         let f = if is_inner { p.inner } else { p.files }
         if f.thumbs == .No { continue }
-        let (first, last) = tang.paint.in_sight(f, if is_inner { tang.app.text_box(preview) } else { list })
+        let (first, last) = tang.paint.in_sight(f, if is_inner { tang.explorer.text_box(preview) } else { list })
         for k in first..last {
             if b.thumbs.len() >= MAX_THUMB_JOBS { break }
             let e = f.shown[k]
             let key = tang.paint.key_of(f, e)
             if f.all[e].kind.is_read() && d.thumbs.get(key) is .None && !b.thumbs.contains(key) {
-                m.thumbs.ask(job(f, e, (tang.app.THUMB * scale * 2.0).to_u32(), true, false))
+                m.thumbs.ask(job(f, e, (tang.explorer.THUMB * scale * 2.0).to_u32(), true, false))
                 b.thumbs.push(key)
             }
         }
@@ -127,14 +127,14 @@ fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.app.Explorer, l
 
 fn keep_in_sight(mut d: tang.paint.Desk) {
     for i in 0..d.app.panes.len() {
-        let f = d.app.explorers[d.app.shown(i)].files
+        let f = d.app.apps.files.all[d.app.shown(i)].files
         let .Some(e) = f.entry() else { continue }
         let .Some(p) = d.photos.get(tang.paint.key_of(f, e)) else { continue }
         if p.is_broken() { continue }
         let (_, preview) = d.app.areas(i)
-        let (x, y) = tang.paint.limits(tang.app.picture_box(preview), p.w, p.h, f)
-        d.app.explorers[d.app.shown(i)].files.x = std.f32.max(std.f32.min(d.app.explorers[d.app.shown(i)].files.x, x), -x)
-        d.app.explorers[d.app.shown(i)].files.y = std.f32.max(std.f32.min(d.app.explorers[d.app.shown(i)].files.y, y), -y)
+        let (x, y) = tang.paint.limits(tang.explorer.picture_box(preview), p.w, p.h, f)
+        d.app.apps.files.all[d.app.shown(i)].files.x = std.f32.max(std.f32.min(d.app.apps.files.all[d.app.shown(i)].files.x, x), -x)
+        d.app.apps.files.all[d.app.shown(i)].files.y = std.f32.max(std.f32.min(d.app.apps.files.all[d.app.shown(i)].files.y, y), -y)
     }
 }
 
@@ -202,11 +202,11 @@ fn need_icon(mut d: tang.paint.Desk, mut sh: ui.Window, key: str) needs { ui.Win
     d.icons.insert(key.clone(), id)
 }
 
-fn icons_of(mut keys: Vec<str>, p: tang.app.Explorer, list: ui.Rect, preview: ui.Rect) {
+fn icons_of(mut keys: Vec<str>, p: tang.explorer.Explorer, list: ui.Rect, preview: ui.Rect) {
     for is_inner in [false, true] {
         if is_inner && p.files.kind() != .Directory { continue }
         let f = if is_inner { p.inner } else { p.files }
-        let (first, last) = tang.paint.in_sight(f, if is_inner { tang.app.text_box(preview) } else { list })
+        let (first, last) = tang.paint.in_sight(f, if is_inner { tang.explorer.text_box(preview) } else { list })
         for k in first..last {
             let key = tang.icons.key_of(f.all[f.shown[k]])
             if keys.contains(key) { continue }
@@ -221,7 +221,7 @@ fn need_icons(mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, 
     for key in tang.bar.keys(d.app) { keys.push(key.clone()) }
     for i in 0..d.app.panes.len() {
         let (list, preview) = d.app.areas(i)
-        icons_of(mut keys, d.app.explorers[d.app.shown(i)], list, preview)
+        icons_of(mut keys, d.app.apps.files.all[d.app.shown(i)], list, preview)
     }
     if d.app.top.has_side() {
         let at = d.app.side_areas(d.app.top)
@@ -246,7 +246,7 @@ fn Makers.serve(m: Makers, mut b: Busy, mut d: tang.paint.Desk, mut sh: ui.Windo
     keep_in_sight(mut d)
     need_icons(mut d, mut sh)
     plan(d, mut b, m)
-    if b.keeps && !d.app.explorers[d.app.shown(d.app.active)].files.in_preview && b.photo.is_empty() {
+    if b.keeps && !d.app.apps.files.all[d.app.shown(d.app.active)].files.in_preview && b.photo.is_empty() {
         // Nobody zooms any more, so the thread lets the pixels go.
         b.keeps = false
         m.photos.ask(tang.photo.Job { key: "", path: "", edge: 0, is_own: true })

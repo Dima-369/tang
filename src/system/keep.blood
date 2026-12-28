@@ -3,24 +3,25 @@ namespace tang
 
 fn load(mut s: tang.app.App) needs { std.sys.Fs } {
     let dir = tang.store.dir(s.home)
-    s.recent = tang.store.lines("$dir/recent")
+    s.apps.files.recent = tang.store.lines("$dir/recent")
     s.searches = tang.store.lines("$dir/searches")
     s.emojis = tang.store.lines("$dir/emojis")
     for l in tang.store.lines("$dir/selected") {
         let at = std.text.find(l, "\t") catch { _ => continue }
-        s.remembered.insert(l[0..at].clone(), l[at + 1..l.len()].clone())
+        s.apps.files.remembered.insert(l[0..at].clone(), l[at + 1..l.len()].clone())
     }
 }
 
 fn keep(mut s: tang.app.App) needs { std.sys.Fs, tang.mac.Mac } {
-    if !s.is_dirty { return }
+    if !s.is_dirty && !s.apps.files.is_dirty { return }
     s.is_dirty = false
+    s.apps.files.is_dirty = false
     let dir = tang.store.dir(s.home)
-    let _ = tang.store.save("$dir/recent", std.text.join(s.recent, "\n"))
+    let _ = tang.store.save("$dir/recent", std.text.join(s.apps.files.recent, "\n"))
     let _ = tang.store.save("$dir/searches", std.text.join(s.searches, "\n"))
     let _ = tang.store.save("$dir/emojis", std.text.join(s.emojis, "\n"))
     let lines: Vec<str> = []
-    for (k, v) in s.remembered.entries() { if !k.contains("\t") && !k.contains("\n") && !v.contains("\n") { lines.push("$k\t$v") } }
+    for (k, v) in s.apps.files.remembered.entries() { if !k.contains("\t") && !k.contains("\n") && !v.contains("\n") { lines.push("$k\t$v") } }
     let _ = tang.store.save("$dir/selected", std.text.join(lines, "\n"))
 }
 

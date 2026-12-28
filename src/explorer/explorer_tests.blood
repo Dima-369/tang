@@ -1,0 +1,40 @@
+/// The file explorer without a window.
+namespace tang.explorer.tests
+
+const ALL: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 800.0 }
+
+priv fn faces() -> tang.editor.vim.Faces { tang.editor.vim.Faces { text: tang.editor.face.Face.fixed(0, 10.0), mono: tang.editor.face.Face.fixed(4, 10.0) } }
+
+/// Two of them, each with the same three files.
+priv fn state() -> tang.explorer.State {
+    let s = tang.explorer.State.new("/home")
+    for id in ["a", "b"] {
+        let f = tang.explorer.Files.new("/home/d", "")
+        f.show("/home/d", [tang.files.Entry { name: "$n.txt", kind: .Text } for n in ["one", "three", "two"]])
+        s.all.push(tang.explorer.Explorer { id: id.clone(), files: move f })
+    }
+    s
+}
+
+priv fn give(mut s: tang.explorer.State, k: u64, kind: ui.InputKind) {
+    s.input(k, ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ALL, mods: ui.Mods {}, time_ns: 0 }, ALL, faces())
+}
+
+test "a key only changes the file explorer which gets it, and it asks for the rest" {
+    let s = state()
+    give(mut s, 1, .Text { text: "t" })
+    assert s.all[0].files.name() == "one.txt" && s.all[1].files.name() == "three.txt"
+    give(mut s, 1, .Text { text: "f" })
+    give(mut s, 1, .Key { key: .Enter, repeat: false })
+    assert s.asks == [tang.frame.Ask.Open { path: "/home/d/three.txt" }, .EditPreview { path: "/home/d/three.txt" }]
+    assert s.recent == ["/home/d/three.txt"] && s.is_dirty
+}
+
+test "the search takes the letters until escape" {
+    let s = state()
+    give(mut s, 0, .Text { text: "b" })
+    give(mut s, 0, .Text { text: "tw" })
+    assert s.takes_text(0) && !s.takes_text(1) && s.all[0].files.shown.len() == 1 && s.all[0].files.name() == "two.txt"
+    give(mut s, 0, .Key { key: .Escape, repeat: false })
+    assert !s.takes_text(0) && s.all[0].files.shown.len() == 3 && s.all[0].files.name() == "two.txt"
+}

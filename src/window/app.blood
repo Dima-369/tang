@@ -56,11 +56,8 @@ pub enum Leader { Off, Waits { first: str } }
 pub struct App {
     pub panes: Vec<Pane>
     pub active: u64 = 0
-    /// See `src/files/explorers.blood`.
-    pub explorers: Vec<Explorer> = []
     /// So many panes were made, for their IDs.
     made: u64 = 0
-    pub marked: Vec<str> = []
     /// The dialog which has the keys, and those it was opened from, the nearest one last.
     pub top: Layer = Layer {}
     pub below: Vec<Layer> = []
@@ -72,9 +69,7 @@ pub struct App {
     pub searches: Vec<str> = []
     /// The names of the emojis which were taken last.
     pub emojis: Vec<str> = []
-    /// The last used paths, the newest first.
-    pub recent: Vec<str> = []
-    /// The history or the selected entries have to be saved.
+    /// The searches or the emojis have to be saved.
     pub is_dirty: bool = false
     pub leader: Leader = .Off
     pub notes: Vec<Note> = []
@@ -84,7 +79,6 @@ pub struct App {
     pub types_in_terminal: bool = false
     pub wishes: Vec<Wish> = []
     pub to_terminal: Vec<ui.InputEvent> = []
-    pub remembered: std.Map<str, str> = std.Map.new<str, str>()
     pub apps: tang.frame.Apps
     pub sound: tang.sound.Player = tang.sound.Player {}
     pub spotify: tang.spotify.State = tang.spotify.State {}
@@ -95,7 +89,6 @@ pub struct App {
     /// Days since 1970 here, for the moon.
     pub today: i64 = 0
     pub look: tang.look.Look = tang.look.Look {}
-    held: Vec<str> = []
     /// The window is only over the left half of the screen.
     pub is_half: bool = false
     /// The repository when `tools/run.sh` started this, only then it can start itself again.
@@ -107,7 +100,6 @@ pub struct App {
     spent: Option<ui.KeyIn> = .None
     /// It was pressed with Cmd, then macOS tells no release.
     spent_by_cmd: bool = false
-    mouse: Mouse = Mouse {}
 }
 
 @derive(Eq)
@@ -115,15 +107,13 @@ pub enum Msg { Input { ev: ui.InputEvent } }
 
 pub fn App.new(home: str, dir: str, want: str) -> App {
     let s = App { apps: tang.frame.Apps.new(home), home: home.clone(), panes: [] }
-    s.add_pane(.Files, Files.new(dir, want))
+    s.add_pane(.Files, tang.explorer.Files.new(dir, want))
     s.ask_list(0)
     s
 }
 
 /// `~/Downloads` instead of the whole path.
-pub fn App.short(s: App, path: str) -> str {
-    if path == s.home { "~" } else if path.starts_with("${s.home}/") { "~${path[s.home.len()..path.len()]}" } else { path.clone() }
-}
+pub fn App.short(s: App, path: str) -> str { tang.explorer.short(s.home, path) }
 
 // Changes of the place.
 
@@ -145,6 +135,18 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         // Beside the settings is their explanation, not another pane.
         .Window { key } => if key == "w" && s.program() == .Editor && s.apps.editor.has_guide() && s.apps.editor.pages.is_empty() { s.apps.editor.in_guide = !s.apps.editor.in_guide } else if key == "W" { s.next_pane() } else if tang.keys.find(WINDOW, key) is .Some(does) { s.in_window(does) }
         .Quit => s.wishes.push(.Quit)
+        // These come from the files.
+        .List { id } => s.wishes.push(.List { id: id.clone() })
+        .Reveal { path } => s.wishes.push(.Reveal { path: path.clone() })
+        .GoToClipboard => s.wishes.push(.GoToClipboard)
+        .Play { path } => s.play(path)
+        .EditPreview { path } => s.edit_preview(path)
+        .Transfer { is_copy, to_other } => s.ask_transfer(is_copy, to_other)
+        .Jump => s.open_jump()
+        .Dialog { dialog } => {
+            s.open(dialog.clone())
+            if dialog is .Rename { from } { s.top.line = Line.of(tang.files.last(from)) }
+        }
     }
 }
 
@@ -155,25 +157,18 @@ pub fn App.leader_text(s: App) -> str {
     match s.leader { .Off => s.edit_leader(), .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
 }
 
-// Keys of the files.
-
-pub fn App.is_moving(s: App) -> bool { s.held.len() > 0 }
+pub fn App.is_moving(s: App) -> bool { !s.apps.files.held.is_empty() }
 
 /// Moves on by `dt` seconds. True when something has to be drawn.
 pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     s.now = now
-    let any = s.held.len() > 0
-    let held = s.held.clone()
-    for ch in held { s.hold(ch, dt) }
+    let k = s.shown(s.active)
+    let any = s.apps.files.hold_on(k, now, dt)
     any = s.settle_notes() || any
     s.settle_explorers()
     for i in 0..s.panes.len() {
         if s.leads_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
-        if !s.has_files(i) { continue }
-        let (list, preview) = s.areas(i)
-        let preview_h = s.explorers[s.shown(i)].preview_h()
-        any = s.explorers[s.shown(i)].files.settle(list, preview, preview_h, dt) || any
-        s.explorers[s.shown(i)].inner.scroll = s.explorers[s.shown(i)].files.line * LINE
+        if s.has_files(i) { let (k, all) = (s.shown(i), s.files_rect(i)); any = s.apps.files.settle(k, all, dt) || any }
     }
     any = s.edit_tick(now, dt) || any
     if s.top.dialog is .Play { let h = s.play_place().list.h; any = s.top.picker.settle(h, dt) || any }
@@ -200,14 +195,12 @@ fn App.letter(mut s: App, ch: str) {
         s.dialog_letter(ch)
         return
     }
-    let i = s.active
-    if s.in_file_list() && s.explorers[s.shown(i)].files.is_searching {
-        s.explorers[s.shown(i)].files.search.type_in(ch)
-        s.searched()
-        return
-    }
-    if tang.keys.find(WINDOW, ch) is .Some(does) { s.in_window(does) } else if s.in_file_list() { s.files_letter(ch) }
+    if tang.keys.find(WINDOW, ch) is .Some(does) { s.in_window(does); return }
+    // After Space the rest of fast typing.
+    if s.in_file_list() { s.give_files(s.active, letter_event(ch)) }
 }
+
+priv fn letter_event(ch: str) -> ui.InputEvent { ui.InputEvent { kind: .Text { text: ch.clone() }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 } }
 
 fn App.open_help(mut s: App) { s.open(.Help) }
 
@@ -222,7 +215,7 @@ fn App.text(mut s: App, text: str) {
     }
 }
 
-priv fn letter_of(key: ui.KeyIn) -> str {
+pub fn letter_of(key: ui.KeyIn) -> str {
     let name = ""
     if key is .Char { ch } { std.text.push_char(mut name, std.text.Char.check(ch) ?? '?') }
     name
@@ -250,10 +243,10 @@ fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         }
         return
     }
-    if ch == "v" && !s.in_file_list() { s.wishes.push(.PasteToTerminal) } else if find_key(WINDOW, key, mods) is .Some(does) { s.in_window(does) } else if s.in_file_list() { s.files_key(key, mods, false) }
+    if ch == "v" && !s.in_file_list() { s.wishes.push(.PasteToTerminal) } else if find_key(WINDOW, key, mods) is .Some(does) { s.in_window(does) }
 }
 
-fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
+fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     if mods.cmd && key is .Char { .. } {
         s.command(key, mods)
         return
@@ -283,26 +276,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
         }
         return
     }
-    if s.explorers[s.shown(i)].files.is_searching {
-        match key {
-            .Escape => {
-                s.explorers[s.shown(i)].files.search = Line {}
-                s.explorers[s.shown(i)].files.is_searching = false
-            }
-            .Enter => s.explorers[s.shown(i)].files.is_searching = false
-            _ => s.explorers[s.shown(i)].files.search.key(key, mods)
-        }
-        s.searched()
-        return
-    }
-    if key is .Space { s.leader = .Waits { first: "" } } else { s.files_key(key, mods, repeat) }
-}
-
-fn App.released(mut s: App, key: ui.KeyIn) {
-    let ch = std.text.ascii_lower_str(letter_of(key))
-    let kept: Vec<str> = []
-    for h in s.held { if h != ch { kept.push(h.clone()) } }
-    s.held = kept
+    if key is .Space { s.leader = .Waits { first: "" } }
 }
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
@@ -341,7 +315,7 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
     let was_in_list = s.in_file_list()
     s.route(ev)
     if was_in_list != s.in_file_list() {
-        s.held.clear()
+        s.apps.files.held.clear()
         s.spent = pressed
         s.spent_by_cmd = ev.mods.cmd
     }
@@ -391,24 +365,18 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
             return
         }
     }
+    if s.is_for_files(ev) {
+        // Fast typing brings several letters at once, each can open something.
+        if ev.kind is .Text { text } && std.text.char_count(text) > 1 && !s.apps.files.takes_text(s.shown(i)) { s.text(text) } else { s.give_files(i, ev) }
+        return
+    }
     match ev.kind {
-        .Text { text } => { s.mouse.is_muted = true; s.text(text) }
-        .Key { key, repeat } => { s.mouse.is_muted = true; s.key(key, ev.mods, repeat) }
-        .KeyUp { key } => s.released(key)
-        .Down { clicks, .. } => s.down(ev.x, ev.y, clicks)
-        .Move => if s.mouse.drag is .Bar { pane, is_text, grab } {
-            let (i, text, top) = (pane, is_text, ev.y - grab)
-            s.move_bar(i, text, top)
-        } else if s.mouse.drag is .Picture {
-            let i = s.active
-            s.explorers[s.shown(i)].files.x += (ev.x - s.mouse.from_x) / s.explorers[s.shown(i)].files.zoom
-            s.explorers[s.shown(i)].files.y += (ev.y - s.mouse.from_y) / s.explorers[s.shown(i)].files.zoom
-            s.mouse.from_x = ev.x
-            s.mouse.from_y = ev.y
-        }
-        .Up { .. } | .Cancel => s.mouse.drag = .Nothing
-        .Wheel { dy, .. } => s.wheel(ev.x, ev.y, dy)
-        .Blur => s.held.clear()
+        .Text { text } => { s.apps.files.mute(); s.text(text) }
+        .Key { key, .. } => { s.apps.files.mute(); s.key(key, ev.mods) }
+        .Down { clicks, .. } => s.down(ev, clicks)
+        .Move => if s.held_pane() is .Some(p) { s.give_files(p, ev) }
+        .Wheel { dy, .. } => s.wheel(ev, dy)
+        .KeyUp { .. } | .Up { .. } | .Cancel | .Blur => s.apps.files.released(ev)
         _ => {}
     }
 }

@@ -8,7 +8,7 @@ priv fn start() -> tang.app.App {
     let s = tang.app.App.new("/home", "/home/pics", "")
     s.wishes.clear()
     let all: Vec<tang.files.Entry> = [entry("b10.jpg", .Photo, 5, 3), entry("b2.jpg", .Photo, 9, 1), entry("sub", .Directory), entry("a.txt", .Text, 7, 2)]
-    s.explorers[s.shown(0)].files.fill(move all)
+    s.apps.files.all[s.shown(0)].files.fill(move all)
     s
 }
 
@@ -20,16 +20,16 @@ priv fn key(mut s: tang.app.App, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { send
 priv fn release(mut s: tang.app.App, ch: u32) { send(mut s, .KeyUp { key: .Char { ch } }) }
 priv fn names(s: tang.app.App) -> str {
     let out = ""
-    for i in s.explorers[s.shown(s.active)].files.shown { out.push("${s.explorers[s.shown(s.active)].files.all[i].name} ") }
+    for i in s.apps.files.all[s.shown(s.active)].files.shown { out.push("${s.apps.files.all[s.shown(s.active)].files.all[i].name} ") }
     out
 }
 
 test "names are sorted like people do, directories first" {
     let s = start()
     assert names(s) == "sub a.txt b2.jpg b10.jpg "
-    s.explorers[s.shown(0)].files.sort = .Size
+    s.apps.files.all[s.shown(0)].files.sort = .Size
     let all: Vec<tang.files.Entry> = [entry("small", .Text, 1), entry("d", .Directory), entry("big", .Text, 9)]
-    s.explorers[s.shown(0)].files.fill(move all)
+    s.apps.files.all[s.shown(0)].files.fill(move all)
     assert names(s) == "d big small "
     assert tang.files.natural("a02", "a2") != .Equal
     assert tang.files.natural("IMG_9", "img_10") == .Less
@@ -38,47 +38,47 @@ test "names are sorted like people do, directories first" {
 test "c t v m move, h goes back and n enters" {
     let s = start()
     text(mut s, "tt")
-    assert s.explorers[s.shown(0)].files.name() == "b2.jpg"
+    assert s.apps.files.all[s.shown(0)].files.name() == "b2.jpg"
     text(mut s, "c")
-    assert s.explorers[s.shown(0)].files.name() == "a.txt"
+    assert s.apps.files.all[s.shown(0)].files.name() == "a.txt"
     text(mut s, "m")
-    assert s.explorers[s.shown(0)].files.name() == "b10.jpg"
+    assert s.apps.files.all[s.shown(0)].files.name() == "b10.jpg"
     text(mut s, "v")
-    assert s.explorers[s.shown(0)].files.name() == "sub"
+    assert s.apps.files.all[s.shown(0)].files.name() == "sub"
     text(mut s, "n")
-    assert s.explorers[s.shown(0)].files.dir == "/home/pics/sub"
+    assert s.apps.files.all[s.shown(0)].files.dir == "/home/pics/sub"
     text(mut s, "h")
-    assert s.explorers[s.shown(0)].files.dir == "/home/pics" && s.explorers[s.shown(0)].files.want == "sub"
+    assert s.apps.files.all[s.shown(0)].files.dir == "/home/pics" && s.apps.files.all[s.shown(0)].files.want == "sub"
     text(mut s, "h")
     text(mut s, "h")
     text(mut s, "h")
-    assert s.explorers[s.shown(0)].files.dir == "/"
+    assert s.apps.files.all[s.shown(0)].files.dir == "/"
 }
 
 test "held keys zoom and move a picture until they are released" {
     let s = start()
     text(mut s, "ttt")
     key(mut s, .Enter)
-    assert s.explorers[s.shown(0)].files.in_preview
+    assert s.apps.files.all[s.shown(0)].files.in_preview
     text(mut s, "m")
     let _ = s.tick(1, 0.4)
-    assert (s.explorers[s.shown(0)].files.zoom - 2.05).abs() < 0.01
+    assert (s.apps.files.all[s.shown(0)].files.zoom - 2.05).abs() < 0.01
     release(mut s, 'm')
     let _ = s.tick(2, 0.4)
-    assert (s.explorers[s.shown(0)].files.zoom - 2.05).abs() < 0.01
+    assert (s.apps.files.all[s.shown(0)].files.zoom - 2.05).abs() < 0.01
     text(mut s, "h")
     let _ = s.tick(3, 0.1)
     release(mut s, 'h')
-    assert (s.explorers[s.shown(0)].files.x - 60.0).abs() < 0.1
+    assert (s.apps.files.all[s.shown(0)].files.x - 60.0).abs() < 0.1
     // The picture stays selected while the preview has the keys.
-    assert s.explorers[s.shown(0)].files.name() == "b10.jpg"
+    assert s.apps.files.all[s.shown(0)].files.name() == "b10.jpg"
     key(mut s, .Enter)
-    assert s.explorers[s.shown(0)].files.zoom == 1.0 && s.explorers[s.shown(0)].files.x == 0.0
+    assert s.apps.files.all[s.shown(0)].files.zoom == 1.0 && s.apps.files.all[s.shown(0)].files.x == 0.0
     text(mut s, "v")
     let _ = s.tick(4, 5.0)
-    assert s.explorers[s.shown(0)].files.zoom > 0.1
+    assert s.apps.files.all[s.shown(0)].files.zoom > 0.1
     key(mut s, .Escape)
-    assert !s.explorers[s.shown(0)].files.in_preview && !s.is_moving()
+    assert !s.apps.files.all[s.shown(0)].files.in_preview && !s.is_moving()
 }
 
 test "space switches apps and goes to places" {
@@ -88,7 +88,7 @@ test "space switches apps and goes to places" {
     text(mut s, "t")
     assert s.leader_text() == "SPC t-"
     text(mut s, "z")
-    assert s.explorers[s.shown(0)].files.dir == "/home/Downloads" && s.leader_text() == ""
+    assert s.apps.files.all[s.shown(0)].files.dir == "/home/Downloads" && s.leader_text() == ""
     key(mut s, .F { n: 3 })
     assert s.program() == .Terminal && s.types_in_terminal
     // Keys go to the shell, also Space.
@@ -99,7 +99,7 @@ test "space switches apps and goes to places" {
     assert !s.types_in_terminal
     key(mut s, .Space)
     text(mut s, "e")
-    assert s.program() == .Files && s.explorers[s.shown(0)].files.dir == "/home/Downloads"
+    assert s.program() == .Files && s.apps.files.all[s.shown(0)].files.dir == "/home/Downloads"
     key(mut s, .Char { ch: 'f' }, ui.Mods { cmd: true })
     assert s.program() == .Terminal
     key(mut s, .Char { ch: 'f' }, ui.Mods { cmd: true })
@@ -147,14 +147,14 @@ test "search and rename take the letters" {
     let to = if s.wishes[0] is .Rename { to, .. } { to.clone() } else { "" }
     assert to == "/home/pics/b10x.png"
     key(mut s, .Escape)
-    assert s.explorers[s.shown(0)].files.shown.len() == 4
+    assert s.apps.files.all[s.shown(0)].files.shown.len() == 4
 }
 
 priv fn long() -> tang.app.App {
     let s = start()
     let all: Vec<tang.files.Entry> = []
     for n in 0..500 { all.push(entry("f$n", .Text)) }
-    s.explorers[s.shown(0)].files.fill(move all)
+    s.apps.files.all[s.shown(0)].files.fill(move all)
     text(mut s, "c")
     let _ = s.tick(1, 1.0)
     s
@@ -168,74 +168,74 @@ test "the trackpad scrolls the list until a key moves the selection" {
     let _ = s.tick(1_000_000_000, 0.01)
     mouse(mut s, .Wheel { dx: 0.0, dy: 700.0, precise: true }, 100.0, 300.0)
     let _ = s.tick(1_010_000_000, 0.01)
-    assert s.explorers[s.shown(0)].files.scroll == 700.0 && s.explorers[s.shown(0)].files.at == 0
+    assert s.apps.files.all[s.shown(0)].files.scroll == 700.0 && s.apps.files.all[s.shown(0)].files.at == 0
     // Never over the ends.
     mouse(mut s, .Wheel { dx: 0.0, dy: 1.0e6, precise: true }, 100.0, 300.0)
     let _ = s.tick(1_020_000_000, 0.01)
-    assert (s.explorers[s.shown(0)].files.scroll - (500.0 * tang.app.ROW - (860.0 - 36.0 - tang.app.PAD - tang.bar.H))).abs() < 0.1
+    assert (s.apps.files.all[s.shown(0)].files.scroll - (500.0 * tang.explorer.ROW - (860.0 - 36.0 - tang.explorer.PAD - tang.bar.H))).abs() < 0.1
     // The rest of the swing does not take the list away from the key.
     text(mut s, "t")
     mouse(mut s, .Wheel { dx: 0.0, dy: 50.0, precise: true }, 100.0, 300.0)
     for n: u64 in 0..100 { let _ = s.tick(1_030_000_000 + n * 10_000_000, 0.05) }
-    assert s.explorers[s.shown(0)].files.scroll == 0.0 && s.explorers[s.shown(0)].files.at == 1
+    assert s.apps.files.all[s.shown(0)].files.scroll == 0.0 && s.apps.files.all[s.shown(0)].files.at == 1
     mouse(mut s, .Wheel { dx: 0.0, dy: 50.0, precise: true }, 100.0, 300.0)
-    assert s.explorers[s.shown(0)].files.scroll == 50.0
+    assert s.apps.files.all[s.shown(0)].files.scroll == 50.0
 }
 
 test "the scrollbar can be dragged, and a click keeps the list in place" {
     let s = long()
     let (list, _) = s.areas(0)
-    let .Some(b) = tang.app.list_bar(s.explorers[s.shown(0)].files, list) else { assert false; return }
+    let .Some(b) = tang.explorer.list_bar(s.apps.files.all[s.shown(0)].files, list) else { assert false; return }
     let x = b.thumb.x + 3.0
     mouse(mut s, .Down { button: .Left, clicks: 1 }, x, b.thumb.y + 5.0)
-    assert s.is_dragging() && s.explorers[s.shown(0)].files.scroll == 0.0
+    assert s.is_dragging() && s.apps.files.all[s.shown(0)].files.scroll == 0.0
     mouse(mut s, .Move, x, 5000.0)
-    assert (s.explorers[s.shown(0)].files.scroll - b.most).abs() < 0.1
+    assert (s.apps.files.all[s.shown(0)].files.scroll - b.most).abs() < 0.1
     mouse(mut s, .Up { button: .Left }, x, 5000.0)
     assert !s.is_dragging()
     mouse(mut s, .Down { button: .Left, clicks: 1 }, 100.0, list.y + 100.0)
     let _ = s.tick(2, 0.05)
-    assert (s.explorers[s.shown(0)].files.scroll - b.most).abs() < 0.1 && s.explorers[s.shown(0)].files.at > 400
+    assert (s.apps.files.all[s.shown(0)].files.scroll - b.most).abs() < 0.1 && s.apps.files.all[s.shown(0)].files.at > 400
 }
 
 test "rows with a picture are higher, and a click finds the right one" {
     let s = start()
     // sub, a.txt, b2.jpg, b10.jpg
-    let f = s.explorers[s.shown(0)].files
+    let f = s.apps.files.all[s.shown(0)].files
     assert f.top(2) == 48.0 && f.top(3) == 112.0 && f.top(4) == 176.0
     let (list, _) = s.areas(0)
     mouse(mut s, .Down { button: .Left, clicks: 1 }, 100.0, list.y + 111.0)
-    assert s.explorers[s.shown(0)].files.name() == "b2.jpg"
+    assert s.apps.files.all[s.shown(0)].files.name() == "b2.jpg"
     mouse(mut s, .Down { button: .Left, clicks: 1 }, 100.0, list.y + 113.0)
-    assert s.explorers[s.shown(0)].files.name() == "b10.jpg"
+    assert s.apps.files.all[s.shown(0)].files.name() == "b10.jpg"
     mouse(mut s, .Down { button: .Left, clicks: 1 }, 100.0, list.y + 300.0)
-    assert s.explorers[s.shown(0)].files.name() == "b10.jpg"
+    assert s.apps.files.all[s.shown(0)].files.name() == "b10.jpg"
 }
 
 test "the list always glides to the next entry, and is at once at its place in another directory" {
     let s = long()
     for _ in 0..40 { text(mut s, "t") }
     for n: u64 in 0..200 { let _ = s.tick(10 + n, 0.016) }
-    let from = s.explorers[s.shown(0)].files.scroll
+    let from = s.apps.files.all[s.shown(0)].files.scroll
     // Also after a slow frame no step is more than a third of the way.
     for dt in [0.05f32, 0.016, 0.008] {
-        let before = s.explorers[s.shown(0)].files.scroll
+        let before = s.apps.files.all[s.shown(0)].files.scroll
         text(mut s, "m")
         let _ = s.tick(300, dt)
-        let moved = s.explorers[s.shown(0)].files.scroll - before
-        assert moved > 10.0 && moved < 6.0 * tang.app.ROW * 0.6
+        let moved = s.apps.files.all[s.shown(0)].files.scroll - before
+        assert moved > 10.0 && moved < 6.0 * tang.explorer.ROW * 0.6
     }
-    assert s.explorers[s.shown(0)].files.scroll > from
+    assert s.apps.files.all[s.shown(0)].files.scroll > from
     text(mut s, "h")
     let all: Vec<tang.files.Entry> = []
     for n in 0..100 { all.push(entry("d$n", .Directory)) }
     all.push(entry("pics", .Directory))
-    s.explorers[s.shown(0)].files.fill(move all)
+    s.apps.files.all[s.shown(0)].files.fill(move all)
     let _ = s.tick(400, 0.016)
-    let there = s.explorers[s.shown(0)].files.scroll
+    let there = s.apps.files.all[s.shown(0)].files.scroll
     assert there > 1_000.0
     let _ = s.tick(401, 0.016)
-    assert s.explorers[s.shown(0)].files.scroll == there
+    assert s.apps.files.all[s.shown(0)].files.scroll == there
 }
 
 test "long names are broken after spaces and hyphens, else in the word but never in a letter" {
@@ -249,17 +249,17 @@ test "long names are broken after spaces and hyphens, else in the word but never
 
 test "a row with a broken name is higher, and the next ones are below it" {
     let s = long()
-    s.explorers[s.shown(0)].files.broken = [["a", "b", "c"]]
-    s.explorers[s.shown(0)].files.measure()
-    assert s.explorers[s.shown(0)].files.top(1) == 60.0 && s.explorers[s.shown(0)].files.top(2) == 60.0 + tang.app.ROW
-    assert s.explorers[s.shown(0)].files.row_at(59.0) == 0 && s.explorers[s.shown(0)].files.row_at(61.0) == 1
+    s.apps.files.all[s.shown(0)].files.broken = [["a", "b", "c"]]
+    s.apps.files.all[s.shown(0)].files.measure()
+    assert s.apps.files.all[s.shown(0)].files.top(1) == 60.0 && s.apps.files.all[s.shown(0)].files.top(2) == 60.0 + tang.explorer.ROW
+    assert s.apps.files.all[s.shown(0)].files.row_at(59.0) == 0 && s.apps.files.all[s.shown(0)].files.row_at(61.0) == 1
 }
 
 test "an app gets the keys, but Space, the panes and the terminal key stay with the window" {
     let s = tang.app.App.new("/home", "/home", "")
     s.switch_to(.Chess)
     text(mut s, "t")
-    assert s.explorers[s.shown(0)].files.at == 0 && s.program() == .Chess
+    assert s.apps.files.all[s.shown(0)].files.at == 0 && s.program() == .Chess
     text(mut s, "2")
     assert s.panes.len() == 2
     s.input(ui.InputEvent { kind: .Key { key: .Space, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
@@ -302,12 +302,12 @@ test "a held key which closed a dialog does nothing below it" {
     assert s.top.dialog is .Help && s.top.line.text.is_empty()
     key(mut s, .Escape)
     assert s.top.dialog is .Nothing
-    s.explorers[s.shown(0)].files.in_preview = true
+    s.apps.files.all[s.shown(0)].files.in_preview = true
     send(mut s, .Key { key: .Escape, repeat: true })
-    assert s.explorers[s.shown(0)].files.in_preview
+    assert s.apps.files.all[s.shown(0)].files.in_preview
     // Pressed again it works, also when macOS did not tell the release.
     key(mut s, .Escape)
-    assert !s.explorers[s.shown(0)].files.in_preview
+    assert !s.apps.files.all[s.shown(0)].files.in_preview
     // A letter works again after its release.
     text(mut s, "2")
     text(mut s, "2")
@@ -331,5 +331,5 @@ test "a question mark after space lists the next keys, and the leader key goes o
     key(mut s, .Escape)
     assert s.top.dialog is .Nothing && s.leader_text() == "SPC t-"
     text(mut s, "z")
-    assert s.explorers[s.shown(0)].files.dir == "/home/Downloads" && s.leader_text() == ""
+    assert s.apps.files.all[s.shown(0)].files.dir == "/home/Downloads" && s.leader_text() == ""
 }

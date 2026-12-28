@@ -1,5 +1,5 @@
 /// A list of files with its search and its preview, and where its rows are. It is in the panes and in the dialogs.
-namespace tang.app
+namespace tang.explorer
 
 pub const PAD: f32 = 8.0
 /// A row without a picture, and one with it.
@@ -31,7 +31,7 @@ pub struct Files {
     pub is_free: bool = false
     /// Other rows than before, so the list is at its place at once instead of gliding there.
     is_new: bool = true
-    pub search: Line = Line {}
+    pub search: tang.app.Line = tang.app.Line {}
     pub is_searching: bool = false
     pub shows_hidden: bool = false
     pub sort: tang.files.Sort = .Name
@@ -146,11 +146,8 @@ fn Files.move_by(mut f: Files, by: i64) {
 }
 
 /// A list of files with what its preview shows: `inner` is the directory in it, when one is selected.
-/// It does not know where it is seen, see `src/files/explorers.blood`.
+/// It does not know where it is seen, see `src/window/explorers.blood`.
 pub struct Explorer { pub id: str = "", pub files: Files, pub inner: Files = Files.new("", ""), pub glance: Option<tang.editor.glance.Glance> = .None }
-
-/// `own` is its own file explorer, and `last` the one which was seen in it before.
-pub struct Pane { pub program: Program = .Files, pub own: str = "", last: str = "" }
 
 /// The height of all what the preview can scroll.
 pub fn Explorer.preview_h(p: Explorer) -> f32 { if p.files.kind() == .Directory { p.inner.whole() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 } }
@@ -187,28 +184,16 @@ fn Files.whole(f: Files) -> f32 {
     f.top((f.shown.len() + f.per_row() - 1) / f.per_row())
 }
 
-/// `most` is how far it can be scrolled.
-@derive(Copy)
-pub struct Bar { pub track: ui.Rect, pub thumb: ui.Rect, pub most: f32 }
-
-fn bar(track: ui.Rect, whole: f32, at: f32) -> Option<Bar> {
-    let most = whole - track.h
-    if most < 1.0 { return .None }
-    let h = std.f32.min(std.f32.max(track.h * track.h / whole, 32.0), track.h)
-    let y = track.y + (track.h - h) * std.f32.min(at / most, 1.0)
-    .Some(Bar { track, thumb: ui.Rect.new(track.x, y, track.w, h), most })
-}
-
 /// The scrollbar at the left of the list.
-pub fn list_bar(f: Files, list: ui.Rect) -> Option<Bar> {
-    bar(ui.Rect.new(list.x - 9.0, list.y, 6.0, list.h), f.whole(), f.scroll)
+pub fn list_bar(f: Files, list: ui.Rect) -> Option<tang.app.Bar> {
+    tang.app.bar(ui.Rect.new(list.x - 9.0, list.y, 6.0, list.h), f.whole(), f.scroll)
 }
 
 /// The scrollbar of a directory in the preview. A text has the one of the editor.
-pub fn text_bar(p: Explorer, area: ui.Rect) -> Option<Bar> {
+pub fn text_bar(p: Explorer, area: ui.Rect) -> Option<tang.app.Bar> {
     if p.files.kind() != .Directory { return .None }
     let text = text_box(area)
-    bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h() - 16.0, p.files.line * LINE)
+    tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h() - 16.0, p.files.line * LINE)
 }
 
 /// The list glides to the selected entry, and nothing leaves its range.
@@ -238,4 +223,16 @@ fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, d
     if gap.abs() > far { f.scroll = if gap > 0.0 { to - far } else { to + far } }
     f.scroll = tang.pick.glide(f.scroll, to, dt)
     true
+}
+
+/// The list on the left and the preview on the right of `all`.
+pub fn Files.areas(f: Files, all: ui.Rect) -> (ui.Rect, ui.Rect) {
+    let top: f32 = all.y + (if f.is_searching || !f.search.text.is_empty() { 66.0f32 } else { 36.0f32 })
+    let part: f32 = if f.is_wide { 0.25 } else { 0.5 }
+    let w = all.w * part
+    let h = all.y + all.h - top - PAD
+    (
+        ui.Rect.new(all.x + PAD, top, w - PAD * 1.5, h),
+        ui.Rect.new(all.x + w + PAD * 0.5, top, all.w - w - PAD * 1.5, h),
+    )
 }

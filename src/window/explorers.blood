@@ -1,0 +1,123 @@
+/// Where the file explorers of `tang.explorer` are seen. A pane has an own one, and a tab of the agents (Cmd O) can be one
+/// too. So `App.shown(i)` says which one is seen in a pane, and every key, wish and drawing works on that.
+namespace tang.app
+
+/// `own` is its own file explorer, and `last` the one which was seen in it before.
+pub struct Pane { pub program: Program = .Files, pub own: str = "", last: str = "" }
+
+/// The one in the tab of the agents which is seen in this pane.
+fn App.in_tab(s: App, i: u64) -> Option<u64> {
+    if s.panes[i].program != .Agents || !s.leads_app(i) { return .None }
+    let id = s.apps.agents.shown_files()
+    if id.is_empty() { .None } else { s.apps.files.find(id) }
+}
+
+fn App.own(s: App, i: u64) -> u64 { s.apps.files.find(s.panes[i].own) ?? 0 }
+
+/// Which of `apps.files.all` is seen in the pane. Its own one when it shows no files at all.
+pub fn App.shown(s: App, i: u64) -> u64 { s.in_tab(i) ?? s.own(i) }
+
+/// The own files of the pane, also while a tab is seen in it.
+pub fn App.own_files(s: App, i: u64) -> view tang.explorer.Files from { s } { s.apps.files.all[s.own(i)].files }
+
+/// The pane shows files, its own or those of a tab.
+pub fn App.has_files(s: App, i: u64) -> bool { s.panes[i].program == .Files || s.in_tab(i) is .Some(_) }
+
+/// The keys go to files, when no dialog has them.
+pub fn App.in_file_list(s: App) -> bool { s.program() == .Files || (s.in_tab(s.active) is .Some(_) && s.apps.agents.focus == .Tabs && !s.apps.agents.takes_text()) }
+
+/// Where the files are, the whole pane or the page of the tab.
+pub fn App.files_rect(s: App, i: u64) -> ui.Rect { if s.in_tab(i) is .Some(_) { tang.agents.body_of(s.apps.agents.places().tabs) } else { s.pane_rect(i) } }
+
+/// The ID of the one in each pane.
+pub fn App.seen_explorers(s: App) -> Vec<str> { [s.apps.files.all[s.shown(i)].id.clone() for i in 0..s.panes.len()] }
+
+/// Reads the directory of the pane again.
+pub fn App.ask_list(mut s: App, i: u64) {
+    let k = s.shown(i)
+    s.apps.files.ask_list(k)
+    s.do_files()
+}
+
+/// What the files want from the window.
+fn App.do_files(mut s: App) { for ask in std.mem.replace(mut s.apps.files.asks, []) { s.do_ask(ask) } }
+
+fn App.give_files(mut s: App, i: u64, ev: ui.InputEvent) {
+    let (k, all) = (s.shown(i), s.files_rect(i))
+    s.apps.files.input(k, ev, all, s.apps.editor.faces)
+    s.do_files()
+}
+
+/// A key for the files of the active pane, not one of the window.
+fn App.is_for_files(s: App, ev: ui.InputEvent) -> bool {
+    if !s.in_file_list() || !(s.top.dialog is .Nothing) || !(s.leader is .Off) { return false }
+    let types = s.apps.files.takes_text(s.shown(s.active))
+    match ev.kind {
+        .Key { key, .. } => !(ev.mods.cmd && is_window_key(key, ev.mods)) && !(key is .F { n: 3 }) && (types || !(key is .Space))
+        .Text { text } => types || !is_window_text(text)
+        _ => false
+    }
+}
+
+/// A new pane with its own file explorer.
+pub fn App.add_pane(mut s: App, program: Program, move files: tang.explorer.Files) {
+    s.made += 1
+    let id = "pane ${s.made}"
+    s.apps.files.all.push(tang.explorer.Explorer { id: id.clone(), files: move files })
+    s.panes.push(Pane { program, own: id })
+}
+
+/// Makes the file explorer of a new tab, takes those away which nobody has any more, and tells the tabs where theirs is.
+pub fn App.settle_explorers(mut s: App) {
+    let k: u64 = 0
+    while k < s.apps.files.all.len() {
+        let id = s.apps.files.all[k].id.clone()
+        let has_pane = false
+        for p in s.panes { has_pane = has_pane || p.own == id }
+        if has_pane || s.apps.agents.files_tab(id) is .Some(_) { k += 1 } else { let _ = s.apps.files.all.try_remove(k) }
+    }
+    for i in 0..s.panes.len() {
+        if s.panes[i].program == .Agents && s.leads_app(i) { s.settle_tab() }
+        let id = s.apps.files.all[s.shown(i)].id.clone()
+        if id == s.panes[i].last { continue }
+        // Nobody looked after the directory meanwhile, and a held key was for the other one.
+        if !s.panes[i].last.is_empty() { s.apps.files.held.clear(); s.ask_list(i) }
+        s.panes[i].last = id
+    }
+}
+
+priv fn App.settle_tab(mut s: App) {
+    let id = s.apps.agents.shown_files()
+    let .Some((dir, name, goes)) = s.apps.agents.files_tab(id) else { return }
+    if s.apps.files.find(id) is .None { s.apps.files.all.push(tang.explorer.Explorer { id: id.clone(), files: tang.explorer.Files.new(dir, name) }) }
+    let .Some(k) = s.apps.files.find(id) else { return }
+    if !goes.is_empty() {
+        // A search or a hidden name would leave it out.
+        s.apps.files.all[k].files.search = Line {}
+        s.apps.files.all[k].files.is_searching = false
+        if tang.files.last(goes).starts_with(".") { s.apps.files.all[k].files.shows_hidden = true }
+        s.apps.files.go(k, tang.files.parent(goes) ?? "/", tang.files.last(goes))
+        s.do_files()
+    }
+    let f = s.apps.files.all[k].files
+    let at = if f.want.is_empty() { f.name() } else { f.want.clone() }
+    s.apps.agents.put_files(id, f.dir, at)
+}
+
+/// The files of the tab get this event and not the agents.
+fn App.is_for_tab(s: App, ev: ui.InputEvent) -> bool {
+    let i = s.active
+    if s.in_tab(i) is .None || !(s.apps.agents.dialog is .Nothing) { return false }
+    match ev.kind {
+        .Key { key, .. } => {
+            let f = s.apps.files.all[s.shown(i)].files
+            // Escape has nothing left to do here, so it leaves the tab.
+            let leaves = key is .Escape && !f.in_preview && !f.is_searching && f.search.text.is_empty()
+            s.in_file_list() && !leaves && !s.apps.agents.keeps(ev)
+        }
+        .Text { .. } | .KeyUp { .. } => s.in_file_list()
+        .Down { .. } | .Wheel { .. } => inside(s.files_rect(i), ev.x, ev.y)
+        .Move | .Up { .. } | .Cancel => s.apps.files.is_dragging()
+        _ => false
+    }
+}
