@@ -16,11 +16,10 @@ pub struct Email {
     pub folders: Vec<EmailFolder> = []
 }
 pub struct Agents { pub projects: Vec<str> = [], pub command: str = "claude" }
-/// A site for Space F.
-@derive(Eq)
-pub struct Site { pub key: str, pub name: str, pub url: str, pub group: str = "", pub login: str = "" }
 pub struct Settings {
-    pub sites: Vec<Site> = []
+    pub sites: Vec<tang.browser.sites.Site> = []
+    /// Where they are in the file.
+    pub sites_line: u64 = 1
     pub email: Email = Email {}
     pub agents: Agents = Agents {}
     pub engine: str = "/opt/homebrew/bin/stockfish"
@@ -64,7 +63,6 @@ fn Reader.close(mut r: Reader) {
     let .Some(t) = r.doc.get_table(r.table) else { return }
     let known = keys_of(r.table)
     if r.table == "email" { known.push("folder") }
-    if r.table == "browser" { known.push("site") }
     if t is .Table(entries) {
         for e in entries { if !known.contains(e.key) { r.fault(e.key, "${e.key} is unknown, there is ${std.text.join(known, ", ")}") } }
     }
@@ -155,6 +153,35 @@ priv fn line_of(source: str, table: str, key: str, nth: u64) -> u64 {
     head
 }
 
+/// Of the line `n`, the first one is 1.
+priv fn line_at(source: str, n: u64) -> str {
+    let k: u64 = 0
+    for l in source.split("\n") { k += 1; if k == n { return l.clone() } }
+    ""
+}
+
+/// The text of a key begins in the line below.
+priv fn ends_open(line: str) -> bool { line.trim().ends_with("'''") || line.trim().ends_with("\"\"\"") }
+
+/// The file with another line in the sites. None when they are written in a way which can not be changed here.
+pub fn with_site(source: str, added: str) -> Option<str> {
+    let head = "sites = '''\n"
+    let n = line_of(source, "browser", "sites", 1)
+    let line = line_at(source, n)
+    if !line.trim().starts_with("sites") {
+        let (whole, at) = with_key(source, "browser", "sites")
+        // The value there is only an example.
+        let end = at + example_of("browser", "sites").len()
+        return .Some("${whole[0..at]}'''\n$added\n'''${whole[end..whole.len()]}")
+    }
+    if !ends_open(line) || line.trim().len() < head.len() - 3 { return .None }
+    let quotes = line.trim()[line.trim().len() - 3..line.trim().len()].clone()
+    let from: u64 = 0
+    for _ in 0..n { from = (std.text.find_from(source, "\n", from) catch { _ => return .None }) + 1 }
+    let to = std.text.find_from(source, quotes, from) catch { _ => return .None }
+    .Some("${source[0..from]}${tang.browser.sites.with(source[from..to], added)}${source[to..source.len()]}")
+}
+
 /// Everything is checked: the types, the ranges, and that each key exists. The error is the first one in the file.
 pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     let r = Reader { source: source.clone(), doc: toml.parse(source)? }
@@ -209,21 +236,14 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     s.has_smooth_cursor = r.flag("smooth_cursor")
     r.close()
     r.open("browser")
-    let sites = r.tables("site")
+    let (sites, wrong) = tang.browser.sites.read(r.text("sites"))
+    s.sites = sites
+    s.sites_line = line_of(source, "browser", "sites", 1)
+    let first = s.sites_line
+    // The first line break behind the quotes does not count.
+    if ends_open(line_at(source, first)) { first += 1 }
+    for (n, text) in wrong { r.faults.push(Fault { line: first + n, text: text.clone() }) }
     r.close()
-    for t in sites {
-        let nth = s.sites.len() + 1
-        let one = Reader { source: source.clone(), nth, doc: .Table { entries: [toml.Entry { key: "browser.site", value: t.clone() }] } }
-        one.open("browser.site")
-        let site = Site { key: one.text("key"), name: one.text("name"), url: one.text("url"), group: one.text("group"), login: one.text("login") }
-        if std.text.char_count(site.key) != 1 || site.key == "?" { one.fault("key", "key must be one letter or digit") }
-        for x in s.sites { if x.key == site.key { one.fault("key", "This key has another site already") } }
-        if !site.url.starts_with("https://") && !site.url.starts_with("http://") { one.fault("url", "url must begin with https:// or http://") }
-        if site.name.is_empty() { site.name = site.url.clone() }
-        s.sites.push(site)
-        one.close()
-        for f in one.faults { r.faults.push(Fault { line: f.line, text: "${f.text} in [[browser.site]] $nth" }) }
-    }
     r.open("api_keys")
     s.deepl = r.text("deepl")
     // Their names are free.

@@ -112,7 +112,7 @@ priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs
     why.is_empty()
 }
 
-priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder, tools: tang.tools.Runner) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, pty.PtySys, std.os.Libc } {
+priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder, tools: tang.tools.Runner) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, tang.editor.disk.Native, pty.PtySys, std.os.Libc } {
     if d.app.wishes.is_empty() { return true }
     while d.app.wishes.len() > 0 {
         let now: Vec<tang.app.Wish> = std.mem.replace(mut d.app.wishes, [])
@@ -167,6 +167,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .Tool { job } => tools.ask(job)
                 .ListAll => list_all(mut d.app)
                 .Names { dir, renames, trashes } => rename_all(mut d.app, dir, renames, trashes)
+                .AddSite { line } => add_site(mut d.app, line)
                 .Kill { key } => if key == BUILD {
                     d.app.stops_build = true
                     tang.mac.Mac.build_stop()
@@ -177,6 +178,17 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
         }
     }
     true
+}
+
+/// Into the settings, when they are still right with it.
+priv fn add_site(mut s: tang.app.App, line: str) needs { std.sys.Fs, tang.editor.disk.Native } {
+    let path = tang.settings.path(s.home)
+    if s.apps.editor.unsaved().contains(path) { s.say("The settings are open with changes, save them first", true); return }
+    let data = std.sys.Fs.read(path) catch { _ => { s.say("The settings can not be read", true); return } }
+    let old = std.text.from_utf8_lossy(data)
+    let .Some(next) = tang.settings.with_site(old, line) else { s.say("The sites in the settings are not lines between '''", true); return }
+    if tang.settings.check(next) is .Some((_, why)) { s.say(why, true); return }
+    if tang.editor.disk.Native.save(path[0..path.len()], std.bytes.of_str(next), 0) != 0 { s.say("The settings can not be written", true) } else { s.say("Added to Space F") }
 }
 
 priv fn say_times(mut frames: Vec<f32>) needs { std.sys.Stdio } {
@@ -307,6 +319,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if live.serve(d.app.home, now) is .Some(error) { d.app.say(error, true) }
         let settings = live.now
         if d.app.sites != settings.sites { d.app.sites = settings.sites.clone() }
+        d.app.sites_line = settings.sites_line
         // Nobody wants the icons of a test in his menu bar.
         if !start.is_test { changed = tray.serve(mut d.app, settings.has_menu_bar) || changed }
         if settings.has_menu_bar { d.app.apps.mail.is_open = true }

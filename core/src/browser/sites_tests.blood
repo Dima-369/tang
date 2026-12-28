@@ -1,0 +1,35 @@
+namespace tang.browser.sites.tests
+
+test "a line is a key, a name with spaces, an address and maybe a login" {
+    let (sites, faults) = tang.browser.sites.read("h Hacker News news.ycombinator.com\nl localhost:8144\n\n# Sea\nb  Blue  Boats https://b.example/a?b=c login\nc Crew b.example login:Blue\n#\nx x.example\n")
+    assert faults.is_empty() && sites == [
+        tang.browser.sites.Site { key: "h", name: "Hacker News", url: "https://news.ycombinator.com" }
+        tang.browser.sites.Site { key: "l", name: "http://localhost:8144", url: "http://localhost:8144" }
+        tang.browser.sites.Site { key: "b", name: "Blue Boats", url: "https://b.example/a?b=c", group: "Sea", login: "Blue Boats" }
+        tang.browser.sites.Site { key: "c", name: "Crew", url: "https://b.example", group: "Sea", login: "Blue" }
+        tang.browser.sites.Site { key: "x", name: "x.example", url: "https://x.example" }
+    ]
+}
+
+test "each wrong line is told" {
+    let (sites, faults) = tang.browser.sites.read("h News a.example\n\nhh Two b.example\nh Three c.example\nn News d.example\nk\nq Boats login\n? Ask e.example")
+    assert [f.0 for f in faults] == [2, 3, 4, 5, 6, 7]
+    assert faults[1].1 == "The key h has another site already, News" && sites.len() == 3
+}
+
+test "the line of an open page can be read again, with a free key" {
+    let sites = tang.browser.sites.read("n One a.example\ne Two b.example").0
+    let line = tang.browser.sites.line("News  of\ttoday", "https://news.example/", "", sites)
+    assert line == "w News of today news.example" && tang.browser.sites.one(line).1.is_empty()
+    assert tang.browser.sites.line("Local", "http://127.0.0.1:8144/", "", []) == "l Local 127.0.0.1:8144"
+    assert tang.browser.sites.line("Old", "http://old.example/a", "Old", []) == "o Old http://old.example/a login"
+    assert tang.browser.sites.line("Boats", "https://b.example", "crew", []) == "b Boats b.example login:crew"
+}
+
+test "a new line goes to its host, else before the first title" {
+    let old = "h News a.example\n\n# Sea\nb Boats b.example\nc Crew b.example/crew\n\n# Land\nl Land l.example\n"
+    assert tang.browser.sites.with(old, "d Deck b.example/deck") == "h News a.example\n\n# Sea\nb Boats b.example\nc Crew b.example/crew\nd Deck b.example/deck\n\n# Land\nl Land l.example\n"
+    assert tang.browser.sites.with(old, "n New n.example").starts_with("h News a.example\nn New n.example\n\n# Sea\n")
+    assert tang.browser.sites.with("", "n New n.example") == "n New n.example\n"
+    assert tang.browser.sites.with("# Sea\nb Boats b.example", "n New n.example") == "n New n.example\n\n# Sea\nb Boats b.example\n"
+}

@@ -92,10 +92,30 @@ test "a setting is taken over once, in its table" {
     assert four.ends_with("server = [\"b\"]\npill = \"\"\n")
 }
 
-test "the sites of the browser" {
-    let s = tang.settings.parse("[[browser.site]]\nkey = 'h'\nname = 'News'\nurl = 'https://a.example'\n[[browser.site]]\nkey = 'b'\nurl = 'https://b.example'\ngroup = 'Sea'\n", "/home")?
-    assert s.sites == [tang.settings.Site { key: "h", name: "News", url: "https://a.example" }, tang.settings.Site { key: "b", name: "https://b.example", url: "https://b.example", group: "Sea" }]
-    let one = "[[browser.site]]\nkey = 'h'\nurl = 'https://a.example'\n"
-    assert wrong("$one$one").0 == 5 && wrong("[[browser.site]]\nkey = 'ab'\nurl = 'https://a.example'").0 == 2
-    assert wrong("[[browser.site]]\nkey = 'a'\nurl = 'a.example'").0 == 3 && wrong("[[browser.site]]\nkey = 'a'\nurl = 'https://a.example'\nicon = 'x'").0 == 4
+test "the sites of the browser, a wrong one is told with its line in the file" {
+    let head = "[look]\n\n[browser]\nsites = '''\n"
+    let s = tang.settings.parse("${head}h News a.example\n\n# Sea\nb Boats b.example login\n'''\n", "/home")?
+    assert s.sites_line == 4 && s.sites.len() == 2 && s.sites[1].group == "Sea" && s.sites[1].login == "Boats"
+    assert wrong("${head}h News a.example\n\n# Sea\nbb Boats b.example\n'''").0 == 8
+    assert wrong("[browser]\nsites = 'hh News a.example'").0 == 2 && wrong("[browser]\nsites = 1").0 == 2
+    assert wrong("[[browser.site]]\nkey = 'h'").0 == 1
+}
+
+test "a site is added to the file, the rest stays" {
+    let file = "[browser]\nsites = '''\nh News a.example\n'''\n\n[look]\nmode = \"dark\"\n"
+    let .Some(next) = tang.settings.with_site(file, "b Boats b.example") else { assert false; return }
+    assert next == file.replace("a.example\n", "a.example\nb Boats b.example\n")
+    for old in ["", "[look]\nmode = \"dark\"\n", "[browser]\n"] {
+        let .Some(fresh) = tang.settings.with_site(old, "b Boats b.example") else { assert false; return }
+        let s = tang.settings.parse(fresh, "/home")?
+        assert s.sites.len() == 1 && s.sites[0].name == "Boats"
+    }
+    assert tang.settings.with_site("[browser]\nsites = \"\"", "b Boats b.example") is .None
+}
+
+test "the example of the sites belongs to their key" {
+    let docs = tang.settings.docs()
+    let at = std.text.find(docs, "news.ycombinator") catch { _ => 0 }
+    assert tang.settings.key_at(docs, at) == .Some(("browser", "sites"))
+    assert tang.settings.key_at(docs, std.text.find(docs, "sites = ") catch { _ => 0 }) == .Some(("browser", "sites"))
 }

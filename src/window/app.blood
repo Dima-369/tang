@@ -55,6 +55,8 @@ pub enum Wish {
     ListAll
     /// The new names in a directory, and what goes to the trash.
     Names { dir: str, renames: Vec<(str, str)>, trashes: Vec<str> }
+    /// Another line for the sites in the settings.
+    AddSite { line: str }
     /// Ends the work with this key in the process list.
     Kill { key: str }
     Quit
@@ -75,7 +77,9 @@ pub struct App {
     /// The search for a text looks for exactly what was typed.
     is_exact: bool = false
     /// Those of the settings, for Space F.
-    pub sites: Vec<tang.settings.Site> = []
+    pub sites: Vec<tang.browser.sites.Site> = []
+    /// Where they are in the settings.
+    pub sites_line: u64 = 1
     /// So many searches were started.
     pub asked: u64 = 0
     /// The last searches for a text, the newest first.
@@ -143,7 +147,8 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Edit { path } => { s.apps.editor.show(path); s.switch_to(.Editor) }
         .Switch { to } => s.switch_to(to)
         .Write { title, text, tag } => { let program = s.program(); s.apps.editor.open_text(title, text, program, tag) }
-        .Written { program, tag, text } => for next in s.apps.written(program, tag, text) { s.do_ask(next) }
+        .NewSite { name, url, login } => { let line = tang.browser.sites.line(name, url, login, s.sites); s.apps.editor.open_text("Add to Space F: key, name, address, and login for its own cookies", line, .Browser, SITE) }
+        .Written { program, tag, text } => if tag == SITE { s.add_site(text) } else { for next in s.apps.written(program, tag, text) { s.do_ask(next) } }
         .Typed { text, at } => s.typed(text, at)
         .Leader { first, key } => s.leader_key(first, key)
         .Saved { path } => s.saved(path)
@@ -251,6 +256,7 @@ pub fn letter_of(key: ui.KeyIn) -> str {
 /// With Cmd.
 fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     let ch = std.text.lower(letter_of(key))
+    if s.top.dialog is .Sites && ch == "e" { s.edit_sites(); return }
     if s.top.dialog is .Transfer { .. } {
         match ch {
             "d" => s.wishes.push(.Recent { use: .Target })

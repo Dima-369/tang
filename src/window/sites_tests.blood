@@ -4,7 +4,7 @@ test "space f opens a site in a tab of its own, the next time that tab is shown"
     let s = App.new("/home", "/tmp", "")
     s.leader_key("", "f")
     assert s.top.dialog is .Nothing && s.notes[0].is_error
-    s.sites = [tang.settings.Site { key: "h", name: "News", url: "https://a.example/new" }, tang.settings.Site { key: "b", name: "Boats", url: "https://b.example", group: "Sea" }]
+    s.sites = [tang.browser.sites.Site { key: "h", name: "News", url: "https://a.example/new" }, tang.browser.sites.Site { key: "b", name: "Boats", url: "https://b.example", group: "Sea" }]
     assert s.site_rows() == [("h", "News"), ("", "Sea"), ("b", "Boats")]
     for key in ["h", "b", "h"] {
         s.leader_key("", "f")
@@ -20,7 +20,7 @@ test "space f opens a site in a tab of its own, the next time that tab is shown"
 test "a site with a login of its own has it in all tabs which come from it, also after a restart" {
     let s = App.new("/home", "/tmp", "")
     s.apps.browser.open_site("Boats", "https://a.example", "")
-    s.sites = [tang.settings.Site { key: "b", name: "Boats", url: "https://a.example", login: "crew" }]
+    s.sites = [tang.browser.sites.Site { key: "b", name: "Boats", url: "https://a.example", login: "crew" }]
     for _ in 0..2 { s.leader_key("", "f"); s.dialog_letter("b") }
     // The old one with the shared login is gone.
     assert s.apps.browser.tabs.len() == 1 && s.apps.browser.tabs[0].login == "crew"
@@ -29,4 +29,28 @@ test "a site with a login of its own has it in all tabs which come from it, also
     assert next.tabs.len() == 1 && next.tabs[0].login == "crew" && next.tabs[0].name == "Boats"
     next.open("https://b.example")
     assert next.tabs[1].login.is_empty()
+}
+
+test "shift a asks for the line of the page and a wrong one is asked again" {
+    let s = App.new("/home", "/tmp", "")
+    s.sites = [tang.browser.sites.Site { key: "b", name: "Boats", url: "https://b.example" }]
+    s.apps.browser.open("https://news.example/today", false, "crew")
+    s.apps.browser.tabs[0].title = "Big News"
+    s.do_ask(.NewSite { name: "Big News", url: "https://news.example/today", login: "crew" })
+    let p = s.apps.editor.pages[0].vim.text
+    assert p.text(0, p.len()) == "i Big News news.example/today login:crew"
+    s.apps.editor.drop_page()
+    s.wishes = []
+    s.do_ask(.Written { program: .Browser, tag: "site", text: "b Big News news.example\n" })
+    assert s.wishes.is_empty() && s.apps.editor.pages.len() == 1
+    s.do_ask(.Written { program: .Browser, tag: "site", text: "n Big News news.example\n" })
+    assert s.wishes == [tang.app.Wish.AddSite { line: "n Big News news.example" }]
+}
+
+test "cmd e in space f goes to the list in the settings" {
+    let s = App.new("/home", "/tmp", "")
+    s.sites = [tang.browser.sites.Site { key: "b", name: "Boats", url: "https://b.example" }]
+    s.leader_key("", "f")
+    s.command(.Char { ch: std.text.Char.check(101) ?? 'e' }, ui.Mods { cmd: true })
+    assert s.top.dialog is .Nothing && s.program() == .Editor && s.apps.editor.shown == tang.settings.path("/home")
 }

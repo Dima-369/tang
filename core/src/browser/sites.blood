@@ -1,0 +1,101 @@
+/// The sites of Space F, one in each line of the settings: the key, the name, the address, and `login` at the end when
+/// it has its own cookies. A line with # is the title of the ones below it. One space between the parts is enough, the
+/// name may have some too.
+namespace tang.browser.sites
+
+const SAMPLE: str = "h Hacker News news.ycombinator.com"
+
+/// `login` is whose cookies it has, empty for those which all tabs share.
+@derive(Eq)
+pub struct Site { pub key: str, pub name: str, pub url: str, pub group: str = "", pub login: str = "" }
+
+priv fn words(line: str) -> Vec<str> { [w.clone() for w in line.replace("\t", " ").split(" ") if !w.is_empty()] }
+
+priv fn is_address(word: str) -> bool { word.contains(".") || word.contains("://") || word.starts_with("localhost") }
+
+/// One line, and what is wrong with it, else nothing.
+pub fn one(line: str) -> (Site, str) {
+    let all = words(line)
+    let site = Site { key: "", name: "", url: "" }
+    if all.is_empty() { return (site, "The line is empty, it should be like: $SAMPLE") }
+    site.key = all[0].clone()
+    let to = all.len()
+    let last = all[to - 1].clone()
+    let has_login = to > 1 && (last == "login" || last.starts_with("login:"))
+    if has_login { to -= 1 }
+    if to < 2 || !is_address(all[to - 1]) { return (site, "The address is missing, a line is like: $SAMPLE") }
+    site.url = tang.browser.address.of(all[to - 1])
+    site.name = if to > 2 { std.text.join(all[1..to - 1].to_vec(), " ") } else { tang.browser.address.short(site.url) }
+    if has_login { site.login = if last.len() > 6 { last[6..last.len()].clone() } else { site.name.clone() } }
+    if std.text.char_count(site.key) != 1 || site.key == "?" { return (site, "The line must begin with a key, one letter or digit, like: $SAMPLE") }
+    (site, "")
+}
+
+/// All of them, and the lines with an error, the first one is 0.
+pub fn read(text: str) -> (Vec<Site>, Vec<(u64, str)>) {
+    let sites: Vec<Site> = []
+    let faults: Vec<(u64, str)> = []
+    let group = ""
+    let n: u64 = 0
+    for l in text.split("\n") {
+        let line = l.trim()
+        n += 1
+        if line.is_empty() { continue }
+        if line.starts_with("#") { group = line[1..line.len()].trim().clone(); continue }
+        let (site, wrong) = one(line)
+        if !wrong.is_empty() { faults.push((n - 1, wrong)); continue }
+        for x in sites {
+            if x.key == site.key { faults.push((n - 1, "The key ${site.key} has another site already, ${x.name}")) }
+            // Its tab is found by the name.
+            if x.name == site.name && x.login == site.login { faults.push((n - 1, "The name ${site.name} is there twice")) }
+        }
+        site.group = group.clone()
+        sites.push(site)
+    }
+    (sites, faults)
+}
+
+/// The line of a page which is added, with a key which is free.
+pub fn line(name: str, url: str, login: str, sites: Vec<Site>) -> str {
+    let clean = std.text.join(words(name), " ")
+    let short = tang.browser.address.short(url)
+    if short.starts_with("http://") { let bare = short[7..short.len()].clone(); if tang.browser.address.of(bare).starts_with("http://") { short = bare } }
+    let end = if login.is_empty() { "" } else if login == clean { " login" } else { " login:$login" }
+    "${free_key(clean, sites)} ${if clean.is_empty() { "" } else { "$clean " }}$short$end"
+}
+
+/// A letter of the name, else any.
+priv fn free_key(name: str, sites: Vec<Site>) -> str {
+    let all = "${std.text.lower(name)}abcdefghijklmnopqrstuvwxyz0123456789"
+    for k in 0..all.len() {
+        let c = all.byte(k)
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') { continue }
+        let key = all[k..k + 1].clone()
+        if ![x.key.clone() for x in sites].contains(key) { return key }
+    }
+    "-"
+}
+
+/// The lines with another one: below the last one of the same host, else before the first title.
+pub fn with(text: str, added: str) -> str {
+    let lines: Vec<str> = [l.clone() for l in text.split("\n")]
+    let count = lines.len()
+    while count > 0 && lines[count - 1].trim().is_empty() { count -= 1 }
+    lines.truncate(count)
+    let host = tang.browser.address.host(one(added).0.url)
+    let place: Option<u64> = .None
+    let title: Option<u64> = .None
+    for k in 0..lines.len() {
+        if lines[k].trim().starts_with("#") { if title is .None { title = .Some(k) }; continue }
+        if !host.is_empty() && tang.browser.address.host(one(lines[k]).0.url) == host { place = .Some(k + 1) }
+    }
+    let at = place ?? lines.len()
+    if place is .None { if title is .Some(k) {
+        at = k
+        while at > 0 && lines[at - 1].trim().is_empty() { at -= 1 }
+    } }
+    let is_first = at == 0 && !lines.is_empty()
+    let _ = try lines.insert(at, added.clone())
+    if is_first { let _ = try lines.insert(1, "") }
+    "${std.text.join(lines, "\n")}\n"
+}

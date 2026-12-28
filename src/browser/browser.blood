@@ -241,10 +241,10 @@ pub fn State.resume(mut s: State, m: Memory) {
 
 @derive(Copy, Eq)
 pub enum Does {
-    Address, NewTab, Close, Reopen, Next, Before, Name, Sidebar, Inspect, Back, Forward, Reload, Hints, Insert, Copy, Outside, Dark, Save, CopyText, Find, Areas, Out, In, Plain, Up, Down, More, Less, Top, Bottom
+    Address, NewTab, Close, Reopen, Next, Before, Name, AddSite, Sidebar, Inspect, Back, Forward, Reload, Hints, Insert, Copy, Outside, Dark, Save, CopyText, Find, Areas, Out, In, Plain, Up, Down, More, Less, Top, Bottom
 }
 
-const TABS: [tang.keys.Key<Does>; 10] = [
+const TABS: [tang.keys.Key<Does>; 11] = [
     tang.keys.Key { on: "l", text: "Go to an address or Google it, in this tab", does: .Address },
     tang.keys.Key { on: "o", text: "Go to an address or Google it, in a new tab", does: .NewTab },
     tang.keys.Key { on: "x", text: "Close tab", does: .Close },
@@ -252,6 +252,7 @@ const TABS: [tang.keys.Key<Does>; 10] = [
     tang.keys.Key { on: "n", text: "Next tab", does: .Next, also: "⌘ ⌥ →" },
     tang.keys.Key { on: "h", text: "Previous tab", does: .Before, also: "⌘ ⌥ ←" },
     tang.keys.Key { on: "a", text: "Name the tab, empty for the title of the page", does: .Name },
+    tang.keys.Key { on: "A", text: "Add the page to the web sites of Space F", does: .AddSite },
     tang.keys.Key { on: "⌘ s", text: "Hide or show the tabs on the left", does: .Sidebar },
     tang.keys.Key { on: "⌘ i", text: "Web inspector of the page", does: .Inspect },
     tang.keys.Key { on: "⌘ l", text: "", does: .Address },
@@ -327,6 +328,7 @@ fn State.run(mut s: State, does: Does) -> Vec<tang.frame.Ask> {
         .Next => { let k = (s.at + 1) % s.tabs.len(); s.pick(k) }
         .Before => { let k = (s.at + s.tabs.len() - 1) % s.tabs.len(); s.pick(k) }
         .Name => return [.Write { title: "Name of the tab, empty for the title of the page", text: t.label(), tag: "tab ${t.id}" }]
+        .AddSite => if t.url.is_empty() { return [tang.frame.fail("The tab has no page yet")] } else { return [.NewSite { name: if t.name.is_empty() { t.title.clone() } else { t.name.clone() }, url: t.url.clone(), login: t.login.clone() }] }
         .Inspect => s.wishes.push(.Inspect)
         .Back => s.wishes.push(.Go { to: -1 })
         .Forward => s.wishes.push(.Go { to: 1 })

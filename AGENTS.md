@@ -111,6 +111,7 @@ place which decides how long the window sleeps. The parts of the window: `pictur
 - Text is measured in `main.blood` with `sh.measure_text`, not while drawing. Mono text needs only one width.
 - At most 256 pictures are on the GPU, 200 of them are thumbnails.
 - Movements glide: `x += (to - x) * (1 - exp(-18 * min(dt, 0.02)))`.
+- Lists in the settings are lines in a text between ''' (`sites`, `core/src/browser/sites.blood`), one space between the parts, never aligned, checked line by line with their line in the file. No repeated `[[table]]` for new ones.
 - Settings: a new key is one `Field` in `src/settings/docs.blood` with its type, default, limits and text. The check of the file and the explanation beside it (Space H S) both come from there. It is read through `Reader` in `src/settings/settings.blood`. A wrong type, a value out of range or an unknown key is an error with its line, then the last good settings stay. A message never holds a value, it could be a password.
 - Each app is drawn in its own group (`group$i` in `paint.draw`), its paints would be lost behind the icons of the bar otherwise.
 - Keys are tables of `tang.keys.Key` (`core/src/keys.blood`): the key, its text for the help and what it does as an enum of the app, `match` over it has the code. Never compare a key by hand when a table can have it, and never write a help text elsewhere. `src/window/keys.blood` has those of the window and after Space.
