@@ -1,0 +1,215 @@
+/// Searching and replacing in a text, with the rules of the dialog in Kotlin Explorer.
+namespace tang.replace
+
+/// More are not searched, a regex like `.` in a book would only fill the memory.
+pub const MAX: u64 = 100_000
+/// Lines around each match.
+const AROUND: u64 = 2
+
+@derive(Copy, Eq, Show)
+pub struct Options { pub is_regex: bool = false, pub is_exact: bool = false, pub is_word: bool = false }
+
+/// `with` is the replacement with the groups filled in.
+@derive(Eq, Show)
+pub struct Match { pub from: u64, pub to: u64, pub line: u64, pub with: str }
+
+pub struct Found { pub matches: Vec<Match> = [], pub has_more: bool = false, pub error: str = "" }
+
+/// Small letters with the same places. Letters which would get another length stay.
+pub fn lowered(d: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(d.len)
+    let i: u64 = 0
+    while i < d.len {
+        let c = d[i]
+        if c < 0x80 {
+            out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+            i += 1
+            continue
+        }
+        let len: u64 = 1
+        while i + len < d.len && (d[i + len] & 0xC0) == 0x80 { len += 1 }
+        let small = std.text.lower(std.text.from_utf8_lossy(d[i..i + len]))
+        out.push_bytes(if small.len() == len { small[0..len] } else { d[i..i + len] })
+        i += len
+    }
+    out
+}
+
+/// Where `needle` begins in `d` from `at` on, both have the same case already.
+pub fn find_in(d: [u8], needle: [u8], at: u64) -> Option<u64> {
+    let i = at
+    while i + needle.len <= d.len {
+        i = std.bytes.find_byte(d, i, d.len, needle[0])
+        if i + needle.len > d.len { return .None }
+        let k: u64 = 1
+        while k < needle.len && d[i + k] == needle[k] { k += 1 }
+        if k == needle.len { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// A letter, a digit or an underscore begins at `i`, in any language.
+priv fn is_word_at(d: [u8], i: u64) -> bool {
+    if i >= d.len { return false }
+    let c = d[i]
+    if c < 0x80 { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+    std.text.is_alphanumeric(std.text.Char.check(tang.editor.face.glyph_at(d, i).code) ?? '?')
+}
+
+priv fn is_word_before(d: [u8], i: u64) -> bool {
+    if i == 0 { return false }
+    let k = i - 1
+    while k > 0 && (d[k] & 0xC0) == 0x80 { k -= 1 }
+    is_word_at(d, k)
+}
+
+/// A piece of the replacement of a regex, `group` is only used without a text.
+priv struct Piece { text: str = "", group: Option<u64> = .None }
+
+/// `$1`, `${name}`, `\n`, `\t` and `\$`. The error is the text of it.
+priv fn pieces(with: str, m: regex.PcreMatcher, groups: u64) -> std.Result<Vec<Piece>, str> {
+    let d = std.bytes.of_str(with)
+    let out: Vec<Piece> = []
+    let text: Vec<u8> = []
+    let i: u64 = 0
+    while i < d.len() {
+        let c = d[i]
+        if c == '\\' {
+            if i + 1 >= d.len() { return .Err("a \\ needs a character behind it") }
+            let next = d[i + 1]
+            text.push(if next == 'n' { '\n' } else if next == 't' { '\t' } else { next })
+            i += 2
+            continue
+        }
+        if c != '$' { text.push(c); i += 1; continue }
+        let group: u64 = 0
+        i += 1
+        if i < d.len() && d[i] == '{' {
+            let end = std.bytes.find_byte(d, i, d.len(), '}')
+            if end >= d.len() { return .Err("$${ needs a }") }
+            let name = with[i + 1..end].clone()
+            let .Some(k) = m.capture_index(name) else { return .Err("the regex has no group $name") }
+            group = k.to_u64()
+            i = end + 1
+        } else {
+            if i >= d.len() || d[i] < '0' || d[i] > '9' { return .Err("$$ needs a number behind it, or write \\$$") }
+            group = (d[i] - '0').to_u64()
+            if group > groups { return .Err("the regex has no group $group") }
+            i += 1
+            while i < d.len() && d[i] >= '0' && d[i] <= '9' && group * 10 + (d[i] - '0').to_u64() <= groups {
+                group = group * 10 + (d[i] - '0').to_u64()
+                i += 1
+            }
+        }
+        if !text.is_empty() { out.push(Piece { text: std.text.from_utf8_lossy(text) }); text.clear() }
+        out.push(Piece { group: .Some(group) })
+    }
+    if !text.is_empty() { out.push(Piece { text: std.text.from_utf8_lossy(text) }) }
+    .Ok(out)
+}
+
+/// With an empty choice it matches everywhere, and a match has a place for each group.
+priv fn count_groups(search: str) -> u64 {
+    let m = regex.compile_pcre("(?:$search)|") catch { _ => return 0 }
+    if m.captures_at(b"", 0) is .Some(caps) { caps.len().saturating_sub(1) } else { 0 }
+}
+
+const LETTER: str = r"[\p{L}\p{N}_]"
+
+priv fn by_regex(d: [u8], search: str, with: str, o: Options, from: u64, to: u64) -> Found {
+    let whole = if o.is_word { "(?<!$LETTER)(?:$search)(?!$LETTER)" } else { search.clone() }
+    let m = regex.compile_pcre_with(whole, regex.PcreOptions { case_insensitive: !o.is_exact, multi_line: true }) catch { e => return Found { error: "Regex: ${e.why}" } }
+    let groups = count_groups(search)
+    let parts = match pieces(with, m, groups) { .Ok(all) => all, .Err(why) => return Found { error: "Replacement: $why" } }
+    let room = m.scratch()
+    let out = Found {}
+    let line: u64 = 0
+    let counted: u64 = 0
+    let at = from
+    // At the end of a selection the text ends for the regex only when it would not end there by itself.
+    let end = d.len
+    while at <= to {
+        let hit = m.try_captures_at_scratch(d[0..end], at, mut room) catch { _ => { out.error = "This regex takes too long"; return out } }
+        let .Some(caps) = hit else { break }
+        let .Some(span) = caps[0] else { break }
+        if span.lo >= to && !(span.lo == to && span.hi == to) { break }
+        if span.hi > to { if end == to { break }; end = to; continue }
+        if span.hi == span.lo {
+            if span.lo >= d.len { break }
+            at = span.lo + tang.editor.face.glyph_at(d, span.lo).len
+            continue
+        }
+        if out.matches.len() == MAX { out.has_more = true; break }
+        let text = ""
+        for p in parts {
+            if p.group is .Some(g) { if g < caps.len() && caps[g] is .Some(s) { text = "$text${std.text.from_utf8_lossy(d[s.lo..s.hi])}" } } else { text = "$text${p.text}" }
+        }
+        line += std.bytes.count_byte(d[counted..span.lo], '\n')
+        counted = span.lo
+        out.matches.push(Match { from: span.lo, to: span.hi, line, with: text })
+        at = span.hi
+    }
+    out
+}
+
+/// All matches between `from` and `to`, what is around them still counts for whole words. No match is empty.
+pub fn find(d: [u8], search: str, with: str, o: Options, from: u64, to: u64) -> Found {
+    if search.is_empty() { return Found {} }
+    if o.is_regex { return by_regex(d, search, with, o, from, to) }
+    let out = Found {}
+    let low: Vec<u8> = if o.is_exact { [] } else { lowered(d) }
+    let data = if o.is_exact { d } else { low.view_of() }
+    let needle = if o.is_exact { std.bytes.of_str(search) } else { lowered(search[0..search.len()]) }
+    let line: u64 = 0
+    let counted: u64 = 0
+    let i = from
+    while find_in(data, needle, i) is .Some(hit) {
+        let end = hit + needle.len()
+        if end > to { break }
+        if o.is_word && ((is_word_before(d, hit) && is_word_at(d, hit)) || (is_word_at(d, end) && is_word_before(d, end))) { i = hit + 1; continue }
+        if out.matches.len() == MAX { out.has_more = true; break }
+        line += std.bytes.count_byte(data[counted..hit], '\n')
+        counted = hit
+        out.matches.push(Match { from: hit, to: end, line, with: with.clone() })
+        i = end
+    }
+    out
+}
+
+@derive(Eq, Show)
+pub enum Row {
+    /// The matches `from` up to `to` of a line, only one when they are not grouped.
+    Hit { line: u64, from: u64, to: u64 }
+    /// A line beside one with a match.
+    Around { line: u64 }
+    Gap
+}
+
+/// The list of the matches. Nearby ones share the lines around them. `lines` is the number of lines of the text.
+pub fn rows(all: Vec<Match>, is_grouped: bool, has_around: bool, lines: u64) -> Vec<Row> {
+    let out: Vec<Row> = []
+    // The first line which is not in the list yet.
+    let next: u64 = 0
+    let i: u64 = 0
+    while i < all.len() {
+        let line = all[i].line
+        let n = i + 1
+        while n < all.len() && all[n].line == line { n += 1 }
+        if has_around {
+            let first = std.num.max(line.saturating_sub(AROUND), next)
+            if !out.is_empty() && first > next { out.push(.Gap) }
+            for k in first..line { out.push(.Around { line: k }) }
+        }
+        if is_grouped { out.push(.Hit { line, from: i, to: n }) } else { for k in i..n { out.push(.Hit { line, from: k, to: k + 1 }) } }
+        next = line + 1
+        if has_around {
+            let end = std.num.min(line + AROUND + 1, lines)
+            if n < all.len() { end = std.num.min(end, all[n].line) }
+            for k in line + 1..end { out.push(.Around { line: k }) }
+            next = std.num.max(end, line + 1)
+        }
+        i = n
+    }
+    out
+}

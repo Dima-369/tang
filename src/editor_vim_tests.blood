@@ -275,25 +275,136 @@ test "b finds the lines with all words, Escape goes back and Enter stays" {
     assert !v.search.is_open
 }
 
+priv fn cmd(mut v: tang.editor.vim.Vim, ch: u8) { hit(mut v, .Char { ch: ch.to_u32() }, true) }
+
 test "Cmd R replaces all as one step" {
     let v = of("cat Cat concat")
-    hit(mut v, .Char { ch: 'r' }, true)
+    cmd(mut v, 'r')
     keys(mut v, "cat")
-    assert v.search.hits.len() == 3
-    hit(mut v, .Char { ch: 'e' }, true)
-    assert v.search.hits.len() == 2
+    assert v.replace.found.matches.len() == 3
+    assert v.replace.summary() == "3 matches · in 1 line"
+    cmd(mut v, 'e')
+    assert v.replace.found.matches.len() == 2
     hit(mut v, .Tab)
     keys(mut v, "dog<n>")
     assert text(v) == "dog dog concat"
     keys(mut v, "f")
     assert text(v) == "cat Cat concat"
-    hit(mut v, .Char { ch: 'r' }, true)
+    cmd(mut v, 'r')
     keys(mut v, "cat")
     hit(mut v, .Tab)
     keys(mut v, "x")
     hit(mut v, .Enter, false, true)
     assert text(v) == "x Cat concat"
-    assert v.search.hits.len() == 2
+    assert v.replace.found.matches.len() == 2
+    assert v.replace.is_open
+}
+
+test "Cmd R leaves out what is excluded, knows groups and begins with the last inputs" {
+    let v = of("a1 b2\nc3")
+    cmd(mut v, 'r')
+    cmd(mut v, 'r')
+    keys(mut v, r"(\w)(\d)")
+    hit(mut v, .Tab)
+    keys(mut v, "$$2$$1")
+    hit(mut v, .Down)
+    cmd(mut v, 'd')
+    assert v.replace.excluded.len() == 1
+    assert v.replace.at == 2
+    keys(mut v, "<n>")
+    assert text(v) == "1a b2\n3c"
+    let kept: Option<tang.editor.vim.Kept> = .None
+    for w in v.wants { if w is .Keep { kept: k } { kept = .Some(k.clone()) } }
+    let .Some(k) = kept else { assert false; return }
+    cmd(mut v, 'r')
+    v.remind(k)
+    assert v.replace.options.is_regex
+    assert v.replace.query.text == r"(\w)(\d)"
+    // The field is selected, so the first letter replaces it.
+    keys(mut v, "[")
+    assert v.replace.query.text == "["
+    assert v.replace.found.error.starts_with("Regex: ")
+    keys(mut v, "<n>")
+    assert v.replace.is_open
+}
+
+test "Cmd R in a selection stays there" {
+    let v = of("a a a\na a")
+    keys(mut v, "nnys")
+    cmd(mut v, 'r')
+    assert v.replace.scope == "the selection in line 1"
+    keys(mut v, "a")
+    hit(mut v, .Tab)
+    keys(mut v, "b<n>")
+    assert text(v) == "a b b\na a"
+}
+
+test "b without a query lists the lines, and has the last searches" {
+    let v = of("one\n\n  \ntwo\nthree")
+    keys(mut v, "ttttb")
+    assert v.search.hits.len() == 3
+    assert v.search.at == 2
+    hit(mut v, .Up)
+    keys(mut v, "<n>")
+    assert v.cursor == 8
+    keys(mut v, "bthree<n>")
+    assert v.wants[v.wants.len() - 1] == .Searched { text: "three" }
+    keys(mut v, "b")
+    v.put_search(faces(), ["three", "one"], true)
+    v.put_search(faces(), ["three", "one"], true)
+    assert v.search.query.text == "one"
+    v.put_search(faces(), ["three", "one"], false)
+    assert v.search.query.text == "three"
+}
+
+test "I makes a selection by hand smaller" {
+    let v = of("one two. Three four five. Six")
+    keys(mut v, "rrrysI")
+    assert v.wants[v.wants.len() - 1] == .Inside { from: 9, to: 29 }
+    v.shrink_to(faces(), [])
+    // The last word, the cursor is behind it.
+    assert v.selection() == .Some((26, 29))
+    let w = of("one two")
+    keys(mut w, "nnynI")
+    w.shrink_to(faces(), [])
+    assert w.mode == .Normal
+    assert w.cursor == 3
+}
+
+test "the emojis and the translation" {
+    let v = of("hallo welt\nzwei")
+    cmd(mut v, 'e')
+    v.sort_emojis(["sad"])
+    keys(mut v, "<n>")
+    assert text(v) == "😢hallo welt\nzwei"
+    keys(mut v, "f")
+    v.wants.clear()
+    keys(mut v, "a<n>")
+    assert v.wants[v.wants.len() - 1] == .Translate { text: "hallo welt", to_english: true }
+    v.translated(faces(), "hello world")
+    assert text(v) == "hello world\nzwei"
+    assert v.cursor == 11
+    keys(mut v, "aenglish to<n>")
+    keys(mut v, "hx")
+    v.translated(faces(), "late")
+    assert !text(v).contains("late")
+}
+
+test "x leaves signs and the ß, and is no edit then" {
+    let v = of("1ßa")
+    keys(mut v, "xx")
+    assert v.rev == 0
+    assert v.cursor == 3
+    keys(mut v, "x")
+    assert text(v) == "1ßA"
+}
+
+test "a key without a meaning ends the leader" {
+    let v = of("ab")
+    keys(mut v, "<s><r>")
+    assert v.leader is .Off
+    keys(mut v, "w")
+    assert v.wants == [tang.editor.vim.Want.Window { key: "w" }]
 }
 
 test "Cmd A while typing is replaced by the next letter" {

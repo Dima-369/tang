@@ -1,0 +1,232 @@
+/// Cmd R: the panel which searches and replaces, with the keys and rules of the dialog in Kotlin Explorer.
+namespace tang.editor.vim
+
+/// Above it the text is only searched after a pause while typing.
+const QUICK: u64 = 300_000
+const PAUSE: f32 = 0.15
+/// The title, the two fields, the keys and the result, above the list.
+pub const REPLACE_HEAD: f32 = 150.0
+
+/// What the next panel begins with, in any text.
+@derive(Eq)
+pub struct Kept { pub query: str = "", pub with: str = "", pub options: tang.replace.Options = tang.replace.Options {}, pub is_grouped: bool = true, pub has_around: bool = false }
+
+pub struct Replace {
+    pub is_open: bool = false
+    pub query: tang.app.Line = tang.app.Line {}
+    pub with: tang.app.Line = tang.app.Line {}
+    pub in_with: bool = false
+    /// The whole field is selected, so a letter replaces it.
+    pub is_fresh: bool = true
+    pub options: tang.replace.Options = tang.replace.Options {}
+    pub is_grouped: bool = true
+    pub has_around: bool = false
+    pub found: tang.replace.Found = tang.replace.Found {}
+    pub rows: Vec<tang.replace.Row> = []
+    /// Where the matches begin which stay as they are.
+    pub excluded: Vec<u64> = []
+    pub at: u64 = 0
+    /// Like "the selection, lines 3 to 10", empty for the whole text.
+    pub scope: str = ""
+    from: u64 = 0
+    to: u64 = 0
+    is_old: bool = false
+    waits: f32 = 0.0
+    /// Replaced one by one.
+    singles: u64 = 0
+}
+
+/// Like "3 matches · in 2 lines · 1 excluded".
+pub fn Replace.summary(r: Replace) -> str {
+    if !r.found.error.is_empty() { return r.found.error.clone() }
+    if r.query.text.is_empty() { return "Type what to search" }
+    let n = r.found.matches.len()
+    if n == 0 { return if r.is_old { "Searching ..." } else { "No matches" } }
+    let lines: u64 = 1
+    for i in 1..n { if r.found.matches[i].line != r.found.matches[i - 1].line { lines += 1 } }
+    "$n${if r.found.has_more { "+" } else { "" }} ${if n == 1 { "match" } else { "matches" }} · in $lines ${if lines == 1 { "line" } else { "lines" }}${if r.excluded.is_empty() { "" } else { " · ${r.excluded.len()} excluded" }}"
+}
+
+/// The row of the chosen match.
+pub fn Replace.row(r: Replace) -> u64 {
+    for i in 0..r.rows.len() { if r.rows[i] is .Hit { from, to, .. } { if r.at >= from && r.at < to { return i } } }
+    0
+}
+
+fn Vim.open_replace(mut v: Vim) {
+    let r = Replace { is_open: true, to: v.text.len() }
+    if v.selection() is .Some((a, z)) {
+        r.from = a
+        r.to = z
+        let (first, last) = (v.text.line_of(a) + 1, v.text.line_of(std.num.max(z, a + 1) - 1) + 1)
+        r.scope = if first == last { "the selection in line $first" } else { "the selection, lines $first to $last" }
+    }
+    v.end_selection()
+    v.replace = move r
+    v.wants.push(.Kept)
+}
+
+/// The answer to `Want.Kept`, unless someone typed already.
+pub fn Vim.remind(mut v: Vim, kept: Kept) {
+    if !v.replace.is_open || !v.replace.is_fresh || !v.replace.query.text.is_empty() { return }
+    v.replace.query = tang.app.Line.of(kept.query)
+    v.replace.with = tang.app.Line.of(kept.with)
+    v.replace.options = kept.options
+    v.replace.is_grouped = kept.is_grouped
+    v.replace.has_around = kept.has_around
+    v.look_again()
+}
+
+priv fn has_same_places(a: Vec<tang.replace.Match>, b: Vec<tang.replace.Match>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i].from != b[i].from || a[i].to != b[i].to { return false } }
+    true
+}
+
+priv fn Vim.list_rows(mut v: Vim) { v.replace.rows = tang.replace.rows(v.replace.found.matches, v.replace.is_grouped, v.replace.has_around, v.text.lines()) }
+
+fn Vim.look_now(mut v: Vim) {
+    v.replace.is_old = false
+    let next = tang.replace.find(v.text.whole(), v.replace.query.text, v.replace.with.text, v.replace.options, v.replace.from, v.replace.to)
+    // Only the replacement is another one, so the choice still holds.
+    if !has_same_places(next.matches, v.replace.found.matches) {
+        v.replace.excluded.clear()
+        v.replace.at = 0
+    }
+    v.replace.found = move next
+    v.list_rows()
+}
+
+priv fn Vim.look_again(mut v: Vim) {
+    if v.text.len() <= QUICK { v.look_now(); return }
+    v.replace.is_old = true
+    v.replace.waits = PAUSE
+}
+
+/// True when there is something new.
+fn Vim.replace_tick(mut v: Vim, dt: f32) -> bool {
+    if !v.replace.is_open || !v.replace.is_old { return false }
+    v.replace.waits -= dt
+    if v.replace.waits <= 0.0 { v.look_now() }
+    true
+}
+
+pub fn Vim.replaces_soon(v: Vim) -> bool { v.replace.is_open && v.replace.is_old }
+
+fn Vim.replace_letter(mut v: Vim, ch: str) {
+    if v.replace.is_fresh {
+        v.replace.is_fresh = false
+        if v.replace.in_with { v.replace.with = tang.app.Line {} } else { v.replace.query = tang.app.Line {} }
+    }
+    if v.replace.in_with { v.replace.with.type_in(ch) } else { v.replace.query.type_in(ch) }
+    v.look_again()
+}
+
+/// The chosen match in the text behind the panel.
+priv fn Vim.show_match(mut v: Vim, faces: Faces) {
+    if v.replace.at < v.replace.found.matches.len() { let to = v.replace.found.matches[v.replace.at].from; v.go(to); v.follow(faces) }
+}
+
+fn Vim.choose_match(mut v: Vim, faces: Faces, i: u64) {
+    v.replace.at = std.num.min(i, v.replace.found.matches.len().saturating_sub(1))
+    v.show_match(faces)
+}
+
+fn Vim.replace_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
+    let n = v.replace.found.matches.len()
+    match key {
+        .Space => { v.replace_letter(" "); return }
+        .Escape => { v.close_replace(); if v.replace.singles > 0 { v.say_replaced(v.replace.singles) }; return }
+        .Enter => { if mods.shift { v.replace_one(faces) } else { v.replace_all(faces) }; return }
+        .Up => { if n > 0 { v.choose_match(faces, v.replace.at.saturating_sub(1)) }; return }
+        .Down => { if n > 0 { v.choose_match(faces, v.replace.at + 1) }; return }
+        .Tab => { v.replace.in_with = !v.replace.in_with; v.replace.is_fresh = true; return }
+        .F { n: 3 } => { v.wants.push(.Field { title: if v.replace.in_with { "Replace" } else { "Search" }, line: if v.replace.in_with { v.replace.with.clone() } else { v.replace.query.clone() } }); return }
+        .Char { ch } if mods.cmd => {
+            match std.text.Char.check(ch) ?? ' ' {
+                'r' => v.replace.options.is_regex = !v.replace.options.is_regex
+                'i' => v.replace.options.is_exact = !v.replace.options.is_exact
+                'e' => v.replace.options.is_word = !v.replace.options.is_word
+                'g' => { v.replace.is_grouped = !v.replace.is_grouped; v.list_rows(); return }
+                'l' => { v.replace.has_around = !v.replace.has_around; v.list_rows(); return }
+                'd' => { v.exclude_match(faces); return }
+                'v' => { v.wants.push(.Paste); return }
+                _ => return
+            }
+            v.look_again()
+            return
+        }
+        _ => {}
+    }
+    if v.replace.is_fresh && key is .Backspace { v.replace_letter(""); return }
+    v.replace.is_fresh = false
+    let before = if v.replace.in_with { v.replace.with.text.clone() } else { v.replace.query.text.clone() }
+    if v.replace.in_with { v.replace.with.key(key, mods) } else { v.replace.query.key(key, mods) }
+    if before != (if v.replace.in_with { v.replace.with.text } else { v.replace.query.text }) { v.look_again() }
+}
+
+priv fn Vim.exclude_match(mut v: Vim, faces: Faces) {
+    if v.replace.at >= v.replace.found.matches.len() { return }
+    let from = v.replace.found.matches[v.replace.at].from
+    let left: Vec<u64> = []
+    for x in v.replace.excluded { if x != from { left.push(x) } }
+    if left.len() == v.replace.excluded.len() { left.push(from) }
+    v.replace.excluded = left
+    v.choose_match(faces, v.replace.at + 1)
+}
+
+fn Vim.close_replace(mut v: Vim) {
+    v.replace.is_open = false
+    v.wants.push(.Keep { kept: Kept { query: v.replace.query.text.clone(), with: v.replace.with.text.clone(), options: v.replace.options, is_grouped: v.replace.is_grouped, has_around: v.replace.has_around } })
+}
+
+priv fn Vim.say_replaced(mut v: Vim, n: u64) { v.say("Replaced $n ${if n == 1 { "match" } else { "matches" }}") }
+
+/// Only the chosen one, as its own step of undo. The next one behind it is chosen then.
+priv fn Vim.replace_one(mut v: Vim, faces: Faces) {
+    if v.replace.is_old { v.look_now() }
+    if v.replace.at >= v.replace.found.matches.len() { return }
+    let m = v.replace.found.matches[v.replace.at].clone()
+    if v.replace.excluded.contains(m.from) { v.choose_match(faces, v.replace.at + 1); return }
+    v.begin()
+    v.change(m.from, m.to, m.with[0..m.with.len()])
+    let grown = m.with.len()
+    v.replace.to = v.replace.to - (m.to - m.from) + grown
+    let excluded: Vec<u64> = []
+    for x in v.replace.excluded { excluded.push(if x > m.from { x - (m.to - m.from) + grown } else { x }) }
+    v.replace.singles += 1
+    v.look_now()
+    let n = v.replace.found.matches.len()
+    let to = n.saturating_sub(1)
+    for i in 0..n { if v.replace.found.matches[i].from >= m.from + grown { to = i; break } }
+    // What was excluded and is still found.
+    for k in v.replace.found.matches { if excluded.contains(k.from) { v.replace.excluded.push(k.from) } }
+    v.go(m.from)
+    v.choose_match(faces, to)
+}
+
+/// All which are not excluded, as one step of undo.
+priv fn Vim.replace_all(mut v: Vim, faces: Faces) {
+    if v.replace.is_old { v.look_now() }
+    if !v.replace.found.error.is_empty() { v.say("Nothing replaced. ${v.replace.found.error}", true); return }
+    let text: Vec<u8> = []
+    let first: Option<u64> = .None
+    let at: u64 = 0
+    let n: u64 = 0
+    for m in v.replace.found.matches {
+        // Both are in the order of the text, but the excluded ones in the order they were chosen.
+        if !v.replace.excluded.is_empty() && v.replace.excluded.contains(m.from) { continue }
+        if first is .None { first = .Some(m.from); at = m.from }
+        v.text.read(at, m.from, mut text)
+        text.push_bytes(m.with[0..m.with.len()])
+        at = m.to
+        n += 1
+    }
+    let .Some(from) = first else { v.say("Nothing to replace", true); return }
+    v.begin()
+    v.change(from, at, text)
+    v.close_replace()
+    v.go(from)
+    v.follow(faces)
+    v.say_replaced(n + v.replace.singles)
+}

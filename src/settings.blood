@@ -44,6 +44,7 @@ longitude = -3.7038
 tab_width = 4
 
 [api_keys]
+# deepl = "keychain:deepl" # the key a in a text translates with it, without one the variable DEEPL_API_KEY counts
 # anthropic = "keychain:anthropic"
 "#
 
@@ -62,6 +63,8 @@ pub struct Settings {
     pub agents: Agents = Agents {}
     pub engine: str = "/opt/homebrew/bin/stockfish"
     pub tab_width: u64 = 4
+    /// Of DeepL, see `secret`.
+    pub deepl: str = ""
     /// "auto", "light" or "dark".
     pub mode: str = "auto"
     pub latitude: f64 = 40.4168
@@ -233,6 +236,7 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     s.tab_width = r.whole("tab_width", 4, 1, 16).to_u64()
     r.close()
     r.open("api_keys")
+    s.deepl = r.text("deepl", "")
     // Their names are free.
     if r.doc.get_table("api_keys") is .Some(t) { if t is .Table(entries) { for e in entries { let _ = r.text(e.key, "") } } }
     if !r.faults.is_empty() {

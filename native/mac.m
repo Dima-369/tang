@@ -373,3 +373,33 @@ void fx_note_signals(void) {
     signal(SIGHUP, ask_to_end);
 }
 int32_t fx_asked_to_end(void) { return was_asked; }
+
+// Not with curl, whose arguments every program can read.
+uint64_t fx_translate(const uint8_t *key, uint64_t key_len, const uint8_t *body, uint64_t body_len, uint32_t *status, uint8_t *out, uint64_t cap) {
+    @autoreleasepool {
+        *status = 0;
+        const char *other = getenv("TANG_DEEPL_URL");
+        NSURL *url = [NSURL URLWithString:other ? @(other) : @"https://api-free.deepl.com/v2/translate"];
+        NSString *secret = [[NSString alloc] initWithBytes:key length:key_len encoding:NSUTF8StringEncoding];
+        NSMutableURLRequest *ask = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15];
+        ask.HTTPMethod = @"POST";
+        ask.HTTPBody = [NSData dataWithBytes:body length:body_len];
+        [ask setValue:[@"DeepL-Auth-Key " stringByAppendingString:secret ?: @""] forHTTPHeaderField:@"Authorization"];
+        [ask setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
+        __block NSData *got = nil;
+        __block NSInteger code = 0;
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [[NSURLSession.sharedSession dataTaskWithRequest:ask completionHandler:^(NSData *data, NSURLResponse *answer, NSError *error) {
+            if (!error) {
+                got = data;
+                code = ((NSHTTPURLResponse *)answer).statusCode;
+            }
+            dispatch_semaphore_signal(done);
+        }] resume];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        *status = (uint32_t)code;
+        uint64_t n = got.length < cap ? got.length : cap;
+        if (n) memcpy(out, got.bytes, n);
+        return n;
+    }
+}

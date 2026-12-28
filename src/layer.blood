@@ -80,6 +80,10 @@ pub struct Layer {
     pub picker: tang.pick.List = tang.pick.List {}
     spare: tang.pick.List = tang.pick.List {}
     pub title: str = ""
+    /// So many vim dialogs are below it.
+    pub pages: u64 = 0
+    /// The help is about the text input, not the app.
+    pub of_text: bool = false
     pub hunt: Hunt = Hunt {}
     /// The matches of a search for a text, without the names of the files.
     pub hits: u64 = 0
@@ -93,7 +97,7 @@ pub struct Layer {
 
 /// Above the dialog which is open already.
 pub fn App.open(mut s: App, move dialog: Dialog) {
-    let next = Layer { dialog: move dialog }
+    let next = Layer { dialog: move dialog, pages: s.apps.editor.pages.len() }
     if s.top.dialog is .Nothing { s.top = move next } else { s.cover(move next) }
 }
 
@@ -115,6 +119,9 @@ pub fn App.close_all(mut s: App) {
 
 /// The top is a small box, and the dialog with a list below it is still seen.
 pub fn App.sees_below(s: App) -> bool { !s.top.has_side() && !s.below.is_empty() && s.below[s.below.len() - 1].has_side() }
+
+/// A vim dialog has the keys, else a dialog which was opened from it.
+pub fn App.page_on_top(s: App) -> bool { s.apps.editor.quits || s.apps.editor.pages.len() > s.top.pages }
 
 /// The entries which a `Wish.SideList` or `SideEntry` asked for. `depth` counts the dialogs below its one.
 pub fn App.fill_side(mut s: App, depth: u64, dir: str, move all: Vec<tang.files.Entry>) {

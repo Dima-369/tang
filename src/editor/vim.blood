@@ -9,7 +9,6 @@ pub const PAD: f32 = 8.0
 const MANY_LINES: u64 = 6
 const MAX_STEPS: u64 = 1_000
 const MAX_PLACES: u64 = 100
-/// Three letters.
 /// The width of a digit in the numbers of the lines.
 const DIGIT: f32 = 9.0
 const HINT_GAP: f32 = 24.0
@@ -17,6 +16,8 @@ const HINTS: str = "cdeghjkmnopqrtuvx"
 /// So much is searched per frame.
 const SEARCH_BYTES: u64 = 500_000
 const MAX_HITS: u64 = 100_000
+/// Shorter searches are not remembered.
+const LEAST_KEPT: u64 = 3
 
 @derive(Copy, Eq, Show) pub enum Mode { Normal, Insert, Visual, VisualLine }
 
@@ -35,8 +36,25 @@ pub enum Want {
     Leader { first: str, key: str }
     /// The part of the code around the selection, answered with `Vim.expand`.
     Around { from: u64, to: u64 }
+    /// All parts of the code around the cursor in the selection, answered with `Vim.shrink_to`.
+    Inside { from: u64, to: u64 }
     /// Cmd D.
     Disk
+    /// A key of the window, like `w` for the next pane.
+    Window { key: str }
+    /// A field of the panel in a vim dialog, comes back with `Vim.put_field`.
+    Field { title: str, line: tang.app.Line }
+    /// An older or newer search, answered with `Vim.put_search`.
+    Past { older: bool }
+    Searched { text: str }
+    /// The inputs of the last panel of Cmd R, answered with `Vim.remind`.
+    Kept
+    Keep { kept: Kept }
+    /// The names of the last emojis, answered with `Vim.sort_emojis`.
+    Emojis
+    Took { name: str }
+    /// Answered with `Vim.translated`.
+    Translate { text: str, to_english: bool }
 }
 
 pub struct Faces { pub text: tang.editor.face.Face, pub mono: tang.editor.face.Face }
@@ -53,26 +71,20 @@ pub struct Splice { pub from: u64, pub to: u64, pub text: Vec<u8> }
 @derive(Copy) pub struct Target { pub at: u64, pub x: f32, pub y: f32 }
 @derive(Copy) pub struct Hit { pub from: u64, pub to: u64, pub line: u64, pub begin: u64 }
 
-/// The search of `b`, and the one of Cmd R which also replaces.
+/// The search of `b`. Without a query it has all lines which are not blank.
 pub struct Search {
     pub is_open: bool = false
     pub query: tang.app.Line = tang.app.Line {}
-    pub with: tang.app.Line = tang.app.Line {}
-    pub replaces: bool = false
-    pub in_with: bool = false
-    pub is_exact: bool = false
-    pub is_word: bool = false
     pub hits: Vec<Hit> = []
     pub at: u64 = 0
     /// Up to where it was searched, and the line there.
     pub done: u64 = 0
     line: u64 = 0
-    /// Only this part is replaced.
-    from: u64 = 0
-    to: u64 = 0
     cursor: u64 = 0
     /// Someone chose a hit, else it is the next one behind the cursor.
     is_chosen: bool = false
+    /// Which of the last searches is in the field.
+    past: Option<u64> = .None
 }
 
 pub struct Vim {
@@ -97,6 +109,12 @@ pub struct Vim {
     pub jump: Jump = .Off
     pub targets: Vec<Target> = []
     pub search: Search = Search {}
+    pub replace: Replace = Replace {}
+    pub menu: Option<Menu> = .None
+    /// The part which is being translated, in this version of the text.
+    pub translates: Option<(u64, u64, u64)> = .None
+    /// The number of the question to DeepL, of the host.
+    pub asked_deepl: u64 = 0
     pub wants: Vec<Want> = []
     /// The number of the text, the same again after undo.
     pub rev: u64 = 0
@@ -110,6 +128,8 @@ pub struct Vim {
     pub was_normal: bool = false
     replaces_all: bool = false
     grown: Vec<(u64, u64)> = []
+    /// The selection which `i` made last. Another one was made by hand.
+    grown_to: Option<(u64, u64)> = .None
     pastes_over: bool = false
     is_dragging: bool = false
     /// Where in the thumb of the scrollbar the mouse holds it.
@@ -121,6 +141,8 @@ pub struct Vim {
     pub is_free: bool = false
     /// Where the text is drawn, without the numbers.
     pub area: ui.Rect = ui.Rect.new(0.0, 0.0, 600.0, 400.0)
+    /// All of it, with the panel.
+    pub box: ui.Rect = ui.Rect.new(0.0, 0.0, 600.0, 400.0)
     /// For the colors, see `tang.editor.host`. Without a language there are none.
     pub language: str = ""
     pub syntax: u64 = 0
@@ -136,8 +158,28 @@ pub struct Vim {
     pub asked: Option<(u64, u64, u64)> = .None
 }
 
+/// The field of the search, above its list.
+pub const SEARCH_HEAD: f32 = 34.0
+
 /// The panel above the text.
-pub fn Search.height(s: Search) -> f32 { if !s.is_open { 0.0 } else if s.replaces { 82.0 } else { 34.0 } }
+pub fn Vim.panel(v: Vim) -> f32 {
+    let head = if v.replace.is_open { REPLACE_HEAD } else if v.search.is_open { SEARCH_HEAD } else { return 0.0 }
+    let n = v.listed()
+    head + (if n > 0 { n.to_f32() * ROW + 6.0 } else { 0.0 })
+}
+
+/// So many rows of the list are on the screen.
+pub fn Vim.listed(v: Vim) -> u64 {
+    let (all, head, part) = if v.replace.is_open { (v.replace.rows.len(), REPLACE_HEAD, 0.75f32) } else { (v.search.hits.len(), SEARCH_HEAD, 0.45f32) }
+    std.num.min(all, (std.f32.max(v.box.h * part - head - 6.0, 0.0) / ROW).to_u64())
+}
+
+/// The first of them, so that the chosen one is in the middle.
+pub fn Vim.list_from(v: Vim) -> u64 {
+    let (all, at) = if v.replace.is_open { (v.replace.rows.len(), v.replace.row()) } else { (v.search.hits.len(), v.search.at) }
+    let n = v.listed()
+    std.num.min(at.saturating_sub(n / 2), all.saturating_sub(n))
+}
 
 pub fn Vim.of(move text: tang.editor.buffer.Buffer) -> Vim { Vim { text, was_normal: true } }
 
@@ -150,7 +192,7 @@ pub fn Vim.typing(text: str) -> Vim {
 
 pub fn Vim.is_visual(v: Vim) -> bool { v.mode == .Visual || v.mode == .VisualLine }
 /// A key means a letter now, so none may act on the window.
-pub fn Vim.is_busy(v: Vim) -> bool { v.mode != .Normal || !(v.leader is .Off) || !(v.jump is .Off) || v.search.is_open }
+pub fn Vim.is_busy(v: Vim) -> bool { v.mode != .Normal || !(v.leader is .Off) || !(v.jump is .Off) || v.search.is_open || v.replace.is_open || !(v.menu is .None) }
 pub fn Vim.face(v: Vim, f: Faces) -> view tang.editor.face.Face { if v.is_mono { f.mono } else { f.text } }
 
 pub fn Vim.is_dragging(v: Vim) -> bool { v.is_dragging || !(v.grab is .None) }
@@ -159,11 +201,11 @@ pub fn Vim.leader_text(v: Vim) -> str {
     match v.leader { .Off => "", .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
 }
 
-priv fn Vim.say(mut v: Vim, text: str, is_error: bool = false) { v.wants.push(.Say { text: text.clone(), is_error }) }
+fn Vim.say(mut v: Vim, text: str, is_error: bool = false) { v.wants.push(.Say { text: text.clone(), is_error }) }
 
 // The edits.
 
-priv fn Vim.begin(mut v: Vim) {
+fn Vim.begin(mut v: Vim) {
     v.undo.push(Step { cursor: v.cursor, rev: v.rev, changes: [] })
     if v.undo.len() > MAX_STEPS { let _ = try v.undo.remove(0) }
 }
@@ -211,7 +253,7 @@ pub fn Vim.set_colors(mut v: Vim, move spans: Vec<Span>, known: u64) {
     v.spans = spans
 }
 
-priv fn Vim.change(mut v: Vim, from: u64, to: u64, text: [u8]) {
+fn Vim.change(mut v: Vim, from: u64, to: u64, text: [u8]) {
     if from == to && text.len == 0 { return }
     let change = Change { at: from, removed: v.text.slice(from, to), added: text.len }
     v.put(from, to, text)
@@ -254,7 +296,7 @@ pub fn Vim.set_text(mut v: Vim, text: [u8]) {
 
 // The cursor.
 
-priv fn Vim.go(mut v: Vim, to: u64) {
+fn Vim.go(mut v: Vim, to: u64) {
     v.cursor = std.num.min(to, v.text.len())
     v.goal = .None
 }
@@ -268,12 +310,13 @@ pub fn Vim.show(mut v: Vim, faces: Faces, to: u64) {
     v.slide = 0.0
 }
 
-priv fn Vim.end_selection(mut v: Vim) { if v.is_visual() { v.to_normal() } }
-priv fn Vim.to_normal(mut v: Vim) {
+fn Vim.end_selection(mut v: Vim) { if v.is_visual() { v.to_normal() } }
+fn Vim.to_normal(mut v: Vim) {
     v.mode = .Normal
     v.was_normal = true
     v.replaces_all = false
     v.grown.clear()
+    v.grown_to = .None
 }
 
 /// The selection, `to` is behind its last character.
@@ -319,7 +362,7 @@ priv fn Vim.move_lines(mut v: Vim, faces: Faces, down: bool, count: u64) {
 }
 
 /// The row of the cursor stays in the middle, except at the start and the end of the text.
-priv fn Vim.follow(mut v: Vim, faces: Faces) {
+fn Vim.follow(mut v: Vim, faces: Faces) {
     let face = v.face(faces)
     let h = v.area.h
     let half = (h / ROW).to_u64() / 2 + 2
@@ -429,7 +472,8 @@ priv fn Vim.place_of(v: Vim, faces: Faces, x: f32, y: f32) -> u64 {
 /// Its place is new when the pane or the numbers became wider.
 pub fn Vim.set_area(mut v: Vim, faces: Faces, box: ui.Rect) {
     let left = PAD + v.gutter(faces)
-    let top = PAD + v.search.height()
+    v.box = box
+    let top = PAD + v.panel()
     let area = ui.Rect.new(box.x + left, box.y + top, std.f32.max(box.w - left - PAD, 1.0), std.f32.max(box.h - top - PAD, 1.0))
     if area == v.area { return }
     v.area = area
@@ -518,7 +562,7 @@ pub fn Vim.go_to_part(mut v: Vim, faces: Faces, part: f32) {
 
 /// True when it has to be drawn again.
 pub fn Vim.tick(mut v: Vim, faces: Faces, dt: f32) -> bool {
-    let any = v.search_on(faces)
+    let any = v.search_on(faces) || v.replace_tick(dt)
     if v.slide != 0.0 {
         v.slide *= std.f32.exp(-18.0 * std.f32.min(dt, 0.02))
         if v.slide.abs() < 0.3 { v.slide = 0.0 }
@@ -529,7 +573,8 @@ pub fn Vim.tick(mut v: Vim, faces: Faces, dt: f32) -> bool {
 
 /// Nothing moves and nothing is still searched.
 pub fn Vim.is_still(v: Vim) -> bool {
-    if v.search.is_open && v.search.done < v.text.len() && !v.search.query.text.is_empty() { return false }
+    if v.search.is_open && v.search.done < v.text.len() && v.search.hits.len() < MAX_HITS { return false }
+    if v.replaces_soon() { return false }
     v.slide == 0.0
 }
 
@@ -539,7 +584,7 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
     let (rev, cursor, mode) = (v.rev, v.cursor, v.mode)
     match ev.kind {
         .Text { text } => {
-            if v.mode == .Insert && !v.search.is_open && !v.replaces_all { v.type_in(text) } else {
+            if v.mode == .Insert && !v.search.is_open && !v.replace.is_open && v.menu is .None && !v.replaces_all { v.type_in(text) } else {
                 let from: u64 = 0
                 while from < text.len() {
                     let to = from + 1
@@ -553,11 +598,13 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
         .Down { clicks, .. } => {
             v.leader = .Off
             v.jump = .Off
+            if v.click_over(faces, ev.y) { return }
             if v.take_bar(faces, ev.x, ev.y) { return }
             let at = v.place_of(faces, ev.x, ev.y)
-            if v.is_visual() { v.to_normal() }
+            // A click takes the end of the selection there.
+            let extends = v.is_visual() && clicks == 1
+            if !extends { if v.is_visual() { v.to_normal() }; v.anchor = at }
             v.go(at)
-            v.anchor = at
             v.is_dragging = true
             if clicks == 2 && tang.editor.words.word_from(v.text, at) is .Some((a, z)) {
                 let (from, last) = (a, tang.editor.words.left_of(v.text, z))
@@ -584,11 +631,36 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
 }
 
 /// After each key.
-priv fn Vim.settled(mut v: Vim, faces: Faces, rev: u64, cursor: u64, _mode: Mode) {
+fn Vim.settled(mut v: Vim, faces: Faces, rev: u64, cursor: u64, _mode: Mode) {
     if v.undo.len() > 0 && v.undo[v.undo.len() - 1].changes.is_empty() { let _ = try v.undo.pop() }
     v.anchor = std.num.min(v.anchor, v.text.len())
     if v.rev != rev { v.note_place() }
     if v.rev != rev || v.cursor != cursor { v.follow(faces) }
+}
+
+/// A row of the panel or of a small list, or beside them, which closes them. True when it was for them.
+priv fn Vim.click_over(mut v: Vim, faces: Faces, y: f32) -> bool {
+    if v.menu is .Some(m) {
+        let i = ((y - v.box.y - MENU_TOP - MENU_HEAD) / MENU_ROW)
+        let is_row = i >= 0.0 && i.to_u64() < std.num.min(m.shown.len(), v.menu_rows())
+        if is_row { let at = m.shown_from(v.menu_rows()) + i.to_u64(); v.menu_at(at); v.menu_key(.Enter, ui.Mods {}) } else { v.menu = .None }
+        return true
+    }
+    if !v.search.is_open && !v.replace.is_open { return false }
+    if y >= v.box.y + v.panel() {
+        if v.search.is_open { v.search_key(faces, .Escape, ui.Mods {}) } else { v.replace_key(faces, .Escape, ui.Mods {}) }
+        return true
+    }
+    let i = (y - v.box.y - (if v.replace.is_open { REPLACE_HEAD } else { SEARCH_HEAD })) / ROW
+    if i < 0.0 || i.to_u64() >= v.listed() { return true }
+    let row = v.list_from() + i.to_u64()
+    if v.search.is_open {
+        v.search.at = row
+        v.search.is_chosen = true
+        v.go(v.search.hits[row].from)
+        v.follow(faces)
+    } else if v.replace.rows[row] is .Hit { from, .. } { v.choose_match(faces, from) }
+    true
 }
 
 priv fn Vim.is_same_line(v: Vim, a: u64, z: u64) -> bool {
@@ -625,7 +697,9 @@ priv fn Vim.go_to_change(mut v: Vim, forward: bool) {
 }
 
 priv fn Vim.letter(mut v: Vim, faces: Faces, ch: str) {
+    if !(v.menu is .None) { v.menu_letter(ch); return }
     if v.search.is_open { v.search_letter(faces, ch); return }
+    if v.replace.is_open { v.replace_letter(ch); return }
     if v.leader is .Waits { first } {
         let before = first.clone()
         v.leader = .Off
@@ -643,7 +717,7 @@ priv fn Vim.letter(mut v: Vim, faces: Faces, ch: str) {
     v.normal(faces, ch)
 }
 
-priv fn Vim.type_in(mut v: Vim, text: str) {
+fn Vim.type_in(mut v: Vim, text: str) {
     let t = text.replace("\r\n", "\n").replace("\r", "\n")
     if t.is_empty() { return }
     v.begin()
@@ -656,17 +730,19 @@ priv fn Vim.new_line(mut v: Vim) {
 }
 
 priv fn Vim.key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
+    if !(v.menu is .None) { v.menu_key(key, mods); return }
     if v.search.is_open { v.search_key(faces, key, mods); return }
+    if v.replace.is_open { v.replace_key(faces, key, mods); return }
     if !(v.leader is .Off) {
-        // Space Space is nothing, like any key without a meaning.
-        if key is .Escape || key is .Space { v.leader = .Off }
+        // A key without a meaning ends it. A letter comes as a text too.
+        if !(key is .Char { .. }) || mods.cmd || mods.ctrl { v.leader = .Off }
         return
     }
     if !(v.jump is .Off) {
         if key is .Escape { v.end_jump() } else if key is .Space && v.jump is .Letter { v.find_targets(faces, " ") }
         return
     }
-    if mods.cmd { v.command(key, mods); return }
+    if mods.cmd && !(key is .Escape) { v.command(key, mods); return }
     if v.replaces_all {
         if key is .Backspace || key is .Delete {
             v.delete_all()
@@ -728,7 +804,7 @@ priv fn Vim.command(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
         .DeleteAll => v.delete_all()
         .Top => v.go(0)
         .Bottom => v.go(v.text.len())
-        .Missing => v.say("The emojis are only in Kotlin Explorer")
+        .Emoji => v.open_emojis()
     }
 }
 
@@ -761,7 +837,7 @@ priv fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
         .RowStart => { let r = tang.editor.rows.near(v.text, v.face(faces), v.w(), v.cursor, 0, 0).rows[0]; v.go(r.from) }
         .RowEnd => { let r = tang.editor.rows.near(v.text, v.face(faces), v.w(), v.cursor, 0, 0).rows[0]; v.go(tang.editor.rows.last_place(v.text, r)) }
         .Jump => v.jump = .Letter
-        .Search => v.search = Search { is_open: true, cursor: v.cursor }
+        .Search => { v.search = Search { is_open: true, cursor: v.cursor }; let _ = v.search_on(faces) }
         .Visual => if v.is_visual() {
             let to = v.anchor
             v.anchor = v.cursor
@@ -778,7 +854,7 @@ priv fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
         .Copy => if v.selection() is .Some((a, z)) {
             v.wants.push(.Copy { text: v.text.text(a, z), is_quiet: false })
             v.to_normal()
-        } else { v.wants.push(.Copy { text: v.text.text(0, v.text.len()), is_quiet: false }) }
+        } else if !v.is_visual() { v.wants.push(.Copy { text: v.text.text(0, v.text.len()), is_quiet: false }) }
         .Paste => {
             v.pastes_over = v.is_visual()
             v.wants.push(.Paste)
@@ -796,7 +872,9 @@ priv fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
         .ShiftDown => v.shift_lines(true)
         .LastChange => v.go_to_change(false)
         .NextChange => v.go_to_change(true)
-        .Missing => v.say("The translation is only in Kotlin Explorer")
+        .Translate => v.open_translate()
+        .NextPane => v.wants.push(.Window { key: "w" })
+        .Spotify => v.wants.push(.Window { key: "-" })
     }
 }
 
@@ -967,7 +1045,8 @@ priv fn swapped(text: str) -> str {
         while i + len < d.len() && (d[i + len] & 0xC0) == 0x80 { len += 1 }
         let part = text[i..i + len].clone()
         let up = std.text.upper(part)
-        out = "$out${if up == part { std.text.lower(part) } else { up }}"
+        // The large ß would be SS.
+        out = "$out${if up == part { std.text.lower(part) } else if std.text.char_count(up) > 1 { part } else { up }}"
         i += len
     }
     out
@@ -977,9 +1056,12 @@ priv fn Vim.swap_case(mut v: Vim) {
     let is_visual = v.is_visual()
     let (a, z) = v.selection() ?? (v.cursor, tang.editor.words.right_of(v.text, v.cursor))
     if a == z { return }
-    let t = swapped(v.text.text(a, z))
-    v.begin()
-    v.change(a, z, t[0..t.len()])
+    let before = v.text.text(a, z)
+    let t = swapped(before)
+    if t != before {
+        v.begin()
+        v.change(a, z, t[0..t.len()])
+    }
     if is_visual { v.to_normal() }
     v.go(if is_visual { a } else { a + t.len() })
 }
@@ -998,15 +1080,44 @@ pub fn Vim.expand(mut v: Vim, faces: Faces, node: Option<(u64, u64)>) {
     if v.grown.is_empty() { v.grown.push((v.cursor, v.cursor)) } else if now is .Some(old) { v.grown.push(old) }
     let (a, z) = (from, tang.editor.words.left_of(v.text, to))
     v.select(a, z)
+    v.grown_to = .Some((from, to))
     v.follow(faces)
 }
 
-/// Back the way of `expand`.
+/// Back the way of `expand`, and from a selection made by hand to the next smaller part around the cursor.
 priv fn Vim.shrink(mut v: Vim) {
-    if !v.is_visual() { return }
+    let .Some((from, to)) = v.selection() else { return }
+    if v.grown_to != .Some((from, to)) || v.grown.is_empty() { v.wants.push(.Inside { from, to }); return }
     let last = try v.grown.pop()
     let .Ok((a, z)) = last else { v.to_normal(); return }
-    if a == z { v.to_normal(); v.go(a) } else { v.select(a, tang.editor.words.left_of(v.text, z)) }
+    if a == z { v.to_normal(); v.go(a) } else { v.select(a, tang.editor.words.left_of(v.text, z)); v.grown_to = .Some((a, z)) }
+}
+
+/// The largest step of `expand` from the cursor which is smaller than the selection. `nodes` are the parts of the code
+/// around the cursor, the smallest first.
+pub fn Vim.shrink_to(mut v: Vim, faces: Faces, nodes: Vec<(u64, u64)>) {
+    let .Some((from, to)) = v.selection() else { return }
+    let steps: Vec<(u64, u64)> = []
+    let now: Option<(u64, u64)> = .None
+    for _ in 0..MAX_PLACES {
+        let (a, z) = now ?? (v.cursor, v.cursor)
+        let node: Option<(u64, u64)> = .None
+        for n in nodes { if node is .None && n.0 <= a && n.1 >= z && n.1 - n.0 > z - a { node = .Some(n) } }
+        now = tang.editor.words.expand(v.text, v.cursor, now, node)
+        let .Some((c, d)) = now else { break }
+        if c <= from && d >= to { break }
+        if c >= from && d <= to { steps.push((c, d)) }
+    }
+    let cursor = v.cursor
+    v.grown.clear()
+    v.grown_to = .None
+    let last = try steps.pop()
+    let .Ok((a, z)) = last else { v.to_normal(); return }
+    v.grown = [(cursor, cursor)]
+    for step in steps { v.grown.push(step) }
+    v.select(a, tang.editor.words.left_of(v.text, z))
+    v.grown_to = .Some((a, z))
+    v.follow(faces)
 }
 
 // The hints of `l`.
@@ -1075,12 +1186,6 @@ priv fn Vim.pick_target(mut v: Vim, all: str) {
 
 // The search.
 
-priv fn Vim.open_replace(mut v: Vim) {
-    let (from, to) = v.selection() ?? (0, v.text.len())
-    v.end_selection()
-    v.search = Search { is_open: true, replaces: true, cursor: v.cursor, from, to }
-}
-
 /// From the start again, after the query changed.
 priv fn Search.restart(mut s: Search) {
     s.hits.clear()
@@ -1090,125 +1195,95 @@ priv fn Search.restart(mut s: Search) {
     s.is_chosen = false
 }
 
-priv fn Vim.search_letter(mut v: Vim, faces: Faces, ch: str) {
-    if v.search.in_with { v.search.with.type_in(ch); return }
-    v.search.query.type_in(ch)
+priv fn Vim.search_again(mut v: Vim, faces: Faces) {
     v.search.restart()
     v.go(v.search.cursor)
     let _ = v.search_on(faces)
 }
 
+priv fn Vim.search_letter(mut v: Vim, faces: Faces, ch: str) {
+    v.search.query.type_in(ch)
+    v.search.past = .None
+    v.search_again(faces)
+}
+
+/// The answer to `Want.Past`, `all` begins with the last one.
+pub fn Vim.put_search(mut v: Vim, faces: Faces, all: Vec<str>, older: bool) {
+    if !v.search.is_open || all.is_empty() { return }
+    let to: u64 = match v.search.past { .None => if older { 0 } else { return }, .Some(i) => if older { std.num.min(i + 1, all.len() - 1) } else { i.saturating_sub(1) } }
+    v.search.past = .Some(to)
+    v.search.query = tang.app.Line.of(all[to])
+    v.search_again(faces)
+}
+
+/// The answer to `Want.Field`.
+pub fn Vim.put_field(mut v: Vim, faces: Faces, line: tang.app.Line) {
+    if v.search.is_open {
+        v.search.query = line.clone()
+        v.search_again(faces)
+    } else if v.replace.is_open {
+        v.replace.is_fresh = false
+        if v.replace.in_with { v.replace.with = line.clone() } else { v.replace.query = line.clone() }
+        v.look_now()
+    }
+}
+
 priv fn Vim.search_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
-    if key is .Space { v.search_letter(faces, " "); return }
-    let to: Option<u64> = .None
-    let ends = false
-    let replaces: Option<bool> = .None
-    let restarts = false
     let n = v.search.hits.len()
     match key {
-        .Escape => { to = .Some(v.search.cursor); ends = true }
-        .Enter => if v.search.replaces { replaces = .Some(mods.shift) } else {
-            // The next hit behind the cursor may still be in the rest of a large text.
-            while !v.search.is_chosen && (v.search.hits.is_empty() || v.search.hits[v.search.at].to <= v.search.cursor) && v.search_on(faces) {}
-            ends = true
+        .Space => { v.search_letter(faces, " "); return }
+        .Escape | .Enter => {
+            if key is .Escape { v.go(v.search.cursor) } else if !v.search.query.text.is_empty() {
+                // The next hit behind the cursor may still be in the rest of a large text.
+                while !v.search.is_chosen && (v.search.hits.is_empty() || v.search.hits[v.search.at].to <= v.search.cursor) && v.search_on(faces) {}
+            }
+            v.search.is_open = false
+            let text = v.search.query.text.trim().clone()
+            if std.text.char_count(text) >= LEAST_KEPT { v.wants.push(.Searched { text }) }
+            return
         }
         .Up | .Down => if n > 0 {
             v.search.at = if key is .Up { v.search.at.saturating_sub(1) } else { std.num.min(v.search.at + 1, n - 1) }
             v.search.is_chosen = true
-            to = .Some(v.search.hits[v.search.at].from)
+            v.go(v.search.hits[v.search.at].from)
         }
-        .Tab => if v.search.replaces { v.search.in_with = !v.search.in_with }
-        .Char { ch } if mods.cmd && v.search.replaces && (ch == 'i' || ch == 'e') => {
-            if ch == 'i' { v.search.is_exact = !v.search.is_exact } else { v.search.is_word = !v.search.is_word }
-            restarts = true
-        }
+        .F { n: 3 } => v.wants.push(.Field { title: "Search", line: v.search.query.clone() })
         .Char { ch } if mods.cmd && ch == 'v' => v.wants.push(.Paste)
-        _ => if v.search.in_with { v.search.with.key(key, mods) } else {
+        .Char { ch } if mods.ctrl && !mods.cmd => if ch == 'c' || ch == 't' { v.wants.push(.Past { older: ch == 'c' }) }
+        _ => {
             let before = v.search.query.text.clone()
             v.search.query.key(key, mods)
-            restarts = v.search.query.text != before
+            if v.search.query.text != before { v.search.past = .None; v.search_again(faces) }
         }
     }
-    if restarts {
-        v.search.restart()
-        to = .Some(v.search.cursor)
-    }
-    if ends { v.search.is_open = false }
-    if to is .Some(at) { v.go(at) }
-    if replaces is .Some(only_one) { v.replace_hits(faces, only_one) } else { let _ = v.search_on(faces) }
 }
 
 /// The clipboard into the field.
-pub fn Vim.paste_search(mut v: Vim, faces: Faces, text: str) { v.search_letter(faces, text.trim().replace("\n", " ")) }
-
-priv fn is_word_byte(c: u8) -> bool { c >= 0x80 || c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
-
-/// Where `needle` begins in `d` from `at` on, both have the same case already.
-priv fn find_in(d: [u8], needle: [u8], at: u64) -> Option<u64> {
-    let i = at
-    while i + needle.len <= d.len {
-        i = std.bytes.find_byte(d, i, d.len, needle[0])
-        if i + needle.len > d.len { return .None }
-        let k: u64 = 1
-        while k < needle.len && d[i + k] == needle[k] { k += 1 }
-        if k == needle.len { return .Some(i) }
-        i += 1
-    }
-    .None
-}
-
-/// Small letters with the same places. Letters which would get another length stay.
-priv fn lowered(d: [u8]) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(d.len)
-    let i: u64 = 0
-    while i < d.len {
-        let c = d[i]
-        if c < 0x80 {
-            out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
-            i += 1
-            continue
-        }
-        let len: u64 = 1
-        while i + len < d.len && (d[i + len] & 0xC0) == 0x80 { len += 1 }
-        let small = std.text.lower(std.text.from_utf8_lossy(d[i..i + len]))
-        out.push_bytes(if small.len() == len { small[0..len] } else { d[i..i + len] })
-        i += len
-    }
-    out
+pub fn Vim.paste_field(mut v: Vim, faces: Faces, text: str) {
+    let line = text.trim().replace("\n", " ")
+    if v.search.is_open { v.search_letter(faces, line) } else { v.replace_letter(line) }
 }
 
 /// Searches the next part of the text, so that a key never waits for a large one. True when something is new.
 priv fn Vim.search_on(mut v: Vim, faces: Faces) -> bool {
     let end = v.text.len()
-    if v.search.query.text.is_empty() || v.search.done >= end || v.search.hits.len() >= MAX_HITS { return false }
+    if !v.search.is_open || v.search.done >= end || v.search.hits.len() >= MAX_HITS { return false }
     let from = v.search.done
     let stop = if from + SEARCH_BYTES >= end { end } else { std.num.min(v.text.line_end(from + SEARCH_BYTES) + 1, end) }
     let raw = v.text.slice(from, stop)
-    let data = if v.search.is_exact { raw } else { lowered(raw) }
     let words: Vec<Vec<u8>> = []
-    let asked = v.search.query.text.clone()
-    if v.search.replaces { words.push(if v.search.is_exact { std.bytes.of_str(asked) } else { lowered(asked[0..asked.len()]) }) } else {
-        for w in asked.split(" ") { if !w.is_empty() { words.push(lowered(w[0..w.len()])) } }
-    }
-    if words.is_empty() { return false }
+    for w in v.search.query.text.split(" ") { if !w.is_empty() { words.push(tang.replace.lowered(w[0..w.len()])) } }
+    if words.is_empty() { v.all_lines(raw, from, stop); return true }
+    let data = tang.replace.lowered(raw)
     // The rarest would be best, the longest is mostly that.
     let first: u64 = 0
     for i in 0..words.len() { if words[i].len() > words[first].len() { first = i } }
     let counted: u64 = 0
     let line = v.search.line
     let i: u64 = 0
-    while find_in(data, words[first], i) is .Some(hit) {
+    while tang.replace.find_in(data, words[first], i) is .Some(hit) {
         line += std.bytes.count_byte(data.view_of()[counted..hit], '\n')
         counted = hit
-        if v.search.replaces {
-            let z = hit + words[0].len()
-            let is_whole = (hit == 0 || !is_word_byte(data[hit - 1])) && (z >= data.len() || !is_word_byte(data[z]))
-            if (!v.search.is_word || is_whole) && from + hit >= v.search.from && from + z <= v.search.to {
-                v.search.hits.push(Hit { from: from + hit, to: from + z, line, begin: from + hit })
-                i = z
-            } else { i = hit + 1 }
-            continue
-        }
         let begin = hit
         while begin > 0 && data[begin - 1] != '\n' { begin -= 1 }
         let stop_line = std.bytes.find_byte(data, hit, data.len(), '\n')
@@ -1216,7 +1291,7 @@ priv fn Vim.search_on(mut v: Vim, faces: Faces) -> bool {
         let place: Option<(u64, u64)> = .None
         let has_all = true
         for w in words {
-            if find_in(row, w, 0) is .Some(k) {
+            if tang.replace.find_in(row, w, 0) is .Some(k) {
                 let is_before = if place is .Some((p, _)) { k < p } else { true }
                 if is_before { place = .Some((k, k + w.len())) }
             } else { has_all = false }
@@ -1239,34 +1314,18 @@ priv fn Vim.search_on(mut v: Vim, faces: Faces) -> bool {
     true
 }
 
-priv fn Vim.replace_hits(mut v: Vim, faces: Faces, only_one: bool) {
-    // All of a large text has to be searched first.
-    while v.search_on(faces) {}
-    let hits: Vec<Hit> = []
-    let with = v.search.with.text.clone()
-    if only_one { if v.search.at < v.search.hits.len() { hits.push(v.search.hits[v.search.at]) } } else { hits = std.mem.take(mut v.search.hits) }
-    if hits.is_empty() { v.say("Nothing to replace", true); return }
-    let first = hits[0].from
-    let last = hits[hits.len() - 1].to
-    let text: Vec<u8> = []
-    let at = first
-    for h in hits {
-        v.text.read(at, h.from, mut text)
-        text.push_bytes(with[0..with.len()])
-        at = h.to
+/// The lines of this part which are not blank. The cursor stays, only its line is the chosen one.
+priv fn Vim.all_lines(mut v: Vim, d: Vec<u8>, from: u64, stop: u64) {
+    let i: u64 = 0
+    while i < d.len() {
+        let end = std.bytes.find_byte(d, i, d.len(), '\n')
+        let k = i
+        while k < end && (d[k] == ' ' || d[k] == '\t' || d[k] == '\r') { k += 1 }
+        if k < end { v.search.hits.push(Hit { from: from + i, to: from + i, line: v.search.line, begin: from + i }) }
+        if end < d.len() { v.search.line += 1 }
+        i = end + 1
     }
-    let grown = text.len()
-    v.begin()
-    v.change(first, last, text)
-    if only_one {
-        v.search.to = v.search.to - (last - first) + grown
-        v.search.cursor = first + grown
-        v.search.restart()
-        v.go(first)
-        let _ = v.search_on(faces)
-        return
-    }
-    v.search.is_open = false
-    v.go(first)
-    v.say("Replaced ${hits.len()}")
+    v.search.done = stop
+    if v.search.is_chosen { return }
+    while v.search.at + 1 < v.search.hits.len() && v.search.hits[v.search.at + 1].begin <= v.search.cursor { v.search.at += 1 }
 }

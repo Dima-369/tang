@@ -3,10 +3,10 @@ namespace tang.editor.vim
 
 @derive(Copy, Eq)
 enum InNormal {
-    Help, Insert, Escape, Enter, Up, Down, Left, Right, Up6, Down6, WordLeft, WordRight, BigLeft, BigRight, LineStart, LineEnd, RowStart, RowEnd, Jump, Search, Visual, Expand, Shrink, Copy, Paste, Cut, DeleteWord, DeleteLeft, DeleteRight, LineBelow, LineAbove, SwapCase, Undo, Redo, ShiftUp, ShiftDown, LastChange, NextChange, Missing
+    Help, Insert, Escape, Enter, Up, Down, Left, Right, Up6, Down6, WordLeft, WordRight, BigLeft, BigRight, LineStart, LineEnd, RowStart, RowEnd, Jump, Search, Visual, Expand, Shrink, Copy, Paste, Cut, DeleteWord, DeleteLeft, DeleteRight, LineBelow, LineAbove, SwapCase, Undo, Redo, ShiftUp, ShiftDown, LastChange, NextChange, Translate, NextPane, Spotify
 }
 
-const NORMAL: [tang.keys.Key<InNormal>; 39] = [
+const NORMAL: [tang.keys.Key<InNormal>; 41] = [
     tang.keys.Key { on: "?", text: "Open help dialog", does: .Help },
     tang.keys.Key { on: "u", text: "Insert mode", does: .Insert },
     tang.keys.Key { on: "⎋", text: "Back to the normal mode, then close", does: .Escape },
@@ -45,12 +45,14 @@ const NORMAL: [tang.keys.Key<InNormal>; 39] = [
     tang.keys.Key { on: "↓", text: "Shift the lines down", does: .ShiftDown },
     tang.keys.Key { on: "←", text: "Previous change", does: .LastChange },
     tang.keys.Key { on: "→", text: "Next change", does: .NextChange },
-    tang.keys.Key { on: "a", text: "", does: .Missing },
+    tang.keys.Key { on: "a", text: "Translate the selection or the line, German and English", does: .Translate },
+    tang.keys.Key { on: "w", text: "Go to next pane", does: .NextPane },
+    tang.keys.Key { on: "-", text: "Open Spotify dialog", does: .Spotify },
 ]
 
 @derive(Copy, Eq)
 enum WithCmd {
-    Replace, Mono, All, CopyAll, Paste, Undo, Redo, Disk, NewLine, DeleteAll, Top, Bottom, Missing
+    Replace, Mono, All, CopyAll, Paste, Undo, Redo, Disk, NewLine, DeleteAll, Top, Bottom, Emoji
 }
 
 const COMMAND: [tang.keys.Key<WithCmd>; 13] = [
@@ -66,7 +68,7 @@ const COMMAND: [tang.keys.Key<WithCmd>; 13] = [
     tang.keys.Key { on: "⌘ ⌫", text: "Delete all", does: .DeleteAll },
     tang.keys.Key { on: "⌘ ←", text: "Start of the text", does: .Top },
     tang.keys.Key { on: "⌘ →", text: "End of the text", does: .Bottom },
-    tang.keys.Key { on: "⌘ e", text: "", does: .Missing },
+    tang.keys.Key { on: "⌘ e", text: "Insert emoji", does: .Emoji },
 ]
 
 @derive(Copy, Eq)
@@ -76,8 +78,9 @@ enum AfterSpace {
     Window
 }
 
-const LEADER: [tang.keys.Key<AfterSpace>; 12] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 13] = [
     tang.keys.Key { on: "␣ s", text: "Save", does: .Window },
+    tang.keys.Key { on: "␣ -", text: "Open audio player dialog", does: .Window },
     tang.keys.Key { on: "␣ d", text: "Start of the text", does: .Top },
     tang.keys.Key { on: "␣ b", text: "End of the text", does: .Bottom },
     tang.keys.Key { on: "␣ v", text: "Visual line mode", does: .VisualLine },
@@ -91,4 +94,20 @@ const LEADER: [tang.keys.Key<AfterSpace>; 12] = [
     tang.keys.Key { on: "␣ t n", text: "Edit the selection or the clipboard in a vim dialog", does: .Window },
 ]
 
-pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Text Editor", NORMAL), tang.keys.group("With Cmd", COMMAND), tang.keys.group("After Space", LEADER)] }
+/// While the panels are open.
+@derive(Copy, Eq) enum InPanel { Seen }
+const PANEL: [tang.keys.Key<InPanel>; 11] = [
+    tang.keys.Key { on: "⌃ c", text: "Older search", does: .Seen },
+    tang.keys.Key { on: "⌃ t", text: "Newer search", does: .Seen },
+    tang.keys.Key { on: "F3", text: "Edit the field in a vim dialog", does: .Seen },
+    tang.keys.Key { on: "⌘ r", text: "Regex, with $$1, $${name}, \\n and \\t in the replacement", does: .Seen },
+    tang.keys.Key { on: "⌘ i", text: "Match case", does: .Seen },
+    tang.keys.Key { on: "⌘ e", text: "Whole word", does: .Seen },
+    tang.keys.Key { on: "⌘ g", text: "One row per line", does: .Seen },
+    tang.keys.Key { on: "⌘ l", text: "Context lines", does: .Seen },
+    tang.keys.Key { on: "⌘ d", text: "Exclude or include the match", does: .Seen },
+    tang.keys.Key { on: "↵", text: "Replace all and close", does: .Seen },
+    tang.keys.Key { on: "⇧ ↵", text: "Replace this match", does: .Seen },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Text Editor", NORMAL), tang.keys.group("With Cmd", COMMAND), tang.keys.group("After Space", LEADER), tang.keys.group("In the panels of b and Cmd R", PANEL)] }

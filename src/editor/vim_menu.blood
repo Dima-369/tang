@@ -1,0 +1,123 @@
+/// The small lists over a text: the emojis of Cmd E and the translation of `a`.
+namespace tang.editor.vim
+
+@derive(Copy, Eq) pub enum MenuKind { Emoji, Translate }
+
+pub struct Menu {
+    pub title: str
+    pub kind: MenuKind
+    pub line: tang.app.Line = tang.app.Line {}
+    /// What is in front of the name, with the name.
+    pub rows: Vec<(str, str)>
+    /// Those which match.
+    pub shown: Vec<u64> = []
+    pub at: u64 = 0
+}
+
+/// How far the box is below the top of the text, its rows below its title and field, and how high they are.
+pub const MENU_TOP: f32 = 24.0
+pub const MENU_HEAD: f32 = 62.0
+pub const MENU_ROW: f32 = 28.0
+
+const EMOJIS: [(str, str); 33] = [
+    ("😄", "smile"), ("😮", "surprise"), ("😢", "sad"), ("😠", "anger"), ("😑", "disgust"), ("😱", "fear"), ("🙂", "slight smile"), ("😇", "holy")
+    ("😅", "sweat smile"), ("😉", "wink"), ("😛", "tongue"), ("👍", "thumbs up"), ("👎", "thumbs down"), ("🍋", "lemon/zitrone"), ("🎉", "celebration"), ("🍌", "banana")
+    ("😞", "disappointed"), ("😕", "bad"), ("❤️", "heart"), ("😘", "kiss"), ("💦", "water"), ("🇩🇪", "germany/deutschland"), ("🇺🇸", "usa/amerika/english"), ("🤨", "eyebrow")
+    ("…", "ellipsis/dots"), ("✅", "checkmark"), ("❌", "cross / x"), ("👕", "tshirt"), ("⚠️", "warning"), ("❓", "question mark"), ("🟢", "green circle"), ("🟠", "orange circle"), ("🔴", "red circle")
+]
+
+fn Vim.open_emojis(mut v: Vim) {
+    let m = Menu { title: "Insert emoji", kind: .Emoji, rows: [(e.0.clone(), e.1.clone()) for e in EMOJIS] }
+    m.filter()
+    v.menu = .Some(m)
+    v.wants.push(.Emojis)
+}
+
+/// The answer to `Want.Emojis`: those which were taken last come first.
+pub fn Vim.sort_emojis(mut v: Vim, last: Vec<str>) {
+    let .Some(m) = v.menu else { return }
+    if m.kind != .Emoji || !m.line.text.is_empty() || m.at != 0 { return }
+    let rows: Vec<(str, str)> = []
+    for name in last { for r in m.rows { if r.1 == name { rows.push(r.clone()) } } }
+    for r in m.rows { if !last.contains(r.1) { rows.push(r.clone()) } }
+    let next = Menu { title: m.title.clone(), kind: .Emoji, rows: move rows }
+    next.filter()
+    v.menu = .Some(next)
+}
+
+fn Vim.open_translate(mut v: Vim) {
+    let m = Menu { title: "Translate with DeepL", kind: .Translate, rows: [("🇺🇸", "German to English"), ("🇩🇪", "English to German")] }
+    m.filter()
+    v.menu = .Some(m)
+}
+
+fn Menu.filter(mut m: Menu) {
+    m.shown.clear()
+    m.at = 0
+    let words = tang.search.terms(m.line.text)
+    for i in 0..m.rows.len() { if !(tang.search.cost([m.rows[i].1.clone()], words) is .None) { m.shown.push(i) } }
+}
+
+fn Vim.menu_letter(mut v: Vim, ch: str) {
+    let .Some(m) = std.mem.replace(mut v.menu, .None) else { return }
+    m.line.type_in(ch)
+    m.filter()
+    v.menu = .Some(m)
+}
+
+fn Vim.menu_key(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
+    let .Some(m) = std.mem.replace(mut v.menu, .None) else { return }
+    match key {
+        .Escape => return
+        .Up => m.at = m.at.saturating_sub(1)
+        .Down => m.at = std.num.min(m.at + 1, m.shown.len().saturating_sub(1))
+        .Enter => {
+            if m.at < m.shown.len() { let i = m.shown[m.at]; v.take_row(m.kind, i, m.rows[i].0.clone(), m.rows[i].1.clone()) }
+            return
+        }
+        _ => {
+            let before = m.line.text.clone()
+            m.line.key(key, mods)
+            if before != m.line.text { m.filter() }
+        }
+    }
+    v.menu = .Some(m)
+}
+
+priv fn Vim.take_row(mut v: Vim, kind: MenuKind, i: u64, icon: str, name: str) {
+    if kind == .Emoji {
+        v.end_selection()
+        v.type_in(icon)
+        v.wants.push(.Took { name: name.clone() })
+        return
+    }
+    // The selection, or the line of the cursor.
+    let (from, to) = v.selection() ?? (v.text.line_begin(v.cursor), v.text.line_end(v.cursor))
+    let text = v.text.text(from, to)
+    if text.trim().is_empty() { v.say("No text to translate", true); return }
+    v.end_selection()
+    v.translates = .Some((from, to, v.rev))
+    v.say("Translating ...")
+    v.wants.push(.Translate { text, to_english: i == 0 })
+}
+
+/// The answer to `Want.Translate`. An edit since then would move its place, so it is thrown away.
+pub fn Vim.translated(mut v: Vim, faces: Faces, text: str) {
+    let .Some((from, to, rev)) = std.mem.replace(mut v.translates, .None) else { return }
+    if v.rev != rev { v.say("The text changed, so it was not translated", true); return }
+    let cursor = v.cursor
+    v.begin()
+    v.change(from, to, text[0..text.len()])
+    v.go(from + text.len())
+    v.settled(faces, rev, cursor, v.mode)
+}
+
+/// So many rows have room.
+pub fn Vim.menu_rows(v: Vim) -> u64 { std.num.clamp((std.f32.max(v.box.h - MENU_TOP - MENU_HEAD - 16.0, 0.0) / MENU_ROW).to_u64(), 1, 12) }
+pub fn Menu.shown_from(m: Menu, rows: u64) -> u64 { std.num.min(m.at.saturating_sub(rows / 2), m.shown.len().saturating_sub(rows)) }
+
+fn Vim.menu_at(mut v: Vim, at: u64) {
+    let .Some(m) = std.mem.replace(mut v.menu, .None) else { return }
+    m.at = at
+    v.menu = .Some(m)
+}

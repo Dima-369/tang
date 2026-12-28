@@ -1,0 +1,52 @@
+namespace tang.replace_tests
+
+priv fn all(text: str, search: str, with: str = "", o: tang.replace.Options = tang.replace.Options {}, from: u64 = 0, to: u64 = 1_000_000) -> str {
+    let f = tang.replace.find(text[0..text.len()], search, with, o, from, std.num.min(to, text.len()))
+    if !f.error.is_empty() { return f.error }
+    let out: Vec<str> = []
+    for m in f.matches { out.push("${m.from}-${m.to}@${m.line}:${m.with}") }
+    std.text.join(out, " ")
+}
+
+const RE: tang.replace.Options = tang.replace.Options { is_regex: true }
+
+test "a text is found in any case, as it is or as a whole word" {
+    assert all("Ab ab\naB_ x", "ab", r"$1") == r"0-2@0:$1 3-5@0:$1 6-8@1:$1"
+    assert all("Ab ab", "ab", "", tang.replace.Options { is_exact: true }) == "3-5@0:"
+    let word = tang.replace.Options { is_word: true }
+    assert all("ab abc überab ab_ –ab–", "ab", "", word) == "0-2@0: 22-24@0:"
+    assert all("ÄB äb", "äb") == "0-3@0: 4-7@0:"
+    assert all("a a a", "a", "", tang.replace.Options {}, 1, 4) == "2-3@0:"
+}
+
+test "a regex fills in its groups, line breaks and tabs" {
+    assert all("ab 12\ncd 3", r"(\w+) (\d+)", r"$2-$1\n\$\t", RE) == "0-5@0:12-ab\n$$\t 6-10@1:3-cd\n$$\t"
+    assert all("key=1", r"(?<name>\w+)=", r"${name}:", RE) == "0-4@0:key:"
+    assert all("a\nb", "^", "x", RE) == ""
+    assert all("a1\nb2", r"^\w", "x", RE) == "0-1@0:x 3-4@1:x"
+    assert all("a1\nb2", r"\d$", "", RE) == "1-2@0: 4-5@1:"
+    // The tenth is the first group and a zero when there are not ten.
+    assert all("ab", "(a)", r"$10", RE) == "0-1@0:a0"
+    assert all("über ü", "ü", "", tang.replace.Options { is_regex: true, is_word: true }) == "6-8@0:"
+}
+
+test "a wrong regex or replacement says why" {
+    assert all("a", "(", "", RE).starts_with("Regex: ")
+    assert all("a", "a", r"$1", RE) == "Replacement: the regex has no group 1"
+    assert all("a", "a", r"${x}", RE) == "Replacement: the regex has no group x"
+    assert all("a", "a", r"$", RE).starts_with("Replacement: ")
+}
+
+test "a regex stays inside of the selection" {
+    assert all("aaaa", "a+", "", RE, 1, 3) == "1-3@0:"
+    assert all("foobar", "foo(?=bar)", "", RE, 0, 3) == "0-3@0:"
+}
+
+test "the list groups by line and has the lines around" {
+    let f = tang.replace.find(b"x x\n1\n2\n3\n4\n5\nx\nx", "x", "", tang.replace.Options {}, 0, 19)
+    let rows = tang.replace.rows(f.matches, true, false, 8)
+    assert rows == [tang.replace.Row.Hit { line: 0, from: 0, to: 2 }, .Hit { line: 6, from: 2, to: 3 }, .Hit { line: 7, from: 3, to: 4 }]
+    assert tang.replace.rows(f.matches, false, false, 8).len() == 4
+    let around = tang.replace.rows(f.matches, true, true, 8)
+    assert around == [tang.replace.Row.Hit { line: 0, from: 0, to: 2 }, .Around { line: 1 }, .Around { line: 2 }, .Gap, .Around { line: 4 }, .Around { line: 5 }, .Hit { line: 6, from: 2, to: 3 }, .Hit { line: 7, from: 3, to: 4 }]
+}

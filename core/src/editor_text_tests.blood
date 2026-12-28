@@ -117,3 +117,25 @@ test "the start of each line, also over the borders of the parts" {
     }
     assert b.start_of(9_999) == b.len()
 }
+
+test "the next word is found however far it is" {
+    let text = ""
+    for _ in 0..3_000 { text = "$text.... .... " }
+    let b = tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str("$text word more"))
+    let at = text.len() + 1
+    assert tang.editor.words.word_from(b, 0) == .Some((at, at + 4))
+    let long = std.text.repeat("ab", 20_000)
+    let c = tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str("$long x"))
+    assert tang.editor.words.word_from(c, 3) == .Some((0, 40_000)) || tang.editor.words.word_from(c, 3) == .Some((3, 40_000))
+    assert tang.editor.words.word_from(c, 40_002) == .None
+}
+
+test "a link of Markdown is one step, and at the end it is the last word" {
+    let b = tang.editor.buffer.Buffer.from_bytes(b"See ![the docs](https://a.de/x_(y)) now, please")
+    let none: Option<(u64, u64)> = .None
+    assert tang.editor.words.expand(b, 47, none, none) == .Some((41, 47))
+    let now = tang.editor.words.expand(b, 7, none, none)
+    let seen = false
+    for _ in 0..6 { now = tang.editor.words.expand(b, 7, now, none); if now == .Some((4, 35)) { seen = true } }
+    assert seen
+}

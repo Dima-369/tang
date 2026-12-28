@@ -56,6 +56,8 @@ pub enum Purpose {
     App { program: tang.app.Program, tag: str }
     /// Only to read.
     Shown
+    /// Into the panel of the text below it, a file or else the dialog below.
+    Panel { path: str }
 }
 
 pub struct Page {
@@ -251,6 +253,8 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
         match w {
             .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
             .Help => asks.push(.Help)
+            .Window { key } => asks.push(.Window { key: key.clone() })
+            .Field { title, line } => s.open_line(title, line.text, line.at, .Panel { path: path.clone() })
             .Link { url } => asks.push(.Open { path: url.clone() })
             .Enter => if s.docs[i].is_edited() { s.docs[i].question = .Save } else {
                 s.close(path)
@@ -264,7 +268,8 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
             .Disk => if s.docs[i].side == .Same { asks.push(tang.frame.say("${s.docs[i].name()} is the same on disk")) } else { s.docs[i].question = .Disk }
             .Leader { first, key } => if first.is_empty() && key == "s" { if s.save(i, false) is .Some(ask) { asks.push(move ask) } } else if first == "t" && key == "n" {
                 let text = s.docs[i].vim.selected_text()
-                s.open_copy(text)
+                let language = s.docs[i].vim.language.clone()
+                s.open_copy(text, language, s.docs[i].vim.has_numbers)
             } else { asks.push(.Leader { first: first.clone(), key: key.clone() }) }
             .Copy { is_quiet: false, .. } => { asks.push(tang.frame.say("Copied")); left.push(w.clone()) }
             _ => left.push(w.clone())
@@ -449,23 +454,26 @@ priv fn State.looked(mut s: State, path: str, stamp: Option<tang.editor.disk.Sta
 
 // The dialogs over everything.
 
-pub fn State.has_page(s: State) -> bool { s.quits || !s.pages.is_empty() }
-
 /// The selection, or without one the text of the clipboard. Enter copies it.
-pub fn State.open_copy(mut s: State, selected: str) {
+pub fn State.open_copy(mut s: State, selected: str, language: str = "", has_numbers: bool = false) {
     let is_new = selected.is_empty()
     let title = if !is_new { "Selection" } else if s.pages.is_empty() { "Edit Clipboard" } else { "Clipboard" }
     let hint = if s.pages.is_empty() { "copies the text and closes" } else { "copies the text and closes, the dialog below stays as it is" }
-    s.pages.push(Page { title, hint, vim: tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(selected))), purpose: .Clipboard, loads: is_new })
+    let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(selected)))
+    vim.language = language.clone()
+    vim.has_numbers = has_numbers
+    s.pages.push(Page { title, hint, vim: move vim, purpose: .Clipboard, loads: is_new })
 }
 
 /// A field with one line in the normal mode, the cursor is where it was.
-pub fn State.open_field(mut s: State, title: str, text: str, at: u64) {
+pub fn State.open_field(mut s: State, title: str, text: str, at: u64) { s.open_line(title, text, at, .Field) }
+
+priv fn State.open_line(mut s: State, title: str, text: str, at: u64, purpose: Purpose) {
     let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
     vim.is_one_line = true
     vim.types_enter = false
     vim.cursor = at
-    s.pages.push(Page { title: title.clone(), hint: "takes the text back into the field, sends nothing", vim: move vim, purpose: .Field })
+    s.pages.push(Page { title: title.clone(), hint: "takes the text back into the field, sends nothing", vim: move vim, purpose: purpose.clone() })
 }
 
 /// For an app: its text comes back with `tang.frame.Apps.written`.
@@ -485,7 +493,7 @@ pub fn State.open_shown(mut s: State, title: str, note: str, text: str, at: u64)
 /// Each one is smaller than the one below.
 pub fn page_box(i: u64, purpose: Purpose, w: f32, h: f32) -> ui.Rect {
     let wide = std.f32.min(std.f32.max(w * 0.6, 800.0), w - 24.0) * (1.0 - 0.04 * i.to_f32())
-    let high = if purpose is .Field { 170.0 } else { h * 0.7 * (1.0 - 0.04 * i.to_f32()) }
+    let high = if purpose is .Field || purpose is .Panel { .. } { 170.0 } else { h * 0.7 * (1.0 - 0.04 * i.to_f32()) }
     ui.Rect.new((w - wide) / 2.0, (h - high) / 2.0, wide, high)
 }
 
@@ -499,6 +507,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
         if ev.kind is .Key { key: .Escape, .. } { s.pages[i].asks = false } else if ev.kind is .Key { key: .Enter, repeat: false } { let _ = try s.pages.pop() }
         return []
     }
+    if ev.kind is .Down { .. } && !tang.app.inside(page_box(i, s.pages[i].purpose, w, h), ev.x, ev.y) { s.leave_page(); return [] }
     // The Enter which opened it is still held.
     if ev.kind is .Key { key: .Enter, repeat: true } && s.pages[i].vim.mode == .Normal { return [] }
     s.pages[i].vim.set_area(s.faces, page_text(page_box(i, s.pages[i].purpose, w, h)))
@@ -508,7 +517,9 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
     for want in std.mem.take(mut s.pages[i].vim.wants) {
         match want {
             .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
-            .Help => asks.push(tang.frame.say("The keys are in the help of the text editor"))
+            .Help => asks.push(.TextHelp)
+            .Window { key } => asks.push(.Window { key: key.clone() })
+            .Field { title, line } => { s.open_line(title, line.text, line.at, .Panel { path: "" }); return asks }
             .Link { url } => asks.push(.Open { path: url.clone() })
             .Enter => {
                 let text = s.pages[i].vim.text.text(0, s.pages[i].vim.text.len())
@@ -518,19 +529,21 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
                     .Clipboard => { asks.push(.Copy { text }); asks.push(tang.frame.say("Copied")) }
                     .Field => asks.push(.Typed { text, at })
                     .Shown => {}
+                    .Panel { path } => {
+                        let line = tang.app.Line { text, at }
+                        if path.is_empty() { if i > 0 { s.pages[i - 1].vim.put_field(s.faces, line) } } else if s.find(path) is .Some(k) { s.docs[k].vim.put_field(s.faces, line) }
+                    }
                     .App { program, tag } => asks.push(.Written { program, tag: tag.clone(), text })
                 }
                 return asks
             }
-            .Escape => {
-                if s.pages[i].purpose is .App { .. } && s.pages[i].vim.rev != 0 { s.pages[i].asks = true } else { let _ = try s.pages.pop() }
-                return asks
-            }
+            .Escape => { s.leave_page(); return asks }
             .Leader { first, key } => if first == "t" && key == "n" {
                 let text = s.pages[i].vim.selected_text()
-                s.open_copy(text)
+                let language = s.pages[i].vim.language.clone()
+                s.open_copy(text, language, s.pages[i].vim.has_numbers)
                 return asks
-            } else { asks.push(tang.frame.fail("␣ $first $key does nothing in a dialog")) }
+            } else if first.is_empty() && key == "-" { asks.push(.Leader { first: "", key: "-" }) } else { asks.push(tang.frame.fail("␣ $first $key does nothing in a dialog")) }
             .Disk => {}
             .Copy { is_quiet: false, .. } => { asks.push(tang.frame.say("Copied")); left.push(want.clone()) }
             _ => left.push(want.clone())
@@ -538,6 +551,13 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
     }
     s.pages[i].vim.wants = move left
     asks
+}
+
+/// Asks first when a text would be lost.
+priv fn State.leave_page(mut s: State) {
+    let i = s.pages.len() - 1
+    let is_kept = s.pages[i].purpose is .App { .. } || s.pages[i].purpose is .Clipboard
+    if is_kept && s.pages[i].vim.rev != 0 { s.pages[i].asks = true } else { let _ = try s.pages.pop() }
 }
 
 priv fn State.quit_input(mut s: State, ev: ui.InputEvent) -> Vec<tang.frame.Ask> {

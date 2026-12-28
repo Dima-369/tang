@@ -655,6 +655,7 @@ priv fn load(mut s: tang.app.App) needs { std.sys.Fs } {
     let dir = tang.store.dir(s.home)
     s.recent = tang.store.lines("$dir/recent")
     s.searches = tang.store.lines("$dir/searches")
+    s.emojis = tang.store.lines("$dir/emojis")
     for l in tang.store.lines("$dir/selected") {
         let at = std.text.find(l, "\t") catch { _ => continue }
         s.remembered.insert(l[0..at].clone(), l[at + 1..l.len()].clone())
@@ -667,6 +668,7 @@ priv fn keep(mut s: tang.app.App) needs { std.sys.Fs, tang.mac.Mac } {
     let dir = tang.store.dir(s.home)
     let _ = tang.store.save("$dir/recent", std.text.join(s.recent, "\n"))
     let _ = tang.store.save("$dir/searches", std.text.join(s.searches, "\n"))
+    let _ = tang.store.save("$dir/emojis", std.text.join(s.emojis, "\n"))
     let lines: Vec<str> = []
     for (k, v) in s.remembered.entries() { if !k.contains("\t") && !k.contains("\n") && !v.contains("\n") { lines.push("$k\t$v") } }
     let _ = tang.store.save("$dir/selected", std.text.join(lines, "\n"))
@@ -910,6 +912,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let links = tang.mail_run.Links.new()
     let source = tang.settings.Source {}
     let settings = tang.settings.Settings {}
+    let deepl = std.sys.Env.var("DEEPL_API_KEY") ?? ""
     let chess = tang.chess_serve.Chess.new()
     d.app.apps.chess.offset = d.offset
     let read_at: u64 = 0
@@ -974,7 +977,10 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         }
         if now - read_at > 1_000_000_000 {
             read_at = now
-            if source.look(d.app.home) is .Some(next) { settings = move next } else if !source.error.is_empty() {
+            if source.look(d.app.home) is .Some(next) {
+                settings = move next
+                deepl = if settings.deepl.is_empty() { std.sys.Env.var("DEEPL_API_KEY") ?? "" } else { tang.settings.secret(settings.deepl) }
+            } else if !source.error.is_empty() {
                 d.app.say(source.error, true)
                 source.error = ""
             }
@@ -984,7 +990,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         changed = tang.agents.serve(mut d.app.apps.agents, mut agents, settings.agents, sh, now) || changed
         // What it has to say after its work, not after a key.
         for ask in std.mem.replace(mut d.app.apps.agents.asks, []) { d.app.do_ask(ask); changed = true }
-        changed = editor.serve(mut d.app, mut sh) || changed
+        changed = editor.serve(mut d.app, deepl, mut sh) || changed
         changed = d.app.apps.editor.set_tab(settings.tab_width.to_f32()) || changed
         // Not after every key.
         if now - kept_at > KEEP_NS {

@@ -1,0 +1,59 @@
+/// DeepL, in a thread of its own because the network is slow.
+namespace tang.editor.translate
+
+pub struct Job { pub id: u64, pub key: str, pub text: str, pub to_english: bool }
+pub struct Done { pub id: u64, pub text: str, pub error: str }
+
+const MOST: u64 = 1_000_000
+
+/// Letters which mean something in a form are written as %XX.
+pub fn form(text: str) -> str {
+    let d = std.bytes.of_str(text)
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for c in d {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' { std.text.push_char(mut out, std.text.Char.check(c.to_u32()) ?? ' ') } else {
+            let (a, b) = ((c >> 4).to_u64(), (c & 15).to_u64())
+            out = "$out%${hex[a..a + 1]}${hex[b..b + 1]}"
+        }
+    }
+    out
+}
+
+@derive(std.Json)
+struct Translation { text: str }
+@derive(std.Json)
+struct Answer { translations: Vec<Translation> }
+
+/// The text in the answer of DeepL.
+pub fn answer(text: str) -> Option<str> {
+    let all = std.json.decode<Answer>(text) catch { _ => return .None }
+    if all.translations.is_empty() { .None } else { .Some(all.translations[0].text.clone()) }
+}
+
+/// As Kotlin Explorer asks: American English, and German without formality.
+pub fn body(j: Job) -> str {
+    let langs = if j.to_english { "source_lang=DE&target_lang=EN-US" } else { "source_lang=EN&target_lang=DE&formality=less" }
+    "$langs&text=${form(j.text)}"
+}
+
+priv fn ask(j: Job) -> Done needs { tang.editor.disk.Native } {
+    let sent = body(j)
+    let out: Vec<u8> = Vec.filled(MOST, 0u8)
+    let status: u32 = 0
+    let n = {
+        let room: [u8] = out.slice_mut(0, MOST)
+        tang.editor.disk.Native.translate(j.key[0..j.key.len()], sent[0..sent.len()], mut status, mut room)
+    }
+    let text = std.text.from_utf8_lossy(out.view_of()[0..std.num.min(n, MOST)])
+    if status == 200 { if answer(text) is .Some(t) { return Done { id: j.id, text: t, error: "" } } }
+    let why = match status { 0 => "no connection", 403 => "the key is wrong", 456 => "the quota of this month is used up", 429 => "too many requests, try again", s => "DeepL answered $s" }
+    Done { id: j.id, text: "", error: "Failed to translate: $why" }
+}
+
+pub fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { tang.editor.disk.Native } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        if out.send(ask(job)) is .Err(_) { return }
+    }
+}

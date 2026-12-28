@@ -14,6 +14,9 @@ const FIRST_US: u32 = 8_000
 /// Above it the thread needs longer than that.
 const MAX_AWAITED: u64 = 500_000
 const MAX_SPANS: u64 = 16_384
+/// Of the code around the cursor.
+const MAX_PARTS: u64 = 100
+const MAX_SEARCHES: u64 = 100
 
 pub extern service Syntax {
     fn language(name: [u8]) -> u32 = "fx_syntax_language"
@@ -35,6 +38,18 @@ pub linear struct Host {
     /// A preview still waits for its colors.
     pub waits: bool
     room: Vec<u64>
+    /// For DeepL.
+    asks: std.sync.Channel<tang.editor.translate.Job>
+    answers: std.sync.Channel<tang.editor.translate.Done>
+    speaker: Option<std.sys.Thread<u8>>
+    asked: u64
+    /// Answers whose text was not looked at yet in this round.
+    said: Vec<tang.editor.translate.Done>
+    key: str
+    kept: tang.editor.vim.Kept
+    /// Of the app, while its texts are served.
+    searches: Vec<str>
+    emojis: Vec<str>
 }
 
 pub fn Host.start() -> Host needs { std.sys.Host, std.sys.Threads, tang.editor.disk.Native } {
@@ -57,12 +72,36 @@ pub fn Host.start() -> Host needs { std.sys.Host, std.sys.Threads, tang.editor.d
             .None
         }
     }
-    Host { jobs: move jobs, done: move done, thread: move thread, has_fonts: false, glances: [], waits: false, room: Vec.filled(MAX_SPANS, 0u64) }
+    let asks = std.sync.Channel.unbounded<tang.editor.translate.Job>()
+    let answers = std.sync.Channel.unbounded<tang.editor.translate.Done>()
+    let asked = asks.with_receiver { r => r.share() }
+    let said = answers.sink()
+    let speaker: Option<std.sys.Thread<u8>> = match std.sys.Thread.spawn((move asked, move said), { move ends =>
+        let (r, s) = move ends
+        tang.editor.translate.worker(r, s)
+        std.sync.Receiver.release(move r)
+        std.sync.Sink.release(move s)
+        0u8
+    }) {
+        .Ok(t) => .Some(move t)
+        .Err(e) => {
+            let (r, s) = move e.arg
+            std.sync.Receiver.release(move r)
+            std.sync.Sink.release(move s)
+            .None
+        }
+    }
+    Host { asks: move asks, answers: move answers, speaker: move speaker, asked: 0, said: [], key: "", kept: tang.editor.vim.Kept {}, searches: [], emojis: [], jobs: move jobs, done: move done, thread: move thread, has_fonts: false, glances: [], waits: false, room: Vec.filled(MAX_SPANS, 0u64) }
 }
 
 /// Ends after the last file is written.
 pub fn Host.stop(move h: Host) {
-    let Host { jobs, done, thread, .. } = move h
+    let Host { jobs, done, thread, asks, answers, speaker, .. } = move h
+    std.sync.Channel.close(asks)
+    if move speaker is .Some(t) { let _ = std.sys.Thread.join(move t) }
+    std.sync.Channel.close(answers)
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move answers)
     std.sync.Channel.close(jobs)
     if move thread is .Some(t) { let _ = std.sys.Thread.join(move t) }
     std.sync.Channel.close(done)
@@ -162,8 +201,20 @@ priv fn Host.show_glance(mut h: Host, mut glance: Option<tang.editor.glance.Glan
     changed
 }
 
-/// Once per frame. True when something has to be drawn.
-pub fn Host.serve(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+/// Once per frame. True when something has to be drawn. `key` is the one of DeepL.
+pub fn Host.serve(mut h: Host, mut app: tang.app.App, key: str, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+    if h.key != key { h.key = key.clone() }
+    h.searches = std.mem.take(mut app.searches)
+    h.emojis = std.mem.take(mut app.emojis)
+    let (searched, picked) = (h.searches.clone(), h.emojis.clone())
+    let changed = h.serve_texts(mut app, mut sh)
+    app.is_dirty = app.is_dirty || searched != h.searches || picked != h.emojis
+    app.searches = std.mem.take(mut h.searches)
+    app.emojis = std.mem.take(mut h.emojis)
+    changed
+}
+
+priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
     let s = std.mem.replace(mut app.apps.editor, tang.editor.State.new(""))
     let changed = false
     if !(s.docs.is_empty() && s.pages.is_empty()) { h.need_fonts(mut s, mut sh) }
@@ -180,6 +231,15 @@ pub fn Host.serve(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool
     loop {
         let next = h.done.try_recv()
         if move next is .Ok(done) { s.take(move done); changed = true } else { break }
+    }
+    h.said.clear()
+    loop {
+        let next = h.answers.try_recv()
+        if move next is .Ok(done) {
+            if !done.error.is_empty() { s.asks.push(tang.frame.fail(done.error)) }
+            h.said.push(done)
+            changed = true
+        } else { break }
     }
     for i in 0..s.pages.len() {
         if s.pages[i].loads {
@@ -207,7 +267,7 @@ pub fn Host.care(mut h: Host, mut v: tang.editor.vim.Vim, mut faces: tang.editor
             .Copy { text, .. } => { let _ = sh.clipboard_write(text) }
             .Paste => {
                 let text = sh.clipboard_read() ?? ""
-                if v.search.is_open { v.paste_search(faces, text) } else { v.paste(faces, text) }
+                if v.search.is_open || v.replace.is_open { v.paste_field(faces, text) } else { v.paste(faces, text) }
             }
             .Around { from, to } => {
                 h.color(mut v, faces, COLORS_US)
@@ -216,9 +276,43 @@ pub fn Host.care(mut h: Host, mut v: tang.editor.vim.Vim, mut faces: tang.editor
                 let is_found = Syntax.around(v.syntax, from, to, mut a, mut z) != 0
                 v.expand(faces, if is_found { .Some((a, z)) } else { Option<(u64, u64)>.None })
             }
+            .Inside { from, to } => {
+                h.color(mut v, faces, COLORS_US)
+                let nodes: Vec<(u64, u64)> = []
+                let (a, z) = (v.cursor, v.cursor)
+                while v.syntax != 0 && nodes.len() < MAX_PARTS {
+                    let (b, c) = (0u64, 0u64)
+                    if Syntax.around(v.syntax, a, z, mut b, mut c) == 0 { break }
+                    if c - b <= z - a && !nodes.is_empty() { break }
+                    a = b
+                    z = c
+                    nodes.push((a, z))
+                    if a <= from && z >= to { break }
+                }
+                v.shrink_to(faces, nodes)
+            }
+            .Past { older } => v.put_search(faces, h.searches, older)
+            .Searched { text } => if tang.store.remember(mut h.searches, text) { h.searches.truncate(MAX_SEARCHES) }
+            .Kept => v.remind(h.kept)
+            .Keep { kept } => h.kept = kept.clone()
+            .Emojis => v.sort_emojis(h.emojis)
+            .Took { name } => { let _ = tang.store.remember(mut h.emojis, name) }
+            .Translate { text, to_english } => if h.key.is_empty() {
+                v.translates = .None
+                v.wants.push(.Say { text: "The key of DeepL is missing: deepl in [api_keys] of the settings (Space H S), or DEEPL_API_KEY", is_error: true })
+            } else {
+                h.asked += 1
+                v.asked_deepl = h.asked
+                let _ = h.asks.send(tang.editor.translate.Job { id: h.asked, key: h.key.clone(), text: text.clone(), to_english })
+            }
+            .Say { text, is_error } => v.wants.push(.Say { text: text.clone(), is_error })
             _ => {}
         }
     }
+    for done in h.said { if done.id == v.asked_deepl && v.asked_deepl != 0 {
+        v.asked_deepl = 0
+        if done.error.is_empty() { v.translated(faces, done.text) } else { v.translates = .None }
+    } }
     if learn(v, mut faces, sh) {
         v.rewrap(faces)
         changed = true

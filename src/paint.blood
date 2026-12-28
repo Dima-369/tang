@@ -819,6 +819,8 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 if s.panes.len() == 2 { fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } else { frame(mut v, look, ui.Rect.new(1.0, 1.0, at.w - 2.0, at.h - 2.0), MARK, 3.0) }
             }
         }
+        let is_page_below = !s.page_on_top()
+        if is_page_below { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
         if s.top.dialog is .Sound { draw_sound(mut v, look, d) } else if s.sees_spotify() {
             // What was opened from it is above it.
             cut(mut v, "spotify", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_spotify(mut v, look, d) }
@@ -827,7 +829,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             if s.sees_below() { cut(mut v, "below", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_side(mut v, look, d, s.below[s.below.len() - 1], false) } }
             draw_dialog(mut v, look, s)
         }
-        tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h)
+        if !is_page_below { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "") }
         draw_pill(mut v, look, s)
     }
     v.on_input() { move e =>
