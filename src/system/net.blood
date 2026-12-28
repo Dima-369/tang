@@ -1,0 +1,50 @@
+/// Requests to servers of the web for the apps, `native/net.m`. Only on a thread, `fetch` waits for the answer.
+namespace tang.net
+
+pub shareable extern service Net {
+    fn fetch(method: [u8], url: [u8], headers: [u8], body: [u8], seconds: u32, most: u64, mut status: u32, mut size: u64) -> u64 = "fx_net_fetch"
+    fn take(answer: u64, mut out: [u8]) = "fx_net_take"
+    fn stop() = "fx_net_stop"
+}
+
+/// `headers` are lines like "Accept: text/html". An `Authorization` is never sent on to another server.
+pub struct Request {
+    pub url: str
+    pub method: str = "GET"
+    pub headers: Vec<str> = []
+    pub body: str = ""
+    /// Without a new byte for so long it fails.
+    pub seconds: u32 = 20
+    pub most: u64 = 32_000_000
+}
+
+pub struct Answer { pub status: u32, pub data: Vec<u8>, pub error: str = "" }
+
+pub fn Answer.is_ok(a: Answer) -> bool { a.status >= 200 && a.status < 300 }
+pub fn Answer.text(a: Answer) -> str { std.text.from_utf8_lossy(a.data) }
+/// For the user, without the address, it may have a key in it.
+pub fn Answer.why(a: Answer) -> str { if a.status == 0 { a.error.clone() } else { "HTTP ${a.status}" } }
+
+/// In a test all servers are one of this computer: with TANG_NET=http://127.0.0.1:8000 the address https://a.org/b is
+/// http://127.0.0.1:8000/a.org/b.
+priv fn address(url: str) -> str needs { std.sys.Env } {
+    let .Some(base) = std.sys.Env.var("TANG_NET") else { return url.clone() }
+    let at = std.text.find(url, "://") catch { _ => return url.clone() }
+    "$base/${url[at + 3..url.len()]}"
+}
+
+pub fn fetch(r: Request) -> Answer needs { Net, std.sys.Env } {
+    let url = address(r.url)
+    let headers = std.text.join(r.headers, "\n")
+    let status: u32 = 0
+    let size: u64 = 0
+    let handle = Net.fetch(r.method[0..r.method.len()], url[0..url.len()], headers[0..headers.len()], r.body[0..r.body.len()], r.seconds, r.most, mut status, mut size)
+    let data: Vec<u8> = Vec.filled(size, 0u8)
+    {
+        let out: [u8] = data.slice_mut(0, data.len())
+        Net.take(handle, mut out)
+    }
+    if status == 0 { Answer { status, data: [], error: std.text.from_utf8_lossy(data) } } else { Answer { status, data: move data } }
+}
+
+pub fn get(url: str) -> Answer needs { Net, std.sys.Env } { fetch(Request { url: url.clone() }) }

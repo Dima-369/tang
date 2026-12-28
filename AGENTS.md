@@ -49,6 +49,7 @@ its tests are beside it.
   With one red `Button` it is a question, with `is_list` only a list with a search. Do not write another dialog for these.
 - The Residence Tracker (`residence`): `trips.blood` counts, `rules.blood` has the countries in the order of `native/flags.png`, `run.blood` shares the file with Kotlin Explorer and never writes over a change of it.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
+- Requests to servers go through `tang.net.fetch` (`src/system/net.blood`), on a thread. For tests `TANG_NET=http://127.0.0.1:PORT` sends all of them to a server of this computer.
 - Slow work is behind a `tang.worker.Lane` (`src/system/worker.blood`): a queue with its threads. Never start a thread in another way.
 - The icons in the menu bar of macOS are in `tray.blood` (`look.menu_bar_icons`, off by default): `tip` says whether one is there, `click` what it does.
 - `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
