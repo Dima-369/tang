@@ -108,9 +108,12 @@ priv fn font_of(kind: tang.mail.html.Kind, is_bold: bool) -> u8 {
 }
 pub fn height(font: u8) -> f32 { match font { TITLE => 26.0, SUBTITLE => 24.0, CODE => 17.0, _ => 20.0 } }
 
+/// Those of several texts.
+pub fn add_missing(doc: tang.mail.html.Doc, w: Widths, mut out: std.Set<u64>) { for b in doc.blocks { for r in b.runs { w.missing(font_of(b.kind, r.is_bold), r.text, mut out) } } }
+
 pub fn missing(doc: tang.mail.html.Doc, w: Widths) -> std.Set<u64> {
     let out = std.Set.new<u64>()
-    for b in doc.blocks { for r in b.runs { w.missing(font_of(b.kind, r.is_bold), r.text, mut out) } }
+    add_missing(doc, w, mut out)
     out
 }
 

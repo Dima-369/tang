@@ -1,0 +1,547 @@
+/// Hacker News like in Kotlin Explorer: the front page, found stories and the comments, without a login. Pure.
+namespace tang.hackernews
+
+/// Loaded again when it is older.
+const FRESH: i64 = 300
+const MORE: i64 = 3
+const GAP: f32 = 6.0
+const INDENT: f32 = 20.0
+/// The number at the right of a reply.
+const DEPTH_W: f32 = 16.0
+const PAD: f32 = 12.0
+const RANK_W: f32 = 48.0
+const STORY_W: f32 = 900.0
+const COMMENT_W: f32 = 700.0
+const FOOT: f32 = 17.0
+const LINE: f32 = 22.0
+
+/// What the thread does. An answer with an older `run` is not used any more.
+pub enum Job { Front { run: u64 }, Item { run: u64, rank: u64, id: i64 }, Search { run: u64, url: str }, Comments { run: u64, story: Story } }
+pub enum Done { Ids { run: u64, ids: Vec<i64> }, Item { run: u64, rank: u64, story: Option<Story> }, Found { run: u64, stories: Vec<Story> }, Comments { run: u64, story: Story, comments: Vec<Comment> }, Failed { run: u64, why: str } }
+
+pub struct State {
+    front: Vec<Story> = []
+    front_at: i64 = 0
+    found: Vec<Story> = []
+    /// The search which is shown.
+    pub query: Option<Query> = .None
+    /// The one which is loaded.
+    asked: Option<Query> = .None
+    /// The selected story on the front page while others are shown.
+    before: i64 = 0
+    /// Also of a story which is on no list any more.
+    pub open: Option<Story> = .None
+    comments: Vec<Comment> = []
+    comments_at: i64 = 0
+    pub memory: Memory = Memory {}
+    /// The memory has to be written.
+    pub is_changed: bool = false
+    run: u64 = 0
+    /// Stories of the front page which come one by one, by their rank.
+    coming: Vec<Option<Story>> = []
+    left: u64 = 0
+    is_loading: bool = false
+    done: f32 = 0.0
+    error: str = ""
+    pub jobs: Vec<Job> = []
+    pub wall: i64 = 0
+    // What is laid out.
+    pub widths: tang.mail.layout.Widths
+    /// Letters which have to be measured.
+    pub letters: std.Set<u64> = std.Set.new<u64>()
+    text: tang.mail.layout.Page = tang.mail.layout.Page {}
+    titles: Vec<Vec<str>> = []
+    pages: Vec<tang.mail.layout.Page> = []
+    /// The places of the comments which are shown.
+    rows: Vec<u64> = []
+    tops: Vec<f32> = []
+    tall: f32 = 0.0
+    width: f32 = 0.0
+    is_new: bool = true
+    must_center: bool = true
+    list: tang.scroll.Scroll = tang.scroll.Scroll {}
+    side: tang.scroll.Scroll = tang.scroll.Scroll {}
+}
+
+pub fn State.new() -> State { State { widths: tang.mail.layout.Widths.new() } }
+
+pub fn State.stories(s: State) -> Vec<Story> { if s.query is .None { s.front.clone() } else { s.found.clone() } }
+fn State.many_stories(s: State) -> u64 { if s.query is .None { s.front.len() } else { s.found.len() } }
+fn State.story(s: State, i: u64) -> Story { if s.query is .None { s.front[i].clone() } else { s.found[i].clone() } }
+fn State.story_at(s: State) -> u64 {
+    for i in 0..s.many_stories() { if (if s.query is .None { s.front[i].id } else { s.found[i].id }) == s.memory.story { return i } }
+    0
+}
+/// Among those which are shown.
+fn State.comment_at(s: State) -> u64 {
+    for k in 0..s.rows.len() { if s.comments[s.rows[k]].id == s.memory.comment { return k } }
+    0
+}
+priv fn State.selected(s: State) -> Option<Story> { if s.open is .Some(x) { .Some(x.clone()) } else if s.many_stories() == 0 { .None } else { .Some(s.story(s.story_at())) } }
+fn State.is_folded(s: State, id: i64) -> bool { s.memory.folded.contains(id) }
+
+// Loading.
+
+priv fn State.begin(mut s: State) { s.run += 1; s.is_loading = true; s.done = 0.0; s.error = ""; s.asked = .None; s.jobs.clear() }
+
+priv fn State.load_front(mut s: State) { s.begin(); s.jobs.push(.Front { run: s.run }) }
+priv fn State.load_comments(mut s: State, story: Story) { s.begin(); s.done = 0.1; s.jobs.push(.Comments { run: s.run, story: story.clone() }) }
+
+pub fn State.search(mut s: State, q: Query) {
+    s.begin()
+    s.done = 0.5
+    s.asked = .Some(q.clone())
+    s.jobs.push(.Search { run: s.run, url: q.api(s.wall) })
+}
+
+/// When the app is seen: what is missing or old.
+pub fn State.look(mut s: State) {
+    if s.is_loading || !s.error.is_empty() || s.wall == 0 { return }
+    if s.memory.open != 0 && s.open is .None { let id = s.memory.open; s.load_comments(Story { id }); return }
+    if s.open is .None && s.query is .None && (s.front.is_empty() || s.wall - s.front_at > FRESH) { s.load_front() }
+}
+
+priv fn State.reload(mut s: State) {
+    if s.open is .Some(x) { s.load_comments(x) } else if s.query is .Some(q) { s.search(q) } else { s.load_front() }
+}
+
+pub fn State.hear(mut s: State, move done: Done) -> Vec<tang.frame.Ask> {
+    match move done {
+        .Ids { run, ids } => {
+            if run != s.run { return [] }
+            let n = std.num.min(ids.len(), FRONT_STORIES)
+            s.coming = [Option<Story>.None for _ in 0..n]
+            s.left = n
+            for k in 0..n { s.jobs.push(.Item { run, rank: k, id: ids[k] }) }
+        }
+        .Item { run, rank, story } => {
+            if run != s.run || rank >= s.coming.len() { return [] }
+            s.coming[rank] = move story
+            s.left -= 1
+            s.done = 1.0 - s.left.to_f32() / s.coming.len().to_f32()
+            if s.left > 0 { return [] }
+            s.is_loading = false
+            // One which failed is left out.
+            s.front = []
+            for x in std.mem.replace(mut s.coming, []) { if x is .Some(y) { s.front.push(y.clone()) } }
+            if s.front.is_empty() { s.error = "Could not load any story"; return [tang.frame.fail("Hacker News\n${s.error}")] }
+            s.front_at = s.wall
+            s.is_new = true
+        }
+        .Found { run, stories } => {
+            if run != s.run { return [] }
+            s.is_loading = false
+            let q = std.mem.replace(mut s.asked, .None) ?? Query { text: "" }
+            if stories.is_empty() { return [tang.frame.fail("No stories found\n“${q.text}”${q.when()}")] }
+            if s.query is .None { s.before = s.memory.story }
+            s.memory.story = stories[0].id
+            s.found = move stories
+            s.query = .Some(q)
+            s.shown_other()
+        }
+        .Comments { run, story, comments } => {
+            if run != s.run { return [] }
+            s.is_loading = false
+            s.open = .Some(move story)
+            s.comments = move comments
+            s.pages = []
+            s.comments_at = s.wall
+            s.is_new = true
+        }
+        .Failed { run, why } => {
+            if run != s.run { return [] }
+            s.is_loading = false
+            s.asked = .None
+            s.error = why.clone()
+            return [tang.frame.fail("Hacker News\n$why")]
+        }
+    }
+    []
+}
+
+/// Another list is there, without gliding to it.
+priv fn State.shown_other(mut s: State) { s.is_new = true; s.must_center = true }
+
+priv fn State.visit(mut s: State, id: i64) { s.memory.visit(id); s.is_changed = true }
+
+priv fn State.open_story(mut s: State) {
+    if s.many_stories() == 0 { return }
+    let x = s.story(s.story_at())
+    s.visit(x.id)
+    let is_same = s.memory.open == x.id
+    s.memory.story = x.id
+    s.memory.open = x.id
+    if !is_same { s.memory.folded = []; s.memory.comment = 0 }
+    s.comments = []
+    s.pages = []
+    s.open = .Some(x.clone())
+    s.shown_other()
+    s.load_comments(x)
+}
+
+priv fn State.close_story(mut s: State) {
+    s.run += 1
+    s.is_loading = false
+    s.error = ""
+    s.open = .None
+    s.comments = []
+    s.pages = []
+    s.memory.open = 0
+    s.memory.comment = 0
+    s.memory.folded = []
+    s.is_changed = true
+    s.shown_other()
+}
+
+priv fn State.close_search(mut s: State) {
+    s.run += 1
+    s.is_loading = false
+    s.error = ""
+    s.query = .None
+    s.found = []
+    s.memory.story = s.before
+    s.shown_other()
+}
+
+// The places.
+
+fn State.column(s: State, area: ui.Rect) -> ui.Rect {
+    let most = if s.open is .None { STORY_W } else { COMMENT_W }
+    let w = std.f32.min(area.w - 28.0, most)
+    let top = s.head_h()
+    ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + top, w, std.f32.max(area.h - top - 6.0, 0.0))
+}
+
+/// The title of the story or of the search, it does not scroll.
+fn State.head_h(s: State) -> f32 {
+    if !(s.open is .None) { 14.0 + std.num.max(s.title_lines().len(), 1).to_f32() * LINE } else if s.query is .None { 10.0 } else { 40.0 }
+}
+fn State.title_lines(s: State) -> Vec<str> { if !(s.open is .None) && !s.titles.is_empty() { s.titles[0].clone() } else { [] } }
+
+fn State.comment_w(s: State, depth: u64) -> f32 { std.f32.max(s.width - depth.to_f32() * INDENT, 160.0) }
+
+/// Breaks everything into rows. False when nothing has changed.
+priv fn State.lay_out(mut s: State, area: ui.Rect) -> bool {
+    let w = s.column(area).w
+    if !s.is_new && w == s.width { return false }
+    s.width = w
+    s.is_new = false
+    s.titles = []
+    s.tops = []
+    s.rows = []
+    let y: f32 = 0.0
+    if s.open is .Some(x) {
+        s.titles.push(s.wrapped(titled(x), w - 12.0))
+        let doc = tang.mail.html.read(x.text)
+        tang.mail.layout.add_missing(doc, s.widths, mut s.letters)
+        s.text = tang.mail.layout.page(doc, w - 12.0, s.widths)
+        y = 28.0 + (if s.text.h > 0.0 { s.text.h + 10.0 } else { 0.0 })
+        if s.pages.len() != s.comments.len() { s.pages = [tang.mail.layout.Page {} for _ in s.comments] }
+        let k: u64 = 0
+        while k < s.comments.len() {
+            let folded = s.is_folded(s.comments[k].id)
+            s.rows.push(k)
+            s.tops.push(y)
+            let h = if folded { 30.0 } else {
+                let doc = s.comments[k].doc
+                tang.mail.layout.add_missing(doc, s.widths, mut s.letters)
+                let room = s.comment_w(s.comments[k].depth) - PAD * 2.0 - DEPTH_W
+                s.pages[k] = tang.mail.layout.page(doc, room, s.widths)
+                s.pages[k].h + FOOT + 14.0
+            }
+            y += h + GAP
+            k += 1 + (if folded { s.comments[k].below } else { 0 })
+        }
+    } else {
+        for i in 0..s.many_stories() {
+            let x = s.story(i)
+            let lines = s.wrapped(titled(x), w - RANK_W - 16.0)
+            s.tops.push(y)
+            y += lines.len().to_f32() * LINE + 38.0
+            s.titles.push(lines)
+        }
+    }
+    s.tall = y
+    if s.must_center { s.must_center = false; s.center(area); let to = s.list.goal; s.list.jump(to) }
+    true
+}
+
+fn titled(x: Story) -> str { let host = x.host(); if host.is_empty() { x.title.clone() } else { "${x.title}  ($host)" } }
+
+priv fn State.wrapped(mut s: State, text: str, w: f32) -> Vec<str> {
+    let font = tang.mail.layout.SUBTITLE
+    s.widths.missing(font, text, mut s.letters)
+    [text[a..b].trim().clone() for (a, b) in tang.mail.layout.wrap(text, [tang.mail.layout.Span { to: text.len(), font }], w, s.widths)]
+}
+
+fn State.row_h(s: State, k: u64) -> f32 { (if k + 1 < s.tops.len() { s.tops[k + 1] } else { s.tall }) - s.tops[k] - (if s.open is .None { 0.0f32 } else { GAP }) }
+
+priv fn State.center(mut s: State, area: ui.Rect) {
+    let k = if s.open is .None { s.story_at() } else { s.comment_at() }
+    if k >= s.tops.len() { s.list.to(0.0); return }
+    // Above the first comment is the text of the story.
+    if k == 0 { s.list.to(0.0); return }
+    let room = s.column(area).h
+    let h = s.row_h(k)
+    if h > room * 0.875 { let top = s.tops[k]; s.list.to(top - room / 16.0) } else { let top = s.tops[k]; s.list.center(top, h, room) }
+}
+
+pub fn State.tick(mut s: State, dt: f32, area: ui.Rect) -> bool {
+    let any = s.lay_out(area)
+    let room = s.column(area).h
+    let most = s.tall - room
+    s.list.tick(dt, most) || any
+}
+
+pub fn State.rest(s: State) -> u64 { if s.list.moves() { 8 } else if s.is_loading { 30 } else { tang.app.LONG } }
+
+// The input.
+
+@derive(Copy, Eq)
+enum Does { Back, Search, Enter, Link, Down, Up, More, Less, Page, Outside, Text, Next, All, Expand, Fold, Parent, Links, Browse, Top, Bottom, Reload }
+
+const FRONT_KEYS: [tang.keys.Key<Does>; 14] = [
+    tang.keys.Key { on: "⎋", text: "From the search back to the front page, else switch to the previous app, like Space E", does: .Back },
+    tang.keys.Key { on: "b", text: "Search stories", does: .Search },
+    tang.keys.Key { on: "↵", text: "Open the comments", does: .Enter },
+    tang.keys.Key { on: "j", text: "Copy link of the story", does: .Link },
+    tang.keys.Key { on: "t", text: "Go one story down", does: .Down },
+    tang.keys.Key { on: "c", text: "Go one story up", does: .Up },
+    tang.keys.Key { on: "m", text: "Go 3 stories down", does: .More },
+    tang.keys.Key { on: "v", text: "Go 3 stories up", does: .Less },
+    tang.keys.Key { on: "o", text: "Open the article in the browser app", does: .Page },
+    tang.keys.Key { on: "e", text: "Open the article in the browser of macOS", does: .Outside },
+    tang.keys.Key { on: "p", text: "Show the title and the text of the story in the vim text dialog", does: .Text },
+    tang.keys.Key { on: "+", text: "Load it again", does: .Reload },
+    tang.keys.Key { on: "↖", text: "", does: .Top },
+    tang.keys.Key { on: "↘", text: "", does: .Bottom },
+]
+
+const COMMENT_KEYS: [tang.keys.Key<Does>; 23] = [
+    tang.keys.Key { on: "⎋", text: "Back to the front page or the found stories", does: .Back },
+    tang.keys.Key { on: "↵", text: "Open this comment in the vim text dialog", does: .Enter },
+    tang.keys.Key { on: "x", text: "Collapse the whole top level thread and go to the next one", does: .Next },
+    tang.keys.Key { on: "a", text: "Collapse or expand all top level threads", does: .All },
+    tang.keys.Key { on: "n", text: "Expand this comment", does: .Expand },
+    tang.keys.Key { on: "→", text: "Expand this comment", does: .Expand },
+    tang.keys.Key { on: "h", text: "Collapse this comment and go to its parent, on the top level go on below", does: .Fold },
+    tang.keys.Key { on: "←", text: "Collapse this comment and go to its parent", does: .Fold },
+    tang.keys.Key { on: "g", text: "Go to the parent comment", does: .Parent },
+    tang.keys.Key { on: "u", text: "Open a link of this comment", does: .Links },
+    tang.keys.Key { on: "f", text: "Open the link of this comment, else the article", does: .Browse },
+    tang.keys.Key { on: "j", text: "Copy link of this comment", does: .Link },
+    tang.keys.Key { on: "t", text: "Go down, inside of a long comment first", does: .Down },
+    tang.keys.Key { on: "c", text: "Go up, inside of a long comment first", does: .Up },
+    tang.keys.Key { on: "m", text: "Go 3 comments down", does: .More },
+    tang.keys.Key { on: "v", text: "Go 3 comments up", does: .Less },
+    tang.keys.Key { on: "o", text: "Open the article in the browser app", does: .Page },
+    tang.keys.Key { on: "e", text: "Open the article in the browser of macOS", does: .Outside },
+    tang.keys.Key { on: "p", text: "Show the title and the text of the story in the vim text dialog", does: .Text },
+    tang.keys.Key { on: "b", text: "Search stories", does: .Search },
+    tang.keys.Key { on: "+", text: "Load it again", does: .Reload },
+    tang.keys.Key { on: "↖", text: "", does: .Top },
+    tang.keys.Key { on: "↘", text: "", does: .Bottom },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Hacker News", FRONT_KEYS), tang.keys.group("Comments of Hacker News", COMMENT_KEYS)] }
+
+priv fn State.pick_comment(mut s: State, k: i64, area: ui.Rect) {
+    if s.rows.is_empty() { return }
+    let at = std.num.max(std.num.min(k, s.rows.len().to_i64() - 1), 0).to_u64()
+    s.memory.comment = s.comments[s.rows[at]].id
+    s.is_changed = true
+    s.center(area)
+}
+
+/// Inside of a comment which has not all room, else to the next one.
+priv fn State.step(mut s: State, is_down: bool, area: ui.Rect) {
+    let k = s.comment_at()
+    if k >= s.tops.len() { return }
+    let room = s.column(area).h
+    let hidden = if is_down { s.tops[k] + s.row_h(k) - s.list.goal - room } else { s.list.goal - s.tops[k] }
+    if hidden > 0.5 { let to = s.list.goal + (if is_down { 1.0f32 } else { -1.0 }) * std.f32.min(hidden, room * 0.7); s.list.to(to); return }
+    s.pick_comment(k.to_i64() + (if is_down { 1 } else { -1 }), area)
+}
+
+priv fn State.fold(mut s: State, id: i64) { if !s.is_folded(id) { s.memory.folded.push(id) }; s.is_new = true; s.is_changed = true }
+
+/// The top comment of the selected one, in `rows`.
+priv fn State.root(s: State) -> u64 { let k = s.comment_at(); while k > 0 && s.comments[s.rows[k]].depth > 0 { k -= 1 }; k }
+
+/// The comment which is answered, in `rows`.
+priv fn State.parent(s: State) -> Option<u64> {
+    let k = s.comment_at()
+    if k >= s.rows.len() { return .None }
+    let depth = s.comments[s.rows[k]].depth
+    if depth == 0 { return .None }
+    while k > 0 && s.comments[s.rows[k]].depth >= depth { k -= 1 }
+    .Some(k)
+}
+
+priv fn State.links(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.rows.is_empty() { return out }
+    for l in s.comments[s.rows[s.comment_at()]].doc.links { if !out.contains(l) { out.push(l.clone()) } }
+    out
+}
+
+/// In the browser app, in a new tab.
+priv fn page(url: str) -> Vec<tang.frame.Ask> { [.Page { url: url.clone() }] }
+
+priv fn State.search_form(s: State) -> tang.frame.Ask {
+    let q = s.query.clone() ?? Query { text: "" }
+    .Form { form: tang.form.Form { title: "Search Hacker News", tag: "search", program: .HackerNews, types: true, rows: [
+        tang.form.Row { id: "text", title: "Search for", is_needed: true, value: q.text.clone() }
+        tang.form.Row { id: "frame", title: "Time frame", kind: .Pick, choices: [f.0.clone() for f in FRAMES], value: FRAMES[q.frame].0.clone() }
+        tang.form.Row { id: "go", title: "Search", kind: .Button }
+    ] } }
+}
+
+pub fn State.formed(mut s: State, form: tang.form.Form) -> Vec<tang.frame.Ask> {
+    if form.tag == "link" { return page(form.value("link")) }
+    let frame: u64 = 0
+    for k in 0..FRAMES.len() { if FRAMES[k].0 == form.value("frame") { frame = k } }
+    if !(s.open is .None) { s.close_story() }
+    s.search(Query { text: form.value("text").trim().clone(), frame })
+    []
+}
+
+priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let in_comments = !(s.open is .None)
+    match does {
+        .Back => if in_comments { s.close_story() } else if s.query is .None { return [.Leader { first: "", key: "e" }] } else { s.close_search() }
+        .Search => return [s.search_form()]
+        .Reload => s.reload()
+        .Page | .Outside => {
+            let .Some(x) = s.selected() else { return [] }
+            s.visit(x.id)
+            return if does == .Page { page(x.page()) } else { [.Open { path: x.page() }] }
+        }
+        .Text => {
+            let .Some(x) = s.selected() else { return [] }
+            let parts = [p.clone() for p in [x.title.clone(), x.url.clone(), tang.mail.html.read(x.text).written(false)] if !p.trim().is_empty()]
+            return [.Write { title: x.author.clone(), text: std.text.join(parts, "\n\n"), tag: "" }]
+        }
+        .Enter if !in_comments => s.open_story()
+        .Enter => {
+            if s.rows.is_empty() { return [] }
+            let c = s.comments[s.rows[s.comment_at()]]
+            return [.Write { title: if c.author.is_empty() { "[deleted]" } else { c.author.clone() }, text: c.doc.written(false), tag: "" }]
+        }
+        .Link => {
+            let url = if in_comments { if s.rows.is_empty() { return [] }; item_page(s.comments[s.rows[s.comment_at()]].id) } else if s.selected() is .Some(x) { x.page() } else { return [] }
+            return [.Copy { text: url.clone() }, tang.frame.say("Copied\n$url")]
+        }
+        .Down | .Up | .More | .Less if !in_comments => {
+            let by = match does { .Down => 1i64, .Up => -1, .More => MORE, _ => -MORE }
+            if s.many_stories() > 0 {
+                let k = std.num.max(std.num.min(s.story_at().to_i64() + by, s.many_stories().to_i64() - 1), 0).to_u64()
+                s.memory.story = s.story(k).id
+                s.center(area)
+            }
+        }
+        .Down => s.step(true, area)
+        .Up => s.step(false, area)
+        .More => s.pick_comment(s.comment_at().to_i64() + MORE, area)
+        .Less => s.pick_comment(s.comment_at().to_i64() - MORE, area)
+        .Top => if in_comments { s.pick_comment(0, area) } else if s.many_stories() > 0 { s.memory.story = s.story(0).id; s.center(area) }
+        .Bottom => if in_comments { s.pick_comment(s.rows.len().to_i64(), area) } else if s.many_stories() > 0 { s.memory.story = s.story(s.many_stories() - 1).id; s.center(area) }
+        .Next => {
+            if s.rows.is_empty() { return [] }
+            let root = s.root()
+            s.memory.comment = s.comments[s.rows[root]].id
+            s.fold(s.memory.comment)
+            for k in root + 1..s.rows.len() { if s.comments[s.rows[k]].depth == 0 { s.memory.comment = s.comments[s.rows[k]].id; break } }
+            s.settle(area)
+        }
+        .All => {
+            if s.rows.is_empty() { return [] }
+            // The selected reply may be gone then.
+            s.memory.comment = s.comments[s.rows[s.root()]].id
+            let tops = [c.id for c in s.comments if c.depth == 0]
+            let all = true
+            for id in tops { all = all && s.is_folded(id) }
+            s.memory.folded = if all { [] } else { tops }
+            s.is_changed = true
+            s.is_new = true
+            s.settle(area)
+        }
+        .Expand => {
+            let id = s.memory.comment
+            if s.rows.is_empty() { return [] }
+            if id == 0 { id = s.comments[s.rows[0]].id }
+            s.memory.folded = [x for x in s.memory.folded if x != id]
+            s.is_changed = true
+            s.is_new = true
+            s.settle(area)
+        }
+        .Fold => {
+            if s.rows.is_empty() { return [] }
+            let k = s.comment_at()
+            let c = s.rows[k]
+            let parent = s.parent()
+            s.fold(s.comments[c].id)
+            let to = if parent is .Some(p) { s.rows[p] } else { let next = c + 1 + s.comments[c].below; if next < s.comments.len() { next } else { c } }
+            s.memory.comment = s.comments[to].id
+            s.settle(area)
+        }
+        .Parent => if s.parent() is .Some(p) { s.pick_comment(p.to_i64(), area) }
+        .Links | .Browse => {
+            let links = s.links()
+            if links.len() == 1 { return page(links[0]) }
+            if links.len() > 1 { return [.Form { form: tang.form.Form { title: "Open link", tag: "link", program: .HackerNews, is_list: true, rows: [tang.form.Row { id: "link", title: "Open link", kind: .Pick, choices: links }] } }] }
+            return if does == .Links { [tang.frame.fail("This comment has no links")] } else { s.run_key(.Page, area) }
+        }
+    }
+    []
+}
+
+/// The places have changed, the selected comment goes to the middle.
+priv fn State.settle(mut s: State, area: ui.Rect) { let _ = s.lay_out(area); s.center(area) }
+
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let at = s.column(area)
+    match ev.kind {
+        .Text { text } => {
+            let out: Vec<tang.frame.Ask> = []
+            for c in text.chars() {
+                let ch = tang.app.letter_of(.Char { ch: c })
+                let does = if s.open is .None { tang.keys.find(FRONT_KEYS, ch) } else { tang.keys.find(COMMENT_KEYS, ch) }
+                if does is .Some(d) { out.append_move(s.run_key(d, area)) }
+            }
+            return out
+        }
+        .Key { key, repeat } => {
+            let does: Option<Does> = match key {
+                .Enter if !repeat => .Some(.Enter), .Escape if !repeat => .Some(.Back), .Up => .Some(.Up), .Down => .Some(.Down), .Home => .Some(.Top), .End => .Some(.Bottom)
+                .Left if !(s.open is .None) => .Some(.Fold), .Right if !(s.open is .None) => .Some(.Expand), _ => .None
+            }
+            if does is .Some(d) { return s.run_key(d, area) }
+        }
+        .Wheel { dy, .. } => s.list.by(dy)
+        .Down { .. } if tang.app.inside(at, ev.x, ev.y) => {
+            let y = ev.y - at.y + s.list.y
+            for k in 0..s.tops.len() {
+                if y < s.tops[k] || y >= s.tops[k] + s.row_h(k) { continue }
+                if s.open is .None { s.memory.story = s.story(k).id; s.open_story(); break }
+                s.memory.comment = s.comments[s.rows[k]].id
+                if s.link_at(k, ev.x - at.x, y - s.tops[k]) is .Some(url) { return page(url) }
+                break
+            }
+        }
+        _ => {}
+    }
+    []
+}
+
+/// The link of a comment there.
+priv fn State.link_at(s: State, k: u64, x: f32, y: f32) -> Option<str> {
+    let c = s.rows[k]
+    if s.is_folded(s.comments[c].id) { return .None }
+    let left = s.comments[c].depth.to_f32() * INDENT + PAD
+    for r in s.pages[c].rows {
+        if y - 6.0 < r.y || y - 6.0 > r.y + r.h { continue }
+        for p in r.pieces { if p.link > 0 && x - left >= p.x && x - left <= p.x + p.w { return .Some(s.comments[c].doc.links[p.link - 1].clone()) } }
+    }
+    .None
+}

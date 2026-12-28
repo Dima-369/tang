@@ -55,6 +55,15 @@ static _Atomic int is_over;
 }
 @end
 
+// In a test all servers are one of this computer: with TANG_NET=http://127.0.0.1:8000 the address https://a.org/b is
+// http://127.0.0.1:8000/a.org/b.
+static NSURL *address(NSString *text) {
+    const char *base = getenv("TANG_NET");
+    NSRange at = [text rangeOfString:@"://"];
+    if (base && at.length) text = [NSString stringWithFormat:@"%s/%@", base, [text substringFromIndex:NSMaxRange(at)]];
+    return [NSURL URLWithString:text];
+}
+
 static NSString *text_of(const uint8_t *text, uint64_t len) { return [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding]; }
 
 uint64_t fx_net_fetch(const uint8_t *method, uint64_t method_len, const uint8_t *url, uint64_t url_len, const uint8_t *headers,
@@ -64,7 +73,7 @@ uint64_t fx_net_fetch(const uint8_t *method, uint64_t method_len, const uint8_t 
         *status = 0;
         NSString *why = nil;
         NSData *got = nil;
-        NSURL *to = [NSURL URLWithString:text_of(url, url_len) ?: @""];
+        NSURL *to = address(text_of(url, url_len) ?: @"");
         if (is_over) why = @"tang ends";
         else if (!to.host || !([to.scheme isEqual:@"https"] || [to.scheme isEqual:@"http"])) why = @"This is no address of the web";
         else {

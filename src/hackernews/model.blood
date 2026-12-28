@@ -1,0 +1,144 @@
+/// Stories and comments of Hacker News, and how its two servers write them. Pure.
+///
+/// The official API has the ranking but needs one request for each item. Algolia has all comments of a story in one, sorted
+/// by time. So the top comments are sorted by the `kids` of the official one, replies stay sorted by time.
+namespace tang.hackernews
+
+pub const FRONT: str = "https://hacker-news.firebaseio.com/v0/topstories.json"
+pub const FRONT_STORIES: u64 = 30
+const MOST_VISITED: u64 = 2_000
+
+pub fn item_api(id: i64) -> str { "https://hacker-news.firebaseio.com/v0/item/$id.json" }
+pub fn tree_api(id: i64) -> str { "https://hn.algolia.com/api/v1/items/$id" }
+pub fn item_page(id: i64) -> str { "https://news.ycombinator.com/item?id=$id" }
+
+/// How far back a search goes: the title and the days, 0 is any time.
+pub const FRAMES: [(str, i64); 6] = [("Any time", 0), ("Last week", 7), ("Last month", 30), ("Last 3 months", 91), ("Last 6 months", 182), ("Last year", 365)]
+
+@derive(Eq)
+pub struct Query { pub text: str, pub frame: u64 = 0 }
+/// " in the last week"
+pub fn Query.when(q: Query) -> str { if q.frame == 0 { "" } else { " in the ${std.text.lower(FRAMES[q.frame].0)}" } }
+pub fn Query.api(q: Query, wall: i64) -> str {
+    let since = if q.frame == 0 { "" } else { "&numericFilters=created_at_i%3E${wall - FRAMES[q.frame].1 * 86_400}" }
+    "https://hn.algolia.com/api/v1/search?query=${tang.browser.address.encoded(q.text)}&tags=story&hitsPerPage=50$since"
+}
+
+pub struct Story {
+    pub id: i64
+    pub title: str = ""
+    /// Empty for a question, which has only its text.
+    pub url: str = ""
+    pub author: str = ""
+    pub points: i64 = 0
+    pub time: i64 = 0
+    pub comments: i64 = 0
+    /// HTML
+    pub text: str = ""
+    /// The IDs of the top comments, the best first.
+    pub order: Vec<i64> = []
+}
+
+pub fn Story.page(s: Story) -> str { if s.url.is_empty() { item_page(s.id) } else { s.url.clone() } }
+pub fn Story.host(s: Story) -> str {
+    if s.url.is_empty() { return "" }
+    let host = tang.browser.address.host(s.url)
+    if host.starts_with("www.") { host[4..host.len()].clone() } else { host }
+}
+
+/// The comments are a flat list, each one before its replies.
+pub struct Comment {
+    pub id: i64
+    pub author: str
+    pub time: i64
+    pub depth: u64
+    /// How many are below it, they follow directly.
+    pub below: u64
+    pub doc: tang.mail.html.Doc
+}
+
+// What the servers send. The names are theirs.
+
+@derive(std.Json)
+priv struct Item { id: i64 = 0, title: Option<str> = .None, url: Option<str> = .None, by: Option<str> = .None, score: Option<i64> = .None, time: Option<i64> = .None, descendants: Option<i64> = .None, text: Option<str> = .None, kids: Vec<i64> = [] }
+@derive(std.Json)
+priv struct Node { id: i64 = 0, author: Option<str> = .None, created_at_i: Option<i64> = .None, text: Option<str> = .None, children: Vec<Node> = [] }
+@derive(std.Json)
+priv struct Hit { objectID: str = "", title: Option<str> = .None, url: Option<str> = .None, author: Option<str> = .None, points: Option<i64> = .None, num_comments: Option<i64> = .None, created_at_i: Option<i64> = .None, story_text: Option<str> = .None }
+@derive(std.Json)
+priv struct Hits { hits: Vec<Hit> = [] }
+
+pub fn ids_of(text: str) -> Option<Vec<i64>> { let all = std.json.decode<Vec<i64>>(text) catch { _ => return .None }; .Some(all) }
+
+/// None for a deleted one, which is `null`.
+pub fn story_of(text: str) -> Option<Story> {
+    let x = std.json.decode<Item>(text) catch { _ => return .None }
+    if x.id == 0 { return .None }
+    .Some(Story { id: x.id, title: x.title.clone() ?? "", url: x.url.clone() ?? "", author: x.by.clone() ?? "", points: x.score ?? 0, time: x.time ?? 0, comments: x.descendants ?? 0, text: x.text.clone() ?? "", order: x.kids.clone() })
+}
+
+pub fn found_of(text: str) -> Option<Vec<Story>> {
+    let all = std.json.decode<Hits>(text) catch { _ => return .None }
+    let out: Vec<Story> = []
+    for x in all.hits {
+        let id = std.text.parse_i64(x.objectID) catch { _ => continue }
+        out.push(Story { id, title: x.title.clone() ?? "", url: x.url.clone() ?? "", author: x.author.clone() ?? "", points: x.points ?? 0, time: x.created_at_i ?? 0, comments: x.num_comments ?? 0, text: x.story_text.clone() ?? "" })
+    }
+    .Some(out)
+}
+
+pub fn comments_of(text: str, order: Vec<i64>) -> Option<Vec<Comment>> {
+    let root = std.json.decode<Node>(text) catch { _ => return .None }
+    let ranks = std.Map.new<i64, u64>()
+    for k in 0..order.len() { ranks.insert(order[k], k) }
+    // Those without a rank are the last ones, in their order.
+    let top: Vec<(u64, u64)> = [(ranks.get_cloned(root.children[k].id) ?? order.len() + k, k) for k in 0..root.children.len()]
+    top.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => a.0.cmp(b.0) })
+    let out: Vec<Comment> = []
+    for (_, k) in top { add(mut out, root.children[k], 0) }
+    .Some(out)
+}
+
+/// A deleted one stays when it has replies.
+priv fn add(mut out: Vec<Comment>, n: Node, depth: u64) {
+    let at = out.len()
+    out.push(Comment { id: n.id, author: n.author.clone() ?? "", time: n.created_at_i ?? 0, depth, below: 0, doc: tang.mail.html.read(n.text.clone() ?? "") })
+    for c in n.children { add(mut out, c, depth + 1) }
+    out[at].below = out.len() - at - 1
+    if n.text is .None && out[at].below == 0 { let _ = out.pop() catch { _ => return } }
+}
+
+pub fn ago(time: i64, wall: i64) -> str {
+    let s = std.num.max(wall - time, 0)
+    if s < 60 { return "just now" }
+    let (n, unit) = if s < 3_600 { (s / 60, "minute") } else if s < 86_400 { (s / 3_600, "hour") } else if s < 86_400 * 30 { (s / 86_400, "day") } else if s < 86_400 * 365 { (s / (86_400 * 30), "month") } else { (s / (86_400 * 365), "year") }
+    "${many(n, unit)} ago"
+}
+
+pub fn many(n: i64, what: str) -> str { if n == 1 { "1 $what" } else if what == "story" { "$n stories" } else if what == "reply" { "$n replies" } else { "$n ${what}s" } }
+
+/// What is kept until the next start.
+pub struct Memory { pub visited: Vec<i64> = [], pub open: i64 = 0, pub story: i64 = 0, pub comment: i64 = 0, pub folded: Vec<i64> = [] }
+
+pub fn Memory.visit(mut m: Memory, id: i64) {
+    m.visited = [x for x in m.visited if x != id]
+    m.visited.push(id)
+    if m.visited.len() > MOST_VISITED { m.visited = [m.visited[k] for k in m.visited.len() - MOST_VISITED..m.visited.len()] }
+}
+
+pub fn Memory.written(m: Memory) -> str {
+    let line: str = "at ${m.open} ${m.story} ${m.comment}\n"
+    let folded = ["$x" for x in m.folded]
+    let visited = ["$x" for x in m.visited]
+    "${line}folded ${std.text.join(folded, " ")}\nvisited ${std.text.join(visited, " ")}\n"
+}
+
+pub fn Memory.of(lines: Vec<str>) -> Memory {
+    let m = Memory {}
+    for l in lines {
+        let ids: Vec<i64> = []
+        for w in l.split(" ") { ids.push(std.text.parse_i64(w) catch { _ => continue }) }
+        if l.starts_with("at ") && ids.len() == 3 { m.open = ids[0]; m.story = ids[1]; m.comment = ids[2] } else if l.starts_with("folded") { m.folded = move ids } else if l.starts_with("visited") { m.visited = move ids }
+    }
+    m
+}

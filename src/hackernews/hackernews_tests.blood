@@ -1,0 +1,88 @@
+namespace tang.hackernews
+
+priv const TREE: str = "{\"id\":1,\"children\":[{\"id\":10,\"author\":\"ann\",\"created_at_i\":50,\"text\":\"<p>one <a href='https://a.example/x'>link</a>\",\"children\":[{\"id\":11,\"author\":\"bob\",\"text\":\"two\",\"children\":[{\"id\":12,\"author\":\"cid\",\"text\":\"three\"}]},{\"id\":13,\"author\":null,\"text\":null,\"children\":[]}]},{\"id\":20,\"author\":\"dan\",\"text\":\"best\",\"children\":[]}],\"other\":[1]}"
+priv const AREA: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 900.0, h: 600.0 }
+
+priv fn opened() -> State {
+    let s = State.new()
+    s.wall = 1_000
+    s.memory.open = 1
+    s.look()
+    let _ = s.hear(.Comments { run: s.run, story: Story { id: 1, title: "A story", url: "https://www.b.example/y", author: "ann" }, comments: comments_of(TREE, [20, 10]) ?? [] })
+    let _ = s.tick(0.016, AREA)
+    s
+}
+priv fn press(mut s: State, text: str) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: AREA, time_ns: 0 }, AREA) }
+
+test "the best comment is first, a deleted one without replies is left out" {
+    let all = comments_of(TREE, [20, 10]) ?? []
+    assert [c.id for c in all] == [20, 10, 11, 12]
+    assert all[1].below == 2 && all[3].depth == 2 && all[1].doc.links == ["https://a.example/x"]
+    assert comments_of("<html>", []) is .None
+}
+
+test "stories of both servers" {
+    let x = story_of("{\"id\":5,\"title\":\"T\",\"by\":\"ann\",\"score\":3,\"time\":9,\"descendants\":2,\"kids\":[7,8],\"type\":\"story\"}") ?? Story { id: 0 }
+    assert x.order == [7, 8] && x.page() == "https://news.ycombinator.com/item?id=5"
+    assert story_of("null") is .None
+    let all = found_of("{\"hits\":[{\"objectID\":\"6\",\"title\":\"F\",\"url\":\"https://www.c.example/\",\"points\":null,\"num_comments\":4}]}") ?? []
+    assert all[0].id == 6 && all[0].comments == 4 && all[0].host() == "c.example"
+    assert Query { text: "a b", frame: 1 }.api(700_000).ends_with("query=a%20b&tags=story&hitsPerPage=50&numericFilters=created_at_i%3E95200")
+}
+
+test "the front page is there when all its stories are" {
+    let s = State.new()
+    s.wall = 1_000
+    s.look()
+    let _ = s.hear(.Ids { run: s.run, ids: [3, 4, 5] })
+    assert s.jobs.len() == 4
+    let _ = s.hear(.Item { run: s.run, rank: 2, story: .Some(Story { id: 5 }) })
+    let _ = s.hear(.Item { run: s.run, rank: 0, story: .Some(Story { id: 3 }) })
+    // Of an older loading.
+    let _ = s.hear(.Item { run: 0, rank: 1, story: .Some(Story { id: 9 }) })
+    assert s.is_loading && s.front.is_empty()
+    let _ = s.hear(.Item { run: s.run, rank: 1, story: .None })
+    assert !s.is_loading && [x.id for x in s.front] == [3, 5]
+}
+
+test "threads are folded and the selection goes on" {
+    let s = opened()
+    assert s.rows.len() == 4 && s.comment_at() == 0
+    let _ = press(mut s, "x")
+    assert s.memory.comment == 10 && s.memory.folded == [20]
+    s.memory.comment = 12
+    let _ = press(mut s, "h")
+    assert s.memory.comment == 11 && s.rows.len() == 4
+    let _ = press(mut s, "gg")
+    assert s.memory.comment == 10
+    let _ = press(mut s, "h")
+    // It is the last one on the top level, so it stays there.
+    assert s.memory.comment == 10 && s.rows.len() == 2
+    let _ = press(mut s, "n")
+    assert s.rows.len() == 4
+    let _ = press(mut s, "a")
+    assert s.rows.len() == 2
+    let _ = press(mut s, "a")
+    assert s.memory.folded.is_empty()
+}
+
+test "a link, the article and back" {
+    let s = opened()
+    assert press(mut s, "u")[0] == tang.frame.fail("This comment has no links")
+    assert press(mut s, "f")[0] == tang.frame.Ask.Page { url: "https://www.b.example/y" }
+    s.memory.comment = 10
+    assert press(mut s, "u")[0] == tang.frame.Ask.Page { url: "https://a.example/x" }
+    let _ = s.input(ui.InputEvent { kind: .Key { key: .Escape, repeat: false }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: AREA, time_ns: 0 }, AREA)
+    assert s.open is .None && s.memory.open == 0
+}
+
+test "what is kept is read again" {
+    let m = Memory { open: 4, story: 5, comment: 6, folded: [7], visited: [1, 2] }
+    m.visit(1)
+    let lines: Vec<str> = [l.clone() for l in m.written().split("\n")]
+    let n = Memory.of(lines)
+    assert n.open == 4 && n.comment == 6 && n.folded == [7] && n.visited == [2, 1]
+    assert ago(0, 7_200) == "2 hours ago" && ago(0, 60) == "1 minute ago"
+}
+
+test "each key is there once" { assert tang.keys.twice(FRONT_KEYS).is_empty() && tang.keys.twice(COMMENT_KEYS).is_empty() }

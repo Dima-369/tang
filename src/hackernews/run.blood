@@ -1,0 +1,68 @@
+/// The requests to Hacker News on threads, and the file with what was visited.
+namespace tang.hackernews
+
+/// The front page is one request for each story.
+const THREADS: u64 = 16
+
+pub linear struct Links { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done>, is_loaded: bool = false }
+
+pub fn Links.new() -> Links { Links { lane: tang.worker.Lane.new<Job>(), done: std.sync.Channel.unbounded<Done>() } }
+
+pub fn Links.stop(move l: Links) {
+    let Links { lane, done, .. } = move l
+    lane.stop()
+    std.sync.Channel.release(move done)
+}
+
+priv fn work(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { tang.net.Net } {
+    loop {
+        let job: Job = jobs.recv() catch { _ => return }
+        let done: Done = match job {
+            .Front { run } => {
+                let a = tang.net.get(FRONT)
+                if !a.is_ok() { .Failed { run, why: a.why() } } else if ids_of(a.text()) is .Some(ids) { .Ids { run, ids: ids.clone() } } else { .Failed { run, why: "Unexpected answer of Hacker News" } }
+            }
+            .Item { run, rank, id } => { let a = tang.net.get(item_api(id)); .Item { run, rank, story: if a.is_ok() { story_of(a.text()) } else { .None } } }
+            .Search { run, url } => {
+                let a = tang.net.get(url)
+                if !a.is_ok() { .Failed { run, why: a.why() } } else if found_of(a.text()) is .Some(stories) { .Found { run, stories: [x.clone() for x in stories] } } else { .Failed { run, why: "Unexpected answer of Hacker News" } }
+            }
+            .Comments { run, story } => comments(run, story)
+        }
+        if out.send(move done) is .Err(_) { return }
+    }
+}
+
+/// The story too, for the order of its comments and because a found or an old one is not complete.
+priv fn comments(run: u64, story: Story) -> Done needs { tang.net.Net } {
+    let one = tang.net.get(item_api(story.id))
+    if !one.is_ok() { return .Failed { run, why: one.why() } }
+    let .Some(now) = story_of(one.text()) else { return .Failed { run, why: "This story was deleted" } }
+    let a = tang.net.get(tree_api(story.id))
+    if !a.is_ok() { return .Failed { run, why: a.why() } }
+    let all = comments_of(a.text(), now.order)
+    match move all { .Some(x) => .Comments { run, story: move now, comments: move x }, .None => .Failed { run, why: "Unexpected answer of Hacker News" } }
+}
+
+/// In every round while the app is seen.
+pub fn Links.serve(mut l: Links, mut s: State, home: str, wall: i64, sh: ui.Window) -> (bool, Vec<tang.frame.Ask>) needs { std.sys.Threads, std.sys.Fs, tang.net.Net, tang.mac.Mac, ui.WindowHost } {
+    let asks: Vec<tang.frame.Ask> = []
+    let changed = s.wall / 60 != wall / 60
+    s.wall = wall
+    let file = "${tang.store.dir(home)}/hackernews"
+    if !l.is_loaded {
+        l.is_loaded = true
+        s.memory = Memory.of(tang.store.lines(file))
+        for _ in 0..THREADS { l.lane.add(std.sys.Thread.spawn(l.lane.ends(l.done, 0u8), { move e => work(e.jobs, e.done); e.close() })) }
+    }
+    while move l.done.try_recv() is .Ok(x) { asks.append_move(s.hear(move x)); changed = true }
+    s.look()
+    for job in move std.mem.replace(mut s.jobs, []) { l.lane.ask(move job); changed = true }
+    if !s.letters.is_empty() {
+        for x in std.mem.replace(mut s.letters, std.Set.new<u64>()).items() { tang.mail.run.measure(mut s.widths, sh, x) }
+        s.is_new = true
+        changed = true
+    }
+    if s.is_changed { s.is_changed = false; let _ = tang.store.save(file, s.memory.written()) }
+    (changed, asks)
+}

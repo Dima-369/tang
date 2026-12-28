@@ -1,0 +1,117 @@
+/// Draws Hacker News like Kotlin Explorer: the comments are tiles with a colored edge by their depth.
+namespace tang.hackernews
+
+const EDGES: [u32; 6] = [0x2B7FFF, 0x00BC7D, 0xFE9A00, 0x8E51FF, 0xFF2056, 0x00B8DB]
+const LINK: u32 = 0x51A2FF
+const META: ui.Font = ui.Font { size_pt: 13.0, face: tang.paint.TEXT }
+
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, _has_keys: bool, id: str) {
+    let at = s.column(area)
+    let middle = ui.Rect.new(area.x + 20.0, area.y + area.h * 0.4, area.w - 40.0, 20.0)
+    let center = ui.Font { size_pt: 14.0, face: tang.paint.TEXT, align: .Center }
+    let has_content = if s.open is .None { s.many_stories() > 0 && s.asked is .None } else { !s.rows.is_empty() }
+    if s.open is .Some(x) {
+        write_title(mut v, look, x, s.title_lines(), at.x + 6.0, area.y + 8.0, at.w - 12.0, false)
+        tang.paint.fill(mut v, look, ui.Rect.new(at.x, at.y - 2.0, at.w, 1.0), tang.paint.RIM)
+    } else if s.query is .Some(q) && s.asked is .None {
+        tang.paint.write(mut v, look, q.text, ui.Rect.new(at.x + RANK_W, area.y + 10.0, at.w - RANK_W - 260.0, 22.0), tang.paint.WHITE, tang.paint.TITLE)
+        tang.paint.write(mut v, look, "${many(s.found.len().to_i64(), "story")}${q.when()}", ui.Rect.new(at.x + at.w - 260.0, area.y + 12.0, 250.0, 20.0), tang.paint.DIM, ui.Font { size_pt: 13.0, face: tang.paint.TEXT, align: .Right })
+    }
+    if s.is_loading {
+        let bar = if has_content { ui.Rect.new(at.x, area.y + 2.0, at.w, 3.0) } else { ui.Rect.new(area.x + area.w / 2.0 - 130.0, middle.y + 28.0, 260.0, 4.0) }
+        tang.paint.fill(mut v, look, bar, tang.paint.UNFOCUSED, 2.0)
+        tang.paint.fill(mut v, look, ui.Rect.new(bar.x, bar.y, bar.w * s.done, bar.h), LINK, 2.0)
+        if !has_content { tang.paint.write(mut v, look, if s.asked is .Some(q) { "Searching for “${q.text}”${q.when()}" } else if s.open is .None && s.memory.open == 0 { "Loading the stories" } else { "Loading the comments" }, middle, tang.paint.DIM, center) }
+    } else if !s.error.is_empty() && !has_content { tang.paint.write(mut v, look, "${s.error}, + loads it again", middle, 0xFF6467, center) }
+    if s.open is .None && !has_content { return }
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.x + at.w + 4.0, at.y, 6.0, at.h), s.tall, s.list.y))
+    tang.paint.cut(mut v, "${id}list", at) { mut v => if s.open is .Some(x) { draw_comments(mut v, look, s, x, at) } else { draw_stories(mut v, look, s, at) } }
+}
+
+/// The host behind the title is weaker.
+priv fn write_title(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: Story, lines: Vec<str>, left: f32, top: f32, w: f32, is_faded: bool) {
+    let font = tang.mail.layout.FONTS[tang.mail.layout.SUBTITLE.to_u64()]
+    let mark = "(${x.host()})"
+    for k in 0..lines.len() {
+        let l = lines[k]
+        let y = top + k.to_f32() * LINE
+        let is_last = k + 1 == lines.len() && !x.url.is_empty() && l.ends_with(mark)
+        let text = if is_last { l[0..l.len() - mark.len()].clone() } else { l.clone() }
+        tang.paint.write(mut v, look, text, ui.Rect.new(left, y, w, LINE), if is_faded { tang.paint.WEAK } else { tang.paint.WHITE }, font)
+        if is_last { tang.paint.write(mut v, look, mark, ui.Rect.new(left + v.measure_text(text, font), y + 1.0, w, LINE), if is_faded { tang.paint.RIM } else { tang.paint.WEAK }, ui.Font { size_pt: 14.0, face: tang.paint.TEXT }) }
+    }
+}
+
+priv fn draw_stories(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: ui.Rect) {
+    let picked = s.story_at()
+    for i in 0..std.num.min(s.tops.len(), s.many_stories()) {
+        let y = s.tops[i] - s.list.y
+        let h = s.row_h(i)
+        if y > at.h || y + h < 0.0 { continue }
+        let x = s.story(i)
+        if i == picked { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, at.w, h), tang.paint.SELECTED, 5.0) }
+        let is_old = s.memory.visited.contains(x.id) && i != picked
+        tang.paint.write(mut v, look, "${i + 1}", ui.Rect.new(0.0, y + 6.0, RANK_W, 28.0), if is_old { tang.paint.RIM } else { tang.paint.DIM }, ui.Font { size_pt: 21.0, face: ui.FACE_REGULAR, align: .Center })
+        write_title(mut v, look, x, s.titles[i], RANK_W, y + 7.0, at.w - RANK_W - 8.0, is_old)
+        let meta = many(x.comments, "comment")
+        if !(s.query is .None) { meta = "$meta  ·  ${many(x.points, "point")}  ·  ${ago(x.time, s.wall)}" }
+        tang.paint.write(mut v, look, meta, ui.Rect.new(RANK_W, y + h - 26.0, at.w - RANK_W, 18.0), if is_old { tang.paint.WEAK } else { tang.paint.DIM }, META)
+    }
+}
+
+/// A text of HTML, a line which quotes begins with >.
+priv fn write_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, page: tang.mail.layout.Page, left: f32, top: f32, h: f32) {
+    let is_quote = false
+    let before: f32 = -100.0
+    for r in page.rows {
+        // A gap begins a new paragraph.
+        if r.y > before + 1.0 { is_quote = !r.pieces.is_empty() && r.pieces[0].text.trim().starts_with(">") }
+        before = r.y + r.h
+        let y = top + r.y
+        if y > h || y + r.h < 0.0 { continue }
+        if r.has_dot && !r.pieces.is_empty() { tang.paint.write(mut v, look, "•", ui.Rect.new(left + r.pieces[0].x - 14.0, y, 14.0, r.h), tang.paint.INK, tang.paint.NAME) }
+        for p in r.pieces { tang.paint.write(mut v, look, p.text, ui.Rect.new(left + p.x, y, p.w + 6.0, r.h), if p.link > 0 { LINK } else if is_quote || r.quote > 0 { tang.paint.DIM } else { tang.paint.INK }, tang.mail.layout.FONTS[p.font.to_u64()]) }
+    }
+}
+
+priv fn draw_comments(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, x: Story, at: ui.Rect) {
+    let dy = -s.list.y
+    if x.title.is_empty() { return }
+    tang.paint.write(mut v, look, "${many(x.comments, "comment")}  ·  ${many(x.points, "point")}  ·  ${x.author}  ·  ${ago(x.time, s.wall)}", ui.Rect.new(6.0, dy + 6.0, at.w - 12.0, 18.0), tang.paint.DIM, META)
+    write_page(mut v, look, s.text, 6.0, dy + 30.0, at.h)
+    let picked = s.comment_at()
+    let starter = ""
+    for k in 0..s.rows.len() {
+        let c = s.comments[s.rows[k]]
+        if c.depth == 0 { starter = c.author.clone() }
+        let y = s.tops[k] + dy
+        let h = s.row_h(k)
+        if y > at.h { break }
+        if y + h < 0.0 { continue }
+        let left = c.depth.to_f32() * INDENT
+        let w = s.comment_w(c.depth)
+        let color = EDGES[c.depth % EDGES.len()]
+        let tile = ui.Rect.new(left, y, w, h)
+        let _ = v.paint_rect(ui.PaintRect { at: tile, fill: ui.Color.from_rgb(color, 0.6), radius: 8.0 })
+        tang.paint.fill(mut v, look, ui.Rect.new(left + 3.0, y, w - 3.0, h), if k == picked { 0x283149 } else if c.depth == 0 { 0x2E2E2E } else { 0x2A2A2C }, 6.0)
+        if c.depth > 0 { let _ = v.paint_text("${c.depth + 1}", ui.PaintText { at: ui.Rect.new(left + w - 30.0, y + 3.0, 24.0, 16.0), color: ui.Color.from_rgb(color, 0.9), font: ui.Font { size_pt: 12.0, face: tang.paint.TEXT, align: .Right } }) }
+        let foot = y + h - FOOT - 5.0
+        if s.is_folded(c.id) {
+            tang.paint.write(mut v, look, if c.below == 0 { "▸ collapsed" } else { "▸ ${many(c.below.to_i64(), "reply")} hidden" }, ui.Rect.new(left + PAD, y + 6.0, 300.0, 18.0), tang.paint.WEAK, META)
+        } else { write_page(mut v, look, s.pages[s.rows[k]], left + PAD, y + 7.0, at.h) }
+        // From the right: the time, OP, the author.
+        let small = ui.Font { size_pt: 12.0, face: tang.paint.TEXT }
+        let right = left + w - PAD - (if s.is_folded(c.id) && c.depth > 0 { DEPTH_W } else { 0.0 })
+        let when = ago(c.time, s.wall)
+        right -= v.measure_text(when, small)
+        tang.paint.write(mut v, look, when, ui.Rect.new(right, foot, 200.0, FOOT), tang.paint.WEAK, small)
+        let bold = ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD }
+        right -= 8.0
+        if !c.author.is_empty() && c.author == x.author { right -= v.measure_text("OP", bold); tang.paint.write(mut v, look, "OP", ui.Rect.new(right, foot, 40.0, FOOT), tang.paint.ORANGE, bold); right -= 5.0 }
+        let is_starter = !c.author.is_empty() && c.author == starter
+        let name = if c.author.is_empty() { "[deleted]" } else { c.author.clone() }
+        let font = if is_starter { bold } else { small }
+        right -= v.measure_text(name, font)
+        tang.paint.write(mut v, look, name, ui.Rect.new(right, foot, 200.0, FOOT), if is_starter { LINK } else { tang.paint.DIM }, font)
+    }
+}

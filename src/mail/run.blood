@@ -52,7 +52,7 @@ pub fn serve(mut l: Links, mut s: tang.mail.State, email: tang.settings.Email, m
             s.icons.push(if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() })
         }
         for font in [tang.mail.layout.PLAIN, tang.mail.layout.BOLD, tang.mail.layout.TITLE] {
-            for c in 32u32..256 { measure(mut s, sh, tang.mail.layout.letter(font, c)) }
+            for c in 32u32..256 { measure(mut s.widths, sh, tang.mail.layout.letter(font, c)) }
         }
         changed = true
     }
@@ -76,7 +76,7 @@ pub fn serve(mut l: Links, mut s: tang.mail.State, email: tang.settings.Email, m
         changed = true
     }
     if !s.letters.is_empty() {
-        for x in std.mem.replace(mut s.letters, std.Set.new<u64>()).items() { measure(mut s, sh, x) }
+        for x in std.mem.replace(mut s.letters, std.Set.new<u64>()).items() { measure(mut s.widths, sh, x) }
         if s.needs_sheet { let _ = s.lay_out() }
         changed = true
     }
@@ -92,12 +92,13 @@ pub fn serve(mut l: Links, mut s: tang.mail.State, email: tang.settings.Email, m
     (changed, asks)
 }
 
-priv fn measure(mut s: tang.mail.State, sh: ui.Window, x: u64) needs { ui.WindowHost } {
+/// The width of one letter of a font.
+fn measure(mut widths: tang.mail.layout.Widths, sh: ui.Window, x: u64) needs { ui.WindowHost } {
     let (font, c) = tang.mail.layout.font_and_char(x)
     let f = tang.mail.layout.FONTS[font.to_u64()]
     let one = ""
     std.text.push_scalar(mut one, c)
     // Alone a space may have no width, and most letters are a bit narrower beside others.
     let w = (sh.measure_text("n$one${one}n", f.size_pt, f.face, "") - sh.measure_text("nn", f.size_pt, f.face, "")) / 2.0
-    s.widths.put(font, c, std.f32.max(w, 0.0))
+    widths.put(font, c, std.f32.max(w, 0.0))
 }

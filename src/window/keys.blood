@@ -50,11 +50,11 @@ fn is_window_key(key: ui.KeyIn, mods: ui.Mods) -> bool { !(find_key(WINDOW, key,
 
 @derive(Copy, Eq)
 enum AfterSpace {
-    Notices, Residence, Agents, Chess, Mail, Clipboard, Processes, Git, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Missing
+    Notices, Residence, HackerNews, Agents, Chess, Mail, Clipboard, Processes, Git, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Missing
 }
 
 /// They switch the app.
-const APPS: [tang.keys.Key<AfterSpace>; 8] = [
+const APPS: [tang.keys.Key<AfterSpace>; 9] = [
     tang.keys.Key { on: "␣ a", text: "Switch to Agents App, terminals of projects with their uncommitted changes", does: .Agents },
     tang.keys.Key { on: "␣ k", text: "Switch to Chess App", does: .Chess },
     tang.keys.Key { on: "␣ t e", text: "Switch to Email App", does: .Mail },
@@ -63,9 +63,10 @@ const APPS: [tang.keys.Key<AfterSpace>; 8] = [
     tang.keys.Key { on: "␣ t o", text: "Switch to Process List, what runs in the background", does: .Processes },
     tang.keys.Key { on: "␣ h e", text: "Switch to Notifications App, the last 100", does: .Notices },
     tang.keys.Key { on: "␣ t y", text: "Switch to Residence Tracker App, days in each country", does: .Residence },
+    tang.keys.Key { on: "␣ y", text: "Switch to Hacker News App", does: .HackerNews },
 ]
 
-const LEADER: [tang.keys.Key<AfterSpace>; 33] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 32] = [
     tang.keys.Key { on: "␣ -", text: "Open audio player dialog", does: .Sound },
     tang.keys.Key { on: "␣ b", text: "Scroll to bottom", does: .Bottom },
     tang.keys.Key { on: "␣ c", text: "Git operations: commit and push, pull or push", does: .Git },
@@ -87,7 +88,6 @@ const LEADER: [tang.keys.Key<AfterSpace>; 33] = [
     tang.keys.Key { on: "␣ w n", text: "Toggle dark mode, until the next sunrise or sunset", does: .Look },
     tang.keys.Key { on: "␣ w w", text: "Dismiss all visible notifications", does: .Hush },
     // Apps of Kotlin Explorer.
-    tang.keys.Key { on: "␣ y", text: "", does: .Missing },
     tang.keys.Key { on: "␣ p", text: "", does: .Missing },
     tang.keys.Key { on: "␣ f", text: "Open the last web site, there o or ⎋ picks another one", does: .Sites },
     tang.keys.Key { on: "␣ r", text: "", does: .Missing },
@@ -124,6 +124,7 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         .Clips => s.open_clips()
         .Processes => s.switch_to(.Processes)
         .Residence => s.switch_to(.Residence)
+        .HackerNews => s.switch_to(.HackerNews)
         .Notices => { s.apps.notices.open(); s.switch_to(.Notices) }
         .Clipboard => s.apps.editor.open_copy("")
         .Restart => if s.is_building { s.say("The restart is already being built", true) } else if s.root.is_empty() { s.say("Start it with dekit in its repository to restart it here", true) } else { s.open(.Restart) }

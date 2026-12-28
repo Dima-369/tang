@@ -25,20 +25,11 @@ pub fn Answer.text(a: Answer) -> str { std.text.from_utf8_lossy(a.data) }
 /// For the user, without the address, it may have a key in it.
 pub fn Answer.why(a: Answer) -> str { if a.status == 0 { a.error.clone() } else { "HTTP ${a.status}" } }
 
-/// In a test all servers are one of this computer: with TANG_NET=http://127.0.0.1:8000 the address https://a.org/b is
-/// http://127.0.0.1:8000/a.org/b.
-priv fn address(url: str) -> str needs { std.sys.Env } {
-    let .Some(base) = std.sys.Env.var("TANG_NET") else { return url.clone() }
-    let at = std.text.find(url, "://") catch { _ => return url.clone() }
-    "$base/${url[at + 3..url.len()]}"
-}
-
-pub fn fetch(r: Request) -> Answer needs { Net, std.sys.Env } {
-    let url = address(r.url)
+pub fn fetch(r: Request) -> Answer needs { Net } {
     let headers = std.text.join(r.headers, "\n")
     let status: u32 = 0
     let size: u64 = 0
-    let handle = Net.fetch(r.method[0..r.method.len()], url[0..url.len()], headers[0..headers.len()], r.body[0..r.body.len()], r.seconds, r.most, mut status, mut size)
+    let handle = Net.fetch(r.method[0..r.method.len()], r.url[0..r.url.len()], headers[0..headers.len()], r.body[0..r.body.len()], r.seconds, r.most, mut status, mut size)
     let data: Vec<u8> = Vec.filled(size, 0u8)
     {
         let out: [u8] = data.slice_mut(0, data.len())
@@ -47,4 +38,4 @@ pub fn fetch(r: Request) -> Answer needs { Net, std.sys.Env } {
     if status == 0 { Answer { status, data: [], error: std.text.from_utf8_lossy(data) } } else { Answer { status, data: move data } }
 }
 
-pub fn get(url: str) -> Answer needs { Net, std.sys.Env } { fetch(Request { url: url.clone() }) }
+pub fn get(url: str) -> Answer needs { Net } { fetch(Request { url: url.clone() }) }
