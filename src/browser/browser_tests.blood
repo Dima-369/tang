@@ -99,3 +99,18 @@ test "an arrow scrolls until it is let go, and cmd c asks for the selected text"
     let _ = s.input(ev, area)
     assert s.wishes == [Wish.Script { js: "String(getSelection())", what: .Selected }]
 }
+
+test "the tab below the mouse has an x, a click on it closes only this one" {
+    let s = State.new()
+    s.open("https://a.example")
+    s.open("https://b.example")
+    let side = s.places(AREA).side
+    let at = mouse(.Move, side.x + 40.0, side.y + EDGE + 4.0)
+    let _ = s.input(at, AREA)
+    assert s.over == .Some(0) && s.at == 1
+    let _ = s.input(mouse(.Down { clicks: 1, button: .Left }, side.x + side.w - EDGE - 10.0, side.y + EDGE + 4.0), AREA)
+    assert s.tabs.len() == 1 && s.tabs[0].url == "https://b.example" && s.over == .Some(0)
+    let _ = s.input(mouse(.Move, side.x + side.w + 50.0, side.y + 4.0), AREA)
+    assert s.over is .None
+}
+priv fn mouse(kind: ui.InputKind, x: f32, y: f32) -> ui.InputEvent { ui.InputEvent { kind: kind.clone(), x, y, rect: AREA, mods: ui.Mods {}, time_ns: 0 } }

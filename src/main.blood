@@ -153,6 +153,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .Find { job } => finder.ask(job.clone())
                 .Transfer { sources, target, is_copy, overwrites } => transfer(mut d.app, sources, target, is_copy, overwrites, mut moving)
                 .Recent { use } => open_recent(mut d.app, use)
+                .PasteField => d.app.paste_field(sh.clipboard_read() ?? "")
                 .PasteLine => {
                     let text = (sh.clipboard_read() ?? "").trim().replace("\n", " ")
                     if !text.is_empty() { d.app.dialog_letter(text) }
@@ -305,6 +306,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         }
         if live.serve(d.app.home, now) is .Some(error) { d.app.say(error, true) }
         let settings = live.now
+        if d.app.sites != settings.sites { d.app.sites = settings.sites.clone() }
         // Nobody wants the icons of a test in his menu bar.
         if !start.is_test { changed = tray.serve(mut d.app, settings.has_menu_bar) || changed }
         if settings.has_menu_bar { d.app.apps.mail.is_open = true }

@@ -110,6 +110,8 @@ static void darken(FxWeb *w) {
 @end
 
 @implementation FxWebGuide
+- (void)mouseEntered:(NSEvent *)e { push(FX_WEB_OVER, [e.trackingArea.userInfo[@"tab"] unsignedIntValue], 0, 0, nil); }
+- (void)mouseExited:(NSEvent *)e { (void)e; }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)o change:(NSDictionary *)c context:(void *)context {
     (void)c, (void)context;
     FxWeb *w = o;
@@ -201,6 +203,7 @@ uint32_t fx_web_open(void) {
         w.allowsMagnification = YES;
         if (@available(macOS 13.3, *)) w.inspectable = YES;
         for (NSString *path in @[ @"URL", @"title" ]) [w addObserver:guide forKeyPath:path options:0 context:NULL];
+        [w addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect owner:guide userInfo:@{ @"tab" : @(w.tab) }]];
         // Blood's view for overlays comes later or is already there, it has to stay above.
         NSView *above = nil;
         for (NSView *v in window.contentView.subviews) if ([v.className containsString:@"Overlay"]) above = v;

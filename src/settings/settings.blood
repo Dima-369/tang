@@ -16,7 +16,11 @@ pub struct Email {
     pub folders: Vec<EmailFolder> = []
 }
 pub struct Agents { pub projects: Vec<str> = [], pub command: str = "claude" }
+/// A site for Space F.
+@derive(Eq)
+pub struct Site { pub key: str, pub name: str, pub url: str, pub group: str = "" }
 pub struct Settings {
+    pub sites: Vec<Site> = []
     pub email: Email = Email {}
     pub agents: Agents = Agents {}
     pub engine: str = "/opt/homebrew/bin/stockfish"
@@ -60,6 +64,7 @@ fn Reader.close(mut r: Reader) {
     let .Some(t) = r.doc.get_table(r.table) else { return }
     let known = keys_of(r.table)
     if r.table == "email" { known.push("folder") }
+    if r.table == "browser" { known.push("site") }
     if t is .Table(entries) {
         for e in entries { if !known.contains(e.key) { r.fault(e.key, "${e.key} is unknown, there is ${std.text.join(known, ", ")}") } }
     }
@@ -203,6 +208,22 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     s.tab_width = r.whole("tab_width").to_u64()
     s.has_smooth_cursor = r.flag("smooth_cursor")
     r.close()
+    r.open("browser")
+    let sites = r.tables("site")
+    r.close()
+    for t in sites {
+        let nth = s.sites.len() + 1
+        let one = Reader { source: source.clone(), nth, doc: .Table { entries: [toml.Entry { key: "browser.site", value: t.clone() }] } }
+        one.open("browser.site")
+        let site = Site { key: one.text("key"), name: one.text("name"), url: one.text("url"), group: one.text("group") }
+        if std.text.char_count(site.key) != 1 || site.key == "?" { one.fault("key", "key must be one letter or digit") }
+        for x in s.sites { if x.key == site.key { one.fault("key", "This key has another site already") } }
+        if !site.url.starts_with("https://") && !site.url.starts_with("http://") { one.fault("url", "url must begin with https:// or http://") }
+        if site.name.is_empty() { site.name = site.url.clone() }
+        s.sites.push(site)
+        one.close()
+        for f in one.faults { r.faults.push(Fault { line: f.line, text: "${f.text} in [[browser.site]] $nth" }) }
+    }
     r.open("api_keys")
     s.deepl = r.text("deepl")
     // Their names are free.

@@ -41,6 +41,28 @@ pub fn State.type_in(mut s: State, text: str) -> Vec<tang.frame.Ask> {
     []
 }
 
+/// The one with the cursor.
+fn State.field(s: State) -> Option<tang.app.Line> {
+    if !(s.hints is .Off) { return .None }
+    match s.dialog {
+        .Choose { .. } => .Some(s.pick.clone())
+        .Write => if s.letter.is_sending { .None } else { .Some((match s.letter.field { 0 => s.letter.to, 1 => s.letter.cc, 2 => s.letter.subject, _ => s.letter.text }).clone()) }
+        .Confirm { .. } => .None
+        .Nothing => if s.is_searching { .Some(s.search.clone()) } else { .None }
+    }
+}
+
+fn State.put_field(mut s: State, line: tang.app.Line, is_new: bool) {
+    match s.dialog {
+        .Choose { .. } => { s.pick = line.clone(); if is_new { s.filter_choices() } }
+        .Write => {
+            match s.letter.field { 0 => s.letter.to = line.clone(), 1 => s.letter.cc = line.clone(), 2 => s.letter.subject = line.clone(), _ => s.letter.text = line.clone() }
+            s.letter.is_changed = s.letter.is_changed || is_new
+        }
+        _ => { s.search = line.clone(); if is_new { s.searched() } }
+    }
+}
+
 fn State.searched(mut s: State) {
     s.at = 0
     s.filter([])
@@ -51,6 +73,10 @@ fn State.searched(mut s: State) {
 /// The one place where a field gets its keys, so another editor can be put here.
 fn edit(mut l: tang.app.Line, key: ui.KeyIn, mods: ui.Mods, has_lines: bool) {
     if !has_lines { l.key(key, mods); return }
+    if l.is_all {
+        if key is .Backspace || key is .Left || key is .Right || key is .Home || key is .End { l.key(key, ui.Mods {}); return }
+        if key is .Up || key is .Down { l.is_all = false }
+    }
     let begin = line_start(l.text, l.at)
     match key {
         .Enter => l.type_in("\n")

@@ -1,0 +1,18 @@
+namespace tang.app
+
+test "space f opens a site in a tab of its own, the next time that tab is shown" {
+    let s = App.new("/home", "/tmp", "")
+    s.leader_key("", "f")
+    assert s.top.dialog is .Nothing && s.notes[0].is_error
+    s.sites = [tang.settings.Site { key: "h", name: "News", url: "https://a.example/new" }, tang.settings.Site { key: "b", name: "Boats", url: "https://b.example", group: "Sea" }]
+    assert s.site_rows() == [("h", "News"), ("", "Sea"), ("b", "Boats")]
+    for key in ["h", "b", "h"] {
+        s.leader_key("", "f")
+        assert s.top.dialog is .Sites
+        s.dialog_letter("x")
+        assert s.top.dialog is .Sites
+        s.dialog_letter(key)
+        assert s.top.dialog is .Nothing && s.program() == .Browser
+    }
+    assert s.apps.browser.tabs.len() == 2 && s.apps.browser.tabs[s.apps.browser.at].name == "News"
+}

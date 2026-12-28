@@ -1,0 +1,45 @@
+/// Cmd A, C, X and V in the field which has the cursor, in dialogs and in the apps.
+namespace tang.app
+
+fn App.line_with_keys(s: App) -> Option<Line> {
+    if s.page_on_top() || !(s.leader is .Off) { return .None }
+    if !(s.top.dialog is .Nothing) { return if s.top.has_field() && !(s.top.dialog is .Names { .. }) { .Some(s.top.line.clone()) } else { Option<Line>.None } }
+    let k = s.shown(s.active)
+    if s.in_file_list() { return if s.apps.files.all[k].files.is_searching { .Some(s.apps.files.all[k].files.search.clone()) } else { Option<Line>.None } }
+    if s.has_app(s.active) { s.apps.line(s.program()) } else { .None }
+}
+
+/// `is_new` when the text is another one, so what depends on it is looked for again.
+fn App.put_line(mut s: App, line: Line, is_new: bool) {
+    if !(s.top.dialog is .Nothing) {
+        s.top.line = line.clone()
+        if is_new { s.line_changed() }
+    } else if s.in_file_list() {
+        let k = s.shown(s.active)
+        s.apps.files.all[k].files.search = line.clone()
+        if is_new { s.apps.files.searched(k) }
+    } else { let p = s.program(); s.apps.put_line(p, line, is_new) }
+}
+
+/// True when the key was for the field. Cmd C and Cmd X need something selected, without it they have the meaning of the dialog.
+fn App.field_key(mut s: App, ev: ui.InputEvent) -> bool {
+    let .Key { key, .. } = ev.kind else { return false }
+    if !ev.mods.cmd || ev.mods.shift || ev.mods.ctrl || ev.mods.opt { return false }
+    let .Some(line) = s.line_with_keys() else { return false }
+    match std.text.lower(letter_of(key)) {
+        "a" => { line.select_all(); s.put_line(line, false) }
+        "c" => { let .Some(text) = line.copied(false) else { return false }; s.wishes.push(.Copy { text }) }
+        "x" => { let .Some(text) = line.copied(true) else { return false }; s.wishes.push(.Copy { text }); s.put_line(line, true) }
+        // The others have their own.
+        "v" if s.top.dialog is .Nothing && (s.in_file_list() || s.program() == .Browser) => s.wishes.push(.PasteField)
+        _ => return false
+    }
+    true
+}
+
+/// The clipboard, in one line.
+pub fn App.paste_field(mut s: App, text: str) {
+    let .Some(line) = s.line_with_keys() else { return }
+    line.type_in(text.trim().replace("\n", " "))
+    s.put_line(line, true)
+}

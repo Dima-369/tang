@@ -1,19 +1,28 @@
 /// One line of text with a cursor, for all fields.
 namespace tang.app
 
-/// One line of text with a cursor.
+/// One line of text with a cursor, or with all of it selected.
 @derive(Eq)
-pub struct Line { pub text: str = "", pub at: u64 = 0 }
+pub struct Line { pub text: str = "", pub at: u64 = 0, pub is_all: bool = false }
 
 pub fn Line.of(text: str) -> Line { Line { text: text.clone(), at: text.len() } }
 
 pub fn Line.type_in(mut l: Line, text: str) {
+    if l.is_all { l = Line {} }
     l.text = "${l.text[0..l.at]}$text${l.text[l.at..l.text.len()]}"
     l.at += text.len()
 }
 
 pub fn Line.key(mut l: Line, key: ui.KeyIn, mods: ui.Mods) {
     let n = l.text.len()
+    if l.is_all {
+        match key {
+            .Backspace => { l = Line {}; return }
+            .Left | .Home => { l.is_all = false; l.at = 0; return }
+            .Right | .End => { l.is_all = false; l.at = n; return }
+            _ => {}
+        }
+    }
     let before = if l.at == 0 || mods.cmd { 0 } else { std.text.floor_char_boundary(l.text, l.at - 1) }
     match key {
         .Space => l.type_in(" ")
@@ -32,4 +41,14 @@ pub fn Line.key(mut l: Line, key: ui.KeyIn, mods: ui.Mods) {
         }
         _ => {}
     }
+}
+
+pub fn Line.select_all(mut l: Line) { l.is_all = !l.text.is_empty() }
+
+/// The selected text for the clipboard, `cuts` takes it away. None when nothing is selected.
+pub fn Line.copied(mut l: Line, cuts: bool) -> Option<str> {
+    if !l.is_all { return .None }
+    let text = l.text.clone()
+    if cuts { l = Line {} }
+    .Some(text)
 }

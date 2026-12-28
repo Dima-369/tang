@@ -80,6 +80,7 @@ Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an e
 | `e` | Size of a file, a directory or all marked ones |
 | `2` | One more pane, up to four |
 | `=` | The browser |
+| `Space F` | A web site of yours, they are `[[browser.site]]` in the settings |
 | `Space K` | Chess |
 | `I` | Jump to a file by its path |
 | `Space T G` / `Space W F` | Find files / lines with all of the words |

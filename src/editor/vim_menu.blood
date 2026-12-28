@@ -75,6 +75,9 @@ fn Vim.menu_key(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
             if m.at < m.shown.len() { let i = m.shown[m.at]; v.take_row(m.kind, i, m.rows[i].0.clone(), m.rows[i].1.clone()) }
             return
         }
+        .Char { ch } if mods.cmd && ch == 'a' => m.line.select_all()
+        .Char { ch } if mods.cmd && ch == 'v' => v.wants.push(.Paste)
+        .Char { ch } if mods.cmd && (ch == 'c' || ch == 'x') => if m.line.copied(ch == 'x') is .Some(text) { v.wants.push(.Copy { text, is_quiet: true }); m.filter() }
         _ => {
             let before = m.line.text.clone()
             m.line.key(key, mods)

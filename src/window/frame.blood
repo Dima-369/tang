@@ -77,6 +77,27 @@ pub fn Apps.leader(mut a: Apps, p: tang.app.Program, keys: str) -> Option<Vec<As
     if p == .Agents && a.agents.leader(keys) { .Some(std.mem.replace(mut a.agents.asks, [])) } else { .None }
 }
 
+/// The field of the app which has the cursor.
+pub fn Apps.line(a: Apps, p: tang.app.Program) -> Option<tang.app.Line> {
+    match p {
+        .Chess => if a.chess.dialog == .Save || a.chess.dialog == .Load { .Some(a.chess.line.clone()) } else { .None }
+        .Mail => a.mail.field()
+        .Agents => if a.agents.dialog is .Nothing || a.agents.dialog is .Confirm { .. } { .None } else { .Some(a.agents.line.clone()) }
+        .Browser => if a.browser.dialog is .Nothing { .None } else { .Some(a.browser.line.clone()) }
+        _ => .None
+    }
+}
+
+pub fn Apps.put_line(mut a: Apps, p: tang.app.Program, line: tang.app.Line, is_new: bool) {
+    match p {
+        .Chess => { a.chess.line = line.clone(); if is_new { a.chess.filter_saved() } }
+        .Mail => a.mail.put_field(line, is_new)
+        .Agents => { a.agents.line = line.clone(); if is_new && a.agents.dialog is .Pick { .. } { a.agents.filter() } }
+        .Browser => { a.browser.line = line.clone(); if is_new { a.browser.typed() } }
+        _ => {}
+    }
+}
+
 /// The question which is open in the app: its text and its box.
 priv fn Apps.question(a: Apps, p: tang.app.Program, area: ui.Rect) -> Option<(str, ui.Rect)> {
     match p {

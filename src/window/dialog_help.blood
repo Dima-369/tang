@@ -15,6 +15,8 @@ const EDITORS: [(str, str); 3] = [("a", "Affinity"), ("p", "Pixelmator Pro"), ("
 pub struct Box {
     pub title: str
     pub sub: str = ""
+    /// Instead of `sub`.
+    pub field: Option<Line> = .None
     /// Between the title and the rows.
     pub lines: Vec<str> = []
     /// A key and its text, or only a text in a list.
@@ -25,6 +27,7 @@ pub struct Box {
 fn git_rows() -> Vec<(str, str)> { [("c", "Commit and push"), ("l", "Pull"), ("p", "Push")] }
 
 fn message(title: str, sub: str, lines: Vec<str>, button: str) -> Box { Box { title: title.clone(), sub: sub.clone(), rows: [("", l.clone()) for l in lines], button: button.clone() } }
+fn question(title: str, line: Line, button: str) -> Box { Box { title: title.clone(), field: .Some(line.clone()), button: button.clone() } }
 
 /// The small box of the open dialog. None when it has another form.
 pub fn App.message_box(s: App) -> Option<Box> {
@@ -38,17 +41,18 @@ pub fn App.message_box(s: App) -> Option<Box> {
         .Git { dir, status } => .Some(Box { title: "git: ${s.short(dir)}", lines: status.clone(), rows: git_rows() })
         .Menu => { let f = s.apps.files.all[s.shown(s.active)].files; .Some(Box { title: if f.path().is_empty() { s.short(f.dir) } else { s.short(f.path()) }, rows: f.menu_rows() }) }
         .OpenWith { .. } => .Some(Box { title: "Open in image editor", rows: [(k.clone(), n.clone()) for (k, n) in EDITORS] })
-        .MarkKind => .Some(message("Mark files by extension", tang.paint.with_cursor(s.top.line), [], "Mark"))
+        .Sites => .Some(Box { title: "Open web site", rows: s.site_rows() })
+        .MarkKind => .Some(question("Mark files by extension", s.top.line, "Mark"))
         .Changes { renames, trashes, .. } => {
             let lines: Vec<str> = ["Trash:  \"$n\"" for n in trashes]
             for (a, b) in renames { lines.push("Rename:  \"$a\"  →  \"$b\"") }
             .Some(message(if lines.len() == 1 { "Confirm 1 file change" } else { "Confirm ${lines.len()} file changes" }, "The following changes will be applied:", lines, "Apply"))
         }
-        .PageNumber { count } => .Some(message("Select page (1 to $count)", tang.paint.with_cursor(s.top.line), [], "Select"))
+        .PageNumber { count } => .Some(question("Select page (1 to $count)", s.top.line, "Select"))
         .MiniHelp { title, rows } => .Some(Box { title: title.clone(), rows: rows.clone() })
-        .Rename { .. } => .Some(message("Rename", tang.paint.with_cursor(s.top.line), [], "Rename"))
-        .Create { dir } => .Some(message("New file in ${s.short(dir)} (end with / for a directory)", tang.paint.with_cursor(s.top.line), [], "Create"))
-        .Filter { is_name } => .Some(message(filter_title(is_name), tang.paint.with_cursor(s.top.line), [], "Filter"))
+        .Rename { .. } => .Some(question("Rename", s.top.line, "Rename"))
+        .Create { dir } => .Some(question("New file in ${s.short(dir)} (end with / for a directory)", s.top.line, "Create"))
+        .Filter { is_name } => .Some(question(filter_title(is_name), s.top.line, "Filter"))
         _ => .None
     }
 }
@@ -59,7 +63,7 @@ pub fn Box.row_h(b: Box) -> f32 { if b.has_keys() { KEY_ROW } else { LIST_ROW } 
 /// The rows which are seen, all of those with a key.
 pub fn Box.shown(b: Box) -> u64 { if b.row_h() == KEY_ROW { b.rows.len() } else { std.num.min(b.rows.len(), LISTED) } }
 /// Where the rows begin below the top of the box.
-pub fn Box.top(b: Box) -> f32 { (if b.sub.is_empty() { 37.0 } else { 58.0 }) + (if b.lines.is_empty() { 0.0 } else { b.lines.len().to_f32() * LINES_ROW + 10.0 }) }
+pub fn Box.top(b: Box) -> f32 { (if b.sub.is_empty() && b.field is .None { 37.0 } else { 58.0 }) + (if b.lines.is_empty() { 0.0 } else { b.lines.len().to_f32() * LINES_ROW + 10.0 }) }
 pub fn Box.h(b: Box) -> f32 { b.top() + b.shown().to_f32() * b.row_h() + (if b.button.is_empty() { 12.0 } else { 40.0 }) }
 
 /// All of it as a text, also what is not shown.
@@ -79,7 +83,7 @@ fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .Ov
 fn Layer.has_field(l: Layer) -> bool {
     match l.dialog {
         .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Help | .Keys(_) => true
-        .Nothing | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy(_) | .Git { .. } | .Menu | .Sound | .Spotify | .MiniHelp { .. } => false
+        .Nothing | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy(_) | .Git { .. } | .Menu | .Sound | .Spotify | .Sites | .MiniHelp { .. } => false
     }
 }
 
@@ -102,6 +106,7 @@ pub fn App.dialog_keys(s: App) -> Option<Dialog> {
         .OpenWith { .. } => ("Open in image editor", [(k.clone(), n.clone()) for (k, n) in EDITORS])
         .Names { .. } => ("Names of a directory", [("↵", "Ask for the changes and apply them"), ("?", "All keys of the text")])
         .Sound => ("Audio Player Dialog", s.sound_help())
+        .Sites => ("Open web site", s.site_rows())
         .Spotify => ("Spotify Dialog", spotify_help())
         .Pages { .. } => ("PDF Page Selection", page_help())
         .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } | .Filter { .. } => ("Text Dialog", [("↵", "Confirm dialog")])
@@ -118,7 +123,7 @@ pub fn App.dialog_keys(s: App) -> Option<Dialog> {
             if ![k.clone() for (k, _) in all].contains(key) { all.push((key.clone(), text.clone())) }
         }
     }
-    if l.has_field() && !(l.dialog is .Names { .. }) { all.push(("⌘ v", "Paste into the field")); all.push(("F3", "Open vim text input dialog on the field")) }
+    if l.has_field() && !(l.dialog is .Names { .. }) { all.push(("⌘ a", "Select all in the field, ⌘ c copies and ⌘ x cuts it")); all.push(("⌘ v", "Paste into the field")); all.push(("F3", "Open vim text input dialog on the field")) }
     if ![k.clone() for (k, _) in all].contains("⎋") { all.push(("⎋", "Dismiss dialog")) }
     .Some(.MiniHelp { title: title.clone(), rows: all })
 }

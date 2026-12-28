@@ -50,7 +50,7 @@ fn is_window_key(key: ui.KeyIn, mods: ui.Mods) -> bool { !(find_key(WINDOW, key,
 
 @derive(Copy, Eq)
 enum AfterSpace {
-    Agents, Chess, Mail, Clipboard, Processes, Git, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, RecentDir, Changed, Zoxide, Kitty, FindFile, FindText, Missing
+    Agents, Chess, Mail, Clipboard, Processes, Git, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, FindFile, FindText, Missing
 }
 
 /// They switch the app.
@@ -86,7 +86,7 @@ const LEADER: [tang.keys.Key<AfterSpace>; 32] = [
     // Apps of Kotlin Explorer.
     tang.keys.Key { on: "␣ y", text: "", does: .Missing },
     tang.keys.Key { on: "␣ p", text: "", does: .Missing },
-    tang.keys.Key { on: "␣ f", text: "", does: .Missing },
+    tang.keys.Key { on: "␣ f", text: "Open a web site of the settings", does: .Sites },
     tang.keys.Key { on: "␣ r", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t c", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t k", text: "", does: .Missing },
@@ -137,6 +137,7 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         .Recent => s.wishes.push(.Recent { use: .Open })
         .RecentDir => s.wishes.push(.Recent { use: .Directory })
         .Changed => s.wishes.push(.Recent { use: .Changed })
+        .Sites => if s.sites.is_empty() { s.say("No web sites, add them as [[browser.site]] in the settings (Space H S)", true) } else { s.open(.Sites) }
         .Zoxide => s.start_flow(Plan { what: "Directories of zoxide", title: "Select zoxide directory", dir: s.home.clone(), steps: [["zoxide", "query", "--list"]], after: .PickDirectory })
         .Kitty => {
             if !s.has_files(s.active) { s.say("Open in kitty shell is only available in file explorer", true); return }

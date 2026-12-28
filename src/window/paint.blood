@@ -8,6 +8,8 @@ const WHITE: u32 = 0xFFFFFF
 const DIM: u32 = 0x99A1AF
 const RIM: u32 = 0x4A5565
 const SELECTED: u32 = 0x1C398E
+/// Behind selected text.
+const CHOSEN: u32 = 0x214283
 const UNFOCUSED: u32 = 0x364153
 const BLUE: u32 = 0x155DFC
 /// Around the active pane.
@@ -119,6 +121,13 @@ fn icon(mut v: ui.View<tang.app.Msg>, d: Desk, id: str, clip: ui.Rect, at: ui.Re
 
 fn with_cursor(l: tang.app.Line) -> str { "${l.text[0..l.at]}▏${l.text[l.at..l.text.len()]}" }
 
+/// The text of a field with its cursor, or all of it selected.
+fn write_line(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, line: tang.app.Line, at: ui.Rect, has_keys: bool, color: u32, font: ui.Font = ui.Font { size_pt: 13.0, face: TEXT }) {
+    let is_all = has_keys && line.is_all
+    if is_all { let w = std.f32.min(v.measure_text(line.text, font) + 4.0, at.w); fill(mut v, look, ui.Rect.new(at.x - 2.0, at.y - 1.0, w, at.h + 1.0), CHOSEN, 3.0) }
+    write(mut v, look, if has_keys && !is_all { with_cursor(line) } else { line.text.clone() }, at, color, font)
+}
+
 /// Darkens all behind the dialog and draws its box.
 fn over_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, body: (mut ui.View<tang.app.Msg>) -> ()) {
     shaded(mut v, look, "dialog") { mut v =>
@@ -149,7 +158,7 @@ fn shaded(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, key: str, body: (m
 fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, label: str, line: tang.app.Line, count: str, has_keys: bool) {
     let blue: u32 = 0x51A2FF
     write(mut v, look, label, ui.Rect.new(at.x, at.y - 1.0, at.w, 18.0), if has_keys { blue } else { DIM })
-    write(mut v, look, if has_keys { with_cursor(line) } else { line.text.clone() }, ui.Rect.new(at.x, at.y + 20.0, at.w - 110.0, 20.0), INK, NAME)
+    write_line(mut v, look, line, ui.Rect.new(at.x, at.y + 20.0, at.w - 110.0, 20.0), has_keys, INK, NAME)
     write(mut v, look, count, ui.Rect.new(at.x + at.w - 104.0, at.y + 20.0, 104.0, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Right })
     fill(mut v, look, ui.Rect.new(at.x, at.y + 44.0, at.w, 2.0), if has_keys { blue } else { RIM })
 }

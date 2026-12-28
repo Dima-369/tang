@@ -78,10 +78,20 @@ fn App.typed(mut s: App, text: str, at: u64) {
         .Nothing => { let k = s.shown(s.active); s.apps.files.all[k].files.search = move line; s.apps.files.searched(k) }
         _ => {
             s.top.line = move line
-            if s.top.dialog is .Transfer { .. } { s.target_changed() }
-            if s.top.dialog is .Filter { .. } { s.filtered_by() }
-            if s.top.dialog is .Pick { .. } { s.query_changed() } else if s.top.dialog is .Jump { s.target_changed() }
+            s.line_changed()
         }
+    }
+}
+
+/// The field of the dialog has another text.
+fn App.line_changed(mut s: App) {
+    match s.top.dialog {
+        .Transfer { .. } | .Jump => s.target_changed()
+        .Filter { .. } => s.filtered_by()
+        .Pick { .. } => s.query_changed()
+        .Play => { let query = s.top.line.text.clone(); s.top.picker.search(query) }
+        .Help | .Keys(_) => s.top.scroll_to = 0.0
+        _ => {}
     }
 }
 

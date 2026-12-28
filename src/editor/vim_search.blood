@@ -70,6 +70,11 @@ fn Vim.search_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
         }
         .F { n: 3 } => v.wants.push(.Field { title: "Search", line: v.search.query.clone() })
         .Char { ch } if mods.cmd && ch == 'v' => v.wants.push(.Paste)
+        .Char { ch } if mods.cmd && ch == 'a' => v.search.query.select_all()
+        .Char { ch } if mods.cmd && (ch == 'c' || ch == 'x') => if v.search.query.copied(ch == 'x') is .Some(text) {
+            v.wants.push(.Copy { text, is_quiet: true })
+            if ch == 'x' { v.search.past = .None; v.search_again(faces) }
+        }
         .Char { ch } if mods.cmd && (ch == 'u' || ch == '9') => v.switch_font()
         .Char { ch } if mods.ctrl && !mods.cmd => if ch == 'c' || ch == 't' { v.wants.push(.Past { older: ch == 'c' }) }
         _ => {
@@ -83,7 +88,7 @@ fn Vim.search_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
 /// The clipboard into the field.
 pub fn Vim.paste_field(mut v: Vim, faces: Faces, text: str) {
     let line = text.trim().replace("\n", " ")
-    if v.search.is_open { v.search_letter(faces, line) } else { v.replace_letter(line) }
+    if !(v.menu is .None) { v.menu_letter(line) } else if v.search.is_open { v.search_letter(faces, line) } else { v.replace_letter(line) }
 }
 
 /// Searches the next part of the text, so that a key never waits for a large one. True when something is new.

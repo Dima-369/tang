@@ -5,6 +5,8 @@ pub const SIDE_W: f32 = 230.0
 pub const ROW_H: f32 = 32.0
 pub const ADDRESS_H: f32 = 26.0
 const EDGE: f32 = 6.0
+/// The width of the place at the right of a tab which closes it.
+const CROSS: f32 = 30.0
 /// So many addresses are remembered.
 const MOST_SEEN: u64 = 3_000
 const MOST_CLOSED: u64 = 30
@@ -108,6 +110,8 @@ pub struct State {
     /// The tabs on the left.
     pub scroll: f32 = 0.0
     pub goal: f32 = 0.0
+    /// The tab below the mouse, it has an x to close it.
+    pub over: Option<u64> = .None
     last: u64 = 0
 }
 
@@ -164,6 +168,14 @@ pub fn State.open(mut s: State, url: str, is_behind: bool = false) {
     let _ = try s.tabs.insert(k, Tab { id: s.last, url: url.clone(), title: "", name: "" })
     if !is_behind || s.tabs.len() == 1 { s.pick(k) }
     s.is_dirty = true
+}
+
+/// Shows the tab of this site, or a new one with its name.
+pub fn State.open_site(mut s: State, name: str, url: str) {
+    s.dialog = .Nothing
+    for k in 0..s.tabs.len() { if s.tabs[k].name == name { s.pick(k); return } }
+    s.open(url)
+    s.tabs[s.at].name = name.clone()
 }
 
 fn State.pick(mut s: State, k: u64) {
@@ -432,6 +444,12 @@ fn State.take(mut s: State, as_typed: bool) {
     if in_new || s.tabs.is_empty() { s.open(url) } else { s.wishes.push(.Load { url }) }
 }
 
+fn State.tab_at(s: State, side: ui.Rect, x: f32, y: f32) -> Option<u64> {
+    if s.covers() || !tang.app.inside(side, x, y) { return .None }
+    let at = (y - side.y - EDGE + s.scroll) / (ROW_H + 2.0)
+    if at < 0.0 || at.to_u64() >= s.tabs.len() { .None } else { .Some(at.to_u64()) }
+}
+
 pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
     let at = s.places(area)
     match ev.kind {
@@ -463,7 +481,8 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             let name = match key { .Up => "c", .Down => "t", _ => std.text.lower(tang.app.letter_of(key)) }
             if name == s.held { s.let_go() }
         }
-        .Blur => { s.let_go(); s.leave() }
+        .Move => s.over = s.tab_at(at.side, ev.x, ev.y)
+        .Blur => { s.over = .None; s.let_go(); s.leave() }
         .Wheel { dy, .. } => if s.covers() { s.list.wheel(dy) } else if tang.app.inside(at.side, ev.x, ev.y) { s.goal = std.f32.clamp(s.goal + dy, 0.0, std.f32.max(s.tabs.len().to_f32() * (ROW_H + 2.0) + 2.0 * EDGE - at.side.h, 0.0)); s.scroll = s.goal }
         .Down { .. } => {
             if s.covers() {
@@ -471,8 +490,7 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
                 return []
             }
             if tang.app.inside(at.side, ev.x, ev.y) {
-                let k = std.f32.max((ev.y - at.side.y - EDGE + s.scroll) / (ROW_H + 2.0), 0.0).to_u64()
-                if k < s.tabs.len() { s.pick(k) }
+                if s.tab_at(at.side, ev.x, ev.y) is .Some(k) { if ev.x >= at.side.x + at.side.w - EDGE - CROSS { s.close_tab(k) } else { s.pick(k) } }
                 return []
             }
             if tang.app.inside(at.address, ev.x, ev.y) {

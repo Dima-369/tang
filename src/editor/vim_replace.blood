@@ -151,6 +151,15 @@ fn Vim.replace_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
                 'l' => { v.replace.has_around = !v.replace.has_around; v.list_rows(); return }
                 'd' => { v.exclude_match(faces); return }
                 'v' => { v.wants.push(.Paste); return }
+                'a' => { v.replace.is_fresh = true; return }
+                'c' | 'x' => {
+                    // A fresh field is selected.
+                    let text = if v.replace.in_with { v.replace.with.text.clone() } else { v.replace.query.text.clone() }
+                    if !v.replace.is_fresh || text.is_empty() { return }
+                    v.wants.push(.Copy { text, is_quiet: true })
+                    if ch == 'x' { v.replace_letter("") }
+                    return
+                }
                 'u' | '9' => { v.switch_font(); return }
                 _ => return
             }

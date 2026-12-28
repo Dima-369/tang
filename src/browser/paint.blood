@@ -9,7 +9,8 @@ const NO_BACK: u64 = 4
 const NO_FORWARD: u64 = 5
 const TURN: u64 = 6
 const TURNS: u64 = 12
-pub const ICONS: u64 = 18
+const CLOSE: u64 = 18
+pub const ICONS: u64 = 19
 
 /// From Lucide (ISC License, lucide.dev).
 pub fn svg(k: u64) -> str {
@@ -17,7 +18,7 @@ pub fn svg(k: u64) -> str {
     let back = "<path d='m12 19-7-7 7-7'/><path d='M19 12H5'/>"
     let forward = "<path d='M5 12h14'/><path d='m12 5 7 7-7 7'/>"
     let shape = match k {
-        GLOBE | BIG_GLOBE => globe, BACK | NO_BACK => back, FORWARD | NO_FORWARD => forward
+        GLOBE | BIG_GLOBE => globe, BACK | NO_BACK => back, FORWARD | NO_FORWARD => forward, CLOSE => "<path d='M18 6 6 18'/><path d='m6 6 12 12'/>"
         _ => "<g transform='rotate(${k.saturating_sub(TURN) * 360 / TURNS} 12 12)'><path d='M21 12a9 9 0 1 1-6.219-8.56'/></g>"
     }
     let seen = if k == NO_BACK || k == NO_FORWARD { "0.35" } else { "1" }
@@ -98,11 +99,12 @@ fn draw_tabs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, side:
         let y = EDGE + k.to_f32() * (ROW_H + 2.0) - s.scroll
         if y > side.h || y + ROW_H < 0.0 { continue }
         if k == s.at { tang.paint.fill(mut v, look, ui.Rect.new(EDGE, y, side.w - 2.0 * EDGE - 1.0, ROW_H), tang.paint.SELECTED, 6.0) }
-        tang.paint.write(mut v, look, s.tabs[k].label(), ui.Rect.new(EDGE + 32.0, y + 7.0, side.w - 2.0 * EDGE - 42.0, 18.0), tang.paint.INK, ui.Font { size_pt: 13.0 })
+        tang.paint.write(mut v, look, s.tabs[k].label(), ui.Rect.new(EDGE + 32.0, y + 7.0, side.w - 2.0 * EDGE - 42.0 - (if s.over == .Some(k) { CROSS - 8.0 } else { 0.0 }), 18.0), tang.paint.INK, ui.Font { size_pt: 13.0 })
     }
     for k in 0..s.tabs.len() {
         let y = EDGE + k.to_f32() * (ROW_H + 2.0) - s.scroll
         if y > side.h || y + ROW_H < 0.0 { continue }
+        if s.over == .Some(k) { icon(mut v, s, "${id}x$k", CLOSE, ui.Rect.new(side.w - EDGE - CROSS + 6.0, y + 8.0, 16.0, 16.0)) }
         let t = s.tabs[k]
         let at = ui.Rect.new(EDGE + 8.0, y + 8.0, 16.0, 16.0)
         if t.is_loading { icon(mut v, s, "${id}t$k", TURN + s.now / 80_000_000 % TURNS, at) } else if t.icon != ui.ImageId.none() { tang.paint.picture(mut v, "${id}t$k", at, at, t.icon) } else { icon(mut v, s, "${id}t$k", GLOBE, at) }

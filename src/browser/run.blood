@@ -21,8 +21,8 @@ pub extern service Web {
 }
 
 @derive(Copy, Eq)
-priv enum Kind { Nothing, Url, Title, Loading, Loaded, Failed, NewTab, Answer, Escape, Command, Clicked, Edit, Icon }
-const KINDS: [Kind; 13] = [.Nothing, .Url, .Title, .Loading, .Loaded, .Failed, .NewTab, .Answer, .Escape, .Command, .Clicked, .Edit, .Icon]
+priv enum Kind { Nothing, Url, Title, Loading, Loaded, Failed, NewTab, Answer, Escape, Command, Clicked, Edit, Icon, Over }
+const KINDS: [Kind; 14] = [.Nothing, .Url, .Title, .Loading, .Loaded, .Failed, .NewTab, .Answer, .Escape, .Command, .Clicked, .Edit, .Icon, .Over]
 
 const KEEP_NS: u64 = 3_000_000_000
 const ICON_EDGE: u64 = 32
@@ -168,6 +168,8 @@ priv fn hear(mut p: Pages, mut s: State, mut sh: ui.Window, home: str, mut asks:
             }
             .Escape => s.leave()
             .Command => asks.append_move(s.command(text))
+            // The window does not hear of the mouse while it is over a page.
+            .Over => s.over = .None
             .Clicked => { clicked = true; if s.dialog is .Find { s.dialog = .Nothing } }
             .Edit => if k == s.at { s.mode = .Insert; Web.keyboard(view, 1) }
             .Icon => {

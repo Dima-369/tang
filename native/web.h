@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { FX_WEB_URL = 1, FX_WEB_TITLE, FX_WEB_LOADING, FX_WEB_LOADED, FX_WEB_FAILED, FX_WEB_NEW_TAB, FX_WEB_ANSWER, FX_WEB_ESCAPE, FX_WEB_COMMAND, FX_WEB_CLICKED, FX_WEB_EDIT, FX_WEB_ICON };
+enum { FX_WEB_URL = 1, FX_WEB_TITLE, FX_WEB_LOADING, FX_WEB_LOADED, FX_WEB_FAILED, FX_WEB_NEW_TAB, FX_WEB_ANSWER, FX_WEB_ESCAPE, FX_WEB_COMMAND, FX_WEB_CLICKED, FX_WEB_EDIT, FX_WEB_ICON, FX_WEB_OVER };
 
 // 1 when tabs can be opened. Without a window, like in a test, they are in one which nobody sees.
 int32_t fx_web_attach(void);

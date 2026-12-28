@@ -1,0 +1,80 @@
+namespace tang.app
+
+priv fn cmd(mut s: App, name: u32) { s.input(ui.InputEvent { kind: .Key { key: .Char { ch: name }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods { cmd: true }, time_ns: 0 }) }
+priv fn letters(mut s: App, text: str) { s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }) }
+priv fn with_files() -> App {
+    let s = App.new("/home", "/home/pics", "")
+    s.w = 1200.0
+    s.h = 800.0
+    s.apps.files.all[s.shown(0)].files.fill([tang.files.Entry { name: "a.txt", kind: .Text }, tang.files.Entry { name: "b.txt", kind: .Text }])
+    s.wishes.clear()
+    s
+}
+
+test "cmd a selects a field, then cmd c copies it, cmd x cuts it and a letter replaces it" {
+    let s = with_files()
+    s.open(.Rename { from: "/home/pics/a.txt" })
+    s.top.line = Line.of("one two")
+    cmd(mut s, 'c')
+    assert s.wishes.is_empty()
+    cmd(mut s, 'a')
+    assert s.top.line.is_all
+    cmd(mut s, 'c')
+    assert s.wishes == [Wish.Copy { text: "one two" }] && s.top.line.text == "one two"
+    letters(mut s, "x")
+    assert s.top.line == Line { text: "x", at: 1 }
+    cmd(mut s, 'a')
+    cmd(mut s, 'x')
+    assert s.top.line == Line {} && s.wishes.len() == 2
+}
+
+test "the arrows and backspace end a selection" {
+    let l = Line.of("abc")
+    l.select_all()
+    l.key(.Left, ui.Mods {})
+    assert l == Line { text: "abc", at: 0 }
+    l.select_all()
+    l.key(.Right, ui.Mods {})
+    assert l == Line { text: "abc", at: 3 }
+    l.select_all()
+    l.key(.Backspace, ui.Mods {})
+    assert l == Line {}
+    l.select_all()
+    assert !l.is_all
+}
+
+test "the search of the files and the address of the browser take the clipboard" {
+    let s = with_files()
+    letters(mut s, "b")
+    cmd(mut s, 'v')
+    assert s.wishes == [Wish.PasteField]
+    s.paste_field(" b.t\n")
+    let k = s.shown(0)
+    assert s.apps.files.all[k].files.search.text == "b.t" && s.apps.files.all[k].files.shown.len() == 1
+    cmd(mut s, 'a')
+    letters(mut s, "a.t")
+    assert s.apps.files.all[k].files.search.text == "a.t" && s.apps.files.all[k].files.shown.len() == 1
+    let t = with_files()
+    t.switch_to(.Browser)
+    letters(mut t, "o")
+    t.wishes.clear()
+    cmd(mut t, 'v')
+    assert t.wishes == [Wish.PasteField]
+    t.paste_field("a.de")
+    assert t.apps.browser.line.text == "a.de"
+    cmd(mut t, 'a')
+    cmd(mut t, 'x')
+    assert t.apps.browser.line.text == "" && t.wishes[1] == Wish.Copy { text: "a.de" }
+}
+
+test "all fields of an email can be selected" {
+    let s = with_files()
+    s.switch_to(.Mail)
+    s.apps.mail.dialog = .Write
+    s.apps.mail.letter.field = 3
+    s.apps.mail.letter.text = Line.of("a\nb")
+    s.wishes.clear()
+    cmd(mut s, 'a')
+    cmd(mut s, 'c')
+    assert s.wishes == [Wish.Copy { text: "a\nb" }] && s.apps.mail.letter.text.is_all
+}

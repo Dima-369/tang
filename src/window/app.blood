@@ -21,6 +21,8 @@ pub enum Wish {
     GoToClipboard
     /// The clipboard into the text of the dialog.
     PasteLine
+    /// The clipboard into the field with the cursor.
+    PasteField
     /// The terminal starts in this directory when it does not run yet.
     Terminal { dir: str }
     PasteToTerminal
@@ -72,6 +74,8 @@ pub struct App {
     pub below: Vec<Layer> = []
     /// The search for a text looks for exactly what was typed.
     is_exact: bool = false
+    /// Those of the settings, for Space F.
+    pub sites: Vec<tang.settings.Site> = []
     /// So many searches were started.
     pub asked: u64 = 0
     /// The last searches for a text, the newest first.
@@ -304,7 +308,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26 }
+    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26, .Sites => 27 }
     // The edited text of a pane and each vim dialog are places of their own.
     (dialog + (if s.edits() { 30 } else { 0 }) + s.apps.editor.pages.len() * 60 + s.below.len() * 6_000, s.leader is .Off, s.program(), s.active)
 }
@@ -354,7 +358,7 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
 }
 
 fn App.route(mut s: App, ev: ui.InputEvent) {
-    if s.edit_input(ev) { return }
+    if s.field_key(ev) || s.edit_input(ev) { return }
     let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.top.dialog is .Nothing && s.leader is .Off
     if in_terminal {
         match ev.kind {
