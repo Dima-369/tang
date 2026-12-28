@@ -1259,6 +1259,13 @@ fn State.write(mut s: State, kind: Kind) -> Vec<bfiles.frame.Ask> {
     if kind is .Forward && has_files { [bfiles.frame.fail("The attachments are not forwarded")] } else { [] }
 }
 
+/// The text comes back from the vim dialog.
+pub fn State.written(mut s: State, text: str) {
+    if !(s.dialog is .Write) || s.letter.is_sending || s.letter.text.text == text { return }
+    s.letter.text = bfiles.app.Line { text: text.clone(), at: 0 }
+    s.letter.is_changed = true
+}
+
 fn State.write_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Vec<bfiles.frame.Ask> {
     if s.letter.is_sending {
         // It goes on without the dialog.
@@ -1267,6 +1274,7 @@ fn State.write_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> 
     }
     match key {
         .Escape => { if s.letter.is_changed { s.dialog = .Confirm { title: "Discard email?", sub: [if s.letter.subject.text.is_empty() { "No Subject" } else { s.letter.subject.text.clone() }], button: "Discard", act: .Discard } } else { s.letter = Letter {}; s.dialog = .Nothing } }
+        .F { n: 3 } if s.letter.field == 3 => return [.Write { title: "Email to ${s.letter.to.text}", text: s.letter.text.text.clone(), tag: "" }]
         .Tab => s.letter.field = (s.letter.field + if mods.shift { 3 } else { 1 }) % 4
         .Enter if mods.cmd => if !repeat { return s.ask_send() }
         .Enter if s.letter.field < 3 => s.letter.field += 1

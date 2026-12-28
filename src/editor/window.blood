@@ -1,0 +1,150 @@
+/// Where the window shows edited texts, and which events go to them.
+namespace bfiles.app
+
+/// The edited file in the pane with its place, also when it has not the keys.
+pub fn App.edited(s: App, i: u64) -> Option<(str, ui.Rect)> {
+    if s.panes[i].program == .Editor && s.apps.editor.takes_text() { return .Some((s.apps.editor.shown.clone(), bfiles.editor.pane_area(s.app_area(i)))) }
+    if s.panes[i].program != .Files { return .None }
+    let path = s.panes[i].files.path()
+    if s.apps.editor.find(path) is .None { return .None }
+    let (_, preview) = s.areas(i)
+    .Some((path, ui.Rect.new(preview.x + 2.0, preview.y + 46.0, preview.w - 4.0, std.f32.max(preview.h - 48.0, 1.0))))
+}
+
+/// The text of the active pane has the keys.
+pub fn App.edits(s: App) -> bool {
+    let i = s.active
+    !(s.edited(i) is .None) && (s.panes[i].program == .Editor || s.panes[i].files.in_preview)
+}
+
+fn App.edit_leader(s: App) -> str {
+    let last = s.apps.editor.pages.len()
+    if last > 0 { return s.apps.editor.pages[last - 1].vim.leader_text() }
+    if !s.edits() { return "" }
+    if s.edited(s.active) is .Some((path, _)) && s.apps.editor.find(path) is .Some(k) { return s.apps.editor.docs[k].vim.leader_text() }
+    ""
+}
+
+/// The mouse holds the end of a selection.
+fn App.selects_text(s: App) -> bool {
+    for p in s.apps.editor.pages { if p.vim.is_dragging() { return true } }
+    for d in s.apps.editor.docs { if d.vim.is_dragging() { return true } }
+    false
+}
+
+fn App.edit_preview(mut s: App, path: str) {
+    // It is there only once, so its pane gets the keys instead.
+    if s.apps.editor.shown == path {
+        for i in 0..s.panes.len() { if s.panes[i].program == .Editor { s.active = i; return } }
+        s.apps.editor.shown = ""
+    }
+    s.held.clear()
+    s.apps.editor.open(path)
+    s.panes[s.active].files.in_preview = true
+}
+
+/// The list is read again, so that the size and the preview are right.
+fn App.saved(mut s: App, path: str) {
+    let dir = bfiles.files.parent(path) ?? "/"
+    for i in 0..s.panes.len() {
+        if s.panes[i].files.dir != dir { continue }
+        s.panes[i].files.lines_of = ""
+        s.wishes.push(.List { pane: i })
+    }
+}
+
+/// The field which has the cursor.
+fn App.field(s: App) -> Option<(str, Line)> {
+    match s.dialog {
+        .Rename { .. } => .Some(("Rename", s.line.clone()))
+        .Transfer { .. } => .Some(("Path", s.line.clone()))
+        .Pick { .. } => .Some((s.picker.title.clone(), s.line.clone()))
+        .Help => .Some(("Query", s.line.clone()))
+        .Keys(_) => .Some(("Leader", s.line.clone()))
+        .Nothing => if s.program() == .Files && s.panes[s.active].files.is_searching { .Some(("Search", s.panes[s.active].files.search.clone())) } else { .None }
+        _ => .None
+    }
+}
+
+/// From the vim dialog back into the field.
+fn App.typed(mut s: App, text: str, at: u64) {
+    let line = Line { text: text.clone(), at }
+    match s.dialog {
+        .Nothing => { s.panes[s.active].files.search = move line; s.searched() }
+        _ => {
+            s.line = move line
+            if s.dialog is .Transfer { .. } { s.target_changed() }
+            if s.dialog is .Pick { .. } { s.search_picker() }
+        }
+    }
+}
+
+fn App.do_asks(mut s: App, asks: Vec<bfiles.frame.Ask>) { for ask in asks { s.do_ask(ask) } }
+
+/// The edited texts get their events before all others. True when it was for one.
+fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
+    if s.apps.editor.has_page() {
+        // The window can always be closed.
+        if ev.kind is .Key { key, .. } && ev.mods.cmd && letter_of(key) == "q" { return false }
+        if ev.kind is .KeyUp { .. } { return false }
+        let asks = s.apps.editor.page_input(ev, s.w, s.h)
+        s.do_asks(asks)
+        return true
+    }
+    if ev.kind is .Key { key: .F { n: 3 }, .. } && s.leader is .Off && s.field() is .Some((title, line)) {
+        s.apps.editor.open_field(title, line.text, line.at)
+        return true
+    }
+    if !(s.dialog is .Nothing) || !(s.leader is .Off) { return false }
+    match ev.kind {
+        .Wheel { .. } => {
+            for i in 0..s.panes.len() {
+                if s.edited(i) is .Some((path, area)) && inside(area, ev.x, ev.y) {
+                    let _ = s.apps.editor.doc_input(path, ev, area)
+                    return true
+                }
+            }
+            return false
+        }
+        .Down { .. } => for i in 0..s.panes.len() {
+            if s.edited(i) is .Some((path, area)) && inside(area, ev.x, ev.y) {
+                s.active = i
+                if s.panes[i].program == .Files { s.panes[i].files.in_preview = true }
+                let asks = s.apps.editor.doc_input(path, ev, area)
+                s.do_asks(asks)
+                return true
+            }
+        }
+        _ => {}
+    }
+    if !s.edits() { return false }
+    let is_mine = match ev.kind {
+        .Key { key, .. } => !(ev.mods.cmd && window_keys(letter_of(key)))
+        .Text { .. } | .Move | .Up { .. } | .Cancel | .Blur => true
+        _ => false
+    }
+    if !is_mine { return false }
+    if s.edited(s.active) is .Some((path, area)) {
+        let asks = s.apps.editor.doc_input(path, ev, area)
+        s.do_asks(asks)
+    }
+    true
+}
+
+fn App.edit_tick(mut s: App, now: u64, dt: f32) -> bool {
+    let kept: Vec<str> = []
+    for i in 0..s.panes.len() {
+        if s.panes[i].program == .Files && s.panes[i].files.kind() == .Text && s.panes[i].files.in_preview {
+            // Closed, so the list has the keys again.
+            if s.edited(i) is .None { s.panes[i].files.in_preview = false } else { kept.push(s.panes[i].files.path()) }
+        }
+        if s.edited(i) is .Some((path, area)) { s.apps.editor.place(path, area) }
+    }
+    s.apps.editor.tidy(kept)
+    // Without a file the pane shows what was there before.
+    if s.program() == .Editor && !s.apps.editor.takes_text() && s.ring.len() > 1 {
+        let to = s.ring[1]
+        s.switch_to(to)
+    }
+    s.apps.editor.move_on(now, dt, s.w, s.h)
+}

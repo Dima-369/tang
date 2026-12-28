@@ -144,6 +144,8 @@ int32_t fx_trash(const uint8_t *path, uint64_t len) {
 int32_t fx_open(const uint8_t *path, uint64_t len) {
     @autoreleasepool {
         NSURL *url = url_of(path, len);
+        NSString *text = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
+        if ([text hasPrefix:@"http://"] || [text hasPrefix:@"https://"]) url = [NSURL URLWithString:text];
         return url && [NSWorkspace.sharedWorkspace openURL:url];
     }
 }

@@ -718,7 +718,7 @@ priv fn fulfil(mut d: bfiles.paint.Desk, mut shells: Vec<ui.terminal.LocalSessio
                     if !text.is_empty() { d.app.dialog_letter(text) }
                 }
                 .Show { path } => go_to(mut d.app, path)
-                .Quit => return false
+                .Quit => if d.app.apps.editor.may_quit() { return false }
             }
         }
     }
@@ -773,7 +773,7 @@ priv fn follow(mut script: bfiles.script.Script, now: u64, mut w: ui.Scene<bfile
     true
 }
 
-priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfiles.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, bfiles.chess_native.Chess, bfiles.agents_work.Native, bfiles.mail_net.Post, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfiles.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, bfiles.chess_native.Chess, bfiles.agents_work.Native, bfiles.mail_net.Post, bfiles.editor.disk.Native, bfiles.editor.host.Syntax, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "bfiles", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -799,6 +799,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     if spawn_worker(thumbs, done) is .Some(t) { threads.push(move t) }
 
     let makers = Makers { photos: move photos, ahead: move ahead, thumbs: move thumbs }
+    let editor = bfiles.editor.host.Host.start()
     let moving = Moving {}
     let links = bfiles.mail_run.Links.new()
     let source = bfiles.settings.Source {}
@@ -809,6 +810,8 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     let kept_at: u64 = 0
     load(mut d.app)
     let agents = bfiles.agents.Engine.open(home)
+    d.app.now = std.sys.Clock.now()
+    bfiles.editor.host.remind(mut d.app)
     let shells: Vec<ui.terminal.LocalSession> = []
     let wake: Option<ui.FdWake> = .None
     let b = Busy {}
@@ -859,6 +862,8 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
         changed = bfiles.agents.serve(mut d.app.apps.agents, mut agents, settings.agents, sh, now) || changed
         // What it has to say after its work, not after a key.
         for ask in std.mem.replace(mut d.app.apps.agents.asks, []) { d.app.do_ask(ask); changed = true }
+        changed = editor.serve(mut d.app, mut sh) || changed
+        changed = d.app.apps.editor.set_tab(settings.tab_width.to_f32()) || changed
         // Not after every key.
         if d.app.is_dirty && now - kept_at > KEEP_NS {
             kept_at = now
@@ -916,6 +921,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
         let wait: u64 = if d.app.is_moving() || lively > 0 || w.wants_frame() { 8 } else if b.any() || moving.is_on { 12 } else if d.app.sound.state == .Loading { 12 } else if d.app.sound.state == .Playing { if d.app.dialog is .Sound { 50 } else { 250 } } else if !d.app.note.is_empty() { 200 } else { 2_000 }
         for p in d.app.panes { wait = std.num.min(wait, d.app.apps.rest(p.program)) }
+        wait = std.num.min(wait, d.app.apps.editor.rest())
         if script.is_on() { wait = std.num.min(wait, script.rest(now)) }
         rested = wait > 12
         let open = {
@@ -925,6 +931,8 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
         if !open || w.quit { break }
         if script.is_on() && !follow(mut script, std.sys.Clock.now(), mut w, mut d, sh) { break }
     }
+    bfiles.editor.host.rescue(d.app.apps.editor, home)
+    editor.stop()
     if wake is .Some(x) { let last = x; last.close() }
     let last_dir = d.app.panes[d.app.active].files.dir.clone()
     let last_name = d.app.panes[d.app.active].files.name()
@@ -982,7 +990,7 @@ priv fn areas_of(s: bfiles.app.App, p: bfiles.app.Program) -> Vec<ui.Rect> {
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, bfiles.chess_native.Chess, bfiles.agents_work.Native, bfiles.mail_net.Post } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, bfiles.chess_native.Chess, bfiles.agents_work.Native, bfiles.mail_net.Post, bfiles.editor.disk.Native, bfiles.editor.host.Syntax } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()

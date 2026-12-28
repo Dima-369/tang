@@ -1,0 +1,185 @@
+/// The text of a file in chunks, so that an edit copies one chunk and not the file. Each knows its newlines, which
+/// makes "where does line n start" a walk over the chunks. The lines end with `\n` only.
+namespace bfiles.editor.buffer
+
+const CHUNK: u64 = 65_536
+const CHUNK_MAX: u64 = 131_072
+
+pub struct Buffer {
+    priv chunks: Vec<Vec<u8>> = []
+    priv breaks: Vec<u64> = []
+    priv bytes: u64 = 0
+    priv newlines: u64 = 0
+}
+
+@derive(Copy)
+priv struct Spot { chunk: u64, at: u64 }
+
+pub fn Buffer.from_bytes(data: [u8]) -> Buffer {
+    let b = Buffer {}
+    b.append(data)
+    b
+}
+
+/// Behind the end, for a text which comes in parts.
+pub fn Buffer.append(mut b: Buffer, data: [u8]) {
+    let i: u64 = 0
+    while i < data.len {
+        let end = std.num.min(i + CHUNK, data.len)
+        let c: Vec<u8> = Vec.with_capacity(end - i)
+        c.push_bytes(data[i..end])
+        let n = std.bytes.count_byte(data[i..end], '\n')
+        b.chunks.push(move c)
+        b.breaks.push(n)
+        b.bytes += end - i
+        b.newlines += n
+        i = end
+    }
+}
+
+pub fn Buffer.len(b: Buffer) -> u64 { b.bytes }
+/// At least one: an empty text has one empty line.
+pub fn Buffer.lines(b: Buffer) -> u64 { b.newlines + 1 }
+
+priv fn Buffer.spot(b: Buffer, offset: u64) -> Spot {
+    let left = offset
+    let last = b.chunks.len()
+    for i in 0..last {
+        let n = b.chunks[i].len()
+        if left < n || (left == n && i + 1 == last) { return Spot { chunk: i, at: left } }
+        left -= n
+    }
+    Spot { chunk: 0, at: 0 }
+}
+
+pub fn Buffer.replace(mut b: Buffer, from: u64, to: u64, text: [u8]) {
+    if b.chunks.is_empty() {
+        b.append(text)
+        return
+    }
+    let a = b.spot(from)
+    let z = b.spot(to)
+    let merged: Vec<u8> = Vec.with_capacity(a.at + text.len + b.chunks[z.chunk].len() - z.at)
+    merged.push_bytes(b.chunks[a.chunk].view_of()[0..a.at])
+    merged.push_bytes(text)
+    merged.push_bytes(b.chunks[z.chunk].view_of()[z.at..])
+    b.bytes = b.bytes - (to - from) + text.len
+    if a.chunk == z.chunk && merged.len() <= CHUNK_MAX && !merged.is_empty() {
+        let n = std.bytes.count_byte(merged, '\n')
+        b.newlines = b.newlines - b.breaks[a.chunk] + n
+        b.breaks[a.chunk] = n
+        b.chunks[a.chunk] = move merged
+        return
+    }
+    let pieces = Buffer.from_bytes(merged)
+    let breaks: Vec<u64> = Vec.with_capacity(b.breaks.len() + pieces.breaks.len())
+    for i in 0..a.chunk { breaks.push(b.breaks[i]) }
+    for n in pieces.breaks { breaks.push(n) }
+    for i in z.chunk + 1..b.breaks.len() { breaks.push(b.breaks[i]) }
+    let old = std.mem.take(mut b.chunks)
+    let kept: Vec<Vec<u8>> = Vec.with_capacity(breaks.len())
+    let fresh = std.mem.take(mut pieces.chunks)
+    let i: u64 = 0
+    for c in move old {
+        if i == a.chunk { kept.append_move(std.mem.take(mut fresh)) }
+        if i < a.chunk || i > z.chunk { kept.push(move c) }
+        i += 1
+    }
+    b.chunks = move kept
+    b.breaks = move breaks
+    b.newlines = 0
+    for n in b.breaks { b.newlines += n }
+}
+
+/// Appends `from..to` to `out`.
+pub fn Buffer.read(b: Buffer, from: u64, to: u64, mut out: Vec<u8>) {
+    let end = std.num.min(to, b.bytes)
+    if from >= end { return }
+    let s = b.spot(from)
+    let left = end - from
+    let i = s.chunk
+    let at = s.at
+    while left > 0 {
+        let n = std.num.min(left, b.chunks[i].len() - at)
+        out.push_bytes(b.chunks[i].view_of()[at..at + n])
+        left -= n
+        at = 0
+        i += 1
+    }
+}
+
+pub fn Buffer.slice(b: Buffer, from: u64, to: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(std.num.min(to, b.bytes).saturating_sub(from))
+    b.read(from, to, mut out)
+    out
+}
+
+pub fn Buffer.text(b: Buffer, from: u64, to: u64) -> str { std.text.from_utf8_lossy(b.slice(from, to)) }
+pub fn Buffer.whole(b: Buffer) -> Vec<u8> { b.slice(0, b.bytes) }
+
+/// How many chunks there are, to give them away one by one.
+pub fn Buffer.parts(b: Buffer) -> u64 { b.chunks.len() }
+pub fn Buffer.part(b: Buffer, i: u64) -> Vec<u8> { b.chunks[i].clone() }
+
+pub fn Buffer.byte(b: Buffer, offset: u64) -> u8 {
+    if offset >= b.bytes { return 0 }
+    let s = b.spot(offset)
+    b.chunks[s.chunk][s.at]
+}
+
+/// The first newline at or behind `from`, or the end of the text.
+pub fn Buffer.line_end(b: Buffer, from: u64) -> u64 {
+    if from >= b.bytes { return b.bytes }
+    let s = b.spot(from)
+    let base = from - s.at
+    let at = s.at
+    for i in s.chunk..b.chunks.len() {
+        let n = b.chunks[i].len()
+        if b.breaks[i] > 0 {
+            let k = std.bytes.find_byte(b.chunks[i], at, n, '\n')
+            if k < n { return base + k }
+        }
+        base += n
+        at = 0
+    }
+    b.bytes
+}
+
+/// Behind the last newline before `from`.
+pub fn Buffer.line_begin(b: Buffer, from: u64) -> u64 {
+    if from == 0 || b.chunks.is_empty() { return 0 }
+    let s = b.spot(std.num.min(from, b.bytes))
+    let base = std.num.min(from, b.bytes) - s.at
+    let i = s.chunk
+    let k = s.at
+    loop {
+        if b.breaks[i] > 0 {
+            while k > 0 {
+                if b.chunks[i][k - 1] == '\n' { return base + k }
+                k -= 1
+            }
+        }
+        if i == 0 { return 0 }
+        i -= 1
+        k = b.chunks[i].len()
+        base -= k
+    }
+}
+
+pub fn Buffer.line_of(b: Buffer, offset: u64) -> u64 {
+    if b.chunks.is_empty() { return 0 }
+    let s = b.spot(std.num.min(offset, b.bytes))
+    let line: u64 = 0
+    for i in 0..s.chunk { line += b.breaks[i] }
+    line + std.bytes.count_byte(b.chunks[s.chunk].view_of()[0..s.at], '\n')
+}
+
+pub fn Buffer.is_same(b: Buffer, other: Buffer) -> bool {
+    if b.bytes != other.bytes || b.newlines != other.newlines { return false }
+    let at: u64 = 0
+    for c in b.chunks {
+        if other.slice(at, at + c.len()) != c { return false }
+        at += c.len()
+    }
+    true
+}

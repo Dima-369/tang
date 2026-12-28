@@ -317,3 +317,20 @@ test "a held key which closed a dialog does nothing below it" {
     text(mut s, "2")
     assert s.panes.len() == 3
 }
+
+test "a question mark after space lists the next keys, and the leader key goes on after it" {
+    let s = start()
+    key(mut s, .Space)
+    text(mut s, "t")
+    text(mut s, "?")
+    assert s.dialog is .Keys(_) && s.leader_text() == "SPC t-"
+    let rows = s.help().left
+    assert rows.len() > 2
+    for r in rows { assert r.keys.len() == 1 }
+    text(mut s, "z")
+    assert s.help().left.len() == 1
+    key(mut s, .Escape)
+    assert s.dialog is .Nothing && s.leader_text() == "SPC t-"
+    text(mut s, "z")
+    assert s.panes[0].files.dir == "/home/Downloads" && s.leader_text() == ""
+}

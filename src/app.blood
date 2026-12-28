@@ -76,6 +76,8 @@ pub enum Dialog {
     Menu
     Rename { from: str }
     Help
+    /// The keys which can follow Space or Space `first`, the leader waits below it.
+    Keys { first: str }
     Sound
     Transfer { sources: Vec<str>, is_copy: bool }
     /// These `names` are there already.
@@ -487,8 +489,15 @@ pub fn App.do_ask(mut s: App, ask: bfiles.frame.Ask) {
         .Copy { text } => s.wishes.push(.Copy { text: text.clone() })
         .Show { path } => s.wishes.push(.Show { path: path.clone() })
         .Open { path } => s.wishes.push(.Open { path: path.clone() })
-        .Edit { path } => s.wishes.push(.Show { path: path.clone() })
+        .Edit { path } => { s.apps.editor.show(path); s.switch_to(.Editor) }
         .Switch { to } => s.switch_to(to)
+        .Write { title, text, tag } => { let program = s.program(); s.apps.editor.open_text(title, text, program, tag) }
+        .Written { program, tag, text } => for next in s.apps.written(program, tag, text) { s.do_ask(next) }
+        .Typed { text, at } => s.typed(text, at)
+        .Leader { first, key } => s.leader_key(first, key)
+        .Saved { path } => s.saved(path)
+        .Help => s.letter("?")
+        .Quit => s.wishes.push(.Quit)
     }
 }
 
@@ -531,7 +540,8 @@ fn App.single_pane(mut s: App) {
 // The leader key.
 
 pub fn App.leader_text(s: App) -> str {
-    match s.leader { .Off => "", .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
+    if s.dialog is .Keys { first } { return if first.is_empty() { "SPC-" } else { "SPC $first-" } }
+    match s.leader { .Off => s.edit_leader(), .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
 }
 
 fn App.leader_key(mut s: App, first: str, key: str) {
@@ -546,8 +556,8 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         "a" => s.switch_to(.Agents)
         "k" => s.switch_to(.Chess)
         "t e" => if s.program() == .Mail { s.apps.mail.to_new() } else { s.switch_to(.Mail) }
-        "t n" => s.switch_to(.Editor)
-        "h s" => { let path = bfiles.settings.path(s.home); s.do_ask(.Show { path }) }
+        "t n" => s.apps.editor.open_copy("")
+        "h s" => { let path = bfiles.settings.path(s.home); s.do_ask(.Edit { path }) }
         "m" => { let home = s.home.clone(); s.show_dir(home, "") }
         "t z" => s.show_dir("${s.home}/Downloads", "")
         "t s" => s.show_dir("${s.home}/Desktop", "")
@@ -781,6 +791,7 @@ fn App.enter(mut s: App) {
         .Directory => s.enter_dir()
         .Other => s.wishes.push(.Open { path })
         .Audio => s.play(path)
+        .Text => s.edit_preview(path)
         _ => {
             if s.panes[i].files.in_preview {
                 s.panes[i].files.reset_view()
@@ -931,8 +942,9 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
         any = s.panes[i].files.settle(list, preview, preview_h, dt) || any
         s.panes[i].inner.scroll = s.panes[i].files.line * LINE
     }
+    any = s.edit_tick(now, dt) || any
     if s.has_side() { any = s.settle_side(dt) || any }
-    if s.dialog is .Help { any = s.settle_help(dt) || any }
+    if s.has_help() { any = s.settle_help(dt) || any }
     any
 }
 
@@ -944,7 +956,7 @@ fn App.dialog_letter(mut s: App, ch: str) {
         .Rename { .. } => s.line.type_in(ch)
         .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
         .Menu => { let key = ch.clone(); s.menu_key(key); return }
-        .Help => { s.line.type_in(ch); s.help_to = 0.0 }
+        .Help | .Keys(_) => { s.line.type_in(ch); s.help_to = 0.0 }
         .Transfer { .. } => { s.line.type_in(ch); s.target_changed() }
         .Pick { .. } => { s.line.type_in(ch); s.picker_free = false; s.search_picker() }
         .Sound => { let key = ch.clone(); s.sound_key(key); return }
@@ -963,7 +975,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     s.picker_free = false
     if s.dialog is .Transfer { .. } { s.transfer_key(key, mods); return }
     if s.dialog is .Pick { .. } { s.picker_key(key, mods); return }
-    if s.dialog is .Help { s.help_key(key, mods); return }
+    if s.has_help() { s.help_key(key, mods); return }
     if s.dialog is .Overwrite { sources, target, is_copy, .. } {
         let (from, to, copies) = (sources.clone(), target.clone(), is_copy)
         if key is .Enter {
@@ -1005,6 +1017,12 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 fn App.letter(mut s: App, ch: str) {
     if s.leader is .Waits { first } {
         let before = first.clone()
+        if ch == "?" {
+            s.leader = .Off
+            s.open_help()
+            s.dialog = .Keys { first: before }
+            return
+        }
         s.leader_key(before, ch)
         return
     }
@@ -1030,6 +1048,8 @@ fn App.letter(mut s: App, ch: str) {
         _ => if s.panes[i].program == .Files { s.files_letter(ch) }
     }
 }
+
+pub fn App.has_help(s: App) -> bool { s.dialog is .Help || s.dialog is .Keys(_) }
 
 fn App.open_help(mut s: App) {
     s.line = Line {}
@@ -1074,7 +1094,7 @@ fn App.command(mut s: App, ch: str) {
         }
         return
     }
-    if s.dialog is .Pick { .. } || s.dialog is .Rename { .. } || s.dialog is .Help {
+    if s.dialog is .Pick { .. } || s.dialog is .Rename { .. } || s.has_help() {
         match ch {
             "e" if s.dialog is .Pick { .. } => { let text = s.picker.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
             "v" => s.wishes.push(.PasteLine)
@@ -1242,7 +1262,7 @@ fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
 }
 
 fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
-    if s.dialog is .Help { s.help_to += dy; s.help_scroll += dy; return }
+    if s.has_help() { s.help_to += dy; s.help_scroll += dy; return }
     if s.has_side() { s.side_wheel(x, y, dy); return }
     if !(s.dialog is .Nothing) { return }
     let still_swings = s.mutes_wheel && s.now.saturating_sub(s.wheel_at) < SWING_NS
@@ -1272,8 +1292,9 @@ fn window_keys(ch: str) -> bool { match ch { "t" | "w" | "q" | "-" | "f" => true
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8 }
-    (dialog, s.leader is .Off, s.program(), s.active)
+    let dialog: u64 = match s.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8 }
+    // The edited text of a pane and each vim dialog are places of their own.
+    (dialog + (if s.edits() { 20 } else { 0 }) + s.apps.editor.pages.len() * 40, s.leader is .Off, s.program(), s.active)
 }
 
 /// The release names the key without Shift, so for a sign like the question mark any release has to do.
@@ -1314,6 +1335,7 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
 }
 
 fn App.route(mut s: App, ev: ui.InputEvent) {
+    if s.edit_input(ev) { return }
     let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.dialog is .Nothing && s.leader is .Off
     if in_terminal {
         match ev.kind {
@@ -1369,7 +1391,7 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
     }
 }
 
-pub fn App.is_dragging(s: App) -> bool { !(s.drag is .Nothing) }
+pub fn App.is_dragging(s: App) -> bool { !(s.drag is .Nothing) || s.selects_text() }
 pub fn App.is_scrolling(s: App) -> bool { s.now.saturating_sub(s.wheel_at) < SWING_NS }
 
 /// The shell has ended, so its panes show files again.

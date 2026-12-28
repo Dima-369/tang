@@ -13,6 +13,17 @@ pub enum Ask {
     /// The file in the text editor.
     Edit { path: str }
     Switch { to: bfiles.app.Program }
+    /// Writes a text in a vim dialog over everything. `Apps.written` gets it with the same `tag`, unless it is dismissed.
+    Write { title: str, text: str, tag: str }
+    // These come from the editor.
+    Written { program: bfiles.app.Program, tag: str, text: str }
+    /// The text of the field with the cursor.
+    Typed { text: str, at: u64 }
+    /// Space with keys which are not for the text.
+    Leader { first: str, key: str }
+    Saved { path: str }
+    Help
+    Quit
 }
 
 pub fn say(text: str) -> Ask { .Say { text: text.clone(), is_error: false } }
@@ -44,6 +55,12 @@ pub fn Apps.input(mut a: Apps, p: bfiles.app.Program, ev: ui.InputEvent, area: u
         .Editor => a.editor.input(ev, area)
         _ => []
     }
+}
+
+/// The text of `Ask.Write`.
+pub fn Apps.written(mut a: Apps, p: bfiles.app.Program, _tag: str, text: str) -> Vec<Ask> {
+    if p == .Mail { a.mail.written(text) }
+    []
 }
 
 pub fn Apps.tick(mut a: Apps, p: bfiles.app.Program, now: u64, dt: f32, area: ui.Rect) -> bool {

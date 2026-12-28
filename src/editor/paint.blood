@@ -1,0 +1,283 @@
+/// Draws the edited texts with the colors of the vim text input of Kotlin Explorer.
+namespace bfiles.editor.paint
+
+const BACK: u32 = 0x2B2B2B
+/// The line of the cursor, and the letter under it. The light mode knows them by these numbers.
+const OWN: u32 = 0x000001
+const UNDER: u32 = 0x000002
+const INK: u32 = 0xF3F4F6
+const SELECTION: u32 = 0x214283
+const FOUND: u32 = 0x32593D
+const CURSOR: u32 = 0xE5E5E5
+const NUMBER: u32 = 0x6A7282
+const AMBER: u32 = 0xFFBA00
+const LINK: u32 = 0x51A2FF
+const FUCHSIA: u32 = 0xE12AFB
+const SKY: u32 = 0x00BCFF
+const BOLD: u8 = 32
+/// By the number in the low bits of a style, see `native/syntax_colors.h`.
+const COLORS: [u32; 16] = [
+    0xF3F4F6, 0xCC7832, 0xFFC66D, 0x9876AA, 0x467CDA, 0x4EADE5, 0x6897BB, 0x6A8759
+    0x629755, 0xA5C261, 0x6AAB73, 0x808080, 0xBBB529, 0x4078F2, 0xFFC9C9, 0xF3F4F6
+]
+
+@derive(Copy, Eq) priv struct Dress { ink: u32, is_bold: bool, is_link: bool }
+
+priv fn looks(vim: bfiles.editor.vim.Vim, r: bfiles.editor.rows.Row, d: [u8]) -> Vec<Dress> {
+    let out: Vec<Dress> = Vec.filled(d.len, Dress { ink: INK, is_bold: false, is_link: false })
+    for s in vim.spans {
+        if s.to <= r.from || s.from >= r.to { continue }
+        let ink = COLORS[(s.style & 15).to_u64()]
+        for i in std.num.max(s.from, r.from) - r.from..std.num.min(s.to, r.to) - r.from { out[i] = Dress { ink, is_bold: s.style & BOLD != 0, is_link: false } }
+    }
+    let i: u64 = 0
+    while i + 7 < d.len {
+        i = std.bytes.find_byte(d, i, d.len, ':')
+        if i + 2 >= d.len { break }
+        if i >= 4 && d[i + 1] == '/' && d[i + 2] == '/' && bfiles.editor.words.link_at(vim.text, r.from + i) is .Some((a, z)) {
+            for k in std.num.max(a, r.from) - r.from..std.num.min(z, r.to) - r.from { out[k] = Dress { ink: LINK, is_bold: false, is_link: true } }
+        }
+        i += 1
+    }
+    out
+}
+
+/// A part of a text with the same look. A bold letter is as wide as others, so it is drawn twice.
+priv fn run(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, text: str, x: f32, y: f32, w: f32, dress: Dress, slot: u8) {
+    let font = ui.Font { size_pt: bfiles.editor.vim.SIZE, face: slot, explicit_face: true }
+    bfiles.paint.write(mut v, look, text, ui.Rect.new(x, y, w + 24.0, bfiles.editor.vim.ROW), dress.ink, font)
+    if dress.is_bold { bfiles.paint.write(mut v, look, text, ui.Rect.new(x + 0.5, y, w + 24.0, bfiles.editor.vim.ROW), dress.ink, font) }
+    if dress.is_link { bfiles.paint.fill(mut v, look, ui.Rect.new(x, y + bfiles.editor.vim.ROW - 3.0, w, 1.0), dress.ink) }
+}
+
+priv fn draw_row(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, face: bfiles.editor.face.Face, d: [u8], looks: Vec<Dress>, x: f32, y: f32) {
+    let at: f32 = 0.0
+    let i: u64 = 0
+    while i < d.len {
+        let (from, from_x, dress) = (i, at, looks[i])
+        while i < d.len && d[i] != '\t' && looks[i] == dress {
+            let g = bfiles.editor.face.glyph_at(d, i)
+            at += face.width(g, at)
+            i += g.len
+        }
+        if i > from {
+            let text = std.text.from_utf8_lossy(d[from..std.num.min(i, d.len)])
+            if !text.trim().is_empty() { run(mut v, look, text, x + from_x, y, at - from_x, dress, face.slot) }
+        }
+        if i < d.len && d[i] == '\t' {
+            at += face.width(bfiles.editor.face.Glyph { code: '\t', len: 1 }, at)
+            i += 1
+        }
+    }
+}
+
+/// The rows of a text in `box`. They are cut at its edges.
+pub fn draw_vim(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, key: str, vim: bfiles.editor.vim.Vim, faces: bfiles.editor.vim.Faces, box: ui.Rect, has_keys: bool) {
+    bfiles.paint.cut(mut v, key, box) { mut v =>
+        let row_h = bfiles.editor.vim.ROW
+        let left = bfiles.editor.vim.PAD + vim.gutter(faces)
+        let (rows, first) = vim.seen(faces)
+        let top = bfiles.editor.vim.PAD + vim.search.height() + first
+        bfiles.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, box.w, box.h), BACK)
+        let selected = vim.selection()
+        let here: Option<(f32, f32, u64, u64)> = .None
+        let is_one = vim.text.lines() == 1
+        let line = if vim.has_numbers { vim.text.line_of(rows[0].from) } else { 0 }
+        let own = if vim.has_numbers { vim.text.line_of(vim.cursor) } else { 0 }
+        let found: Vec<bfiles.editor.vim.Hit> = []
+        if vim.search.is_open { for h in vim.search.hits { if h.to > rows[0].from && h.from < rows[rows.len() - 1].to { found.push(h) } } }
+        for k in 0..rows.len() {
+            let r = rows[k]
+            let y = top + k.to_f32() * row_h
+            let d = vim.text.slice(r.from, r.to)
+            let is_own = vim.cursor >= r.from && (vim.cursor < r.to || (r.ends_line && vim.cursor == r.to))
+            if is_own && has_keys && !is_one { bfiles.paint.fill(mut v, look, ui.Rect.new(0.0, y, box.w, row_h), OWN) }
+            if selected is .Some((from, to)) {
+                let (a, z) = (std.num.max(from, r.from), std.num.min(to, r.to))
+                if a <= z && from <= r.to && to > r.from {
+                    let x = vim.face(faces).x_of(d, a - r.from)
+                    let end = vim.face(faces).x_of(d, z - r.from) + (if r.ends_line && to > r.to { 8.0 } else { 0.0 })
+                    bfiles.paint.fill(mut v, look, ui.Rect.new(left + x, y, end - x, row_h), SELECTION)
+                }
+            }
+            for h in found {
+                if h.from >= r.to || h.to <= r.from { continue }
+                let x = vim.face(faces).x_of(d, std.num.max(h.from, r.from) - r.from)
+                let end = vim.face(faces).x_of(d, std.num.min(h.to, r.to) - r.from)
+                bfiles.paint.fill(mut v, look, ui.Rect.new(left + x, y, end - x, row_h), FOUND)
+            }
+            let dress = looks(vim, r, d)
+            if is_own {
+                let i = vim.cursor - r.from
+                let x = vim.face(faces).x_of(d, i)
+                if vim.mode == .Insert { here = .Some((left + x, y, 0, 0)) } else {
+                    let g = if i < d.len() { bfiles.editor.face.glyph_at(d, i) } else { bfiles.editor.face.Glyph { code: ' ', len: 0 } }
+                    let w = std.f32.max(vim.face(faces).width(g, x), 4.0)
+                    if has_keys {
+                        bfiles.paint.fill(mut v, look, ui.Rect.new(left + x, y, w, row_h), CURSOR)
+                        // An emoji keeps its colors anyway.
+                        for n in i..i + g.len { dress[n] = Dress { ink: UNDER, is_bold: false, is_link: false } }
+                    } else { bfiles.paint.frame(mut v, look, ui.Rect.new(left + x, y, w, row_h), NUMBER, 1.0) }
+                }
+            }
+            if vim.has_numbers && r.begins_line {
+                let font = ui.Font { size_pt: 14.0, face: faces.mono.slot, explicit_face: true, align: .Right }
+                bfiles.paint.write(mut v, look, "${line + 1}", ui.Rect.new(0.0, y + 1.0, left - bfiles.editor.vim.PAD, row_h), if line == own { if look.is_light { FUCHSIA } else { AMBER } } else { NUMBER }, font)
+            }
+            if r.ends_line { line += 1 }
+            draw_row(mut v, look, vim.face(faces), d, dress, left, y)
+        }
+        if here is .Some((x, y, _, _)) { bfiles.paint.fill(mut v, look, ui.Rect.new(x - 1.0, y, 3.0, row_h), if has_keys { 0xFFFFFF } else { NUMBER }) }
+    }
+    // Texts are above all paints of their group, so what covers them is another one.
+    bfiles.paint.cut(mut v, "$key over", box) { mut v =>
+        let left = bfiles.editor.vim.PAD + vim.gutter(faces)
+        for i in 0..vim.targets.len() {
+            let t = vim.targets[i]
+            let keys = std.text.ascii_upper_str(bfiles.editor.vim.hint(i, vim.targets.len()))
+            if keys.is_empty() { continue }
+            let y = t.y + bfiles.editor.vim.PAD
+            bfiles.paint.fill(mut v, look, ui.Rect.new(left + t.x - 1.0, y, keys.len().to_f32() * 10.0 + 3.0, bfiles.editor.vim.ROW), 0x000000, 3.0)
+            run(mut v, look, keys, left + t.x, y, 30.0, Dress { ink: AMBER, is_bold: true, is_link: false }, faces.mono.slot)
+        }
+        if vim.selection() is .Some((from, to)) {
+            // Letters, not bytes. Of a large selection only the bytes are known at once.
+            let count = if to - from < 1_000_000 { std.text.char_count(vim.text.text(from, to)) } else { to - from }
+            let lines = vim.text.line_of(std.num.max(to, 1) - 1) - vim.text.line_of(from) + 1
+            let text = "$count chars   $lines ${if lines == 1 { "line" } else { "lines" }}"
+            let w = text.len().to_f32() * 7.6 + 16.0
+            bfiles.paint.fill(mut v, look, ui.Rect.new(box.w - w - 4.0, 4.0, w, 24.0), bfiles.paint.BLUE, 4.0)
+            bfiles.paint.write(mut v, look, text, ui.Rect.new(box.w - w - 4.0, 7.0, w, 18.0), bfiles.look.ON, ui.Font { size_pt: 13.0, align: .Center })
+        }
+        if vim.search.is_open { draw_search(mut v, look, vim.search, box.w) }
+        let is_jump = !(vim.jump is .Off)
+        let is_leader = !(vim.leader is .Off)
+        if has_keys && (is_jump || is_leader) { bfiles.paint.frame(mut v, look, ui.Rect.new(1.0, 1.0, box.w - 2.0, box.h - 2.0), if is_jump { SKY } else { FUCHSIA }, 2.0) }
+    }
+}
+
+priv fn draw_field(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, w: f32, y: f32, label: str, line: bfiles.app.Line, has_keys: bool) {
+    bfiles.paint.write(mut v, look, label, ui.Rect.new(12.0, y, 70.0, 18.0), if has_keys { LINK } else { bfiles.paint.DIM })
+    bfiles.paint.write(mut v, look, if has_keys { bfiles.paint.with_cursor(line) } else { line.text.clone() }, ui.Rect.new(84.0, y - 1.0, w - 180.0, 20.0), INK, ui.Font { size_pt: 14.0 })
+}
+
+priv fn draw_search(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.editor.vim.Search, w: f32) {
+    let h = s.height()
+    bfiles.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, h), 0x18181B)
+    bfiles.paint.fill(mut v, look, ui.Rect.new(0.0, h, w, 1.0), bfiles.paint.RIM)
+    let count = if s.query.text.is_empty() { "" } else if s.hits.is_empty() { "0" } else { "${s.at + 1}/${s.hits.len()}" }
+    draw_field(mut v, look, w, 8.0, "Search", s.query, !s.in_with)
+    bfiles.paint.write(mut v, look, count, ui.Rect.new(w - 92.0, 8.0, 80.0, 18.0), bfiles.paint.DIM, ui.Font { size_pt: 13.0, align: .Right })
+    if s.replaces {
+        draw_field(mut v, look, w, 32.0, "Replace", s.with, s.in_with)
+        let how = "${if s.is_exact { "same case" } else { "any case" }} ⌘I    ${if s.is_word { "whole words" } else { "parts of words" }} ⌘E    Tab other field    Enter all    Shift Enter this one"
+        bfiles.paint.write(mut v, look, how, ui.Rect.new(12.0, 57.0, w - 24.0, 18.0), bfiles.paint.DIM, ui.Font { size_pt: 12.0 })
+    }
+}
+
+/// The rows of a question, the first one is the title.
+priv fn draw_ask(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, key: str, at: ui.Rect, title: str, rows: Vec<(str, str)>) {
+    bfiles.paint.cut(mut v, key, at) { mut v =>
+        let h = 52.0 + rows.len().to_f32() * 24.0
+        let box = ui.Rect.new(12.0, std.f32.max((at.h - h) / 2.0, 0.0), at.w - 24.0, h)
+        bfiles.paint.fill(mut v, look, box, bfiles.paint.BG, 8.0)
+        bfiles.paint.frame(mut v, look, box, bfiles.paint.RIM, 1.0)
+        bfiles.paint.write(mut v, look, title, ui.Rect.new(box.x + 16.0, box.y + 12.0, box.w - 32.0, 20.0), 0xFFFFFF, ui.Font { size_pt: 15.0 })
+        for k in 0..rows.len() {
+            let (name, text) = rows[k]
+            let y = box.y + 42.0 + k.to_f32() * 24.0
+            bfiles.paint.write(mut v, look, name, ui.Rect.new(box.x + 16.0, y, 56.0, 18.0), bfiles.paint.AMBER, ui.Font { size_pt: 13.0, face: bfiles.paint.MONO })
+            bfiles.paint.write(mut v, look, text, ui.Rect.new(box.x + 76.0, y, box.w - 92.0, 18.0), bfiles.paint.INK)
+        }
+    }
+}
+
+priv fn draw_diff(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, key: str, at: ui.Rect, d: bfiles.editor.Doc) {
+    bfiles.paint.cut(mut v, key, at) { mut v =>
+        bfiles.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), 0x18181B)
+        bfiles.paint.write(mut v, look, "Yours  −     on the disk  +     c t scroll, esc back", ui.Rect.new(12.0, 8.0, at.w - 24.0, 18.0), bfiles.paint.DIM)
+        for k in 0..std.num.min((at.h / 17.0).to_u64(), d.lines.len() - d.scroll) {
+            let l = d.lines[d.scroll + k]
+            let ink = if l.starts_with("+") { bfiles.paint.GREEN } else if l.starts_with("-") { 0xFF6467 } else if l.starts_with("@@") { SKY } else { bfiles.paint.INK }
+            bfiles.paint.write(mut v, look, l.replace("\t", "    "), ui.Rect.new(12.0, 32.0 + k.to_f32() * 17.0, at.w - 24.0, 17.0), ink, ui.Font { size_pt: 12.0, face: bfiles.paint.MONO })
+        }
+    }
+}
+
+/// A file with its foot. All of it is in `area`.
+pub fn draw_doc(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.editor.State, path: str, area: ui.Rect, has_keys: bool, id: str) {
+    let .Some(k) = s.find(path) else { return }
+    bfiles.paint.cut(mut v, "doc$id", area) { mut v =>
+        let d = s.docs[k]
+        let all = ui.Rect.new(0.0, 0.0, area.w, area.h)
+        let text = bfiles.editor.text_area(all)
+        let foot = ui.Rect.new(8.0, all.h - bfiles.editor.FOOT + 5.0, all.w - 16.0, 17.0)
+        if d.side != .Same {
+            bfiles.paint.fill(mut v, look, ui.Rect.new(2.0, all.h - bfiles.editor.FOOT, all.w - 4.0, bfiles.editor.FOOT), bfiles.paint.ORANGE, 4.0)
+            let what = if d.side == .Gone { "was deleted on disk" } else { "changed on disk   +${d.added} −${d.removed}" }
+            bfiles.paint.write(mut v, look, "⚠  ${d.name()} $what   ⌘D  what to do", foot, bfiles.look.ON)
+        } else if d.is_loading { bfiles.paint.write(mut v, look, "Reading ${d.name()} ...", foot, bfiles.paint.DIM) } else {
+            let keys = if d.vim.mode == .Insert { "esc normal mode" } else if d.vim.is_visual() { "j copies, q cuts, k pastes over it" } else { "Enter save & close    Space S saves    u types" }
+            bfiles.paint.write(mut v, look, keys, foot, bfiles.paint.DIM)
+            let state = if d.is_edited() { "edited    " } else { "" }
+            bfiles.paint.write(mut v, look, "$state${d.vim.text.line_of(d.vim.cursor) + 1}/${d.vim.text.lines()}", foot, if d.is_edited() { AMBER } else { bfiles.paint.DIM }, ui.Font { size_pt: 13.0, align: .Right })
+        }
+        if !d.is_loading { draw_vim(mut v, look, "vim", d.vim, s.faces, text, has_keys && d.question == .Nothing) }
+        let name = d.name()
+        match d.question {
+            .Nothing => {}
+            .Save => draw_ask(mut v, look, "ask", text, "Save changes to $name?", [("Enter", "Save and close"), ("ESC", "Go on")])
+            .Discard => draw_ask(mut v, look, "ask", text, "Discard the changes?", [("Enter", "Discard them and close"), ("ESC", "Go on")])
+            .Disk => if d.side == .Gone { draw_ask(mut v, look, "ask", text, "$name was deleted on disk", [("k", "Keep yours, Space S creates the file again"), ("ESC", "Decide later")]) } else {
+                draw_ask(mut v, look, "ask", text, "$name changed on disk   +${d.added} −${d.removed}", [
+                    ("d", "Show the differences")
+                    ("m", "Merge both, conflicts are marked")
+                    ("o", "Take the version of the disk, undo brings yours back")
+                    ("k", "Keep yours, Space S writes over the other")
+                    ("ESC", "Decide later")
+                ])
+            }
+            .Diff => draw_diff(mut v, look, "ask", text, d)
+        }
+    }
+}
+
+pub fn draw_pane(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.editor.State, area: ui.Rect, has_keys: bool, id: str) {
+    bfiles.paint.cut(mut v, id, area) { mut v =>
+        let all = ui.Rect.new(0.0, 0.0, area.w, area.h)
+        let title = if s.takes_text() { s.shown.clone() } else { "No file. Enter on a text in the file explorer edits it." }
+        bfiles.paint.write(mut v, look, title, ui.Rect.new(12.0, 4.0, area.w - 24.0, 18.0), if has_keys { 0xFFFFFF } else { bfiles.paint.DIM })
+        draw_doc(mut v, look, s, s.shown, bfiles.editor.pane_area(all), has_keys, "in")
+    }
+}
+
+/// The dialogs above everything.
+pub fn draw_pages(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.editor.State, w: f32, h: f32) {
+    if s.pages.is_empty() && !s.quits { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
+    v.stack("pages", ui.Box { h: .Fill, style: over }) { mut v =>
+        for i in 0..s.pages.len() {
+            let p = s.pages[i]
+            let box = bfiles.editor.page_box(i, p.purpose, w, h)
+            let is_top = i + 1 == s.pages.len()
+            bfiles.paint.cut(mut v, "page$i", box) { mut v =>
+                let all = ui.Rect.new(0.0, 0.0, box.w, box.h)
+                let text = bfiles.editor.page_text(all)
+                bfiles.paint.fill(mut v, look, all, bfiles.paint.BG, 8.0)
+                bfiles.paint.frame(mut v, look, all, bfiles.paint.RIM, 1.0)
+                bfiles.paint.write(mut v, look, p.title, ui.Rect.new(16.0, 12.0, box.w - 32.0, 22.0), 0xFFFFFF, ui.Font { size_pt: 16.0 })
+                bfiles.paint.write(mut v, look, "Enter  ${p.hint}    ESC  ${if p.vim.mode == .Insert { "normal mode" } else { "closes" }}", ui.Rect.new(16.0, box.h - 29.0, box.w - 32.0, 18.0), bfiles.paint.DIM)
+                draw_vim(mut v, look, "vim", p.vim, s.faces, text, is_top && !p.asks && !s.quits)
+                if p.asks { draw_ask(mut v, look, "ask", text, "Discard the text?", [("Enter", "Discard it and close"), ("ESC", "Go on")]) }
+            }
+        }
+        if s.quits {
+            let rows: Vec<(str, str)> = []
+            for name in s.unsaved() { if rows.len() < 12 { rows.push(("•", name.clone())) } }
+            rows.push(("s", "Save all and quit"))
+            rows.push(("q", "Quit without them"))
+            rows.push(("ESC", "Stay"))
+            draw_ask(mut v, look, "quit", ui.Rect.new(w * 0.2, 0.0, w * 0.6, h), "There are unsaved edits", rows)
+        }
+    }
+}

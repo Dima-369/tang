@@ -272,7 +272,7 @@ pub const GLOBAL_KEYS: [(str, str); 12] = [
     ("1", "Make single pane"),
     ("2", "Open new pane"),
     ("w", "Go to next pane"),
-    ("F3", "Terminal, and back to the files"),
+    ("F3", "Terminal, and back to the files, in a field the vim dialog"),
     ("4", "Window over the left half of the screen, and back"),
     ("?", "Open help dialog or restore focus"),
     ("⌘ t", "Open new pane with same app"),
@@ -287,7 +287,7 @@ pub const APP_KEYS: [(str, str); 5] = [
     ("␣ k", "Switch to Chess App"),
     ("␣ t e", "Switch to Email App"),
     ("␣ t l", "Switch to Browser App"),
-    ("␣ t n", "Switch to Text Editor"),
+    ("␣ t n", "Edit the clipboard in a vim dialog"),
 ]
 
 pub const LEADER_KEYS: [(str, str); 11] = [
@@ -369,19 +369,43 @@ priv fn found(all: [(str, str)], query: str, is_leader: bool) -> Vec<HelpRow> {
 
 pub struct Help { pub left: Vec<HelpRow>, pub right: Vec<HelpRow>, pub unbound_title: str, pub unbound: Vec<str> }
 
+/// The keys after Space, or after Space and one of N, T, W and H.
+fn App.next_keys(s: App, first: str) -> Vec<HelpRow> {
+    let all: Vec<(str, str)> = []
+    for (k, t) in bfiles.frame.keys(s.program()) { if k.starts_with("␣ ") { all.push((k.clone(), t.clone())) } }
+    for (k, t) in APP_KEYS { all.push((k.clone(), t.clone())) }
+    for (k, t) in LEADER_KEYS { all.push((k.clone(), t.clone())) }
+    let q = std.text.lower(s.line.text.trim())
+    let out: Vec<HelpRow> = []
+    for (k, t) in all {
+        let parts = split(k)
+        let _ = try parts.remove(0)
+        if !first.is_empty() {
+            if parts.len() < 2 || parts[0] != first { continue }
+            let _ = try parts.remove(0)
+        }
+        let fits = if q.is_empty() { true } else if q.len() == 1 { parts.contains(q) } else if q.len() == 2 && first.is_empty() { parts.len() > 1 && parts[0] == q[0..1] && parts[1] == q[1..2] } else { bfiles.search.matches(t, q) }
+        if fits { out.push(HelpRow { keys: parts, text: t.clone() }) }
+    }
+    out.sort_by(|a, b| std.text.join(a.keys, " ").cmp(std.text.join(b.keys, " ")))
+    out
+}
+
 pub fn App.help(s: App) -> Help {
+    if s.dialog is .Keys { first } { return Help { left: s.next_keys(first), right: [], unbound_title: "", unbound: [] } }
     let q = s.line.text.clone()
+    let program = if s.edits() { Program.Editor } else { s.program() }
     let left: Vec<HelpRow> = [HelpRow { keys: [], text: "Globals" }]
     for r in found(GLOBAL_KEYS, q, false) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
     left.push(HelpRow { keys: [], text: "Apps" })
     for r in found(APP_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
     left.push(HelpRow { keys: [], text: "Leader" })
     for r in found(LEADER_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    let right: Vec<HelpRow> = [HelpRow { keys: [], text: bfiles.frame.title(s.program()) }]
-    let own = bfiles.frame.keys(s.program())
-    if s.program() == .Files { for (k, t) in FILE_KEYS { own.push((k.clone(), t.clone())) } }
+    let right: Vec<HelpRow> = [HelpRow { keys: [], text: bfiles.frame.title(program) }]
+    let own = bfiles.frame.keys(program)
+    if program == .Files { for (k, t) in FILE_KEYS { own.push((k.clone(), t.clone())) } }
     for r in found(own.view_of(), q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    if s.program() == .Files {
+    if program == .Files {
         right.push(HelpRow { keys: [], text: "File Explorer Transient" })
         for r in found(MENU, q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
     }
@@ -410,6 +434,16 @@ priv fn takes(keys: str, query: str, key: str) -> bool {
 }
 
 pub fn App.help_box(s: App) -> ui.Rect {
+    if s.dialog is .Keys { first } {
+        // As high as all of its keys, so that it does not jump while someone types.
+        let n: u64 = 0
+        let start = if first.is_empty() { "␣ " } else { "␣ $first " }
+        for (k, _) in APP_KEYS { if k.starts_with(start) { n += 1 } }
+        for (k, _) in LEADER_KEYS { if k.starts_with(start) { n += 1 } }
+        for (k, _) in bfiles.frame.keys(s.program()) { if k.starts_with(start) { n += 1 } }
+        let h = std.f32.min(84.0 + n.to_f32() * 28.0 + 12.0, s.h - 60.0)
+        return ui.Rect.new(s.w / 4.0, (s.h - h) / 2.0, s.w / 2.0, h)
+    }
     let w = std.f32.max((s.w - 60.0) * 0.81, 200.0)
     ui.Rect.new((s.w - w) / 2.0, 30.0, w, std.f32.max(s.h - 60.0, 100.0))
 }
@@ -417,7 +451,7 @@ pub fn App.help_box(s: App) -> ui.Rect {
 /// The part of the box which scrolls.
 pub fn App.help_view(s: App) -> ui.Rect {
     let b = s.help_box()
-    ui.Rect.new(b.x + 12.0, b.y + 72.0, b.w - 24.0, b.h - 72.0 - 44.0)
+    ui.Rect.new(b.x + 12.0, b.y + 72.0, b.w - 24.0, b.h - 72.0 - (if s.dialog is .Keys(_) { 12.0 } else { 44.0 }))
 }
 
 pub fn rows_h(rows: Vec<HelpRow>) -> f32 {
@@ -430,7 +464,11 @@ pub fn help_h(h: Help) -> f32 { std.f32.max(rows_h(h.left), rows_h(h.right) + (i
 
 fn App.help_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     match key {
-        .Escape => s.dialog = .Nothing
+        .Escape => {
+            // The leader key goes on where it was.
+            if s.dialog is .Keys { first } { let before = first.clone(); s.leader = .Waits { first: before } }
+            s.dialog = .Nothing
+        }
         .Up => s.help_to -= 56.0
         .Down => s.help_to += 56.0
         .Enter => if s.line.text.is_empty() { s.line = Line.of("enter") }
@@ -465,7 +503,7 @@ fn App.box_parts(s: App) -> (u64, bool, str) {
 /// The box of the open dialog, whatever it is.
 pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.dialog is .Sound { return s.sound_box().0 }
-    if s.dialog is .Help { return s.help_box() }
+    if s.has_help() { return s.help_box() }
     if s.has_side() { return s.side_areas().box }
     let (rows, has_sub, button) = s.box_parts()
     let w = std.f32.min(620.0, s.w - 40.0)

@@ -491,15 +491,17 @@ fn draw_help(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.a
     let view = s.help_view()
     let h = s.help()
     over_all(mut v, look, box) { mut v =>
-        draw_field(mut v, look, ui.Rect.new(box.x + box.w / 4.0, box.y + 12.0, box.w / 2.0, 48.0), "Query", s.line, "", true)
-        draw_foot(mut v, look, box, [("↓", "scroll down"), ("↑", "scroll up")])
+        let is_small = s.dialog is .Keys(_)
+        let wide = box.w * (if is_small { 0.6 } else { 0.5 })
+        draw_field(mut v, look, ui.Rect.new(box.x + (box.w - wide) / 2.0, box.y + 12.0, wide, 48.0), if is_small { "Leader" } else { "Query" }, s.line, "", true)
+        if !is_small { draw_foot(mut v, look, box, [("↓", "scroll down"), ("↑", "scroll up")]) }
         let whole = bfiles.app.help_h(h)
         if whole > view.h + 1.0 {
             let part = view.h / whole
             draw_bar(mut v, look, .Some(bfiles.app.Bar { track: ui.Rect.new(view.x + view.w - 2.0, view.y, 6.0, view.h), thumb: ui.Rect.new(view.x + view.w - 2.0, view.y + s.help_scroll * part, 6.0, view.h * part), most: whole - view.h }))
         }
         cut(mut v, "help", view) { mut v =>
-            let half = (view.w - 28.0) / 2.0
+            let half = if is_small { view.w - 12.0 } else { (view.w - 28.0) / 2.0 }
             let _ = draw_help_rows(mut v, look, 0.0, -s.help_scroll, half, h.left)
             let y = draw_help_rows(mut v, look, half + 16.0, -s.help_scroll, half, h.right)
             if !h.unbound.is_empty() {
@@ -568,7 +570,7 @@ fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles
             draw_box(mut v, look, s, "Files", "", rows, "esc dismisses")
         }
         .Rename { .. } => draw_box(mut v, look, s, "Rename", with_cursor(s.line), [], "enter renames, esc dismisses")
-        .Help => draw_help(mut v, look, s)
+        .Help | .Keys(_) => draw_help(mut v, look, s)
     }
 }
 
@@ -578,10 +580,13 @@ fn draw_pill(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.a
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     v.stack("pill", ui.Box { h: .Fill, style: over }) { mut v =>
         if !leader.is_empty() {
-            let w: f32 = 124.0
-            let at = ui.Rect.new((s.w - w) / 2.0, s.h - 86.0, w, 44.0)
-            fill(mut v, look, at, ORANGE, 6.0)
-            write(mut v, look, leader, ui.Rect.new(at.x, at.y + 6.0, w, 31.0), bfiles.look.ON, ui.Font { size_pt: 24.0, align: .Center })
+            // As wide as its text.
+            let orange = ui.Color.from_rgb(0xF54900, 1.0)
+            let box = v.style(ui.Style { bg: .Some(orange), radius: 6.0, shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: 0.4 })
+            let ink = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui.Font { size_pt: 24.0 } })
+            v.col("leader", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 42.0 } }) { mut v =>
+                v.col("box", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 }, style: box }) { mut v => v.text("keys", leader, ink) }
+            }
         }
         if !s.note.is_empty() {
             let w = std.f32.min(460.0, s.w - 24.0)
@@ -620,7 +625,7 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
                 let has_keys = i == s.active && !f.in_preview
                 cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
                 draw_thumbs(mut v, look, d, f, "$i", list, false)
-                draw_inside(mut v, look, d, s.panes[i], "$i", preview)
+                if s.edited(i) is .Some((path, area)) { bfiles.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.panes[i], "$i", preview) }
             } else if s.has_app(i) {
                 // In its own group, else what it paints is lost behind the children before it.
                 cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => bfiles.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.dialog is .Nothing, "app$i") }
@@ -632,6 +637,7 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
             }
         }
         if s.dialog is .Sound { draw_sound(mut v, look, d) } else if s.has_side() { draw_side(mut v, look, d) } else { draw_dialog(mut v, look, s) }
+        bfiles.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h)
         draw_pill(mut v, look, s)
     }
     v.on_input() { move e =>

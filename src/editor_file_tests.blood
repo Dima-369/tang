@@ -1,0 +1,149 @@
+/// Files which are edited: where the keys go, saving and what happens when the disk has another version.
+namespace bfiles.editor_file_tests
+
+priv fn app() -> bfiles.app.App {
+    let s = bfiles.app.App.new("/home", "/home/a", "")
+    s.wishes.clear()
+    s.panes[0].files.fill([bfiles.files.Entry { name: "one.txt", kind: .Text }, bfiles.files.Entry { name: "two.txt", kind: .Text }])
+    s
+}
+
+priv fn send(mut s: bfiles.app.App, kind: ui.InputKind) {
+    s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+}
+priv fn text(mut s: bfiles.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
+priv fn key(mut s: bfiles.app.App, k: ui.KeyIn) { send(mut s, .Key { key: k, repeat: false }) }
+
+priv fn stamp(n: u64) -> bfiles.editor.disk.Stamp { bfiles.editor.disk.Stamp { modified: 1, len: n, inode: n } }
+
+/// As if the thread had read it.
+priv fn answer(mut s: bfiles.app.App, path: str, content: str, n: u64) {
+    s.apps.editor.jobs.clear()
+    let file = bfiles.editor.disk.understand("x", std.bytes.of_str(content), stamp(n))
+    if move file is .Ok(f) { s.apps.editor.take(.Loaded { path: path.clone(), file: f }) } else { assert false }
+}
+
+priv fn content(s: bfiles.app.App, i: u64) -> str { s.apps.editor.docs[i].vim.text.text(0, s.apps.editor.docs[i].vim.text.len()) }
+
+test "enter edits the text in the preview, there the keys are for it, escape goes back" {
+    let s = app()
+    key(mut s, .Enter)
+    assert s.apps.editor.jobs.len() == 1
+    answer(mut s, "/home/a/one.txt", "abc", 1)
+    text(mut s, "u2w")
+    assert content(s, 0) == "2wabc"
+    assert s.panes.len() == 1
+    key(mut s, .Escape)
+    key(mut s, .Escape)
+    assert s.apps.editor.docs[0].question == .Discard
+    key(mut s, .Enter)
+    let _ = s.tick(1, 0.01)
+    assert s.apps.editor.docs.is_empty()
+    text(mut s, "t")
+    assert s.panes[0].files.at == 1
+}
+
+test "Ask.Edit opens the file in the text editor, closing it shows the app before" {
+    let s = app()
+    s.do_ask(.Edit { path: "/x/y.rs" })
+    assert s.program() == .Editor
+    answer(mut s, "/x/y.rs", "fn a() {}", 1)
+    assert s.apps.editor.docs[0].vim.language == "rust"
+    text(mut s, "ux")
+    key(mut s, .Escape)
+    key(mut s, .Space)
+    text(mut s, "s")
+    let is_save = s.apps.editor.jobs[s.apps.editor.jobs.len() - 1] is .Save { .. }
+    assert is_save
+    s.apps.editor.take(.Saved { path: "/x/y.rs", rev: s.apps.editor.docs[0].vim.rev, stamp: stamp(2), base: [] })
+    assert s.apps.editor.unsaved().is_empty()
+    key(mut s, .Enter)
+    let _ = s.tick(1, 0.01)
+    assert s.program() == .Files
+}
+
+test "edits stay when another file is selected, and quitting asks" {
+    let s = app()
+    key(mut s, .Enter)
+    answer(mut s, "/home/a/one.txt", "abc", 1)
+    text(mut s, "[")
+    s.panes[0].files.in_preview = false
+    text(mut s, "t")
+    let _ = s.tick(1, 0.01)
+    assert s.apps.editor.unsaved() == ["/home/a/one.txt"]
+    assert !s.apps.editor.may_quit()
+    key(mut s, .Escape)
+    assert !s.apps.editor.has_page()
+}
+
+test "a file which changed on the disk is read again only without edits" {
+    let s = app()
+    let path = "/home/a/one.txt"
+    key(mut s, .Enter)
+    answer(mut s, path, "abc", 1)
+    s.apps.editor.take(.Looked { path: path.clone(), stamp: .Some(stamp(1)) })
+    assert s.apps.editor.jobs.is_empty()
+    s.apps.editor.take(.Looked { path: path.clone(), stamp: .Some(stamp(2)) })
+    assert s.apps.editor.jobs[0] is .Load { .. }
+    answer(mut s, path, "disk", 2)
+    assert content(s, 0) == "disk" && s.apps.editor.unsaved().is_empty()
+    text(mut s, "[")
+    s.apps.editor.take(.Looked { path: path.clone(), stamp: .Some(stamp(3)) })
+    assert s.apps.editor.docs[0].side == .Changed
+    assert content(s, 0) == "isk"
+    s.apps.editor.jobs.clear()
+    key(mut s, .Space)
+    text(mut s, "s")
+    // It asks instead of writing.
+    assert s.apps.editor.jobs.is_empty()
+    text(mut s, "o")
+    answer(mut s, path, "newer", 3)
+    assert content(s, 0) == "newer"
+    text(mut s, "f")
+    assert content(s, 0) == "isk"
+}
+
+test "F3 edits a field in the vim dialog, enter takes it back" {
+    let s = app()
+    text(mut s, "u")
+    assert s.dialog is .Rename { .. }
+    key(mut s, .F { n: 3 })
+    assert s.apps.editor.has_page()
+    text(mut s, "dux")
+    key(mut s, .Escape)
+    key(mut s, .Enter)
+    assert !s.apps.editor.has_page()
+    assert s.line.text == "xone.txt" && s.line.at == 1
+    assert s.dialog is .Rename { .. }
+}
+
+test "binary files and other encodings are refused, line endings are remembered" {
+    assert bfiles.editor.disk.understand("x", [1u8, 0, 2], stamp(1)) is .Err(_)
+    assert bfiles.editor.disk.understand("x", [0xE4u8, 'a'], stamp(1)) is .Err(_)
+    if bfiles.editor.disk.understand("x", b"a\r\nb\r\n".to_vec(), stamp(1)) is .Ok(f) { assert f.is_crlf && f.text.text(0, 9) == "a\nb\n" } else { assert false }
+    if bfiles.editor.disk.understand("x", b"a\r\nb\n".to_vec(), stamp(1)) is .Ok(f) { assert !f.is_crlf && f.text.len() == 5 } else { assert false }
+}
+
+test "saving keeps the mode and the line endings, and never writes over another version" {
+    provide { std.sys.Host, bfiles.editor.disk.Native } {
+        std.test.with_temp_dir("bfiles-") { dir =>
+            let path = "$dir/a.txt"
+            std.sys.Fs.write(path, std.bytes.of_str("a\r\nö\r\n"))?
+            std.sys.Process.run_status(std.sys.Command { program: "/bin/chmod", args: ["750", path.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 })?
+            let known = Option<bfiles.editor.disk.Stamp>.None
+            if bfiles.editor.disk.work(.Load { path: path.clone() }, dir) is .Loaded { file, .. } {
+                known = .Some(file.stamp)
+                let text = file.text.clone()
+                text.replace(0, 1, b"new\nline")
+                assert bfiles.editor.disk.work(.Save { path: path.clone(), rev: 1, text, is_crlf: file.is_crlf, known }, dir) is .Saved { .. }
+            } else { assert false }
+            assert std.sys.Fs.read(path)? == std.bytes.of_str("new\r\nline\r\nö\r\n")
+            assert std.sys.Fs.stat(path)?.mode & 0o777u16 == 0o750u16
+            // Now the disk has another version than `known`.
+            let other = bfiles.editor.buffer.Buffer.from_bytes(b"lost?")
+            assert bfiles.editor.disk.work(.Save { path: path.clone(), rev: 2, text: other, is_crlf: false, known }, dir) is .Looked { .. }
+            assert std.sys.Fs.read(path)?.len() == 15
+            assert std.sys.Fs.list(dir)?.len() == 1
+        }?
+    }
+}

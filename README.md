@@ -47,11 +47,14 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
   `src/chess_rules.blood` has the rules, `chess_reasons` the explanations, `chess_engine` speaks UCI, `chess.blood` is the state, and
   `chess_serve` with `native/chess.m` runs both engines, which end a minute after the app was shown last. The pieces are the
   cburnett set and the names of the openings are from Lichess (`LICENSE-cburnett`).
+- `src/editor/vim.blood` is a text with the keys of the vim input of Kotlin Explorer, `src/editor.blood` the files which are
+  edited. A text is in chunks and only the rows on the screen are wrapped and colored, so its size does not matter.
+  `src/editor/disk.blood` reads and writes in a thread, `native/syntax.c` colors with tree-sitter in another one.
 - The terminal is `ui.terminal` of Blood with the login shell.
 
 ## Missing
 
-Finding files (I), new files (O), an editor, playing video, scrolling PDFs,
+Finding files (I), new files (O), playing video, scrolling PDFs,
 color profiles for the pictures which Blood decodes, and all other apps of Kotlin Explorer.
 
 ## License

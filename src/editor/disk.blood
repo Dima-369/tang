@@ -1,0 +1,159 @@
+/// The thread which reads, writes and compares files, so that no key waits for a disk.
+namespace bfiles.editor.disk
+
+const MAX_BYTES: u64 = 1_000_000_000
+/// Up to here the text of the disk is kept, to merge with it later.
+const MAX_BASE: u64 = 16_000_000
+
+pub shareable extern service Native {
+    /// 0 or the errno.
+    fn save(path: [u8], data: [u8], is_crlf: i32) -> i32 = "fx_file_save"
+}
+
+/// Which version of a file it is.
+@derive(Copy, Eq, Show)
+pub struct Stamp { pub modified: i64 = 0, pub len: u64 = 0, pub inode: u64 = 0 }
+
+pub enum Job {
+    Load { path: str }
+    /// Without `known` it overwrites any version.
+    Save { path: str, rev: u64, text: bfiles.editor.buffer.Buffer, is_crlf: bool, known: Option<Stamp> }
+    Look { path: str }
+    /// What the file on the disk has and the text has not.
+    Compare { path: str, text: bfiles.editor.buffer.Buffer }
+    /// `base` is where both come from.
+    Merge { path: str, text: bfiles.editor.buffer.Buffer, base: Vec<u8> }
+}
+
+pub struct Loaded { pub text: bfiles.editor.buffer.Buffer, pub base: Vec<u8>, pub stamp: Stamp, pub is_crlf: bool }
+
+pub enum Done {
+    Loaded { path: str, file: Loaded }
+    LoadFailed { path: str, why: str }
+    Saved { path: str, rev: u64, stamp: Stamp, base: Vec<u8> }
+    SaveFailed { path: str, why: str }
+    /// Nothing is there any more.
+    Looked { path: str, stamp: Option<Stamp> }
+    Compared { path: str, lines: Vec<str>, added: u64, removed: u64 }
+    Merged { path: str, file: Loaded, conflicts: u64 }
+}
+
+priv fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
+    .Some(Stamp { modified: st.modified.ns, len: st.len, inode: st.inode })
+}
+
+/// All line breaks are `\r\n`. Mixed ones stay as they are, with the `\r` in the text.
+priv fn has_crlf(d: [u8]) -> bool {
+    let i: u64 = 0
+    let any = false
+    while i < d.len {
+        i = std.bytes.find_byte(d, i, d.len, '\n')
+        if i >= d.len { break }
+        if i == 0 || d[i - 1] != '\r' { return false }
+        any = true
+        i += 1
+    }
+    any
+}
+
+pub fn without_cr(d: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(d.len)
+    let from: u64 = 0
+    while from < d.len {
+        let end = std.bytes.find_byte(d, from, d.len, '\n')
+        if end >= d.len {
+            out.push_bytes(d[from..])
+            break
+        }
+        out.push_bytes(d[from..if end > from && d[end - 1] == '\r' { end - 1 } else { end }])
+        out.push('\n')
+        from = end + 1
+    }
+    out
+}
+
+/// The text of these bytes, or why it can not be edited.
+pub fn understand(name: str, move data: Vec<u8>, stamp: Stamp) -> Result<Loaded, str> {
+    if std.bytes.find_byte(data, 0, std.num.min(data.len(), 65_536), 0) < std.num.min(data.len(), 65_536) { return .Err("$name is a binary file") }
+    let is_text = try std.bytes.validate_utf8(data)
+    if is_text is .Err(_) { return .Err("$name is no UTF-8 text") }
+    let is_crlf = has_crlf(data)
+    let plain = if is_crlf { without_cr(data) } else { data }
+    let text = bfiles.editor.buffer.Buffer.from_bytes(plain)
+    .Ok(Loaded { text, base: if plain.len() <= MAX_BASE { plain } else { [] }, stamp, is_crlf })
+}
+
+priv fn load(path: str) -> Result<Loaded, str> needs { std.sys.Fs } {
+    let name = bfiles.files.last(path)
+    let .Some(stamp) = stamp_of(path) else { return .Err("There is no $name") }
+    if stamp.len > MAX_BYTES { return .Err("$name is too large to edit") }
+    let data = std.sys.Fs.read(path) catch { e => return .Err("Can not read $name: ${e.kind.message()}") }
+    understand(name, data, stamp)
+}
+
+/// Runs a tool on private copies of texts, `@0` in the arguments is the first one.
+priv fn with_files(temp: str, texts: Vec<Vec<u8>>, program: str, args: [str]) -> std.sys.BytesOutput needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.test.with_temp_dir_in(temp, "bfiles-") { dir =>
+        let cmd = std.sys.command(program)
+        for i in 0..texts.len() { std.sys.Fs.write("$dir/$i", texts[i].clone())? }
+        for a in args { std.sys.arg(mut cmd, if a.starts_with("@") { "$dir/${a[1..a.len()]}" } else { a.clone() }) }
+        std.sys.run_bytes(cmd, MAX_BASE * 4)?
+    }?
+}
+
+priv fn compare(temp: str, path: str, text: bfiles.editor.buffer.Buffer) -> Done needs { std.sys.Fs, std.sys.Process } {
+    let lines: Vec<str> = []
+    let added: u64 = 0
+    let removed: u64 = 0
+    if load(path) is .Ok(disk) {
+        if (try with_files(temp, [text.whole(), disk.text.whole()], "/usr/bin/diff", ["-U3", "@0", "@1"])) is .Ok(out) {
+            let all = std.text.from_utf8_lossy(out.stdout)
+            for l in all.split("\n") {
+                if l.starts_with("--- ") || l.starts_with("+++ ") { continue }
+                if l.starts_with("+") { added += 1 } else if l.starts_with("-") { removed += 1 }
+                lines.push(l.clone())
+            }
+        }
+    }
+    .Compared { path: path.clone(), lines, added, removed }
+}
+
+priv fn merge(temp: str, path: str, text: bfiles.editor.buffer.Buffer, base: Vec<u8>) -> Done needs { std.sys.Fs, std.sys.Process } {
+    let disk = match load(path) { .Ok(d) => d, .Err(why) => return .LoadFailed { path: path.clone(), why } }
+    let args = ["merge-file", "-p", "-L", "your edits", "-L", "before", "-L", "on the disk", "@0", "@1", "@2"]
+    let .Ok(out) = try with_files(temp, [text.whole(), base.clone(), disk.text.whole()], "/usr/bin/git", args) else { return .LoadFailed { path: path.clone(), why: "git does not start" } }
+    // The code is the number of conflicts, from 128 on it is an error.
+    let code: u8 = if out.status is .Code { code } { code } else { 255 }
+    if code >= 128 { return .LoadFailed { path: path.clone(), why: "git can not merge ${bfiles.files.last(path)}" } }
+    let file = Loaded { text: bfiles.editor.buffer.Buffer.from_bytes(out.stdout), base: disk.base, stamp: disk.stamp, is_crlf: disk.is_crlf }
+    .Merged { path: path.clone(), file, conflicts: code.to_u64() }
+}
+
+priv fn save(path: str, rev: u64, text: bfiles.editor.buffer.Buffer, is_crlf: bool, known: Option<Stamp>) -> Done needs { std.sys.Fs, Native } {
+    let now = stamp_of(path)
+    // Someone was faster, so the watcher asks what to do.
+    if !(known is .None) && now != known { return .Looked { path: path.clone(), stamp: now } }
+    let data = text.whole()
+    let failed = Native.save(std.bytes.of_str(path), data, if is_crlf { 1 } else { 0 })
+    if failed != 0 { return .SaveFailed { path: path.clone(), why: std.sys.io_of(failed, path).kind.message() } }
+    .Saved { path: path.clone(), rev, stamp: stamp_of(path) ?? Stamp {}, base: if data.len() <= MAX_BASE { data } else { [] } }
+}
+
+pub fn work(job: Job, temp: str) -> Done needs { std.sys.Fs, std.sys.Process, Native } {
+    match job {
+        .Load { path } => match load(path) { .Ok(file) => .Loaded { path: path.clone(), file }, .Err(why) => .LoadFailed { path: path.clone(), why } }
+        .Save { path, rev, text, is_crlf, known } => save(path, rev, text, is_crlf, known)
+        .Look { path } => .Looked { path: path.clone(), stamp: stamp_of(path) }
+        .Compare { path, text } => compare(temp, path, text)
+        .Merge { path, text, base } => merge(temp, path, text, base)
+    }
+}
+
+/// Runs until the jobs are closed. `temp` is a directory for private files.
+pub fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, temp: str) needs { std.sys.Fs, std.sys.Process, Native } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        if out.send(work(job, temp)) is .Err(_) { return }
+    }
+}
