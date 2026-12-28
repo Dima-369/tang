@@ -43,9 +43,10 @@ its tests are beside it.
 - Videos: `explorer/video.blood` is the state and the layout, `video_run.blood` asks ffprobe and takes the frames on threads.
 - F3 sets `agents.goes_to`, `agents/serve.blood` finds the project around it once the threads are loaded.
 - Colors of texts: `tang.paint.write` makes every color readable by APCA (`core/src/apca.blood`), for the mode and the ground of its `look`. `INKS` in `core/src/look.blood` has the colors with
-  their least contrast, the compiler makes the table. A row or pill behind texts is painted with `tang.paint.ground`: write its texts with the look it returns. On other colored boxes the color is
-  `tang.apca.on(box)`, or the look is `look.on(.Own)`. Never `paint_text` yourself, `tools/check-colors.sh` looks for it.
+  their least contrast, the compiler makes the table. A row or pill behind texts is painted with `tang.paint.ground`: write its texts with the look it returns. A box of any other color (a button, the cursor)
+  is `tang.paint.boxed`, which returns a look too, or the look is `look.on(.Box { color })`. Never `paint_text` yourself, `tools/check-colors.sh` looks for it.
 - An input is drawn before the next tick. So the window calls `App.take`, which makes the places anew. In a test of a drawn window use it too, not `App.input`.
+- The speed of held keys is only in `core/src/scroll.blood` (`SPEED`, `FAST`, `speed`), in points. Pixels of Kotlin Explorer are half as many points.
 - PDFs: `explorer/pdf.blood` is the state, `pdf_run.blood` reads the pages with PDFKit on a thread and lets LibreOffice make PDFs of office files
   (kept in `~/.cache/tang/office`). `window/pages.blood` is the page selection (`g`). Ask `has_pages()`, which is also true for an office file, not `is_pdf()`.
 - The names of a directory as a text (`z w`): `core/src/names.blood` has what the text means and in which order it is renamed, `window/names.blood` the dialog.
@@ -103,7 +104,7 @@ Each app says in one place what it is: `pub fn app() -> tang.frame.Entry` in its
 lists the apps. The help, the keys of Space, the session and the panes are made from it, so there is no other list to change.
 Its I/O is a part of its own beside it (`chess/serve`, `mail/run`, `agents/serve`): a field of `Services`, with one call in `Services.serve`.
 
-- Rows of different heights: `tang.scroll.Rows` knows where each one is, which are seen and which one is below the mouse. No app counts that itself.
+- Rows of different heights: `tang.scroll.Rows` knows where each one is, which are seen and which one is below the mouse. No app counts that itself. `land` ends inside the list without gliding, and Hacker News goes back to where its list was.
 - A secret text is marked itself: `is_secret` of `open_text` and `open_copy`, `Ask.CopySecret` for a copy. Then it is never in a history, in a search
   which is kept, or sent to DeepL, whichever app it came from.
 - No app writes its name at the top. Its area begins at the upper edge, only the editor has a line above it.

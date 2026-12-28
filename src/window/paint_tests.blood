@@ -46,6 +46,27 @@ test "Hacker News goes into the comments and back, and each key is drawn before 
     }
 }
 
+priv fn give(mut d: tang.paint.Desk, kind: ui.InputKind) { d.app.take(ui.InputEvent { kind: kind.clone(), x: 600.0, y: 300.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }) }
+
+test "Escape out of the comments shows the list of Hacker News where it was, without moving" {
+    let d = desk()
+    d.app.switch_to(.HackerNews)
+    d.app.apps.hackernews.front = [tang.hackernews.Story { id: n, title: "Story $n" } for n in 1..30i64]
+    let _ = d.app.tick(1, 1.0)
+    for dy in [0.0f32, 70.0, 5000.0] {
+        give(mut d, .Wheel { dx: 0.0, dy, precise: true })
+        for _ in 0..200 { let _ = d.app.tick(2, 0.016) }
+        for key in [ui.KeyIn.Down, .Down, .Up] { give(mut d, .Key { key, repeat: false }) }
+        for _ in 0..200 { let _ = d.app.tick(2, 0.016) }
+        let y = d.app.apps.hackernews.list.y
+        give(mut d, .Key { key: .Enter, repeat: false })
+        for _ in 0..20 { let _ = d.app.tick(3, 0.016) }
+        give(mut d, .Key { key: .Escape, repeat: false })
+        assert d.app.apps.hackernews.list.y == y
+        for _ in 0..20 { let _ = d.app.tick(4, 0.016); assert d.app.apps.hackernews.list.y == y }
+    }
+}
+
 test "trackpad and mouse reach the list, the text and the scrollbar of a drawn window" {
     let d = desk()
     let all: Vec<tang.files.Entry> = []

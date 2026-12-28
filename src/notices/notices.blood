@@ -153,11 +153,12 @@ fn input(mut a: tang.frame.Apps, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
 // The input.
 
 @derive(Copy, Eq)
-enum Does { Text, Copy, Up, Down, More, Less, Top, Bottom }
+enum Does { Text, Copy, Leave, Up, Down, More, Less, Top, Bottom }
 
-const KEYS: [tang.keys.Key<Does>; 8] = [
+const KEYS: [tang.keys.Key<Does>; 9] = [
     tang.keys.Key { on: "↵", text: "Into the text at the right, with all keys of the editor", does: .Text },
     tang.keys.Key { on: "j", text: "Copy notification content", does: .Copy },
+    tang.keys.Key { on: "⎋", text: "Back to the list, there switch to the previous app like Space E", does: .Leave },
     tang.keys.Key { on: "c", text: "Go one notification up", does: .Up },
     tang.keys.Key { on: "t", text: "Go one notification down", does: .Down },
     tang.keys.Key { on: "m", text: "Go 6 notifications down", does: .More },
@@ -185,6 +186,7 @@ fn State.run(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame.Ask> {
     match does {
         .Text => s.in_text = !(s.at() is .None)
         .Copy => return s.copied()
+        .Leave => return [.Leader { first: "", key: "e" }]
         .Up | .Down | .More | .Less => s.pick(i + (match does { .Up => -1i64, .Down => 1, .More => MANY, _ => -MANY }), area)
         .Top => s.pick(0, area)
         .Bottom => s.pick(s.rows.len().to_i64() - 1, area)
@@ -203,9 +205,9 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             }
             return out
         }
-        .Key { key, .. } => {
+        .Key { key, repeat } => {
             // Space D and Space B come as these.
-            let does: Option<Does> = match key { .Enter => .Some(.Text), .Home => .Some(.Top), .End => .Some(.Bottom), .Up => .Some(.Up), .Down => .Some(.Down), _ => .None }
+            let does: Option<Does> = match key { .Enter => .Some(.Text), .Escape if !repeat => .Some(.Leave), .Home => .Some(.Top), .End => .Some(.Bottom), .Up => .Some(.Up), .Down => .Some(.Down), _ => .None }
             if does is .Some(x) { return s.run(x, area) }
         }
         .Wheel { dy, .. } => if tang.app.inside(at.list, ev.x, ev.y) { s.list.by(dy) }

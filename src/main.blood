@@ -51,8 +51,8 @@ priv fn lay_out_note(mut n: tang.app.Note, sh: ui.Window) needs { ui.WindowHost 
 }
 
 /// Breaks the long names of a list, only when it has another place or other entries than before.
-priv fn fit(mut f: tang.explorer.Files, list_w: f32, breaks: bool, sh: ui.Window) -> bool needs { ui.WindowHost } {
-    let does = breaks && f.thumbs != .Grid
+priv fn fit(mut f: tang.explorer.Files, list_w: f32, sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let does = f.shows_whole_names()
     let key = "$list_w $does ${f.sort} ${f.thumbs} ${f.has_thumbs}"
     if f.broken_for == key { return false }
     f.broken_for = key
@@ -63,13 +63,11 @@ priv fn fit(mut f: tang.explorer.Files, list_w: f32, breaks: bool, sh: ui.Window
     true
 }
 
-/// Like Kotlin Explorer only with one pane, there is no room beside another one.
 priv fn fit_all(mut s: tang.app.App, sh: ui.Window) -> bool needs { ui.WindowHost } {
     let any = false
     for i in 0..s.panes.len() {
         let (list, _) = s.areas(i)
-        let breaks = s.panes.len() == 1
-        any = fit(mut s.apps.files.all[s.shown(i)].files, list.w, breaks, sh) || any
+        any = fit(mut s.apps.files.all[s.shown(i)].files, list.w, sh) || any
         let thumbs = inner_thumbs(s.apps.files.all[s.shown(i)].files.thumbs)
         if s.apps.files.all[s.shown(i)].inner.thumbs != thumbs {
             s.apps.files.all[s.shown(i)].inner.thumbs = thumbs

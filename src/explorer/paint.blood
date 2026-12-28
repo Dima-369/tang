@@ -166,15 +166,41 @@ fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: 
     draw_bar(mut v, look, tang.explorer.text_bar(p, area))
 }
 
+/// How the list is shown, the directory, the number of the entry, and how many are marked. Only the directory is shortened.
+priv fn draw_place(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.explorer.Files, all: ui.Rect, ink: u32) {
+    let x = all.x + tang.explorer.PAD
+    let y = all.y + 10.0
+    // First, so they stay where they are from one directory to the next.
+    let bold = ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }
+    for text in f.ways() {
+        let w = v.measure_text(text, bold)
+        write(mut v, look, text, ui.Rect.new(x, y, w + 2.0, 17.0), 0xA684FF, bold)
+        x += w + 14.0
+    }
+    let font = ui.Font { size_pt: 14.0, face: TEXT }
+    let count = d.app.apps.files.marked.len()
+    let mark = if count == 0 { "" } else { "$count marked" }
+    let mark_w = if count == 0 { 0.0f32 } else { v.measure_text(mark, font) + 14.0 }
+    let place = if f.shown.is_empty() { "" } else { "${f.at + 1}/${f.shown.len()}" }
+    let place_w = v.measure_text(place, font) + 2.0
+    let dir = d.app.short(f.dir)
+    let room = std.f32.max(all.x + all.w - 12.0 - x - place_w - 12.0 - mark_w - 10.0, 0.0)
+    let dir_w = std.f32.min(v.measure_text(dir, font) + 2.0, room)
+    write(mut v, look, dir, ui.Rect.new(x, y, dir_w, 17.0), ink, font)
+    x += dir_w + 12.0
+    write(mut v, look, place, ui.Rect.new(x, y, place_w, 17.0), ink, font)
+    x += place_w + 10.0
+    if count > 0 {
+        let on = ground(mut v, look, ui.Rect.new(x, y - 2.0, mark_w, 21.0), .Marked, 4.0)
+        write(mut v, on, mark, ui.Rect.new(x + 7.0, y, mark_w, 17.0), WHITE, font)
+    }
+}
+
 fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64) {
     let all = d.app.files_rect(i)
     let f = d.app.apps.files.all[d.app.shown(i)].files
     let (list, preview) = d.app.areas(i)
-    let x = all.x + tang.explorer.PAD
-    let mark = if d.app.apps.files.marked.is_empty() { "" } else { "   ${d.app.apps.files.marked.len()} marked" }
-    let sort = match f.sort { .Name => "", .Size => "   by size", .Modified => "   by time" }
-    let place = if f.shown.is_empty() { "" } else { "   ${f.at + 1}/${f.shown.len()}" }
-    write(mut v, look, "${d.app.short(f.dir)}$place$sort$mark", ui.Rect.new(x, all.y + 10.0, all.x + all.w - x - 12.0, 17.0), if i == d.app.active && d.app.in_file_list() { WHITE } else { DIM })
+    draw_place(mut v, look, d, f, all, if i == d.app.active && d.app.in_file_list() { WHITE } else { DIM })
     if list.y - all.y > 40.0 {
         let field = ui.Rect.new(list.x, all.y + 34.0, all.w - tang.explorer.PAD * 2.0, 26.0)
         fill(mut v, look, field, 0x18181B, 5.0)
