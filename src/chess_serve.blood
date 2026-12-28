@@ -5,7 +5,7 @@ namespace bfiles.chess_serve
 /// Without the app for so long, the engine gives its memory back.
 const ENGINE_NS: u64 = 60_000_000_000
 /// For the pictures and the evaluations of the last time, in each round.
-const SLICE_NS: u64 = 3_000_000
+const SLICE_NS: u64 = 1_500_000
 /// The file of the evaluations is cut to the newer half when it has more.
 const MOST_BYTES: u64 = 900_000
 /// Of a square, so an arrow is sharp on every board.
@@ -224,6 +224,8 @@ pub fn Chess.serve(mut c: Chess, mut s: bfiles.chess.State, mut sh: ui.Window, a
         s.wall = std.time.wall_ns().to_u64() / 1_000_000
         if !c.is_loaded { load(mut c, mut s); changed = true }
         let until = std.sys.Clock.now() + SLICE_NS
+        // Also after the last of them.
+        changed = s.is_loading || changed
         s.is_loading = make_pictures(mut s, mut sh, until) || read_evals(mut c, mut s, until)
         if s.wants_paste {
             s.wants_paste = false

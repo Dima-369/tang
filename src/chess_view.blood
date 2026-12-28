@@ -36,7 +36,7 @@ fn Art.icon(a: Art, name: str) -> ui.ImageId {
 priv fn piece_of(all: Vec<ui.ImageId>, piece: u8) -> ui.ImageId { if piece.to_u64() < all.len() { all[piece.to_u64()] } else { ui.ImageId.none() } }
 
 /// A picture for later.
-priv struct Pic { at: ui.Rect, id: ui.ImageId }
+@derive(Copy) priv struct Pic { at: ui.Rect, id: ui.ImageId }
 
 priv fn linear(channel: f32) -> f32 { std.f32.pow(channel / 255.0, 2.2) }
 
@@ -101,7 +101,7 @@ pub fn runs_of(san: str) -> Vec<str> {
     out
 }
 
-priv struct Style { size: f32, color: u32, is_bold: bool = false }
+@derive(Copy) priv struct Style { size: f32, color: u32, is_bold: bool = false }
 
 priv fn Style.font(s: Style) -> ui.Font { if s.is_bold { ui.Font { size_pt: s.size, face: ui.FACE_BOLD } } else { ui.Font { size_pt: s.size } } }
 
@@ -547,6 +547,15 @@ pub fn draw(mut v: ui.View<bfiles.app.Msg>, s: State, area: ui.Rect, has_keys: b
         }
         wash(mut v, at.list, bfiles.paint.INK, 0.04, 10.0)
         show(mut v, pics)
+        if !s.in_analysis {
+            let faint = v.style(ui.Style { opacity: 0.35 })
+            v.stack("off", ui.Box { h: .Fill, style: faint }) { mut v =>
+                for i in 0..ACTIONS.len() {
+                    let box = s.action_box(at, i)
+                    if !s.can(i) { image(mut v, "$i", ui.Rect.new(box.x + (box.w - 20.0) / 2.0, box.y + 10.0, 20.0, 20.0), s.art.icon(ACTIONS[i].0)) }
+                }
+            }
+        }
         if s.in_analysis { for g in s.art.graph { image(mut v, "graph", at.graph, g.id) } }
     }
     if s.in_analysis {

@@ -34,6 +34,9 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
 - `src/sound.blood` and `native/sound.m`: macOS reads and plays the sounds, on a queue of its own.
 - `src/icons.blood` has the icons of the files, from [Lucide](https://lucide.dev) (`LICENSE-lucide`).
 - `src/shelf.blood` keeps the textures and releases the ones not used for longest.
+- The Chess App (Space k) needs `brew install stockfish`. `src/chess_rules.blood` has the rules, `chess_reasons` the explanations,
+  `chess_engine` speaks UCI, `chess.blood` is the state, and `chess_serve` with `native/chess.m` runs Stockfish, which stops when
+  the app is not shown. The pieces are the cburnett set and the names of the openings are from Lichess (`LICENSE-cburnett`).
 - The terminal is `ui.terminal` of Blood with the login shell.
 
 ## Missing
