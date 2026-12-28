@@ -110,7 +110,12 @@ pub fn video_of(url: str) -> str {
 
 struct Node { name: str, head: str, body: str }
 
-priv fn is_at(text: str, what: str, at: u64) -> bool { at + what.len() <= text.len() && text[at..at + what.len()] == what }
+/// By bytes, a letter with more of them may begin before the end.
+priv fn is_at(text: str, what: str, at: u64) -> bool {
+    if at + what.len() > text.len() { return false }
+    for i in 0..what.len() { if text.byte(at + i) != what.byte(i) { return false } }
+    true
+}
 
 /// The elements directly in this text of XML.
 fn nodes(source: str) -> Vec<Node> {
@@ -220,6 +225,7 @@ priv fn number(t: str, from: u64, to: u64) -> i64 { if to <= t.len() { std.text.
 /// Seconds since 1970, of both ways to write a time.
 pub fn time_of(text: str) -> Option<i64> {
     let t = text.trim()
+    for i in 0..t.len() { if t.byte(i) > 127 { return .None } }
     if t.len() < 10 || t.byte(4) != '-' { return tang.mail.mime.date(t) }
     let .Some(day) = tang.days.from_iso(t[0..10].clone()) else { return .None }
     let out = day * 86_400

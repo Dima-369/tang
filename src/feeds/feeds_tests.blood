@@ -111,3 +111,15 @@ test "what is kept is read again" {
 }
 
 test "each key is there once" { assert tang.keys.twice(KEYS).is_empty() }
+
+test "letters of several bytes do not break it anywhere" {
+    for word in ["ü", "日本", "🎉"] {
+        // At each distance to the marks which are looked for.
+        for n in 0..12 {
+            let pad = std.text.repeat("x", n)
+            assert nodes("<a>$pad$word<b/>$word</a><c>$word$pad</c>").len() == 2
+            assert nodes("<$pad$word>$word</$pad$word>").len() <= 1
+            assert time_of("$pad$word 2026-12-28") is .None && time_of("2026-12-28T$pad$word") is .None
+        }
+    }
+}
