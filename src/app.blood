@@ -2,10 +2,6 @@
 /// asked for in `wishes`, which `main.blood` fulfils.
 namespace tang.app
 
-const NOTE_NS: u64 = 1_500_000_000
-/// What went wrong has to be read.
-const ERROR_NS: u64 = 4_000_000_000
-
 @derive(Copy, Eq, Show) pub enum Program { Files, Terminal, Chess, Mail, Agents, Editor }
 
 @derive(Eq)
@@ -81,9 +77,7 @@ pub struct App {
     /// The history or the selected entries have to be saved.
     pub is_dirty: bool = false
     pub leader: Leader = .Off
-    pub note: str = ""
-    pub is_error: bool = false
-    pub note_until: u64 = 0
+    pub notes: Vec<Note> = []
     /// The programs which were used, the last one first.
     pub ring: Vec<Program> = [.Files]
     /// The terminal has the keys. Escape gives them back.
@@ -124,12 +118,6 @@ pub fn App.new(home: str, dir: str, want: str) -> App {
     s.add_pane(.Files, Files.new(dir, want))
     s.ask_list(0)
     s
-}
-
-pub fn App.say(mut s: App, text: str, is_error: bool = false) {
-    s.note = text.clone()
-    s.is_error = is_error
-    s.note_until = s.now + (if is_error { ERROR_NS } else { NOTE_NS })
 }
 
 /// `~/Downloads` instead of the whole path.
@@ -177,10 +165,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     let any = s.held.len() > 0
     let held = s.held.clone()
     for ch in held { s.hold(ch, dt) }
-    if !s.note.is_empty() && now > s.note_until {
-        s.note = ""
-        any = true
-    }
+    any = s.settle_notes() || any
     s.settle_explorers()
     for i in 0..s.panes.len() {
         if s.leads_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
@@ -351,6 +336,7 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
         if s.spent == pressed && is_again { return }
         s.spent = .None
     }
+    if ev.kind is .Down { .. } && s.click_note(ev.x, ev.y) { return }
     let before = s.front()
     let was_in_list = s.in_file_list()
     s.route(ev)

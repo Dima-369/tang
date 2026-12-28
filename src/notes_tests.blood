@@ -1,0 +1,21 @@
+namespace tang.app
+
+test "notifications are a list, the newest first, and each goes on its own" {
+    let s = App.new("/home", "/m", "")
+    for n in 0..7u64 { s.say("note $n") }
+    s.say("it failed", true)
+    assert s.notes.len() == 8 && s.notes[0].text == "it failed" && s.notes[0].is_error
+    let (places, more) = s.note_places()
+    assert places.len() == 5 && more.y > places[4].y + places[4].h
+    // The same again does not add one.
+    s.say("note 3")
+    assert s.notes.len() == 8 && s.notes[0].text == "note 3"
+    // A click is only for the one below the mouse.
+    s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: places[1].x + 5.0, y: places[1].y + 5.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+    assert s.notes.len() == 7 && !s.notes[1].is_error
+    s.say("it failed", true)
+    let _ = s.tick(NOTE_NS + 1, 0.016)
+    assert s.notes.len() == 1 && s.notes[0].is_error
+    let _ = s.tick(ERROR_NS + 1, 0.016)
+    assert s.notes.is_empty()
+}

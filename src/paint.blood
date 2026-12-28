@@ -149,9 +149,9 @@ fn cut(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, body: (mut ui.View<t
 
 /// The same on a ground of another brightness than the window, like a terminal in the light mode: the letters are drawn
 /// for the ground which Blood knows, see `shaded`. The color is the same in both modes.
-fn cut_on(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, ground: Option<u32>, body: (mut ui.View<tang.app.Msg>) -> ()) {
+fn cut_on(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, ground: Option<u32>, radius: f32 = 0.0, body: (mut ui.View<tang.app.Msg>) -> ()) {
     let bg: Option<ui.Color> = if ground is .Some(c) { .Some(ui.Color.from_rgb(c, 1.0)) } else { .None }
-    let style = v.style(ui.Style { clip_children: true, bg })
+    let style = v.style(ui.Style { clip_children: true, bg, radius })
     v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
         v.stack("clip", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h }, style }) { mut v =>
             v.stack("all", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h } }, body)
@@ -800,7 +800,7 @@ fn mix(a: u32, b: u32, by: f32) -> u32 {
 
 fn draw_pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     let leader = s.leader_text()
-    if leader.is_empty() && s.note.is_empty() && s.task is .None { return }
+    if leader.is_empty() && s.notes.is_empty() && s.task is .None { return }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     v.stack("pill", ui.Box { h: .Fill, style: over }) { mut v =>
         if !leader.is_empty() {
@@ -813,12 +813,23 @@ fn draw_pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
             }
         }
         if s.task is .Some(t) { draw_task(mut v, look, t, s.now, s.w) }
-        if !s.note.is_empty() {
-            let top: f32 = if s.task is .Some(t) { 12.0 + task_h(t) + 8.0 } else { 12.0 }
-            let box = v.style(ui.Style { bg: .Some(rgb(look, if s.is_error { RED } else { BLUE })), radius: 6.0 })
-            let ink = v.style(ui.Style { color: .Some(rgb(look, tang.look.ON)), font: ui.Font { size_pt: 14.0, face: TEXT } })
-            v.col("note", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top, right: 12.0, left: 12.0 } }) { mut v =>
-                v.col("box", ui.Box { w: .Hug, h: .Hug, max_w: 460.0, pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0 }, style: box }) { mut v => v.text("text", s.note, ink) }
+        let (places, more) = s.note_places()
+        for k in 0..places.len() {
+            let n = s.notes[k]
+            let at = places[k]
+            let back: u32 = if n.is_error { RED } else { 0x364153 }
+            cut_on(mut v, "note$k", at, .Some(back), 5.0) { mut v =>
+                let own = tang.look.Look { is_light: false, ..look }
+                if n.lines.is_empty() { write(mut v, own, n.text, ui.Rect.new(8.0, 8.0, at.w - 16.0, 18.0), tang.look.ON, NAME) }
+                for i in 0..std.num.min(n.lines.len(), tang.app.NOTE_LINES) { write(mut v, own, n.lines[i], ui.Rect.new(8.0, 8.0 + i.to_f32() * 18.0, at.w - 16.0, 18.0), tang.look.ON, NAME) }
+            }
+        }
+        if s.notes.len() > places.len() {
+            let n = s.notes.len() - places.len()
+            cut(mut v, "more", more) { mut v =>
+                let at = ui.Rect.new((more.w - 150.0) / 2.0, 0.0, 150.0, 26.0)
+                fill_exact(mut v, at, 0xBEDBFF, 12.0)
+                write(mut v, tang.look.Look { is_light: true, ..look }, "+$n ${if n == 1 { "notification" } else { "notifications" }}", ui.Rect.new(at.x, 4.0, at.w, 18.0), WHITE, ui.Font { size_pt: 14.0, align: .Center })
             }
         }
     }

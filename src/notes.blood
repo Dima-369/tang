@@ -1,0 +1,53 @@
+/// The notifications at the top right, the newest one is the first. A click takes one away, Space W W all.
+namespace tang.app
+
+const NOTE_NS: u64 = 3_000_000_000
+/// What went wrong has to be read.
+const ERROR_NS: u64 = 5_000_000_000
+/// The others are only counted.
+const SEEN_NOTES: u64 = 5
+const NOTE_LINES: u64 = 6
+const NOTE_W: f32 = 300.0
+/// Between its edge and its text.
+const NOTE_PAD: f32 = 8.0
+const NOTE_GAP: f32 = 8.0
+
+/// `lines` is the text as it fits, `tang.main` measures it.
+pub struct Note { pub text: str, pub is_error: bool = false, pub until: u64 = 0, pub lines: Vec<str> = [] }
+
+/// The width for the text.
+pub fn note_room() -> f32 { NOTE_W - 2.0 * NOTE_PAD }
+
+/// The same text again only stays longer, so a held key does not fill the screen.
+pub fn App.say(mut s: App, text: str, is_error: bool = false) {
+    let next = Note { text: text.clone(), is_error, until: s.now + (if is_error { ERROR_NS } else { NOTE_NS }) }
+    for k in 0..s.notes.len() { if s.notes[k].text == text { next.lines = s.notes[k].lines.clone(); let _ = s.notes.try_remove(k); break } }
+    let _ = try s.notes.insert(0, next)
+}
+
+fn App.settle_notes(mut s: App) -> bool {
+    let all = s.notes.len()
+    let k: u64 = 0
+    while k < s.notes.len() { if s.now > s.notes[k].until { let _ = s.notes.try_remove(k) } else { k += 1 } }
+    all != s.notes.len()
+}
+
+/// Where the seen ones are, and below them how many more there are.
+pub fn App.note_places(s: App) -> (Vec<ui.Rect>, ui.Rect) {
+    let out: Vec<ui.Rect> = []
+    let y: f32 = if s.task is .Some(t) { 12.0 + tang.paint.task_h(t) + NOTE_GAP } else { 12.0 }
+    for n in s.notes {
+        if out.len() == SEEN_NOTES { break }
+        let h = std.num.max(std.num.min(n.lines.len(), NOTE_LINES), 1).to_f32() * NAME_LINE + 2.0 * NOTE_PAD
+        out.push(ui.Rect.new(s.w - NOTE_W - 12.0, y, NOTE_W, h))
+        y += h + NOTE_GAP
+    }
+    (out, ui.Rect.new(s.w - NOTE_W - 12.0, y, NOTE_W, 26.0))
+}
+
+/// True when the click was for one.
+fn App.click_note(mut s: App, x: f32, y: f32) -> bool {
+    let (places, _) = s.note_places()
+    for k in 0..places.len() { if inside(places[k], x, y) { let _ = s.notes.try_remove(k); return true } }
+    false
+}
