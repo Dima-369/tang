@@ -365,6 +365,12 @@ pub fn App.pane_rect(s: App, i: u64) -> ui.Rect {
     }
 }
 
+/// What shows the active pane: with two panes a bar at its lower end, with more its whole edge.
+pub fn App.pane_mark(s: App) -> ui.Rect {
+    let r = s.pane_rect(s.active)
+    if s.panes.len() == 2 { ui.Rect.new(r.x, r.y + r.h - 6.0, r.w, 6.0) } else { r }
+}
+
 /// The list on the left and the preview on the right.
 pub fn App.areas(s: App, i: u64) -> (ui.Rect, ui.Rect) {
     let all = s.pane_rect(i)
@@ -508,7 +514,7 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Typed { text, at } => s.typed(text, at)
         .Leader { first, key } => s.leader_key(first, key)
         .Saved { path } => s.saved(path)
-        .Help => s.letter("?")
+        .Help => s.open_help()
         .Quit => s.wishes.push(.Quit)
     }
 }
@@ -556,37 +562,6 @@ pub fn App.leader_text(s: App) -> str {
     match s.leader { .Off => s.edit_leader(), .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
 }
 
-fn App.leader_key(mut s: App, first: str, key: str) {
-    s.leader = .Off
-    let keys = if first.is_empty() { key.clone() } else { "$first $key" }
-    if s.apps.leader(s.program(), keys) is .Some(asks) {
-        for ask in asks { s.do_ask(ask) }
-        return
-    }
-    match keys {
-        "n" | "t" | "w" | "h" => s.leader = .Waits { first: key.clone() }
-        "a" => s.switch_to(.Agents)
-        "k" => s.switch_to(.Chess)
-        "t e" => if s.program() == .Mail { s.apps.mail.to_new() } else { s.switch_to(.Mail) }
-        "t n" => s.apps.editor.open_copy("")
-        "h r" => if s.is_building { s.say("The restart is already being built", true) } else if s.root.is_empty() { s.say("Start it with dekit in its repository to restart it here", true) } else { s.dialog = .Restart }
-        "h s" => { let path = tang.settings.path(s.home); s.do_ask(.Edit { path }) }
-        "m" => { let home = s.home.clone(); s.show_dir(home, "") }
-        "t z" => s.show_dir("${s.home}/Downloads", "")
-        "t s" => s.show_dir("${s.home}/Desktop", "")
-        "t l" => s.wishes.push(.Browser)
-        "e" => if s.ring.len() > 1 { let to = s.ring[1]; s.switch_to(to) } else { s.say("No previous app") }
-        "d" => s.to_edge(false)
-        "b" => s.to_edge(true)
-        "-" => s.dialog = .Sound
-        "w w" => s.note_until = 0
-        "w n" => s.wishes.push(.SwitchLook)
-        "u" => s.wishes.push(.Recent { use: .Open })
-        "y" | "p" | "f" | "c" | "r" | "t c" | "t k" | "t d" | "t f" | "t j" | "t v" | "t ." | "t w" | "t o" | "t m" => s.say("SPC $keys is only in Kotlin Explorer")
-        _ => s.say("SPC $keys is not bound", true)
-    }
-}
-
 fn App.to_edge(mut s: App, end: bool) {
     let i = s.active
     if s.has_app(i) {
@@ -632,19 +607,10 @@ fn App.ask_copy(mut s: App) {
     s.dialog = .Copy { choices }
 }
 
-/// The keys of Z.
-pub const MENU: [(str, str); 5] = [
-    ("s", "Cycle sort: Name, Size, Last Modified"),
-    ("tab", "Cycle left side file thumbnails: No, List, Grid"),
-    ("b", "Select the last modified file"),
-    ("f", "Reveal in Finder"),
-    ("m", "Browse to the trash"),
-]
-
-fn App.menu_key(mut s: App, key: str) {
+fn App.in_menu(mut s: App, does: InMenu) {
     let i = s.active
-    match key {
-        "s" => {
+    match does {
+        .Sort => {
             let next = match s.panes[i].files.sort { .Name => tang.files.Sort.Size, .Size => tang.files.Sort.Modified, .Modified => tang.files.Sort.Name }
             s.panes[i].files.sort = next
             s.panes[i].files.is_new = true
@@ -652,14 +618,14 @@ fn App.menu_key(mut s: App, key: str) {
             s.wishes.push(.List { pane: i })
             return
         }
-        "tab" => {
+        .Thumbs => {
             s.panes[i].files.is_free = false
             s.panes[i].files.is_new = true
             s.panes[i].files.thumbs = match s.panes[i].files.thumbs { .No => Thumbs.List, .List => .Grid, .Grid => .No }
             s.panes[i].files.measure()
             return
         }
-        "b" => {
+        .Newest => {
             let best: Option<u64> = .None
             for k in 0..s.panes[i].files.shown.len() {
                 let time = s.panes[i].files.all[s.panes[i].files.shown[k]].modified
@@ -668,9 +634,8 @@ fn App.menu_key(mut s: App, key: str) {
             }
             if best is .Some(k) { s.panes[i].files.pick(k) }
         }
-        "f" => { let path = s.panes[i].files.path(); if !path.is_empty() { s.wishes.push(.Reveal { path }) } }
-        "m" => { let dir = "${s.home}/.Trash"; s.go(dir, "") }
-        _ => return
+        .Reveal => { let path = s.panes[i].files.path(); if !path.is_empty() { s.wishes.push(.Reveal { path }) } }
+        .Trashed => { let dir = "${s.home}/.Trash"; s.go(dir, "") }
     }
     s.dialog = .Nothing
 }
@@ -814,75 +779,6 @@ fn App.enter(mut s: App) {
     }
 }
 
-/// These act as long as they are held while the preview has the keys.
-priv fn is_held_key(ch: str) -> bool { match ch { "c" | "t" | "v" | "m" | "h" | "n" => true, _ => false } }
-
-fn App.files_letter(mut s: App, ch: str) {
-    let i = s.active
-    let is_grid = s.panes[i].files.thumbs == .Grid
-    let columns = s.panes[i].files.columns.to_i64()
-    if s.panes[i].files.in_preview && is_held_key(ch) {
-        if !s.held.contains(ch) {
-            s.held.push(ch.clone())
-            // The first step at once, also for a short press.
-            s.hold(ch, 0.02)
-        }
-        return
-    }
-    match ch {
-        "c" => s.panes[i].files.move_by(if is_grid { -columns } else { -1 })
-        "t" => s.panes[i].files.move_by(if is_grid { columns } else { 1 })
-        "v" => s.panes[i].files.move_by(-6)
-        "m" => s.panes[i].files.move_by(6)
-        "h" => if is_grid { s.panes[i].files.move_by(-1) } else { s.dir_back() }
-        "n" => if is_grid { s.panes[i].files.move_by(1) } else { s.enter_dir() }
-        "b" => {
-            s.panes[i].files.is_searching = true
-            s.panes[i].files.in_preview = false
-        }
-        "." => {
-            let shows = !s.panes[i].files.shows_hidden
-            s.panes[i].files.shows_hidden = shows
-            s.wishes.push(.List { pane: i })
-            s.say(if shows { "Dotfiles are shown" } else { "Dotfiles are hidden" })
-        }
-        "y" => s.mark()
-        "x" => s.mark_all()
-        "X" => {
-            if s.marked.is_empty() { s.say("There are no files to unmark", true) } else {
-                s.say("Unmarked ${s.marked.len()} paths across all directories")
-                s.marked.clear()
-            }
-        }
-        "d" => s.ask_trash()
-        "r" => s.ask_transfer(false, true)
-        "R" => s.ask_transfer(false, false)
-        "s" => s.ask_transfer(true, true)
-        "S" => s.ask_transfer(true, false)
-        "j" => s.ask_copy()
-        "u" => {
-            let from = s.panes[i].files.path()
-            if from.is_empty() { s.say("No file selected to rename", true) } else {
-                s.line = Line.of(tang.files.last(from))
-                s.dialog = .Rename { from }
-            }
-        }
-        "f" => { let path = s.panes[i].files.path(); if !path.is_empty() { s.wishes.push(.Open { path }) } }
-        "p" => {
-            s.panes[i].files.is_free = false
-            s.panes[i].files.is_new = true
-            if is_grid { s.panes[i].files.thumbs = s.panes[i].files.before_grid } else {
-                s.panes[i].files.before_grid = s.panes[i].files.thumbs
-                s.panes[i].files.thumbs = .Grid
-            }
-            s.panes[i].files.measure()
-        }
-        "z" => s.dialog = .Menu
-        "o" | "i" | "k" | "e" | "g" | "a" => s.say("$ch is not in this prototype")
-        _ => {}
-    }
-}
-
 fn App.hold(mut s: App, ch: str, dt: f32) {
     let i = s.active
     if s.panes[i].files.kind().has_picture() {
@@ -968,7 +864,7 @@ fn App.dialog_letter(mut s: App, ch: str) {
     match s.dialog {
         .Rename { .. } => s.line.type_in(ch)
         .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
-        .Menu => { let key = ch.clone(); s.menu_key(key); return }
+        .Menu => { if tang.keys.find(MENU, ch) is .Some(does) { s.in_menu(does) }; return }
         .Help | .Keys(_) => { s.line.type_in(ch); s.help_to = 0.0 }
         .Transfer { .. } => { s.line.type_in(ch); s.target_changed() }
         .Pick { .. } => { s.line.type_in(ch); s.picker_free = false; s.search_picker() }
@@ -1022,7 +918,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         return
     }
     if key is .Tab && s.dialog is .Menu {
-        s.menu_key("tab")
+        s.in_menu(.Thumbs)
         return
     }
     if s.dialog is .Rename { .. } { s.line.key(key, mods) }
@@ -1050,17 +946,7 @@ fn App.letter(mut s: App, ch: str) {
         s.searched()
         return
     }
-    match ch {
-        "1" => s.single_pane()
-        "2" => s.open_pane()
-        "w" => s.next_pane()
-        "=" => s.wishes.push(.Browser)
-        "?" => s.open_help()
-        "+" => { for p in 0..s.panes.len() { s.wishes.push(.List { pane: p }) }; s.say("Reloaded") }
-        "4" => { s.is_half = !s.is_half; s.wishes.push(.Place { is_half: s.is_half }) }
-        "6" | "-" => s.say("$ch is only in Kotlin Explorer")
-        _ => if s.panes[i].program == .Files { s.files_letter(ch) }
-    }
+    if tang.keys.find(WINDOW, ch) is .Some(does) { s.in_window(does) } else if s.program() == .Files { s.files_letter(ch) }
 }
 
 pub fn App.has_help(s: App) -> bool { s.dialog is .Help || s.dialog is .Keys(_) }
@@ -1097,7 +983,9 @@ priv fn letter_of(key: ui.KeyIn) -> str {
     name
 }
 
-fn App.command(mut s: App, ch: str) {
+/// With Cmd.
+fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    let ch = std.text.lower(letter_of(key))
     if s.dialog is .Transfer { sources, is_copy } {
         let (from, copies) = (sources.clone(), is_copy)
         match ch {
@@ -1117,21 +1005,12 @@ fn App.command(mut s: App, ch: str) {
         }
         return
     }
-    match ch {
-        "t" => s.open_pane()
-        "w" => s.close_pane()
-        "q" => s.wishes.push(.Quit)
-        "f" => if s.program() == .Files { s.switch_to(.Terminal) } else { s.switch_to(.Files) }
-        "v" => if s.program() == .Files { s.wishes.push(.GoToClipboard) } else { s.wishes.push(.PasteToTerminal) }
-        "-" => s.next_pane()
-        _ => {}
-    }
+    if ch == "v" && s.program() != .Files { s.wishes.push(.PasteToTerminal) } else if find_key(WINDOW, key, mods) is .Some(does) { s.in_window(does) } else if s.program() == .Files { s.files_key(key, mods, false) }
 }
 
 fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
     if mods.cmd && key is .Char { .. } {
-        let ch = letter_of(key)
-        s.command(ch)
+        s.command(key, mods)
         return
     }
     if !(s.leader is .Off) {
@@ -1144,7 +1023,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
     }
     let i = s.active
     if key is .F { n: 3 } {
-        s.switch_to(if s.program() == .Terminal { .Files } else { .Terminal })
+        s.in_window(.Terminal)
         return
     }
     if s.has_app(i) {
@@ -1171,28 +1050,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
         s.searched()
         return
     }
-    match key {
-        .Char { .. } if mods.ctrl => { let ch = letter_of(key); if s.panes[i].files.in_preview && is_held_key(ch) { s.files_letter(ch) } }
-        .Space => s.leader = .Waits { first: "" }
-        .Escape => {
-            s.held.clear()
-            if s.panes[i].files.in_preview { s.panes[i].files.in_preview = false } else if !s.panes[i].files.search.text.is_empty() {
-                s.panes[i].files.search = Line {}
-                s.searched()
-            }
-        }
-        .Enter | .Right => if !repeat { s.enter() }
-        .Left => s.dir_back()
-        .Up => s.files_arrow("c", repeat)
-        .Down => s.files_arrow("t", repeat)
-        .Tab => s.panes[i].files.is_wide = !s.panes[i].files.is_wide
-        _ => {}
-    }
-}
-
-/// The arrows never hold, their release has another name.
-fn App.files_arrow(mut s: App, ch: str, _repeat: bool) {
-    if s.panes[s.active].files.in_preview { s.hold(ch, 0.04) } else { s.files_letter(ch) }
+    if key is .Space { s.leader = .Waits { first: "" } } else { s.files_key(key, mods, repeat) }
 }
 
 fn App.released(mut s: App, key: ui.KeyIn) {
@@ -1300,10 +1158,6 @@ fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
     }
 }
 
-fn is_window_text(ch: str) -> bool { match ch { "1" | "2" | "4" | "w" | "?" | "=" => true, _ => false } }
-/// With Cmd.
-fn window_keys(ch: str) -> bool { match ch { "t" | "w" | "q" | "-" | "f" => true, _ => false } }
-
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
     let dialog: u64 = match s.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12 }
@@ -1359,7 +1213,7 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
                     return
                 }
                 let ch = letter_of(key)
-                let is_mine = ev.mods.cmd && (ch == "f" || ch == "t" || ch == "w" || ch == "q" || ch == "v" || ch == "-")
+                let is_mine = ev.mods.cmd && (is_window_key(key, ev.mods) || ch == "v")
                 if !is_mine {
                     s.to_terminal.push(ev.clone())
                     return
@@ -1373,7 +1227,7 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
     if s.has_app(i) && s.dialog is .Nothing && s.leader is .Off {
         // The keys of the window stay, the app gets all others.
         let is_mine = match ev.kind {
-            .Key { key, .. } => (ev.mods.cmd && window_keys(letter_of(key))) || key is .F { n: 3 } || (key is .Space && !s.apps.takes_text(s.program()))
+            .Key { key, .. } => (ev.mods.cmd && is_window_key(key, ev.mods)) || key is .F { n: 3 } || (key is .Space && !s.apps.takes_text(s.program()))
             .Text { text } => !s.apps.takes_text(s.program()) && is_window_text(text)
             .Down { .. } => !inside(s.pane_rect(i), ev.x, ev.y)
             _ => false

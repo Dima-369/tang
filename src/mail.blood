@@ -703,7 +703,7 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             for c in text.chars() {
                 let ch = ""
                 std.text.push_scalar(mut ch, c)
-                out.append_move(if s.types() { s.type_in(ch) } else { s.letter_key(ch) })
+                out.append_move(if s.types() { s.type_in(ch) } else if s.has_account() && tang.keys.find(KEYS, ch) is .Some(does) { s.run(does) } else { [] })
             }
             out
         }
@@ -836,11 +836,8 @@ priv fn line_start(text: str, at: u64) -> u64 {
 }
 
 fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Vec<tang.frame.Ask> {
-    if mods.cmd && key is .Char { ch } {
-        let v: u32 = 'v'
-        if ch == v { s.wants_paste = true }
-        return []
-    }
+    // Also into the field of a dialog.
+    if mods.cmd && key is .Char { .. } { return if tang.app.find_key(KEYS, key, mods) is .Some(does) { s.run(does) } else { [] } }
     if !(s.hints is .Off) {
         match key {
             .Escape => s.hints = .Off
@@ -870,15 +867,8 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Vec<ta
         }
         return []
     }
-    match key {
-        .Escape => { s.in_preview = false; s.held = ""; s.speed = 0.0 }
-        .Enter => if !repeat { return s.enter() }
-        .Down => if s.in_preview { s.y += 60.0; s.keep_y() } else { s.go(s.at + 1) }
-        .Up => if s.in_preview { s.y -= 60.0; s.keep_y() } else { s.go(s.at.saturating_sub(1)) }
-        .Home => s.to_edge(false)
-        .End => s.to_edge(true)
-        _ => {}
-    }
+    if repeat && key is .Enter { return [] }
+    if tang.app.find_key(KEYS, key, mods) is .Some(does) { return s.run(does) }
     []
 }
 
@@ -924,34 +914,102 @@ fn State.scroll_key(mut s: State, ch: str) {
     match ch { "t" => s.go(s.at + 1), "c" => s.go(s.at.saturating_sub(1)), "m" => s.go(s.at + 6), _ => s.go(s.at.saturating_sub(6)) }
 }
 
-fn State.letter_key(mut s: State, ch: str) -> Vec<tang.frame.Ask> {
-    if !s.has_account() { return [] }
-    match ch {
-        "t" | "c" | "m" | "v" => s.scroll_key(ch)
-        "b" => { s.is_searching = true; s.search.at = s.search.text.len() }
-        "q" => { s.search = tang.app.Line {}; s.searched() }
-        "+" => { s.sync(true) }
-        "s" => s.dialog = .Confirm { title: "Download all emails in current folder?", sub: [], button: "Download", act: .Download }
-        "u" => s.choose_folder()
-        "l" => return s.toggle_unread()
-        "y" => s.mark()
-        "x" => return s.mark_all()
-        "d" => return s.ask_trash()
-        "D" => {
+@derive(Copy, Eq)
+enum Does {
+    Search, Clear, Unread, Folder, Down, Up, Down6, Up6, LineDown, LineUp, Enter, Escape, Reload, Download, Mark, MarkAll, Trash, Move, ToInbox
+    Forget, Attachments, Copy, FolderPath, Links, Plain, Page, New, Forward, Login, Paste, Missing, Top, Bottom
+    Reply { all: bool }
+    /// For the help only: the dialog to write takes it, or the window.
+    InDialog, InWindow
+}
+
+const KEYS: [tang.keys.Key<Does>; 39] = [
+    tang.keys.Key { on: "b", text: "Focus search", does: .Search },
+    tang.keys.Key { on: "q", text: "Clear query", does: .Clear },
+    tang.keys.Key { on: "l", text: "Show only unread emails", does: .Unread },
+    tang.keys.Key { on: "u", text: "Change folder", does: .Folder },
+    tang.keys.Key { on: "t", text: "Go one email down or scroll down", does: .Down },
+    tang.keys.Key { on: "c", text: "Go one email up or scroll up", does: .Up },
+    tang.keys.Key { on: "m", text: "Go 6 emails down or scroll down more", does: .Down6 },
+    tang.keys.Key { on: "v", text: "Go 6 emails up or scroll up more", does: .Up6 },
+    tang.keys.Key { on: "↓", text: "", does: .LineDown },
+    tang.keys.Key { on: "↑", text: "", does: .LineUp },
+    tang.keys.Key { on: "↵", text: "Select email preview, there open its text in the editor", does: .Enter },
+    tang.keys.Key { on: "⎋", text: "Leave email preview", does: .Escape },
+    tang.keys.Key { on: "+", text: "Reload", does: .Reload },
+    tang.keys.Key { on: "s", text: "Download all emails in current folder", does: .Download },
+    tang.keys.Key { on: "y", text: "Mark email", does: .Mark },
+    tang.keys.Key { on: "x", text: "Mark/unmark all visible emails", does: .MarkAll },
+    tang.keys.Key { on: "d", text: "Trash email or all marked ones", does: .Trash },
+    tang.keys.Key { on: "r", text: "Move email or all marked ones to other folder", does: .Move },
+    tang.keys.Key { on: "z", text: "Move email to Inbox", does: .ToInbox },
+    tang.keys.Key { on: "D", text: "Remove email from the cache", does: .Forget },
+    tang.keys.Key { on: "a", text: "Download attachments to Downloads", does: .Attachments },
+    tang.keys.Key { on: "j", text: "Copy from email", does: .Copy },
+    tang.keys.Key { on: "h", text: "Copy email folder path from server", does: .FolderPath },
+    tang.keys.Key { on: "g", text: "Show link hints in preview, type the letters to open a link", does: .Links },
+    tang.keys.Key { on: "i", text: "Link hints in preview, the arrow keys scroll", does: .Links },
+    tang.keys.Key { on: "e", text: "Switch the preview between HTML and plain text", does: .Plain },
+    tang.keys.Key { on: "f", text: "Open selected email in browser, this loads its images", does: .Page },
+    tang.keys.Key { on: "n", text: "Write an email", does: .New },
+    tang.keys.Key { on: "R", text: "Reply", does: .Reply { all: false } },
+    tang.keys.Key { on: "A", text: "Reply to all", does: .Reply { all: true } },
+    tang.keys.Key { on: "F", text: "Forward without the attachments", does: .Forward },
+    tang.keys.Key { on: "⌘ ↵", text: "Send the written email, after a question", does: .InDialog },
+    tang.keys.Key { on: "p", text: "Test the email login", does: .Login },
+    tang.keys.Key { on: "⌘ v", text: "Paste into the field, else open the pasted path in the file explorer", does: .Paste },
+    tang.keys.Key { on: "o", text: "", does: .Missing },
+    tang.keys.Key { on: "k", text: "", does: .Missing },
+    tang.keys.Key { on: "↖", text: "", does: .Top, also: "␣ d" },
+    tang.keys.Key { on: "↘", text: "", does: .Bottom, also: "␣ b" },
+    tang.keys.Key { on: "␣ t e", text: "Show new emails", does: .InWindow },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Email App", KEYS)] }
+
+fn State.run(mut s: State, does: Does) -> Vec<tang.frame.Ask> {
+    match does {
+        .Escape => { s.in_preview = false; s.held = ""; s.speed = 0.0 }
+        .Enter => return s.enter()
+        .LineDown => if s.in_preview { s.y += 60.0; s.keep_y() } else { s.go(s.at + 1) }
+        .LineUp => if s.in_preview { s.y -= 60.0; s.keep_y() } else { s.go(s.at.saturating_sub(1)) }
+        .Top => s.to_edge(false)
+        .Bottom => s.to_edge(true)
+        .Down => s.scroll_key("t")
+        .Up => s.scroll_key("c")
+        .Down6 => s.scroll_key("m")
+        .Up6 => s.scroll_key("v")
+        .Search => { s.is_searching = true; s.search.at = s.search.text.len() }
+        .Clear => { s.search = tang.app.Line {}; s.searched() }
+        .Reload => s.sync(true)
+        .Download => s.dialog = .Confirm { title: "Download all emails in current folder?", sub: [], button: "Download", act: .Download }
+        .Folder => s.choose_folder()
+        .Unread => return s.toggle_unread()
+        .Mark => s.mark()
+        .MarkAll => return s.mark_all()
+        .Trash => return s.ask_trash()
+        .Move => return s.ask_move()
+        .ToInbox => return s.ask_inbox()
+        .Attachments => return s.ask_save()
+        .Copy => return s.ask_copy()
+        .Login => { s.jobs.push(.Login); return [tang.frame.say("Testing the email login...")] }
+        .New => return s.write(.New)
+        .Reply { all } => return s.write(.Reply { all })
+        .Forward => return s.write(.Forward)
+        .Paste => s.wants_paste = true
+        .Missing => return [tang.frame.say("This key is only in Kotlin Explorer")]
+        .InDialog | .InWindow => {}
+        .Forget => {
             if !s.marks.is_empty() { return [tang.frame.fail("Not implemented with marked emails")] }
             if s.at < s.shown.len() { s.dialog = .Confirm { title: "Delete email from the cache?", sub: [s.mail(s.at).title(), "It stays on the server and comes back with the next reload when it is there."], button: "Delete", act: .Forget { key: s.current() } } }
         }
-        "r" => return s.ask_move()
-        "z" => return s.ask_inbox()
-        "a" => return s.ask_save()
-        "j" => return s.ask_copy()
-        "h" => {
+        .FolderPath => {
             if s.folders.is_empty() { return [tang.frame.say("The server was not asked yet")] }
             let all: Vec<Choice> = []
             for f in s.folders { all.push(Choice { text: tang.mail_imap.shown_name(f.name), value: f.name.clone() }) }
             s.choose("Copy server email folder path", all, .Server)
         }
-        "e" => {
+        .Plain => {
             let .Some(x) = s.body else { return [] }
             if x.html.is_empty() { return [tang.frame.say("Email has no HTML")] }
             if x.plain.is_empty() { return [tang.frame.say("The email has no plain text")] }
@@ -960,19 +1018,12 @@ fn State.letter_key(mut s: State, ch: str) -> Vec<tang.frame.Ask> {
             s.needs_sheet = true
             return [tang.frame.say(if s.is_plain { "Emails are shown as plain text" } else { "Emails are shown from HTML" })]
         }
-        "f" => {
+        .Page => {
             let .Some(x) = s.body else { return [tang.frame.fail("No email selected")] }
             if x.html.is_empty() { return [tang.frame.say("Email has no HTML")] }
             s.errands.push(.Page { dir: s.dir.clone(), folder: x.folder.clone(), uid: x.uid })
         }
-        "g" | "i" => if s.link_tags().is_empty() { return [tang.frame.say("No links are visible")] } else { s.held = ""; s.speed = 0.0; s.hints = .On { typed: "" } }
-        "p" => { s.jobs.push(.Login); return [tang.frame.say("Testing the email login...")] }
-        "n" => return s.write(.New)
-        "R" => return s.write(.Reply { all: false })
-        "A" => return s.write(.Reply { all: true })
-        "F" => return s.write(.Forward)
-        "o" | "k" => return [tang.frame.say("$ch is only in Kotlin Explorer")]
-        _ => {}
+        .Links => if s.link_tags().is_empty() { return [tang.frame.say("No links are visible")] } else { s.held = ""; s.speed = 0.0; s.hints = .On { typed: "" } }
     }
     []
 }
@@ -1354,45 +1405,5 @@ fn State.send(mut s: State) -> Vec<tang.frame.Ask> {
     s.jobs.push(.Send { draft, sent: if is_google { "" } else { s.server_of("sent") }, folder, uid })
     [tang.frame.say("Sending email...")]
 }
-
-/// For the help dialog.
-pub const KEYS: [(str, str); 36] = [
-    ("b", "Focus search")
-    ("q", "Clear query")
-    ("l", "Show only unread emails")
-    ("u", "Change folder")
-    ("t", "Go one email down or scroll down")
-    ("c", "Go one email up or scroll up")
-    ("m", "Go 6 emails down or scroll down more")
-    ("v", "Go 6 emails up or scroll up more")
-    ("↵", "Select email preview, there open its text in the editor")
-    ("⎋", "Leave email preview")
-    ("+", "Reload")
-    ("s", "Download all emails in current folder")
-    ("y", "Mark email")
-    ("x", "Mark/unmark all visible emails")
-    ("d", "Trash email or all marked ones")
-    ("r", "Move email or all marked ones to other folder")
-    ("z", "Move email to Inbox")
-    ("D", "Remove email from the cache")
-    ("a", "Download attachments to Downloads")
-    ("j", "Copy from email")
-    ("h", "Copy email folder path from server")
-    ("g", "Show link hints in preview, type the letters to open a link")
-    ("i", "Link hints in preview, the arrow keys scroll")
-    ("e", "Switch the preview between HTML and plain text")
-    ("f", "Open selected email in browser, this loads its images")
-    ("n", "Write an email")
-    ("R", "Reply")
-    ("A", "Reply to all")
-    ("F", "Forward without the attachments")
-    ("cmd enter", "Send the written email, after a question")
-    ("p", "Test the email login")
-    ("cmd v", "Open pasted path in the file explorer")
-    ("spc d", "Go to the top")
-    ("spc b", "Go to the bottom")
-    ("spc t e", "Show new emails")
-    ("?", "Open help dialog or restore focus")
-]
 
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) { tang.mail_draw.draw(mut v, look, s, area, has_keys, id) }

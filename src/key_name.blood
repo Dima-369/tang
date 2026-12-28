@@ -1,0 +1,22 @@
+/// The keys of the system with the names of `tang.keys`.
+namespace tang.app
+
+/// Like "⌘ ⇧ t" or "↵". A letter alone has no name, it comes as text.
+pub fn key_name(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let name = match key {
+        .Tab => "⇥", .Enter => "↵", .Escape => "⎋", .Backspace => "⌫", .Space => "␣", .Insert => "", .Delete => "⌦"
+        .Home => "↖", .End => "↘", .PageUp => "⇞", .PageDown => "⇟", .Left => "←", .Right => "→", .Up => "↑", .Down => "↓"
+        .F { n } => "F$n"
+        .Char { .. } => if mods.cmd || mods.ctrl { std.text.lower(letter_of(key)) } else { "" }
+        .Hotkey { .. } => ""
+    }
+    if name.is_empty() { return name }
+    "${if mods.ctrl { "⌃ " } else { "" }}${if mods.cmd { "⌘ " } else { "" }}${if mods.shift { "⇧ " } else { "" }}${if mods.opt { "⌥ " } else { "" }}$name"
+}
+
+/// What the key does. Held Shift and the like do not matter when no row is about them.
+pub fn find_key<A: Copy>(all: [tang.keys.Key<A>], key: ui.KeyIn, mods: ui.Mods) -> Option<A> {
+    if tang.keys.find(all, key_name(key, mods)) is .Some(does) { return .Some(does) }
+    if key is .Char { .. } { return tang.keys.find(all, key_name(key, ui.Mods { cmd: mods.cmd, ctrl: mods.ctrl && !mods.cmd })) }
+    tang.keys.find(all, key_name(key, ui.Mods {}))
+}

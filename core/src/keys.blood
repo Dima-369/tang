@@ -1,0 +1,129 @@
+/// The keys of an app are tables. A row has the key, what the help says about it and what it does, so that none of
+/// them can be forgotten. `match` over the enum of an app makes sure that everything has its code.
+///
+/// A key is written like the help shows it: `t`, `⌘ ⇧ t`, `⌃ c`, `↵`, and `␣ t e` after the leader key.
+namespace tang.keys
+
+pub struct Key<A: Copy> {
+    pub on: str
+    /// Without a text the help does not show it.
+    pub text: str
+    pub does: A
+    /// Another key which does the same.
+    pub also: str = ""
+}
+
+pub fn find<A: Copy>(all: [Key<A>], on: str) -> Option<A> {
+    if on.is_empty() { return .None }
+    for k in all { if k.on == on || k.also == on { return .Some(k.does) } }
+    .None
+}
+
+/// Does a key begin with `first` after the leader key? Then it waits for another one.
+pub fn goes_on<A: Copy>(all: [Key<A>], first: str) -> bool {
+    for k in all { if k.on.starts_with("␣ $first ") { return true } }
+    false
+}
+
+/// The keys which are there twice in one table.
+pub fn twice<A: Copy>(all: [Key<A>]) -> Vec<str> {
+    let seen = std.Set.new<str>()
+    let out: Vec<str> = []
+    for k in all {
+        for on in [k.on.clone(), k.also.clone()] {
+            if on.is_empty() { continue }
+            if seen.contains(on) { out.push(on.clone()) } else { let _ = seen.insert(on.clone()) }
+        }
+    }
+    out
+}
+
+// The help.
+
+/// Rows below a title.
+pub struct Group { pub title: str, pub rows: Vec<(str, str)> = [] }
+
+pub fn group<A: Copy>(title: str, all: [Key<A>]) -> Group {
+    let out = Group { title: title.clone() }
+    for k in all { if !k.text.is_empty() { out.rows.push((k.on.clone(), k.text.clone())) } }
+    out
+}
+
+/// A title has no keys.
+pub struct Row { pub keys: Vec<str>, pub text: str }
+
+pub struct Help { pub left: Vec<Row> = [], pub right: Vec<Row> = [], pub unbound_title: str = "", pub unbound: Vec<str> = [] }
+
+priv fn split(keys: str) -> Vec<str> { [k.clone() for k in keys.split(" ")] }
+
+/// The name of the key as someone types it, "tab" finds the Tab key.
+priv fn named(query: str) -> str { match query { "tab" => "⇥", "enter" => "↵", "escape" => "⎋", _ => "" } }
+
+priv fn fits(keys: str, text: str, query: str) -> bool {
+    let parts = split(keys)
+    let is_leader = parts.len() > 1 && parts[0] == "␣"
+    let q = std.text.lower(query.trim())
+    if query.starts_with(" ") && query.len() <= 3 {
+        // A space and one or two keys filter the leader keys.
+        let low = std.text.lower(query)
+        return is_leader && (low.len() < 2 || parts[1] == low[1..2]) && (low.len() < 3 || (parts.len() > 2 && parts[2] == low[2..3]))
+    }
+    if q.is_empty() { return true }
+    if !named(q).is_empty() { return parts.contains(named(q)) || tang.search.matches(text, q) }
+    if q.len() == 1 { return if is_leader { parts[1] == q } else { std.text.lower(parts[parts.len() - 1]) == q } }
+    tang.search.matches(text, q)
+}
+
+fn Row.of(all: [Group], query: str) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for g in all {
+        let rows = [Row { keys: split(k), text: t.clone() } for (k, t) in g.rows if fits(k, t, query)]
+        // Only the title of the app stays without a hit.
+        if rows.is_empty() && !out.is_empty() { continue }
+        out.push(Row { keys: [], text: g.title.clone() })
+        out.append_move(rows)
+    }
+    out
+}
+
+/// `window` works in all apps, `app` is the one which is shown.
+pub fn help(window: [Group], app: [Group], query: str) -> Help {
+    let out = Help { left: Row.of(window, query), right: Row.of(app, query) }
+    let after_space = query.starts_with(" ")
+    out.unbound_title = if query == " " { "Unbound keys for SPC" } else if after_space { "Unbound keys for SPC-${query[1..query.len()]}" } else { "Unbound keys" }
+    if after_space && query.len() > 2 { return out }
+    let start = if !after_space { "" } else if query.len() == 1 { "␣ " } else { "␣ ${query[1..2]} " }
+    let used = std.Set.new<str>()
+    for all in [window, app] {
+        for g in all { for (k, _) in g.rows {
+            if !k.starts_with(start) { continue }
+            // The first key after the start, "t" of "␣ t e".
+            let rest = split(k[start.len()..k.len()].clone())
+            if after_space || rest.len() == 1 { let _ = used.insert(std.text.lower(rest[0])) }
+        } }
+    }
+    for c in 0..26u8 {
+        let key = std.text.from_utf8_lossy([c + 'a'])
+        if !used.contains(key) { out.unbound.push(key) }
+    }
+    out
+}
+
+/// The keys after Space, or after Space and `first`. An app comes before the window.
+pub fn after(app: [Group], window: [Group], first: str, query: str) -> Vec<Row> {
+    let start = if first.is_empty() { "␣ " } else { "␣ $first " }
+    let q = std.text.lower(query.trim())
+    let seen = std.Set.new<str>()
+    let out: Vec<Row> = []
+    for all in [app, window] {
+        for g in all { for (k, t) in g.rows {
+            if !k.starts_with(start) || seen.contains(k) { continue }
+            let _ = seen.insert(k.clone())
+            let parts = split(k[start.len()..k.len()].clone())
+            let is_in = if q.is_empty() { true } else if q.len() == 1 { parts.contains(q) } else if q.len() == 2 && first.is_empty() { parts.len() > 1 && parts[0] == q[0..1] && parts[1] == q[1..2] } else { tang.search.matches(t, q) }
+            if is_in { out.push(Row { keys: parts, text: t.clone() }) }
+        } }
+    }
+    out.sort_by(|a, b| std.text.join(a.keys, " ").cmp(std.text.join(b.keys, " ")))
+    out
+}

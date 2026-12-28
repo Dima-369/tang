@@ -23,18 +23,117 @@ pub fn State.takes_key(_s: State, ev: ui.InputEvent) -> bool {
     match letter(key) { "t" | "w" | "f" => true, _ => false }
 }
 
+// What the keys do, for each place which can have them.
+
+@derive(Copy, Eq) enum Everywhere { Zoom, Changes, OtherSide, Show, Recent, New, TabRight, TabLeft }
+
+const EVERYWHERE: [tang.keys.Key<Everywhere>; 8] = [
+    tang.keys.Key { on: "⌘ s", text: "Only the terminal or the tabs, or both", does: .Zoom, also: "⇧ ⎋" },
+    tang.keys.Key { on: "⌘ e", text: "Uncommitted changes", does: .Changes },
+    tang.keys.Key { on: "⌘ g", text: "Between the terminal and the tabs", does: .OtherSide },
+    tang.keys.Key { on: "⌘ f", text: "Show the project in the file explorer", does: .Show },
+    tang.keys.Key { on: "⌘ ⇧ t", text: "Previous thread", does: .Recent },
+    tang.keys.Key { on: "⌘ ⇧ g", text: "New thread", does: .New },
+    tang.keys.Key { on: "⌘ ⌥ →", text: "Next tab, in the sidebar move up", does: .TabRight },
+    tang.keys.Key { on: "⌘ ⌥ ←", text: "Previous tab, in the sidebar move down", does: .TabLeft },
+]
+
+@derive(Copy, Eq) enum OnSide { Down, Up, NextStrong, LastStrong, Enter, Terminal, Hints, New, Jump, Search, Fold, Unfold, Rename, Close, CloseProject, Add, Tabs, Reload, Show, TermEscape, TermUp, TermDown, TermPaste, TermClose }
+
+const SIDE: [tang.keys.Key<OnSide>; 24] = [
+    tang.keys.Key { on: "t", text: "Next thread", does: .Down, also: "↓" },
+    tang.keys.Key { on: "c", text: "Previous thread", does: .Up, also: "↑" },
+    tang.keys.Key { on: "m", text: "Next thread which works or has something new", does: .NextStrong },
+    tang.keys.Key { on: "v", text: "Previous thread which works or has something new", does: .LastStrong },
+    tang.keys.Key { on: "↵", text: "Go into the terminal, or the tabs of a project", does: .Enter },
+    tang.keys.Key { on: "F3", text: "Go into the terminal, or a new thread", does: .Terminal },
+    tang.keys.Key { on: "l", text: "Jump to a thread with hints", does: .Hints },
+    tang.keys.Key { on: "o", text: "New thread", does: .New },
+    tang.keys.Key { on: "b", text: "Jump to a thread or project, the last used first", does: .Jump },
+    tang.keys.Key { on: "s", text: "Search the open tabs and their texts", does: .Search },
+    tang.keys.Key { on: "h", text: "Fold the project", does: .Fold },
+    tang.keys.Key { on: "n", text: "Unfold the project", does: .Unfold },
+    tang.keys.Key { on: "r", text: "Rename the thread", does: .Rename },
+    tang.keys.Key { on: "d", text: "Close the thread", does: .Close },
+    tang.keys.Key { on: "x", text: "Close the project", does: .CloseProject },
+    tang.keys.Key { on: "a", text: "Add a project", does: .Add },
+    tang.keys.Key { on: "g", text: "Go into the tabs", does: .Tabs },
+    tang.keys.Key { on: "u", text: "Read the changes again", does: .Reload },
+    tang.keys.Key { on: "f", text: "Show the project in the file explorer", does: .Show },
+    tang.keys.Key { on: "⌘ l", text: "Escape for the program", does: .TermEscape, also: "⌘ ⎋" },
+    tang.keys.Key { on: "⌘ c", text: "Page up in the terminal", does: .TermUp },
+    tang.keys.Key { on: "⌘ t", text: "Page down in the terminal", does: .TermDown },
+    tang.keys.Key { on: "⌘ v", text: "Paste into the terminal", does: .TermPaste },
+    tang.keys.Key { on: "⌘ w", text: "Close the thread", does: .TermClose },
+]
+
+@derive(Copy, Eq) enum InTerm { Leave, TermEscape, TermUp, TermDown, TermPaste, TermClose }
+
+const TERM: [tang.keys.Key<InTerm>; 7] = [
+    tang.keys.Key { on: "⎋", text: "Back to the sidebar", does: .Leave },
+    tang.keys.Key { on: "F3", text: "Escape for the program, also ⌘ L", does: .TermEscape, also: "⌘ ⎋" },
+    tang.keys.Key { on: "⌘ l", text: "", does: .TermEscape },
+    tang.keys.Key { on: "⌘ c", text: "Page up", does: .TermUp },
+    tang.keys.Key { on: "⌘ t", text: "Page down", does: .TermDown },
+    tang.keys.Key { on: "⌘ v", text: "Paste", does: .TermPaste },
+    tang.keys.Key { on: "⌘ w", text: "Close the thread or tab", does: .TermClose },
+]
+
+@derive(Copy, Eq) enum InTabs { Down, Up, Down6, Up6, Right, Left, LineStart, NextChange, LastChange, HalfDown, PageDown, PageUp, Enter, FoldFile, Select, CopyLines, Find, NewTerminal, CloseTab, Terminal, Leave }
+
+const TABS: [tang.keys.Key<InTabs>; 21] = [
+    tang.keys.Key { on: "t", text: "Next line", does: .Down, also: "↓" },
+    tang.keys.Key { on: "c", text: "Previous line", does: .Up, also: "↑" },
+    tang.keys.Key { on: "m", text: "6 lines down", does: .Down6 },
+    tang.keys.Key { on: "v", text: "6 lines up", does: .Up6 },
+    tang.keys.Key { on: "n", text: "Scroll right", does: .Right },
+    tang.keys.Key { on: "h", text: "Scroll left", does: .Left },
+    tang.keys.Key { on: "d", text: "Back to the start of the lines", does: .LineStart },
+    tang.keys.Key { on: "⌃ t", text: "Next change", does: .NextChange },
+    tang.keys.Key { on: "⌃ c", text: "Previous change", does: .LastChange },
+    tang.keys.Key { on: "⌘ t", text: "Half a page down", does: .HalfDown },
+    tang.keys.Key { on: "⇟", text: "Page down", does: .PageDown },
+    tang.keys.Key { on: "⇞", text: "Page up", does: .PageUp },
+    tang.keys.Key { on: "↵", text: "Open the file at this line, a file in the editor", does: .Enter },
+    tang.keys.Key { on: "z", text: "Fold or unfold the file", does: .FoldFile },
+    tang.keys.Key { on: "y", text: "Select lines", does: .Select },
+    tang.keys.Key { on: "j", text: "Copy the lines", does: .CopyLines, also: "⌘ c" },
+    tang.keys.Key { on: "b", text: "Search", does: .Find },
+    tang.keys.Key { on: "+", text: "New terminal tab", does: .NewTerminal },
+    tang.keys.Key { on: "⌘ w", text: "Close the tab", does: .CloseTab },
+    tang.keys.Key { on: "F3", text: "Go into the terminal", does: .Terminal },
+    tang.keys.Key { on: "⎋", text: "Back to the sidebar", does: .Leave },
+]
+
+@derive(Copy, Eq) enum AfterSpace { PickChanged, PickFile, CloseTab, CopyPath, ShowFile, Revert, Top, Bottom }
+
+const LEADER: [tang.keys.Key<AfterSpace>; 8] = [
+    tang.keys.Key { on: "␣ t i", text: "Jump to a changed file", does: .PickChanged },
+    tang.keys.Key { on: "␣ t g", text: "Find a file of the project", does: .PickFile },
+    tang.keys.Key { on: "␣ t q", text: "Close the tab", does: .CloseTab },
+    tang.keys.Key { on: "␣ l", text: "Copy the path of the file", does: .CopyPath },
+    tang.keys.Key { on: "␣ m", text: "Show the file in the file explorer", does: .ShowFile },
+    tang.keys.Key { on: "␣ w u", text: "Take back the change at the cursor", does: .Revert },
+    tang.keys.Key { on: "␣ d", text: "Go to the top", does: .Top },
+    tang.keys.Key { on: "␣ b", text: "Go to the bottom", does: .Bottom },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> {
+    [tang.keys.group("Agents App", EVERYWHERE), tang.keys.group("Sidebar", SIDE), tang.keys.group("In a terminal", TERM), tang.keys.group("In the tabs", TABS), tang.keys.group("Agents after Space", LEADER)]
+}
+
 /// The keys after Space, like "t i". False when the window has to do it.
 pub fn State.leader(mut s: State, keys: str) -> bool {
-    match keys {
-        "t i" => s.pick_changed()
-        "t g" => { let dir = s.dir(); if !dir.is_empty() { s.open_pick("Find a file of ${name_of(dir)}", .File); s.ask_work(.Files { dir }) } }
-        "t q" => s.close_tab()
-        "l" => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.say("Copied ${s.short(p)}")) }
-        "m" => if s.path() is .Some(p) { s.asks.push(.Show { path: p }) }
-        "w u" => s.ask_revert()
-        "d" => s.to_edge(false)
-        "b" => s.to_edge(true)
-        _ => return false
+    let .Some(does) = tang.keys.find(LEADER, "␣ $keys") else { return false }
+    match does {
+        .PickChanged => s.pick_changed()
+        .PickFile => { let dir = s.dir(); if !dir.is_empty() { s.open_pick("Find a file of ${name_of(dir)}", .File); s.ask_work(.Files { dir }) } }
+        .CloseTab => s.close_tab()
+        .CopyPath => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.say("Copied ${s.short(p)}")) }
+        .ShowFile => if s.path() is .Some(p) { s.asks.push(.Show { path: p }) }
+        .Revert => s.ask_revert()
+        .Top => s.to_edge(false)
+        .Bottom => s.to_edge(true)
     }
     true
 }
@@ -81,7 +180,9 @@ fn State.text(mut s: State, ev: ui.InputEvent, text: str) {
         if s.term_at(id) is .Some(i) { if tang.term_input(ev) is .Some(input) { s.give(i, input) } }
         return
     }
-    for ch in letters(text) { if s.focus == .Tabs { s.tab_key(ch) } else { s.side_key(ch) } }
+    for ch in letters(text) {
+        if s.focus == .Tabs { if tang.keys.find(TABS, ch) is .Some(does) { s.in_tabs(does) } } else if tang.keys.find(SIDE, ch) is .Some(does) { s.on_side(does) }
+    }
 }
 
 /// More than one only in a slow frame and in scripts.
@@ -102,56 +203,46 @@ pub fn State.targets(s: State) -> Vec<(str, str)> {
 
 fn State.key(mut s: State, ev: ui.InputEvent, key: ui.KeyIn, repeat: bool) {
     s.hints = false
-    let ch = letter(key)
-    let m = ev.mods
-    // Everywhere.
-    if m.cmd && m.shift && ch == "t" { s.recent_thread(); return }
-    if m.cmd && m.shift && ch == "g" { s.new_thread(); return }
-    if m.cmd && m.opt && (key is .Left || key is .Right) {
-        let right = key is .Right
-        if s.focus == .Sidebar { s.reorder(!right) } else { s.next_tab(right) }
-        return
+    if tang.keys.find(EVERYWHERE, tang.app.key_name(key, ev.mods)) is .Some(does) { s.everywhere(does); return }
+    if s.typed_term() is .Some(id) { s.term_key(id, ev, key, repeat); return }
+    if s.focus == .Sidebar { if tang.app.find_key(SIDE, key, ev.mods) is .Some(does) { s.on_side(does) } } else if s.desk() is .None { if key is .Escape { s.go(.Sidebar) } } else if tang.app.find_key(TABS, key, ev.mods) is .Some(does) { s.in_tabs(does) }
+}
+
+fn State.everywhere(mut s: State, does: Everywhere) {
+    match does {
+        .Recent => s.recent_thread()
+        .New => s.new_thread()
+        .TabRight => if s.focus == .Sidebar { s.reorder(false) } else { s.next_tab(true) }
+        .TabLeft => if s.focus == .Sidebar { s.reorder(true) } else { s.next_tab(false) }
+        .Zoom => s.toggle_zoom()
+        .Changes => s.to_changes()
+        .OtherSide => if s.focus == .Tabs { s.go_terminal() } else { s.go(.Tabs) }
+        .Show => { let dir = s.dir(); if !dir.is_empty() { s.asks.push(.Show { path: dir }) } }
     }
-    if m.cmd && !m.shift && !m.opt {
-        match ch {
-            "s" => { s.toggle_zoom(); return }
-            "e" => { s.to_changes(); return }
-            "g" => { if s.focus == .Tabs { s.go_terminal() } else { s.go(.Tabs) }; return }
-            "f" => { let dir = s.dir(); if !dir.is_empty() { s.asks.push(.Show { path: dir }) }; return }
-            _ => {}
-        }
-    }
-    if m.shift && key is .Escape { s.toggle_zoom(); return }
-    let typed = s.typed_term()
-    if typed is .Some(id) { s.term_key(id, ev, key, ch, repeat); return }
-    if s.focus == .Sidebar { s.side_command(ev, key, ch) } else { s.tab_command(ev, key, ch) }
 }
 
 // The terminal.
 
-fn State.term_key(mut s: State, id: str, ev: ui.InputEvent, key: ui.KeyIn, ch: str, repeat: bool) {
-    let m = ev.mods
-    if key is .Escape && !m.cmd { s.go(.Sidebar); return }
-    let i = s.term_at(id)
-    if m.cmd && ch == "w" {
+fn State.term_key(mut s: State, id: str, ev: ui.InputEvent, key: ui.KeyIn, repeat: bool) {
+    let does = tang.app.find_key(TERM, key, ev.mods)
+    if does == .Some(InTerm.Leave) { s.go(.Sidebar); return }
+    if does == .Some(InTerm.TermClose) {
         // A held key, or the one which has just left the changes, must not end a thread.
         if repeat { return }
         if s.focus == .Tabs { s.close_tab() } else if s.now.saturating_sub(s.left_changes) > SECOND || s.left_changes == 0 { s.close_threads([id.clone()]) }
         return
     }
-    let .Some(at) = i else { return }
+    let .Some(at) = s.term_at(id) else { return }
     if !s.terms[at].note.is_empty() { if key is .Enter { s.terms[at].note = "" }; return }
-    if key is .F { n: 3 } || (m.cmd && (key is .Escape || ch == "l")) { s.give(at, .Key(vt.KeyEvent { key: .Escape })); return }
-    if m.cmd {
-        match ch {
-            "c" => s.give(at, .Key(vt.KeyEvent { key: .PageUp }))
-            "t" => s.give(at, .Key(vt.KeyEvent { key: .PageDown }))
-            "v" => s.wishes.push(.Paste { term: id.clone() })
-            _ => {}
-        }
-        return
+    match does {
+        .Some(.TermEscape) => s.give(at, .Key(vt.KeyEvent { key: .Escape }))
+        .Some(.TermUp) => s.give(at, .Key(vt.KeyEvent { key: .PageUp }))
+        .Some(.TermDown) => s.give(at, .Key(vt.KeyEvent { key: .PageDown }))
+        .Some(.TermPaste) => s.wishes.push(.Paste { term: id.clone() })
+        .Some(.Leave) | .Some(.TermClose) => {}
+        // The program gets all others.
+        .None => if !ev.mods.cmd { if tang.term_input(ev) is .Some(input) { s.give(at, input) } }
     }
-    if tang.term_input(ev) is .Some(input) { s.give(at, input) }
 }
 
 fn State.go_terminal(mut s: State) {
@@ -166,53 +257,36 @@ fn State.toggle_zoom(mut s: State) {
 
 // The sidebar.
 
-fn State.side_key(mut s: State, ch: str) {
-    match ch {
-        "t" => s.step(1)
-        "c" => s.step(-1)
-        "m" => s.to_strong(1)
-        "v" => s.to_strong(-1)
-        "l" => s.hints = !s.targets().is_empty()
-        "o" => s.new_thread()
-        "b" => s.pick_thread()
-        "s" => s.pick_text()
-        "h" => s.fold(true)
-        "n" => s.fold(false)
-        "d" => s.ask_close()
-        "x" => s.ask_close_project()
-        "a" => { s.open_pick("Add a project, a directory of zoxide or a typed path", .Project); s.ask_work(.Dirs) }
-        "g" => s.go(.Tabs)
-        "r" => if s.thread_at(s.pick) is .Some(i) {
+fn State.on_side(mut s: State, does: OnSide) {
+    match does {
+        .Down => s.step(1)
+        .Up => s.step(-1)
+        .NextStrong => s.to_strong(1)
+        .LastStrong => s.to_strong(-1)
+        .Enter => if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else if s.dir().is_empty() { s.on_side(.Add) } else { s.go(.Tabs) }
+        .Terminal => if s.thread_at(s.pick) is .Some(i) { s.threads[i].zoom = .Terminal; s.go(.Terminal) } else { s.new_thread() }
+        .Hints => s.hints = !s.targets().is_empty()
+        .New => s.new_thread()
+        .Jump => s.pick_thread()
+        .Search => s.pick_text()
+        .Fold => s.fold(true)
+        .Unfold => s.fold(false)
+        .Close => s.ask_close()
+        .CloseProject => s.ask_close_project()
+        .Add => { s.open_pick("Add a project, a directory of zoxide or a typed path", .Project); s.ask_work(.Dirs) }
+        .Tabs => s.go(.Tabs)
+        .Rename => if s.thread_at(s.pick) is .Some(i) {
             s.line = tang.app.Line.of(s.threads[i].name)
             let id = s.pick.clone()
             s.dialog = .Rename { id }
         }
-        "u" => { let dir = s.dir(); s.look_again(dir) }
-        "f" => { let dir = s.dir(); if !dir.is_empty() { s.asks.push(.Show { path: dir }) } }
-        _ => {}
-    }
-}
-
-fn State.side_command(mut s: State, ev: ui.InputEvent, key: ui.KeyIn, ch: str) {
-    let term = s.term_at(s.pick)
-    match key {
-        .Down => s.step(1)
-        .Up => s.step(-1)
-        .Enter => if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else if s.dir().is_empty() { s.side_key("a") } else { s.go(.Tabs) }
-        .F { n: 3 } => if s.thread_at(s.pick) is .Some(i) { s.threads[i].zoom = .Terminal; s.go(.Terminal) } else { s.new_thread() }
-        .Escape if ev.mods.cmd => if term is .Some(i) { s.give(i, .Key(vt.KeyEvent { key: .Escape })); s.go(.Terminal) }
-        _ => if ev.mods.cmd {
-            if term is .Some(i) {
-                match ch {
-                    "c" => s.give(i, .Key(vt.KeyEvent { key: .PageUp }))
-                    "t" => s.give(i, .Key(vt.KeyEvent { key: .PageDown }))
-                    "v" => { let id = s.pick.clone(); s.wishes.push(.Paste { term: id }) }
-                    "l" => { s.give(i, .Key(vt.KeyEvent { key: .Escape })); s.go(.Terminal) }
-                    "w" => s.ask_close()
-                    _ => {}
-                }
-            }
-        }
+        .Reload => { let dir = s.dir(); s.look_again(dir) }
+        .Show => s.everywhere(.Show)
+        .TermEscape => if s.term_at(s.pick) is .Some(i) { s.give(i, .Key(vt.KeyEvent { key: .Escape })); s.go(.Terminal) }
+        .TermUp => if s.term_at(s.pick) is .Some(i) { s.give(i, .Key(vt.KeyEvent { key: .PageUp })) }
+        .TermDown => if s.term_at(s.pick) is .Some(i) { s.give(i, .Key(vt.KeyEvent { key: .PageDown })) }
+        .TermPaste => if s.term_at(s.pick) is .Some(_) { let id = s.pick.clone(); s.wishes.push(.Paste { term: id }) }
+        .TermClose => if s.term_at(s.pick) is .Some(_) { s.ask_close() }
     }
 }
 
@@ -442,50 +516,32 @@ pub fn Desk.marks(d: Desk) -> Vec<(u64, bool)> {
     out
 }
 
-fn State.tab_key(mut s: State, ch: str) {
+fn State.in_tabs(mut s: State, does: InTabs) {
     let .Some(d) = s.desk() else { return }
     let k = s.desks[d].tab
-    match ch {
-        "t" => s.move_by(1)
-        "c" => s.move_by(-1)
-        "m" => s.move_by(6)
-        "v" => s.move_by(-6)
-        "n" => s.desks[d].tabs[k].left += 8
-        "h" => s.desks[d].tabs[k].left = s.desks[d].tabs[k].left.saturating_sub(8)
-        "d" => s.desks[d].tabs[k].left = 0
-        "z" => s.toggle_fold()
-        "y" => { let at = s.desks[d].tabs[k].at; s.desks[d].tabs[k].from = if s.desks[d].tabs[k].from is .Some(_) { Option<u64>.None } else { .Some(at) } }
-        "j" => s.copy_lines()
-        "b" => { s.line = tang.app.Line.of(s.query); s.dialog = .Find }
-        "+" => s.new_terminal_tab()
-        _ => {}
-    }
-}
-
-fn State.tab_command(mut s: State, ev: ui.InputEvent, key: ui.KeyIn, ch: str) {
-    let .Some(d) = s.desk() else { if key is .Escape { s.go(.Sidebar) }; return }
-    let k = s.desks[d].tab
     let page = (page_of(s.places().tabs).h / ROW).to_i64()
-    match key {
-        .Escape => if s.desks[d].tabs[k].from is .Some(_) { s.desks[d].tabs[k].from = .None } else { s.go(.Sidebar) }
+    match does {
         .Down => s.move_by(1)
         .Up => s.move_by(-1)
+        .Down6 => s.move_by(6)
+        .Up6 => s.move_by(-6)
+        .HalfDown => s.move_by(page / 2)
         .PageDown => s.move_by(page - 2)
         .PageUp => s.move_by(2 - page)
+        .Right => s.desks[d].tabs[k].left += 8
+        .Left => s.desks[d].tabs[k].left = s.desks[d].tabs[k].left.saturating_sub(8)
+        .LineStart => s.desks[d].tabs[k].left = 0
+        .NextChange => s.jump_change(true)
+        .LastChange => s.jump_change(false)
         .Enter => s.enter_line()
-        .F { n: 3 } => s.go_terminal()
-        _ => {
-            if ev.mods.ctrl && ch == "t" { s.jump_change(true) }
-            if ev.mods.ctrl && ch == "c" { s.jump_change(false) }
-            if ev.mods.cmd {
-                match ch {
-                    "c" => s.copy_lines()
-                    "t" => s.move_by(page / 2)
-                    "w" => s.close_tab()
-                    _ => {}
-                }
-            }
-        }
+        .FoldFile => s.toggle_fold()
+        .Select => { let at = s.desks[d].tabs[k].at; s.desks[d].tabs[k].from = if s.desks[d].tabs[k].from is .Some(_) { Option<u64>.None } else { .Some(at) } }
+        .CopyLines => s.copy_lines()
+        .Find => { s.line = tang.app.Line.of(s.query); s.dialog = .Find }
+        .NewTerminal => s.new_terminal_tab()
+        .CloseTab => s.close_tab()
+        .Terminal => s.go_terminal()
+        .Leave => if s.desks[d].tabs[k].from is .Some(_) { s.desks[d].tabs[k].from = .None } else { s.go(.Sidebar) }
     }
 }
 
@@ -854,52 +910,3 @@ fn State.find(mut s: State) {
     }
     s.asks.push(tang.frame.say("Nothing found"))
 }
-
-/// For the help dialog.
-pub const KEYS: [(str, str); 45] = [
-    ("t", "Next thread (sidebar)"),
-    ("c", "Previous thread (sidebar)"),
-    ("m", "Next thread which works or has something new"),
-    ("v", "Previous thread which works or has something new"),
-    ("↵", "Go into the terminal, or the tabs of a project"),
-    ("⎋", "Back to the sidebar"),
-    ("l", "Jump to a thread with hints"),
-    ("o", "New thread"),
-    ("b", "Jump to a thread or project, the last used first"),
-    ("s", "Search the open tabs and their texts"),
-    ("h", "Fold the project"),
-    ("n", "Unfold the project"),
-    ("r", "Rename the thread"),
-    ("d", "Close the thread"),
-    ("x", "Close the project"),
-    ("a", "Add a project"),
-    ("g", "Go into the tabs"),
-    ("u", "Read the changes again"),
-    ("f", "Show the project in the file explorer"),
-    ("F3", "Go into the terminal; there it is Escape for the program"),
-    ("⌘ ⎋", "Escape for the program"),
-    ("⌘ l", "Escape for the program"),
-    ("⌘ c", "Page up in the terminal"),
-    ("⌘ t", "Page down in the terminal"),
-    ("⌘ v", "Paste into the terminal"),
-    ("⌘ w", "Close the thread or tab"),
-    ("⌘ g", "Between the terminal and the tabs"),
-    ("⌘ e", "Uncommitted changes"),
-    ("⌘ s", "Only the terminal or the tabs, or both"),
-    ("⌘ f", "Show the project in the file explorer"),
-    ("⌘ ⇧ t", "Previous thread"),
-    ("⌘ ⇧ g", "New thread"),
-    ("⌘ ⌥ →", "Next tab, in the sidebar move up"),
-    ("⌘ ⌥ ←", "Previous tab, in the sidebar move down"),
-    ("⌃ t", "Next change (tabs)"),
-    ("⌃ c", "Previous change (tabs)"),
-    ("z", "Fold or unfold the file (tabs)"),
-    ("y", "Select lines (tabs)"),
-    ("j", "Copy the lines (tabs)"),
-    ("+", "New terminal tab (tabs)"),
-    ("␣ t i", "Jump to a changed file"),
-    ("␣ t g", "Find a file of the project"),
-    ("␣ t q", "Close the tab"),
-    ("␣ l", "Copy the path of the file"),
-    ("␣ w u", "Take back the change at the cursor"),
-]

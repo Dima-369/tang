@@ -1,0 +1,59 @@
+/// No key is twice in one table, else the second row would never work.
+namespace tang.app
+
+test "each key is there once in the tables of tang.app" {
+    assert tang.keys.twice(WINDOW).is_empty()
+    assert tang.keys.twice(APPS).is_empty()
+    assert tang.keys.twice(LEADER).is_empty()
+    assert tang.keys.twice(FILES).is_empty()
+    assert tang.keys.twice(MENU).is_empty()
+}
+
+namespace tang.chess
+
+test "each key is there once in the tables of tang.chess" {
+    assert tang.keys.twice(KEYS).is_empty()
+}
+
+namespace tang.mail
+
+test "each key is there once in the tables of tang.mail" {
+    assert tang.keys.twice(KEYS).is_empty()
+}
+
+namespace tang.agents
+
+test "each key is there once in the tables of tang.agents" {
+    assert tang.keys.twice(EVERYWHERE).is_empty()
+    assert tang.keys.twice(SIDE).is_empty()
+    assert tang.keys.twice(TERM).is_empty()
+    assert tang.keys.twice(TABS).is_empty()
+    assert tang.keys.twice(LEADER).is_empty()
+}
+
+namespace tang.editor.vim
+
+test "each key is there once in the tables of tang.editor.vim" {
+    assert tang.keys.twice(NORMAL).is_empty()
+    assert tang.keys.twice(COMMAND).is_empty()
+    assert tang.keys.twice(LEADER).is_empty()
+}
+
+namespace tang.app
+
+test "a key has the name which the tables use, and Shift only matters when a row has it" {
+    assert key_name(.Char { ch: 't' }, ui.Mods { cmd: true, shift: true }) == "⌘ ⇧ t" && key_name(.Right, ui.Mods { cmd: true, opt: true }) == "⌘ ⌥ →"
+    assert key_name(.Char { ch: 't' }, ui.Mods {}) == "" && key_name(.F { n: 3 }, ui.Mods {}) == "F3"
+    assert find_key(WINDOW, .Char { ch: 'q' }, ui.Mods { cmd: true, shift: true }) == .Some(InWindow.Quit) && find_key(WINDOW, .Char { ch: 'q' }, ui.Mods {}) is .None
+}
+
+test "two panes have a bar below the active one, more have a frame" {
+    let s = App.new("/home", "/home/a", "")
+    s.w = 1000.0
+    s.h = 600.0
+    s.in_window(.Open)
+    let bar = s.pane_mark()
+    assert bar.x == 500.0 && bar.h == 6.0 && bar.y + bar.h == 600.0 - tang.bar.H
+    s.in_window(.Open)
+    assert s.pane_mark() == s.pane_rect(2)
+}

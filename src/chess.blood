@@ -729,58 +729,65 @@ pub fn State.type_in(mut s: State, text: str) {
 
 // The keys.
 
-pub const KEYS: [(str, str); 26] = [
-    ("c", "Move the cursor up")
-    ("t", "Move the cursor down")
-    ("h", "Move the cursor left")
-    ("n", "Move the cursor right")
-    ("v", "In the analysis 6 moves back")
-    ("m", "In the analysis 6 moves forward")
-    ("enter", "Select the piece under the cursor or move the selected one there, in the analysis play on from the position")
-    ("escape", "Deselect the piece, leave the analysis")
-    ("s", "Save the position with a note, to look at it again later")
-    ("l", "Load a saved position and play on from there")
-    ("e", "Analysis of the game with Stockfish like on Lichess, again E goes back to the game")
-    ("u", "Take back the last move")
-    ("i", "Hints: the piece or the move of Stockfish, the blue arrow of the better move")
-    ("f", "Flip the board")
-    ("x", "Threat: what the opponent would play if you passed, as a red arrow, again X hides it")
-    ("b", "In the analysis: play the line of the better move (blue) on the board, one move each press")
-    ("B", "In the analysis: one move back in the blue line")
-    ("g", "In the analysis: play the line which follows (green) on the board, one move each press")
-    ("G", "In the analysis: one move back in the green line")
-    ("r", "New game against Maia, the level from 1100 to 1900 with 1 to 9, or a new practice of both sides")
-    ("p", "Practice from this position: move both sides yourself, Stockfish judges each move and shows the best one, again P plays on against Maia")
-    ("y", "Copy the FEN of the position or the PGN of the game")
-    ("⌘ v", "Paste a FEN and play on from there, or a PGN into the analysis")
-    ("q", "Resign the game")
-    ("?", "Open help dialog or restore focus")
-    ("w", "Focus next pane")
+@derive(Copy, Eq)
+enum Does {
+    Up, Down, Left, Right, Back, Forward, Enter, Escape, Save, Load, Analysis, Undo, Hints, Flip, Threat
+    Line { kind: LineKind, on: bool }
+    NewGame, Practice, Copy, Paste, Resign
+}
+
+const KEYS: [tang.keys.Key<Does>; 24] = [
+    tang.keys.Key { on: "c", text: "Move the cursor up", does: .Up, also: "↑" },
+    tang.keys.Key { on: "t", text: "Move the cursor down", does: .Down, also: "↓" },
+    tang.keys.Key { on: "h", text: "Move the cursor left", does: .Left, also: "←" },
+    tang.keys.Key { on: "n", text: "Move the cursor right", does: .Right, also: "→" },
+    tang.keys.Key { on: "v", text: "In the analysis 6 moves back", does: .Back },
+    tang.keys.Key { on: "m", text: "In the analysis 6 moves forward", does: .Forward },
+    tang.keys.Key { on: "↵", text: "Select the piece under the cursor or move the selected one there, in the analysis play on from the position", does: .Enter },
+    tang.keys.Key { on: "⎋", text: "Deselect the piece, leave the analysis", does: .Escape },
+    tang.keys.Key { on: "s", text: "Save the position with a note, to look at it again later", does: .Save },
+    tang.keys.Key { on: "l", text: "Load a saved position and play on from there", does: .Load },
+    tang.keys.Key { on: "e", text: "Analysis of the game with Stockfish like on Lichess, again E goes back to the game", does: .Analysis },
+    tang.keys.Key { on: "u", text: "Take back the last move", does: .Undo },
+    tang.keys.Key { on: "i", text: "Hints: the piece or the move of Stockfish, the blue arrow of the better move", does: .Hints },
+    tang.keys.Key { on: "f", text: "Flip the board", does: .Flip },
+    tang.keys.Key { on: "x", text: "Threat: what the opponent would play if you passed, as a red arrow, again X hides it", does: .Threat },
+    tang.keys.Key { on: "b", text: "In the analysis: play the line of the better move (blue) on the board, one move each press", does: .Line { kind: .Better, on: true } },
+    tang.keys.Key { on: "B", text: "In the analysis: one move back in the blue line", does: .Line { kind: .Better, on: false } },
+    tang.keys.Key { on: "g", text: "In the analysis: play the line which follows (green) on the board, one move each press", does: .Line { kind: .Next, on: true } },
+    tang.keys.Key { on: "G", text: "In the analysis: one move back in the green line", does: .Line { kind: .Next, on: false } },
+    tang.keys.Key { on: "r", text: "New game against Maia, the level from 1100 to 1900 with 1 to 9, or a new practice of both sides", does: .NewGame },
+    tang.keys.Key { on: "p", text: "Practice from this position: move both sides yourself, Stockfish judges each move and shows the best one, again P plays on against Maia", does: .Practice },
+    tang.keys.Key { on: "y", text: "Copy the FEN of the position or the PGN of the game", does: .Copy },
+    tang.keys.Key { on: "⌘ v", text: "Paste a FEN and play on from there, or a PGN into the analysis", does: .Paste },
+    tang.keys.Key { on: "q", text: "Resign the game", does: .Resign },
 ]
 
-priv fn State.letter(mut s: State, ch: str) {
-    match ch {
-        "c" => s.arrow(1, 0)
-        "t" => s.arrow(-1, 0)
-        "h" => s.arrow(0, -1)
-        "n" => s.arrow(0, 1)
-        "v" => if s.in_analysis { s.step(-MANY) }
-        "m" => if s.in_analysis { s.step(MANY) }
-        "s" => { s.line = tang.app.Line {}; s.dialog = .Save }
-        "l" => s.open_load()
-        "e" => s.toggle_analysis()
-        "u" => if !s.in_analysis { s.take_back() }
-        "i" => if !s.in_analysis { s.dialog = .Hints { piece: s.hint == .Piece, whole: s.hint == .Move, better: s.shows_better } }
-        "f" => s.is_flipped = !s.is_flipped
-        "x" => s.toggle_threat()
-        "b" => if s.in_analysis { s.step_line(.Better, true) }
-        "B" => if s.in_analysis { s.step_line(.Better, false) }
-        "g" => if s.in_analysis { s.step_line(.Next, true) }
-        "G" => if s.in_analysis { s.step_line(.Next, false) }
-        "r" => s.dialog = .NewGame { level: s.level }
-        "p" => s.toggle_practice()
-        "y" => s.dialog = .Copy
-        _ => {}
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Chess App", KEYS)] }
+
+priv fn State.run(mut s: State, does: Does) {
+    match does {
+        .Up => s.arrow(1, 0)
+        .Down => s.arrow(-1, 0)
+        .Left => s.arrow(0, -1)
+        .Right => s.arrow(0, 1)
+        .Back => if s.in_analysis { s.step(-MANY) }
+        .Forward => if s.in_analysis { s.step(MANY) }
+        .Enter => if s.in_analysis { let n = s.shown.len(); s.confirm_from(n, s.preview is .Some(_)) } else { let at = s.cursor; s.activate(at) }
+        .Escape => if s.preview is .Some(_) { s.preview = .None } else if s.in_analysis { s.toggle_analysis() } else { s.selected = .None }
+        .Save => { s.line = tang.app.Line {}; s.dialog = .Save }
+        .Load => s.open_load()
+        .Analysis => s.toggle_analysis()
+        .Undo => if !s.in_analysis { s.take_back() }
+        .Hints => if !s.in_analysis { s.dialog = .Hints { piece: s.hint == .Piece, whole: s.hint == .Move, better: s.shows_better } }
+        .Flip => s.is_flipped = !s.is_flipped
+        .Threat => s.toggle_threat()
+        .Line { kind, on } => if s.in_analysis { s.step_line(kind, on) }
+        .NewGame => s.dialog = .NewGame { level: s.level }
+        .Practice => s.toggle_practice()
+        .Copy => s.dialog = .Copy
+        .Paste => s.wants_paste = true
+        .Resign => s.resign()
     }
 }
 
@@ -790,16 +797,8 @@ priv fn State.confirm_from(mut s: State, ply: u64, in_line: bool) {
 }
 
 priv fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
-    match key {
-        .Char { ch } if mods.cmd => if ch == 'v' { s.wants_paste = true }
-        .Up => s.arrow(1, 0)
-        .Down => s.arrow(-1, 0)
-        .Left => s.arrow(0, -1)
-        .Right => s.arrow(0, 1)
-        .Enter => if !repeat { if s.in_analysis { let n = s.shown.len(); s.confirm_from(n, s.preview is .Some(_)) } else { let at = s.cursor; s.activate(at) } }
-        .Escape => if s.preview is .Some(_) { s.preview = .None } else if s.in_analysis { s.toggle_analysis() } else { s.selected = .None }
-        _ => {}
-    }
+    if repeat && key is .Enter { return }
+    if tang.app.find_key(KEYS, key, mods) is .Some(does) { s.run(does) }
 }
 
 // The mouse.
@@ -809,12 +808,12 @@ pub fn State.can(s: State, i: u64) -> bool { match i { 2 => !s.is_over() && !s.i
 
 priv fn State.act(mut s: State, i: u64, is_right: bool) {
     match i {
-        0 => s.letter("r")
-        1 => s.letter("f")
-        2 => s.resign()
-        3 => s.letter("e")
-        4 => s.letter("s")
-        5 => s.letter("l")
+        0 => s.run(.NewGame)
+        1 => s.run(.Flip)
+        2 => s.run(.Resign)
+        3 => s.run(.Analysis)
+        4 => s.run(.Save)
+        5 => s.run(.Load)
         6 => s.take_back()
         _ => s.set_hint(if is_right { .Move } else { .Piece })
     }
@@ -925,7 +924,7 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
         .Text { text } => for c in text.chars() {
             let ch = ""
             std.text.push_char(mut ch, std.text.Char.check(c) ?? '?')
-            if s.dialog is .Save || s.dialog is .Load { s.type_in(ch) } else if s.dialog != .Nothing { s.choose(std.text.ascii_lower_str(ch)) } else if ch == "q" { s.resign() } else { s.letter(ch) }
+            if s.dialog is .Save || s.dialog is .Load { s.type_in(ch) } else if s.dialog != .Nothing { s.choose(std.text.ascii_lower_str(ch)) } else if tang.keys.find(KEYS, ch) is .Some(does) { s.run(does) }
         }
         .Key { key, repeat } => if s.dialog != .Nothing { s.dialog_key(key, ev.mods) } else { s.key(key, ev.mods, repeat) }
         .Down { button, .. } => s.down(ev.x, ev.y, button, ev.mods, area)

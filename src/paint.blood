@@ -10,6 +10,8 @@ const RIM: u32 = 0x4A5565
 const SELECTED: u32 = 0x1C398E
 const UNFOCUSED: u32 = 0x364153
 const BLUE: u32 = 0x155DFC
+/// Around the active pane.
+const MARK: u32 = 0x3B82F6
 const MARKED: u32 = 0x9F2D00
 const ORANGE: u32 = 0xF54900
 const AMBER: u32 = 0xFE9A00
@@ -494,7 +496,7 @@ fn write_found(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, qu
     }
 }
 
-fn draw_help_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, top: f32, w: f32, rows: Vec<tang.app.HelpRow>, query: str) -> f32 {
+fn draw_help_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, top: f32, w: f32, rows: Vec<tang.keys.Row>, query: str) -> f32 {
     let y = top
     for r in rows {
         if r.keys.is_empty() {
@@ -593,9 +595,7 @@ fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.A
             draw_box(mut v, look, s, "Copy", "", rows, "esc dismisses")
         }
         .Menu => {
-            let rows: Vec<(str, str)> = []
-            for (key, text) in tang.app.MENU { rows.push((key.clone(), text.clone())) }
-            draw_box(mut v, look, s, "Files", "", rows, "esc dismisses")
+            draw_box(mut v, look, s, "Files", "", tang.app.menu_rows(), "esc dismisses")
         }
         .Restart => draw_box(mut v, look, s, "Restart the app?", "The code is compiled first, with an error the app stays open. The agents run on.", [], "")
         .Failed { lines } => {
@@ -670,6 +670,13 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 v.col("term", ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
                     v.stack("inner", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h } }) { mut v => ui.terminal.view_pane(d.term, mut v) }
                 }
+            }
+        }
+        // In a group of its own, so that it is above the panes. Two of them need only a bar.
+        if s.panes.len() > 1 {
+            cut(mut v, "active", s.pane_mark()) { mut v =>
+                let at = s.pane_mark()
+                if s.panes.len() == 2 { fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } else { frame(mut v, look, ui.Rect.new(1.0, 1.0, at.w - 2.0, at.h - 2.0), MARK, 3.0) }
             }
         }
         if s.dialog is .Sound { draw_sound(mut v, look, d) } else if s.has_side() { draw_side(mut v, look, d) } else { draw_dialog(mut v, look, s) }

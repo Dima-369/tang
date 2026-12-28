@@ -1,0 +1,37 @@
+namespace tang.keys_tests
+
+@derive(Copy, Eq) enum Does { Up, By { n: i64 }, Mail, Top }
+const KEYS: [tang.keys.Key<Does>; 4] = [
+    tang.keys.Key { on: "c", text: "Move up", does: .Up, also: "↑" },
+    tang.keys.Key { on: "m", text: "Move 6 down", does: .By { n: 6 } },
+    tang.keys.Key { on: "␣ t e", text: "Show the mail", does: .Mail },
+    tang.keys.Key { on: "↖", text: "", does: .Top },
+]
+const WINDOW: [tang.keys.Key<Does>; 2] = [
+    tang.keys.Key { on: "␣ t e", text: "Mail of the window", does: .Mail },
+    tang.keys.Key { on: "␣ m", text: "Home", does: .Top },
+]
+
+test "a key is found by both of its names" {
+    assert tang.keys.find(KEYS, "c") == .Some(Does.Up) && tang.keys.find(KEYS, "↑") == .Some(Does.Up)
+    assert tang.keys.find(KEYS, "m") == .Some(Does.By { n: 6 }) && tang.keys.find(KEYS, "") is .None && tang.keys.find(KEYS, "C") is .None
+    assert tang.keys.goes_on(KEYS, "t") && !tang.keys.goes_on(KEYS, "e")
+    assert tang.keys.twice(KEYS).is_empty()
+}
+
+test "the help filters by a key, by words and after a space, and hides rows without a text" {
+    let app = [tang.keys.group("App", KEYS)]
+    let window = [tang.keys.group("Window", WINDOW)]
+    assert tang.keys.help(window, app, "").right.len() == 4
+    assert tang.keys.help(window, app, "move").right.len() == 3
+    let one = tang.keys.help(window, app, "c")
+    assert one.right.len() == 2 && one.unbound.contains("a") && !one.unbound.contains("m")
+    let leader = tang.keys.help(window, app, " t")
+    assert leader.right.len() == 2 && leader.left.len() == 2 && !leader.unbound.contains("e") && leader.unbound.contains("t")
+}
+
+test "the keys after space come from the app first" {
+    let rows = tang.keys.after([tang.keys.group("App", KEYS)], [tang.keys.group("Window", WINDOW)], "", "")
+    assert rows.len() == 2 && rows[0].keys == ["m"] && rows[1].text == "Show the mail"
+    assert tang.keys.after([tang.keys.group("App", KEYS)], [], "t", "")[0].keys == ["e"]
+}

@@ -263,185 +263,18 @@ fn App.side_wheel(mut s: App, x: f32, y: f32, dy: f32) {
 
 // The help.
 
-/// A header has no keys.
-pub struct HelpRow { pub keys: Vec<str>, pub text: str }
+/// What the app in the pane has, the first group has its name.
+fn App.app_groups(s: App) -> Vec<tang.keys.Group> { if s.program() == .Files && !s.edits() { files_groups() } else { tang.frame.keys(if s.edits() { Program.Editor } else { s.program() }) } }
 
-pub const GLOBAL_KEYS: [(str, str); 12] = [
-    ("=", "Open the browser app, like Space T L"),
-    ("+", "Reload entry"),
-    ("1", "Make single pane"),
-    ("2", "Open new pane"),
-    ("w", "Go to next pane"),
-    ("F3", "Terminal, and back to the files, in a field the vim dialog"),
-    ("4", "Window over the left half of the screen, and back"),
-    ("?", "Open help dialog or restore focus"),
-    ("⌘ t", "Open new pane with same app"),
-    ("⌘ w", "Close current pane"),
-    ("⌘ -", "Go to other pane, also from a dialog"),
-    ("⌘ q", "Quit"),
-]
-
-/// The first ones switch the app.
-pub const APP_KEYS: [(str, str); 5] = [
-    ("␣ a", "Switch to Agents App, terminals of projects with their uncommitted changes"),
-    ("␣ k", "Switch to Chess App"),
-    ("␣ t e", "Switch to Email App"),
-    ("␣ t l", "Switch to Browser App"),
-    ("␣ t n", "Edit the clipboard in a vim dialog"),
-]
-
-pub const LEADER_KEYS: [(str, str); 12] = [
-    ("␣ -", "Open audio player dialog"),
-    ("␣ b", "Scroll to bottom"),
-    ("␣ d", "Scroll to top"),
-    ("␣ e", "Close current app and switch to previous"),
-    ("␣ h r", "Restart this app with the new code, compiled first"),
-    ("␣ h s", "Settings, passwords and API keys"),
-    ("␣ m", "Open home directory in file explorer"),
-    ("␣ t s", "Open Desktop (screenshots) in file explorer"),
-    ("␣ t z", "Open Downloads in file explorer"),
-    ("␣ u", "Open recent file explorer file"),
-    ("␣ w n", "Toggle dark mode, until the next sunrise or sunset"),
-    ("␣ w w", "Dismiss all visible notifications"),
-]
-
-pub const FILE_KEYS: [(str, str); 32] = [
-    (".", "Toggle dotfile display"),
-    ("b", "Focus search"),
-    ("c", "Select above"),
-    ("d", "Trash marked or selected"),
-    ("f", "Open with default macOS app"),
-    ("⌘ f", "Switch between the files and the terminal"),
-    ("h", "Move selection left / Go directory back"),
-    ("j", "Copy file info"),
-    ("m", "Select 6 below"),
-    ("n", "Move selection right / Enter directory"),
-    ("p", "Toggle grid thumbnail mode"),
-    ("r", "Move (marked) paths"),
-    ("R", "Move (marked) paths in current directory"),
-    ("s", "Copy (marked) paths"),
-    ("S", "Copy (marked) paths in current directory"),
-    ("t", "Select below"),
-    ("u", "Quick rename current file/dir"),
-    ("v", "Select 6 above"),
-    ("⌘ v", "Open pasted path or link"),
-    ("x", "Mark/unmark all in current directory"),
-    ("X", "Unmark all across all directories"),
-    ("y", "Mark/unmark file"),
-    ("z", "Open transient"),
-    ("↑", "Select above (arrow up)"),
-    ("↓", "Select below (arrow down)"),
-    ("←", "Go directory back"),
-    ("→", "Enter directory or open file (like Enter)"),
-    ("⇥", "Toggle full width preview"),
-    ("↵", "Select file, preview keys, or play audio file"),
-    ("⎋", "Leave search or preview to focus entries on left side"),
-    ("m v", "In a picture: zoom in and out while held"),
-    ("c t h n", "In a picture: move it while held"),
-]
-
-priv fn split(keys: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for k in keys.split(" ") { out.push(k.clone()) }
-    out
-}
-
-/// The name of the key as someone types it, "tab" finds the Tab key.
-priv fn named(query: str) -> str { match query { "tab" => "⇥", "enter" => "↵", "escape" => "⎋", _ => "" } }
-
-priv fn found(all: [(str, str)], query: str, is_leader: bool) -> Vec<HelpRow> {
-    let out: Vec<HelpRow> = []
-    let q = std.text.lower(query.trim())
-    let from_leader = query.starts_with(" ")
-    for (keys, text) in all {
-        let parts = split(keys)
-        let last = std.text.lower(parts[parts.len() - 1])
-        let fits = if from_leader && query.len() <= 3 {
-            // A space and one or two keys filter the leader keys.
-            let low = std.text.lower(query)
-            is_leader && (query.len() < 2 || parts[1] == low[1..2]) && (query.len() < 3 || (parts.len() > 2 && parts[2] == low[2..3]))
-        } else if q.is_empty() { true } else if !named(q).is_empty() { parts.contains(named(q)) || tang.search.matches(text, q) } else if q.len() == 1 {
-            if is_leader { parts[1] == q } else { last == q }
-        } else { tang.search.matches(text, q) }
-        if fits { out.push(HelpRow { keys: parts, text: text.clone() }) }
-    }
-    out
-}
-
-pub struct Help { pub left: Vec<HelpRow>, pub right: Vec<HelpRow>, pub unbound_title: str, pub unbound: Vec<str> }
-
-/// The keys after Space, or after Space and one of N, T, W and H.
-fn App.next_keys(s: App, first: str) -> Vec<HelpRow> {
-    let all: Vec<(str, str)> = []
-    for (k, t) in tang.frame.keys(s.program()) { if k.starts_with("␣ ") { all.push((k.clone(), t.clone())) } }
-    for (k, t) in APP_KEYS { all.push((k.clone(), t.clone())) }
-    for (k, t) in LEADER_KEYS { all.push((k.clone(), t.clone())) }
-    let q = std.text.lower(s.line.text.trim())
-    let out: Vec<HelpRow> = []
-    for (k, t) in all {
-        let parts = split(k)
-        let _ = try parts.remove(0)
-        if !first.is_empty() {
-            if parts.len() < 2 || parts[0] != first { continue }
-            let _ = try parts.remove(0)
-        }
-        let fits = if q.is_empty() { true } else if q.len() == 1 { parts.contains(q) } else if q.len() == 2 && first.is_empty() { parts.len() > 1 && parts[0] == q[0..1] && parts[1] == q[1..2] } else { tang.search.matches(t, q) }
-        if fits { out.push(HelpRow { keys: parts, text: t.clone() }) }
-    }
-    out.sort_by(|a, b| std.text.join(a.keys, " ").cmp(std.text.join(b.keys, " ")))
-    out
-}
-
-pub fn App.help(s: App) -> Help {
-    if s.dialog is .Keys { first } { return Help { left: s.next_keys(first), right: [], unbound_title: "", unbound: [] } }
-    let q = s.line.text.clone()
-    let program = if s.edits() { Program.Editor } else { s.program() }
-    let left: Vec<HelpRow> = [HelpRow { keys: [], text: "Globals" }]
-    for r in found(GLOBAL_KEYS, q, false) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    left.push(HelpRow { keys: [], text: "Apps" })
-    for r in found(APP_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    left.push(HelpRow { keys: [], text: "Leader" })
-    for r in found(LEADER_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    let right: Vec<HelpRow> = [HelpRow { keys: [], text: tang.frame.title(program) }]
-    let own = tang.frame.keys(program)
-    if program == .Files { for (k, t) in FILE_KEYS { own.push((k.clone(), t.clone())) } }
-    for r in found(own.view_of(), q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    if program == .Files {
-        right.push(HelpRow { keys: [], text: "File Explorer Transient" })
-        for r in found(MENU, q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    }
-    let unbound: Vec<str> = []
-    let in_leader = q.starts_with(" ")
-    if !(in_leader && q.len() > 2) {
-        for c in 0..26u8 {
-            let key = std.text.from_utf8_lossy([c + 'a'])
-            if key == "w" { continue }
-            let is_used = false
-            if in_leader {
-                for (keys, _) in LEADER_KEYS { is_used = is_used || takes(keys, q, key) }
-                for (keys, _) in APP_KEYS { is_used = is_used || takes(keys, q, key) }
-            } else { for (keys, _) in own { is_used = is_used || std.text.lower(keys) == key } }
-            if !is_used { unbound.push(key) }
-        }
-    }
-    let title = if q == " " { "Unbound keys for SPC" } else if in_leader { "Unbound keys for SPC-${q[1..q.len()]}" } else { "Unbound keys" }
-    Help { left, right, unbound_title: title, unbound }
-}
-
-/// Is `key` taken after Space, or after Space and the letter in `query`?
-priv fn takes(keys: str, query: str, key: str) -> bool {
-    let parts = split(keys)
-    if query.len() == 1 { parts[1] == key } else { parts[1] == query[1..2] && parts.len() > 2 && parts[2] == key }
+pub fn App.help(s: App) -> tang.keys.Help {
+    if s.dialog is .Keys { first } { return tang.keys.Help { left: tang.keys.after(s.app_groups(), window_groups(), first, s.line.text) } }
+    tang.keys.help(window_groups(), s.app_groups(), s.line.text)
 }
 
 pub fn App.help_box(s: App) -> ui.Rect {
     if s.dialog is .Keys { first } {
         // As high as all of its keys, so that it does not jump while someone types.
-        let n: u64 = 0
-        let start = if first.is_empty() { "␣ " } else { "␣ $first " }
-        for (k, _) in APP_KEYS { if k.starts_with(start) { n += 1 } }
-        for (k, _) in LEADER_KEYS { if k.starts_with(start) { n += 1 } }
-        for (k, _) in tang.frame.keys(s.program()) { if k.starts_with(start) { n += 1 } }
+        let n = tang.keys.after(s.app_groups(), window_groups(), first, "").len()
         let h = std.f32.min(84.0 + n.to_f32() * 28.0 + 12.0, s.h - 60.0)
         return ui.Rect.new(s.w / 4.0, (s.h - h) / 2.0, s.w / 2.0, h)
     }
@@ -455,13 +288,13 @@ pub fn App.help_view(s: App) -> ui.Rect {
     ui.Rect.new(b.x + 12.0, b.y + 72.0, b.w - 24.0, b.h - 72.0 - (if s.dialog is .Keys(_) { 12.0 } else { 44.0 }))
 }
 
-pub fn rows_h(rows: Vec<HelpRow>) -> f32 {
+pub fn rows_h(rows: Vec<tang.keys.Row>) -> f32 {
     let h: f32 = 0.0
     for r in rows { h += if r.keys.is_empty() { 32.0 } else { 28.0 } }
     h
 }
 
-pub fn help_h(h: Help) -> f32 { std.f32.max(rows_h(h.left), rows_h(h.right) + (if h.unbound.is_empty() { 0.0 } else { 90.0 })) }
+pub fn help_h(h: tang.keys.Help) -> f32 { std.f32.max(rows_h(h.left), rows_h(h.right) + (if h.unbound.is_empty() { 0.0 } else { 90.0 })) }
 
 fn App.help_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     match key {
@@ -495,7 +328,7 @@ fn App.box_parts(s: App) -> (u64, bool, str) {
         .Trash { paths } => (if paths.len() > 1 { std.num.min(paths.len(), 12) } else { 0 }, true, "Trash")
         .Overwrite { names, .. } => (std.num.min(names.len(), 12), true, "Overwrite")
         .Copy { choices } => (choices.len(), false, "")
-        .Menu => (MENU.len(), false, "")
+        .Menu => (menu_rows().len(), false, "")
         .Restart => (0, true, "Build and restart")
         .Failed { lines } => (lines.len(), false, "")
         .Rename { .. } => (0, true, "Rename")
@@ -543,7 +376,7 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
         let row = (y - s.dialog_box().y - 46.0) / 24.0
         if row < 0.0 { return }
         let key = ""
-        if s.dialog is .Copy { choices } { if row.to_u64() < choices.len() { key = choices[row.to_u64()].key.clone() } } else if row.to_u64() < MENU.len() { key = MENU[row.to_u64()].0.clone() }
+        if s.dialog is .Copy { choices } { if row.to_u64() < choices.len() { key = choices[row.to_u64()].key.clone() } } else if row.to_u64() < MENU.len() { key = MENU[row.to_u64()].on.clone() }
         if !key.is_empty() { s.dialog_letter(key) }
         return
     }
