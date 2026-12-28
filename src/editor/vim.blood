@@ -155,6 +155,8 @@ pub struct Vim {
     pub area: ui.Rect = ui.Rect.new(0.0, 0.0, 600.0, 400.0)
     /// All of it, with the panel.
     pub box: ui.Rect = ui.Rect.new(0.0, 0.0, 600.0, 400.0)
+    /// The whole window, above which the search is. Without it the search is in the box.
+    pub stage: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     /// For the colors, see `tang.editor.host`. Without a language there are none.
     pub language: str = ""
     pub syntax: u64 = 0
@@ -180,6 +182,9 @@ pub const SEARCH_HEAD: f32 = 38.0
 /// The list keeps its height, so that the text below it stays while someone types.
 const SEARCH_ROWS: u64 = 8
 
+/// So wide is the sign with its key at the right of the head.
+pub const SEARCH_SIGN: f32 = 86.0
+
 /// The window of the search in the middle of `box`, with its list above the text. In a small one it has all of it.
 pub fn modal(box: ui.Rect) -> ui.Rect {
     if box.w < 420.0 || box.h < 420.0 { return box }
@@ -188,7 +193,7 @@ pub fn modal(box: ui.Rect) -> ui.Rect {
 }
 
 /// Where the text and its panel are.
-pub fn Vim.frame(v: Vim, box: ui.Rect) -> ui.Rect { if v.search.is_open { modal(box) } else { box } }
+pub fn Vim.frame(v: Vim, box: ui.Rect) -> ui.Rect { if !v.search.is_open { box } else if v.stage.w > 0.0 { modal(v.stage) } else { modal(box) } }
 
 /// So many rows fit into the list of the search.
 pub fn Vim.search_rows(v: Vim) -> u64 { std.num.min(SEARCH_ROWS, (std.f32.max(v.frame(v.box).h * 0.5 - SEARCH_HEAD - 8.0, 0.0) / ROW).to_u64()) }
@@ -799,7 +804,7 @@ priv fn Vim.click_over(mut v: Vim, faces: Faces, x: f32, y: f32) -> bool {
     let at = v.frame(v.box)
     if v.search.is_open {
         if x < at.x || x >= at.x + at.w || y < at.y || y >= at.y + at.h { v.search_key(faces, .Escape, ui.Mods {}); return true }
-        if y < at.y + SEARCH_HEAD && x >= at.x + at.w - 40.0 { v.switch_lines(faces); return true }
+        if y < at.y + SEARCH_HEAD && x >= at.x + at.w - SEARCH_SIGN { v.switch_lines(faces); return true }
         // The text below is only to look at.
         if y >= at.y + v.panel() { return true }
     } else if y >= at.y + v.panel() { v.replace_key(faces, .Escape, ui.Mods {}); return true }

@@ -350,6 +350,11 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
         }
         let bar: Option<ui.Rect> = if half is .Some(_) { half } else if s.panes.len() == 2 { .Some(s.pane_mark()) } else { .None }
         if bar is .Some(at) { cut(mut v, "half", at) { mut v => fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } }
+        if s.searched() is .Some((path, _)) && s.apps.editor.find(path) is .Some(k) {
+            above(mut v, "search") { mut v => tang.editor.paint.draw_window(mut v, "find", s.apps.editor.docs[k].vim, s.apps.editor.faces, s.apps.editor.docs[k].vim.stage, s.top.dialog is .Nothing && s.apps.editor.pages.is_empty()) }
+        } else if s.searches_aside() {
+            above(mut v, "search") { mut v => for a in s.apps.editor.aside { tang.editor.paint.draw_window(mut v, "find", a.vim, s.apps.editor.faces, a.vim.stage, s.top.dialog is .Nothing) } }
+        }
         let is_page_below = !s.page_on_top()
         // A page in a dialog is drawn after it.
         let is_inside = s.top.dialog is .Names { .. } || (s.sees_below() && s.below[s.below.len() - 1].dialog is .Names { .. })

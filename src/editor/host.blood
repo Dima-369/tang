@@ -202,7 +202,7 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
     let wants_small = false
     for p in app.panes { wants_small = wants_small || tang.frame.entry(p.program).needs_small }
     if wants_small && !h.has_small { h.has_small = true; s.small = small_face(mut sh); changed = true }
-    if !(s.docs.is_empty() && s.pages.is_empty()) { h.need_fonts(mut s, mut sh) }
+    if !(s.docs.is_empty() && s.pages.is_empty() && s.aside.is_empty()) { h.need_fonts(mut s, mut sh) }
     let waits = false
     let jobs = std.mem.take(mut s.jobs)
     for job in move jobs {
@@ -242,6 +242,7 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
         changed = h.care(mut s.pages[i].vim, mut s.faces, sh) || changed
     }
     for i in 0..s.docs.len() { if !s.docs[i].is_loading { changed = h.care(mut s.docs[i].vim, mut s.faces, sh) || changed } }
+    for i in 0..s.aside.len() { changed = h.care(mut s.aside[i].vim, mut s.faces, sh) || changed }
     for id in asked..h.asked { s.asks.push(.Began { key: "translate ${id + 1}", name: "Translate a text with DeepL" }) }
     for id in std.mem.take(mut s.closed) { Syntax.close(id) }
     let asks = std.mem.take(mut s.asks)

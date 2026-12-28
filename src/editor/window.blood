@@ -17,6 +17,16 @@ pub fn App.edits(s: App) -> bool {
     !(s.edited(i) is .None) && (s.panes[i].program == .Editor || s.apps.files.all[s.shown(i)].files.in_preview)
 }
 
+/// The text whose search is above all panes, with the place of the text.
+pub fn App.searched(s: App) -> Option<(str, ui.Rect)> {
+    if !s.edits() { return .None }
+    let .Some((path, area)) = s.edited(s.active) else { return .None }
+    if s.apps.editor.find(path) is .Some(k) && s.apps.editor.docs[k].vim.search.is_open { .Some((path, area)) } else { .None }
+}
+
+/// The same in the last notifications.
+pub fn App.searches_aside(s: App) -> bool { s.program() == .Notices && s.apps.notices.in_text && s.apps.editor.searches_aside() }
+
 fn App.edit_leader(s: App) -> str {
     let last = s.apps.editor.pages.len()
     if last > 0 { return s.apps.editor.pages[last - 1].vim.leader_text() }
@@ -116,6 +126,13 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
         return true
     }
     if !(s.top.dialog is .Nothing) || !(s.leader is .Off) { return false }
+    let is_mouse = match ev.kind { .Down { .. } | .Wheel { .. } => true, _ => false }
+    if is_mouse && s.searches_aside() { return false }
+    if is_mouse && s.searched() is .Some((path, area)) {
+        let asks = s.apps.editor.doc_input(path, ev, area)
+        s.do_asks(asks)
+        return true
+    }
     match ev.kind {
         .Wheel { .. } => {
             for i in 0..s.panes.len() {

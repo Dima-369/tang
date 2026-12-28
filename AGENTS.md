@@ -66,6 +66,8 @@ its tests are beside it.
 - The icons in the menu bar of macOS are in `tray.blood` (`look.menu_bar_icons`, off by default): `tip` says whether one is there, `click` what it does.
 - `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
 - The preview of a text and the editor share how rows are placed (`editor/vim.blood`), so Enter and Escape move nothing. A test holds that.
+- The search in a text is a window above all panes (`draw_window`, `Vim.stage` is the whole window). Then all clicks and the wheel are for it, see `App.searched`.
+- A text to read in another app is `State.show_aside` and `aside_input` of the editor, with all its movements and copies. The notifications use it.
 - The text input: `editor/vim.blood` (state and movements), `vim_edit`, `vim_search`, `vim_hints`, `vim_keys`, `vim_replace` (Cmd R, the pure part is `core/src/replace.blood`), `vim_menu` (lists over the text),
   `translate` (DeepL on a thread, tests use `TANG_DEEPL_URL`). What it can not do itself is a `Want`, `host.blood` does it.
 - The colors: `native/syntax.c` on its own thread, a new language is a file in `native/grammars`, one in `native/tree-sitter/queries`, rules in `syntax_colors.h`

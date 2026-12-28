@@ -1,7 +1,8 @@
-/// Draws the Notifications History like in Kotlin Explorer.
+/// Draws the last notifications: rows like the card at the top right, and beside them the whole text of the selected one.
 namespace tang.notices
 
-pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, _has_keys: bool, id: str) {
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, a: tang.frame.Apps, area: ui.Rect, has_keys: bool, id: str) {
+    let s = a.notices
     let at = tang.processes.places(area)
     if s.rows.is_empty() {
         tang.paint.write(mut v, look, "Nothing was said yet", ui.Rect.new(area.x, at.list.y + 40.0, area.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 15.0, align: .Center })
@@ -9,37 +10,28 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
     }
     let rows = s.places()
     tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.list.x - 9.0, at.list.y, 6.0, at.list.h), rows.tall, s.list.y))
-    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.output.x + at.output.w - 9.0, at.output.y + 4.0, 6.0, at.output.h - 8.0), s.text_h(), s.side.y))
-    if s.in_text { tang.paint.frame(mut v, look, at.output, tang.paint.BLUE, 2.0) }
+    tang.paint.fill(mut v, look, at.output, tang.editor.paint.BACK, 6.0)
+    tang.paint.frame(mut v, look, at.output, if s.in_text { tang.paint.BLUE } else { 0x333333 }, if s.in_text { 2.0 } else { 1.0 })
     tang.paint.cut(mut v, "${id}list", at.list) { mut v =>
         for (i, y) in rows.seen(s.list.y, at.list.h) { draw_row(mut v, look, s, s.rows[i], ui.Rect.new(0.0, y, at.list.w, rows.h(i))) }
     }
-    let inside = ui.Rect.new(at.output.x + 2.0, at.output.y + 2.0, at.output.w - 13.0, at.output.h - 4.0)
-    tang.paint.cut(mut v, "${id}text", inside) { mut v =>
-        let y = PAD - 2.0 - s.side.y
-        for l in s.title { tang.processes.line(mut v, look, l, PAD, y, inside.w - PAD, tang.paint.INK, true); y += LINE }
-        y += LINE
-        for l in s.lines {
-            if y > inside.h { break }
-            if y > -LINE { tang.processes.line(mut v, look, l, PAD, y, inside.w - PAD, tang.paint.INK) }
-            y += LINE
-        }
-    }
+    for text in a.editor.aside { tang.editor.paint.draw_vim(mut v, "${id}text", text.vim, a.editor.faces, text_box(area), s.in_text && has_keys) }
 }
 
+/// Its edge says what it is, like in the card.
 priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r: Row, at: ui.Rect) {
     let is_picked = r.id == s.picked
-    if is_picked { tang.paint.fill(mut v, look, at, if s.in_text { tang.paint.UNFOCUSED } else { tang.paint.SELECTED }, 4.0) }
-    let ink = if s.in_text && !is_picked { tang.paint.WEAK } else { tang.paint.INK }
-    let x = at.x + PAD
-    let y = at.y + PAD
-    if r.is_error {
-        let middle = y + r.title.len().to_f32() * LINE / 2.0
-        tang.paint.fill(mut v, look, ui.Rect.new(x, middle - 9.0, 18.0, 18.0), tang.paint.RED, 9.0)
-        tang.paint.write(mut v, look, "✕", ui.Rect.new(x, middle - 7.0, 18.0, 14.0), tang.look.ON, ui.Font { size_pt: 10.0, face: ui.FACE_BOLD, align: .Center })
+    let ground = if !is_picked { 0x18181B } else if s.in_text { tang.paint.UNFOCUSED } else { tang.paint.SELECTED }
+    tang.paint.cut_on(mut v, "row${r.id}", at, .None, 6.0) { mut v =>
+        let all = ui.Rect.new(0.0, 0.0, at.w, at.h)
+        tang.paint.fill(mut v, look, all, ground, 6.0)
+        tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, tang.app.CARD_EDGE, at.h), if r.is_error { 0xFF6467 } else { 0x51A2FF })
+        if !is_picked { tang.paint.frame(mut v, look, all, 0x333333, 1.0) }
+        let is_weak = s.in_text && !is_picked
+        let y = PAD
+        for l in r.title { tang.processes.line(mut v, look, l, LEFT, y, at.w - LEFT, if is_weak { tang.paint.WEAK } else { tang.paint.WHITE }, true); y += LINE }
+        let ink = if is_weak { tang.paint.WEAK } else if is_picked { tang.paint.INK } else { tang.paint.DIM }
+        if r.beside > 0.0 { tang.processes.line(mut v, look, r.more[0], LEFT + r.beside, PAD, at.w - LEFT - r.beside, ink); return }
+        for l in r.more { tang.processes.line(mut v, look, l, LEFT, y, at.w - LEFT, ink); y += LINE }
     }
-    let left = if r.is_error { x + MARK_W } else { x }
-    for l in r.title { tang.processes.line(mut v, look, l, left, y, at.x + at.w - left, ink, true); y += LINE }
-    y += 4.0
-    for l in r.more { tang.processes.line(mut v, look, l, x, y, at.w - PAD, ink); y += LINE }
 }

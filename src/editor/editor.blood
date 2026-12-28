@@ -85,7 +85,12 @@ pub struct Page {
     pub asks: bool = false
 }
 
+/// A text which another app shows and which is only to read, with all movements and copies of the editor. `id` changes with it.
+pub struct Aside { pub id: u64, pub vim: tang.editor.vim.Vim }
+
 pub struct State {
+    /// None or one.
+    pub aside: Vec<Aside> = []
     pub docs: Vec<Doc> = []
     /// The path of the one in the Text Editor.
     pub shown: str = ""
@@ -126,6 +131,7 @@ pub fn State.set_tab(mut s: State, n: f32) -> bool {
     s.faces.mono.tab = n
     for i in 0..s.docs.len() { s.docs[i].vim.rewrap(s.faces) }
     for i in 0..s.pages.len() { s.pages[i].vim.rewrap(s.faces) }
+    for i in 0..s.aside.len() { s.aside[i].vim.rewrap(s.faces) }
     true
 }
 
@@ -360,6 +366,48 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
     }
     s.docs[i].vim.wants = move left
     asks
+}
+
+/// Shows `text` in `box`. Without the keys it has no cursor. True when something has to be drawn.
+pub fn State.show_aside(mut s: State, id: u64, text: str, box: ui.Rect, has_keys: bool, dt: f32) -> bool {
+    let is_new = s.aside.is_empty() || s.aside[0].id != id
+    if is_new {
+        let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
+        vim.is_fixed = true
+        s.aside = [Aside { id, vim: move vim }]
+    }
+    let changed = is_new || s.aside[0].vim.is_glance == has_keys
+    s.aside[0].vim.is_glance = !has_keys
+    s.aside[0].vim.trail = s.trail
+    s.aside[0].vim.set_area(s.faces, box)
+    changed = s.aside[0].vim.tick(s.faces, dt) || changed
+    changed
+}
+
+/// Its search is above all panes.
+pub fn State.searches_aside(s: State) -> bool { !s.aside.is_empty() && s.aside[0].vim.search.is_open }
+
+/// The keys and the mouse for it. The bool is true when Escape or Enter leaves it.
+pub fn State.aside_input(mut s: State, ev: ui.InputEvent) -> (Vec<tang.frame.Ask>, bool) {
+    if s.aside.is_empty() { return ([], true) }
+    s.aside[0].vim.input(s.faces, ev)
+    let asks: Vec<tang.frame.Ask> = if s.aside[0].vim.reads_only() { [tang.frame.say("Only to read")] } else { [] }
+    let leaves = false
+    let left: Vec<tang.editor.vim.Want> = []
+    for w in std.mem.take(mut s.aside[0].vim.wants) {
+        match w {
+            .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
+            .Help => asks.push(.TextHelp)
+            .Window { key } => asks.push(.Window { key: key.clone() })
+            .Link { url } => asks.push(.Open { path: url.clone() })
+            .Leader { first, key } => asks.push(.Leader { first: first.clone(), key: key.clone() })
+            .Enter | .Escape => leaves = true
+            .Copy { is_quiet: false, .. } => { asks.push(tang.frame.say("Copied")); left.push(w.clone()) }
+            _ => left.push(w.clone())
+        }
+    }
+    s.aside[0].vim.wants = move left
+    (asks, leaves)
 }
 
 /// Writes the file in the thread. What it says before that is returned.
@@ -631,7 +679,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
         if ev.kind is .Key { key: .Escape, .. } { s.pages[i].asks = false } else if ev.kind is .Key { key: .Enter, repeat: false } { return s.take_page_away() }
         return []
     }
-    if ev.kind is .Down { .. } && !tang.app.inside(page_box(i, s.pages[i].purpose, w, h), ev.x, ev.y) {
+    if ev.kind is .Down { .. } && !s.pages[i].vim.search.is_open && !tang.app.inside(page_box(i, s.pages[i].purpose, w, h), ev.x, ev.y) {
         // The preview beside the names is a part of their dialog.
         let all = ui.Rect.new(30.0, 30.0, w - 60.0, h - 60.0)
         if !(s.pages[i].purpose is .Names) || !tang.app.inside(all, ev.x, ev.y) { s.leave_page() }
@@ -741,8 +789,10 @@ pub fn State.place(mut s: State, path: str, area: ui.Rect) {
 /// All texts, `w` and `h` are the size of the window.
 pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
     let any = false
+    for i in 0..s.aside.len() { s.aside[i].vim.stage = ui.Rect.new(0.0, 0.0, w, h) }
     for i in 0..s.docs.len() {
         s.docs[i].vim.trail = s.trail
+        s.docs[i].vim.stage = ui.Rect.new(0.0, 0.0, w, h)
         any = s.docs[i].vim.tick(s.faces, dt) || any
         if !s.docs[i].is_ready(now) {
             if !s.docs[i].is_loading && s.docs[i].since == 0 { s.docs[i].since = now }
@@ -750,6 +800,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
         }
     }
     for i in 0..s.pages.len() {
+        s.pages[i].vim.stage = ui.Rect.new(0.0, 0.0, w, h)
         s.pages[i].vim.set_area(s.faces, page_text(page_box(i, s.pages[i].purpose, w, h), s.pages[i].purpose))
         s.pages[i].vim.trail = s.trail
         any = s.pages[i].vim.tick(s.faces, dt) || any
@@ -764,6 +815,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
 pub fn State.rest(s: State) -> u64 {
     for d in s.docs { if d.is_loading || d.is_saving || d.takes_disk || d.vim.waits_for_colors || !d.vim.is_still() { return 8 } }
     for p in s.pages { if !p.vim.is_still() { return 8 } }
+    for a in s.aside { if !a.vim.is_still() { return 8 } }
     if s.docs.is_empty() { 2_000 } else { 1_000 }
 }
 

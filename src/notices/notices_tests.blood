@@ -32,3 +32,45 @@ test "Space H E shows what was said, the newest first, and only the last 100" {
     key(mut s, .End)
     assert s.apps.notices.at() == .Some(99)
 }
+
+test "Enter goes into the text, where the editor copies, and Escape comes back" {
+    let s = tang.app.App.new("/h", "/h", "")
+    s.w = 1200.0
+    s.h = 800.0
+    s.say("It failed\nbecause of this", true)
+    key(mut s, .Space)
+    letters(mut s, "h")
+    letters(mut s, "e")
+    let _ = s.tick(1, 0.016)
+    key(mut s, .Enter)
+    let _ = s.tick(2, 0.016)
+    assert s.apps.notices.in_text
+    let text = s.apps.editor.aside[0].vim.text.text(0, s.apps.editor.aside[0].vim.text.len())
+    assert text == "It failed\n\nbecause of this"
+    // Nothing can be typed, and a letter is for the text.
+    letters(mut s, "t")
+    assert s.apps.notices.at() == .Some(0)
+    assert s.apps.editor.aside[0].vim.cursor == 10
+    key(mut s, .Escape)
+    assert !s.apps.notices.in_text && s.program() == .Notices
+}
+
+test "The search in it is above the whole window, a click beside it closes only the search" {
+    let s = tang.app.App.new("/h", "/h", "")
+    s.w = 1200.0
+    s.h = 800.0
+    s.say("It failed\nbecause of this", true)
+    key(mut s, .Space)
+    letters(mut s, "h")
+    letters(mut s, "e")
+    let _ = s.tick(1, 0.016)
+    key(mut s, .Enter)
+    let _ = s.tick(2, 0.016)
+    letters(mut s, "b")
+    letters(mut s, "because")
+    let _ = s.tick(3, 0.016)
+    assert s.searches_aside() && s.apps.editor.aside[0].vim.search.hits.len() == 1
+    assert s.apps.editor.aside[0].vim.frame(ui.Rect.new(0.0, 0.0, 0.0, 0.0)) == ui.Rect.new(30.0, 80.0, 1140.0, 640.0)
+    s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 5.0, y: 790.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+    assert !s.searches_aside() && s.apps.notices.in_text
+}
