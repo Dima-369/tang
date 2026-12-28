@@ -1,0 +1,274 @@
+namespace bfiles.chess_tests
+
+const AREA: ui.Rect = ui.Rect { x: 0.0, y: 32.0, w: 1_300.0, h: 768.0 }
+
+priv fn state() -> bfiles.chess.State { bfiles.chess.State.new("/nowhere") }
+priv fn event(kind: ui.InputKind, x: f32 = 0.0, y: f32 = 0.0, mods: ui.Mods = ui.Mods {}) -> ui.InputEvent { ui.InputEvent { kind: kind.clone(), x, y, rect: AREA, mods, time_ns: 0 } }
+priv fn text(mut s: bfiles.chess.State, keys: str) -> Vec<bfiles.frame.Ask> { s.input(event(.Text { text: keys.clone() }), AREA) }
+priv fn key(mut s: bfiles.chess.State, k: ui.KeyIn) { let _ = s.input(event(.Key { key: k, repeat: false }), AREA) }
+
+/// The middle of a square, in the window.
+priv fn at(s: bfiles.chess.State, square: str) -> (f32, f32) {
+    let box = s.square_box(s.places(AREA).board, bfiles.chess_rules.at(square.byte(0) - 'a', square.byte(1) - '1'))
+    (box.x + box.w / 2.0, box.y + box.h / 2.0)
+}
+priv fn press(mut s: bfiles.chess.State, square: str, button: ui.Button = .Left, mods: ui.Mods = ui.Mods {}) {
+    let (x, y) = at(s, square)
+    let _ = s.input(event(.Down { button, clicks: 1 }, x, y, mods), AREA)
+}
+priv fn release(mut s: bfiles.chess.State, square: str, button: ui.Button = .Left) {
+    let (x, y) = at(s, square)
+    let _ = s.input(event(.Move, x, y), AREA)
+    let _ = s.input(event(.Up { button }, x, y), AREA)
+}
+priv fn moves(s: bfiles.chess.State) -> str { s.game.uci(s.game.len()) }
+priv fn found(mut s: bfiles.chess.State, line: str, cp: i32) {
+    let .Some(search) = s.wanted() else { assert false; return }
+    s.take(bfiles.chess_engine.Found { search, eval: bfiles.chess_game.Eval { score: .Pawns { cp }, line: bfiles.chess_engine.line_of("pv $line") } })
+}
+/// Some rounds of the main loop.
+priv fn wait(mut s: bfiles.chess.State, ms: u64) {
+    let end = s.now + ms * 1_000_000
+    while s.now < end { let now = s.now + 16_000_000; let _ = s.tick(now, 0.016, AREA) }
+}
+
+test "the keys move a pawn and Stockfish answers after a short pause" {
+    let s = state()
+    wait(mut s, 16)
+    key(mut s, .Enter)
+    assert s.targets.len() == 2
+    let _ = text(mut s, "cc")
+    key(mut s, .Enter)
+    assert moves(s) == "e2e4" && !s.is_my_turn() && s.status() == "Stockfish 1320 is thinking..."
+    let search = s.wanted()
+    assert search is .Some(_)
+    if search is .Some(w) { assert w.elo == 1320 }
+}
+
+test "a click and a click, a drag, and the answer of the engine" {
+    let s = state()
+    wait(mut s, 16)
+    press(mut s, "e2")
+    release(mut s, "e2")
+    assert s.selected is .Some(12)
+    press(mut s, "e4")
+    release(mut s, "e4")
+    assert moves(s) == "e2e4"
+    found(mut s, "e7e5", 0)
+    wait(mut s, 100)
+    assert s.game.len() == 1
+    wait(mut s, 400)
+    assert moves(s) == "e2e4 e7e5" && s.is_my_turn()
+    press(mut s, "g1")
+    release(mut s, "f3")
+    assert moves(s) == "e2e4 e7e5 g1f3" && s.cursor == 21
+    // Dropped where it can not go, it stays selected or goes back.
+    press(mut s, "a1")
+    release(mut s, "a5")
+    assert s.game.len() == 3
+}
+
+test "the move is judged once both positions are known" {
+    let s = state()
+    let _ = s.try_move(12, 28)
+    found(mut s, "e7e5", 0)
+    wait(mut s, 500)
+    assert s.game.len() == 2
+    found(mut s, "c7c5", 30)
+    assert s.feedback is .None
+    found(mut s, "d2d4", 40)
+    assert s.feedback is .Some(_)
+    if s.feedback is .Some(f) { assert f.quality == .Good && f.better == "d4" }
+    // Now only the shown position is missing.
+    found(mut s, "g1f3 b8c6", 35)
+    assert s.wanted() is .None && s.best() is .Some(_)
+    let _ = text(mut s, "u")
+    assert s.game.len() == 0 && s.feedback is .None
+}
+
+test "the promotion asks for the piece" {
+    let s = state()
+    s.paste("8/4P1k1/8/8/8/8/8/4K3 w - - 0 1")
+    s.try_move(52, 60)
+    assert s.takes_text() && s.choices().len() == 4
+    let _ = text(mut s, "n")
+    assert moves(s) == "e7e8n" && !s.takes_text()
+}
+
+test "a new game with a color and a level" {
+    let s = state()
+    let _ = text(mut s, "r3b")
+    assert !s.is_white && s.level == 2 && !s.white_below() && !s.is_my_turn()
+    assert s.name() == "Stockfish 1500"
+    let _ = text(mut s, "rp")
+    assert s.is_practice && s.is_my_turn()
+    s.try_move(12, 28)
+    s.try_move(52, 36)
+    assert moves(s) == "e2e4 e7e5"
+    let _ = text(mut s, "u")
+    assert s.game.len() == 1
+}
+
+test "the hints are confirmed with Enter and forgotten after a move" {
+    let s = state()
+    found(mut s, "e2e4 e7e5", 20)
+    let _ = text(mut s, "im")
+    key(mut s, .Enter)
+    assert s.hint == .Move && s.arrows().len() == 1
+    s.try_move(12, 28)
+    assert s.hint == .No && s.arrows().len() == 0
+}
+
+test "the right button draws, and the same again takes it away" {
+    let s = state()
+    press(mut s, "g1", .Right)
+    release(mut s, "f3", .Right)
+    press(mut s, "e4", .Right, ui.Mods { shift: true })
+    release(mut s, "e4", .Right)
+    assert s.drawings.len() == 2 && s.drawings[0].ink == .Red && s.drawings[1].ink == .Green && s.arrows().len() == 1
+    // The arrow of a knight goes around the corner.
+    let (svg, box) = s.arrow_svg(s.arrows()[0])
+    assert svg.contains("L6.5 5.5") && box.w > 1.0 && box.h > 2.0
+    press(mut s, "g1", .Right, ui.Mods { opt: true })
+    release(mut s, "f3", .Right)
+    assert s.drawings.len() == 2 && s.drawings[1].ink == .Blue
+    press(mut s, "e4", .Right, ui.Mods { shift: true })
+    release(mut s, "e4", .Right)
+    assert s.drawings.len() == 1
+    s.try_move(12, 28)
+    key(mut s, .Escape)
+    assert s.drawings.is_empty()
+}
+
+priv fn analysis() -> bfiles.chess.State {
+    let s = state()
+    s.paste("1. e4 e5 2. Qh5 g6 3. Qxe5+ *")
+    for (line, cp) in [("e2e4", 20i32), ("e7e5", 30), ("g1f3", 30), ("b8c6", -20), ("h5e5", 500), ("d8e7", 480)] { found(mut s, line, cp) }
+    s
+}
+
+test "the analysis judges each move and plays its lines on the board" {
+    let s = analysis()
+    assert s.in_analysis && s.scores.len() == 6 && s.wanted() is .None
+    s.go_to(4)
+    let _ = text(mut s, "n")
+    let _ = text(mut s, "h")
+    assert s.ply == 4 && s.plies[3].quality == .Blunder
+    if s.comment is .Some(c) { assert c.played == "loses a pawn" || c.played.starts_with("loses") }
+    // Blue the better move, green what follows.
+    assert s.arrows().len() == 2
+    let _ = text(mut s, "b")
+    assert s.preview is .Some(_) && s.shown.uci(s.shown.len()) == "e2e4 e7e5 d1h5 b8c6"
+    let _ = text(mut s, "B")
+    assert s.preview is .None && s.shown.len() == 4
+    let _ = text(mut s, "g")
+    assert s.shown.len() == 5
+    key(mut s, .Enter)
+    assert s.takes_text()
+    key(mut s, .Enter)
+    assert !s.in_analysis && s.game.len() == 5
+}
+
+test "a click on the graph and on a move goes there" {
+    let s = analysis()
+    let g = s.places(AREA).graph
+    let _ = s.input(event(.Down { button: .Left, clicks: 1 }, g.x + g.w * 0.41, g.y + 5.0), AREA)
+    assert s.ply == 2
+    let box = s.cell(s.places(AREA), 3)
+    let _ = s.input(event(.Down { button: .Left, clicks: 1 }, box.x + 5.0, box.y + 5.0), AREA)
+    assert s.ply == 4
+    let _ = s.input(event(.Down { button: .Right, clicks: 1 }, box.x + 5.0, box.y + 5.0), AREA)
+    assert s.dialog == (bfiles.chess.Dialog.Confirm { ply: 4, in_line: false })
+    key(mut s, .Escape)
+    key(mut s, .Escape)
+    assert !s.in_analysis
+}
+
+test "the threat is what the other side would play after a pass" {
+    let s = state()
+    s.paste("4k3/8/8/8/8/8/r3P3/4K1N1 w - - 0 1")
+    let _ = text(mut s, "x")
+    let search = s.wanted()
+    assert search is .Some(_)
+    if search is .Some(w) { assert !w.is_white && w.position.starts_with("fen ") }
+    found(mut s, "a2a1", -300)
+    assert s.threat is .Some(_)
+    if s.threat is .Some(t) { assert t.san == "Ra1+" }
+    let _ = text(mut s, "x")
+    assert s.threat is .None && s.arrows().is_empty()
+}
+
+test "a resigned game is over and opens its analysis" {
+    let s = state()
+    s.try_move(12, 28)
+    let _ = text(mut s, "q")
+    assert s.is_over() && s.in_analysis && s.banner is .Some(_) && s.end_text() == "You resigned, Stockfish 1320 wins"
+    wait(mut s, 6_000)
+    assert s.banner is .None && s.rest() > 1_000
+}
+
+test "a position is saved with its note and played on" {
+    let s = state()
+    s.wall = 1_766_844_300_000
+    s.try_move(12, 28)
+    let _ = text(mut s, "sgood")
+    key(mut s, .Enter)
+    assert s.saved.len() == 1 && s.saved_changed
+    let line = bfiles.chess_files.line_of(s.saved[0])
+    assert line == "1766844300000\twhite\tgood\t\te2e4\n"
+    let again = bfiles.chess_files.saved_of(line[0..line.len() - 1].clone())
+    assert again is .Some(_) && bfiles.chess_files.saved_of("1\twhite\tx\t\te2e5") is .None
+    let _ = text(mut s, "rw")
+    let _ = text(mut s, "lgo")
+    assert s.game.len() == 0 && s.found().len() == 1
+    key(mut s, .Enter)
+    assert moves(s) == "e2e4"
+}
+
+test "the game is there again after a new start" {
+    let s = state()
+    let _ = text(mut s, "r4b")
+    let file = bfiles.chess_files.written(s)
+    let next = state()
+    let lines: Vec<str> = []
+    for l in file.split("\n") { lines.push(l.clone()) }
+    bfiles.chess_files.restore(mut next, lines)
+    assert !next.is_white && next.level == 3 && !next.game_changed
+}
+
+test "the PGN and the FEN go to the clipboard" {
+    let s = analysis()
+    s.asks.clear()
+    let asks = text(mut s, "yp")
+    assert asks.len() == 2
+    if asks[0] is .Copy { text: t } { assert t.contains("1. e4 e5 2. Qh5 g6 3. Qxe5+ *") }
+    let fen = text(mut s, "yf")
+    if fen[0] is .Copy { text: t } { assert t.ends_with("b KQkq - 0 3") }
+    s.paste("nothing")
+    assert s.game.len() == 5
+}
+
+test "a piece glides, and what it takes stays until it is there" {
+    let s = state()
+    s.paste("4k3/8/8/3p4/8/8/8/3RK3 w - - 0 1")
+    wait(mut s, 500)
+    assert s.part >= 1.0
+    s.try_move(3, 35)
+    let _ = s.tick(s.now + 16_000_000, 0.016, AREA)
+    assert s.glides.len() == 1 && s.leaving.len() == 1 && s.part > 0.0 && s.part < 1.0 && s.rest() == 8
+    wait(mut s, 500)
+    assert s.glides.is_empty() && s.leaving.is_empty()
+}
+
+test "everything has its place in a wide and in a narrow pane" {
+    let s = state()
+    for w in [360.0f32, 700.0f32, 1_300.0f32, 1_900.0f32] {
+        let area = ui.Rect.new(0.0, 32.0, w, 768.0)
+        for _ in 0..2 {
+            let p = s.places(area)
+            assert p.bar.x + p.bar.w <= w && p.panel.x + p.panel.w <= w && p.feedback.y + p.feedback.h <= 800.0 && p.list.h >= 0.0
+            assert w < 800.0 || p.list.y + p.list.h <= p.feedback.y
+            s.in_analysis = !s.in_analysis
+        }
+    }
+}

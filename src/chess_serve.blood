@@ -1,0 +1,262 @@
+/// What the Chess App needs from the system: Stockfish, the files in `~/.config/bfiles/chess` and the pictures. Called
+/// in every round of the main loop, so nothing here waits.
+namespace bfiles.chess_serve
+
+/// Without the app for so long, the engine gives its memory back.
+const ENGINE_NS: u64 = 60_000_000_000
+/// For the pictures and the evaluations of the last time, in each round.
+const SLICE_NS: u64 = 1_500_000
+/// The file of the evaluations is cut to the newer half when it has more.
+const MOST_BYTES: u64 = 900_000
+/// Of a square, so an arrow is sharp on every board.
+const ARROW_PX: u32 = 100
+
+pub struct Chess {
+    is_loaded: bool = false
+    /// The evaluations of the last time which are not read yet.
+    left: str = ""
+    at: u64 = 0
+    seen: u64 = 0
+    is_running: bool = false
+    /// Of the engine, reused.
+    room: Vec<u8> = []
+    was_shown: bool = false
+}
+
+pub fn Chess.new() -> Chess { Chess {} }
+
+priv fn dir(home: str) -> str { "${bfiles.store.dir(home)}/chess" }
+
+priv fn keep(path: str, text: str, at_end: bool) needs { bfiles.chess_native.Chess } {
+    bfiles.chess_native.Chess.keep(path[0..path.len()], text[0..text.len()], if at_end { 1 } else { 0 })
+}
+
+// The files.
+
+priv fn load(mut c: Chess, mut s: bfiles.chess.State) needs { std.sys.Fs, bfiles.chess_native.Chess } {
+    c.is_loaded = true
+    let at = dir(s.home)
+    for line in bfiles.store.lines("$at/positions") { if bfiles.chess_files.saved_of(line) is .Some(p) { s.saved.push(move p) } }
+    bfiles.chess_files.restore(mut s, bfiles.store.lines("$at/game"))
+    let data = std.sys.Fs.read("$at/evaluations") catch { _ => return }
+    c.left = std.text.from_utf8_lossy(data)
+    if c.left.len() > MOST_BYTES {
+        let half = std.text.floor_char_boundary(c.left, c.left.len() / 2)
+        let end = half + (std.text.find(c.left[half..c.left.len()], "\n") catch { _ => 0 }) + 1
+        c.left = c.left[end..c.left.len()].clone()
+        keep("$at/evaluations", c.left, false)
+    }
+}
+
+/// True while there is more.
+priv fn read_evals(mut c: Chess, mut s: bfiles.chess.State, until: u64) -> bool needs { std.sys.Clock } {
+    if c.left.is_empty() { return false }
+    while std.sys.Clock.now() < until {
+        for _ in 0..20 {
+            let end = c.at + (std.text.find(c.left[c.at..c.left.len()], "\n") catch { _ => c.left.len() - c.at })
+            let line = c.left[c.at..end].clone()
+            if bfiles.chess_engine.read(line) is .Some((key, e)) { s.evals.insert(key, e) }
+            c.at = end + 1
+            if c.at >= c.left.len() {
+                c.left = ""
+                s.refresh()
+                return false
+            }
+        }
+    }
+    true
+}
+
+priv fn save(mut s: bfiles.chess.State) needs { bfiles.chess_native.Chess } {
+    let at = dir(s.home)
+    if s.game_changed { keep("$at/game", bfiles.chess_files.written(s), false) }
+    if s.saved_changed {
+        let all = ""
+        for p in s.saved { all.push(bfiles.chess_files.line_of(p)) }
+        keep("$at/positions", all, false)
+    }
+    if !s.to_keep.is_empty() { keep("$at/evaluations", s.to_keep, true) }
+    s.game_changed = false
+    s.saved_changed = false
+    s.to_keep = ""
+}
+
+// The pictures.
+
+priv fn uploaded(mut sh: ui.Window, text: str, w: u32, h: u32) -> ui.ImageId needs { ui.WindowHost, bfiles.mac.Pictures } {
+    let .Some(m) = bfiles.mac.svg_of(text, w, h) else { return ui.ImageId.none() }
+    sh.upload_image(m.pixels.view_of(), w.to_u64(), h.to_u64())
+}
+
+/// The icons are drawn again in the color of the mode.
+pub fn show_look(mut s: bfiles.chess.State, mut sh: ui.Window, look: bfiles.look.Look) needs { ui.WindowHost } {
+    s.look = look
+    for icon in std.mem.replace(mut s.art.icons, []) { sh.release_image(icon) }
+    s.is_loading = true
+}
+
+/// True while there is more.
+priv fn make_pictures(mut s: bfiles.chess.State, mut sh: ui.Window, until: u64) -> bool needs { std.sys.Clock, ui.WindowHost, bfiles.mac.Pictures } {
+    while std.sys.Clock.now() < until {
+        if s.art.big.len() < 15 {
+            let p = s.art.big.len().to_u8()
+            let is_one = bfiles.chess_rules.kind(p) != 0 && bfiles.chess_rules.kind(p) < 7
+            s.art.big.push(if is_one { uploaded(mut sh, bfiles.chess_pieces.piece_svg(p), 224, 224) } else { ui.ImageId.none() })
+        } else if s.art.small.len() < 15 {
+            let p = s.art.small.len().to_u8()
+            let is_one = bfiles.chess_rules.kind(p) != 0 && bfiles.chess_rules.kind(p) < 7
+            s.art.small.push(if is_one { uploaded(mut sh, bfiles.chess_pieces.small_svg(p), 56, 56) } else { ui.ImageId.none() })
+        } else if s.art.icons.len() < bfiles.chess.ICONS.len() {
+            let name = bfiles.chess.ICONS[s.art.icons.len()]
+            let color = if s.look.is_light && !bfiles.chess.is_on_color(name) { "000000" } else { "FFFFFF" }
+            s.art.icons.push(uploaded(mut sh, bfiles.chess_pieces.icon_svg(name, color), 60, 60))
+        } else if s.art.glow == ui.ImageId.none() {
+            s.art.glow = uploaded(mut sh, bfiles.chess_pieces.CHECK_SVG, 100, 100)
+            return false
+        } else { return false }
+    }
+    true
+}
+
+/// Only what is seen is kept. True when something is new.
+priv fn draw_arrows(mut s: bfiles.chess.State, mut sh: ui.Window) -> bool needs { ui.WindowHost, bfiles.mac.Pictures } {
+    let all = s.arrows()
+    let keys: Vec<str> = []
+    for a in all { keys.push(bfiles.chess.arrow_key(a, s.white_below(), ARROW_PX)) }
+    let next: Vec<bfiles.chess.Drawn> = []
+    let is_new = false
+    for d in std.mem.replace(mut s.art.arrows, []) { if keys.contains(d.key) { next.push(bfiles.chess.Drawn { key: d.key.clone(), id: d.id, at: d.at }) } else { sh.release_image(d.id) } }
+    for i in 0..all.len() {
+        let has = false
+        for d in next { if d.key == keys[i] { has = true } }
+        if has { continue }
+        let (text, at) = s.arrow_svg(all[i])
+        next.push(bfiles.chess.Drawn { key: keys[i].clone(), id: uploaded(mut sh, text, (at.w * ARROW_PX.to_f32()).to_u32(), (at.h * ARROW_PX.to_f32()).to_u32()), at })
+        is_new = true
+    }
+    s.art.arrows = move next
+    is_new
+}
+
+priv fn draw_graph(mut s: bfiles.chess.State, mut sh: ui.Window, area: ui.Rect) -> bool needs { ui.WindowHost, bfiles.mac.Pictures } {
+    let at = s.places(area).graph
+    let key = if s.in_analysis { "${s.game.keys[s.game.len()]} ${s.game.len()} ${s.scores.len()} ${at.w}" } else { "" }
+    if s.art.graph.len() > 0 { if s.art.graph[0].key == key { return false } }
+    if s.art.graph.is_empty() && key.is_empty() { return false }
+    for d in std.mem.replace(mut s.art.graph, []) { sh.release_image(d.id) }
+    if key.is_empty() { return true }
+    s.art.graph.push(bfiles.chess.Drawn { key, id: uploaded(mut sh, s.graph_svg(at.w, at.h), (at.w * 2.0).to_u32(), (at.h * 2.0).to_u32()), at })
+    true
+}
+
+priv fn measure(mut s: bfiles.chess.State, sh: ui.Window) needs { ui.WindowHost } {
+    s.widths.clear()
+    for name in s.line_names() {
+        let w: f32 = 5.0
+        // As wide as with the bold font, so nothing moves when it is the current one.
+        for run in bfiles.chess.runs_of(name) { w += if run.is_empty() { 13.0 * bfiles.chess.PIECE_EM } else { sh.measure_text(run, 13.0, ui.FACE_BOLD, "") } }
+        s.widths.push(w)
+    }
+}
+
+/// After leaving the book it stays the opening the game came from.
+priv fn find_opening(mut s: bfiles.chess.State) needs { bfiles.chess_native.Chess } {
+    s.opening = ""
+    s.book.clear()
+    if s.in_analysis { return }
+    for i in 0..s.game.len() + 1 {
+        if bfiles.chess_native.opening_of(s.game.keys[s.game.len() - i]) is .Some((code, name)) {
+            s.opening = "$code  $name"
+            break
+        }
+    }
+    if !s.is_practice { return }
+    let b = s.game.board()
+    for m in b.legal() { if bfiles.chess_native.opening_of(b.after(m).key()) is .Some(_) { s.book.push(b.san(m)) } }
+    s.book.sort()
+}
+
+// The engine.
+
+priv fn run_engine(mut c: Chess, mut s: bfiles.chess.State, path: str, now: u64) -> bool needs { bfiles.chess_native.Chess } {
+    let wanted = if c.was_shown { s.wanted() } else { Option<bfiles.chess_engine.Search>.None }
+    if !c.is_running {
+        if wanted is .None || !s.engine.error.is_empty() { return false }
+        if bfiles.chess_native.Chess.start(path[0..path.len()]) != 1 {
+            s.engine.ended("Stockfish is missing: brew install stockfish")
+            return true
+        }
+        c.is_running = true
+        // Like Kotlin Explorer: two are left for everything else.
+        s.engine.started(std.num.clamp(bfiles.chess_native.Chess.cores().saturating_sub(2), 1, 4), now)
+    }
+    if c.room.is_empty() { c.room = Vec.filled(65_536, 0u8) }
+    let n = {
+        let out: [u8] = c.room.slice_mut(0, c.room.len())
+        bfiles.chess_native.Chess.read(mut out)
+    }
+    let changed = false
+    if n < 0 || s.engine.hangs(now) {
+        bfiles.chess_native.Chess.stop()
+        c.is_running = false
+        s.engine.ended(if n < 0 { "Stockfish has ended" } else { "Stockfish does not answer" })
+        return true
+    }
+    if n > 0 {
+        s.engine.feed(std.text.from_utf8_lossy(c.room.view_of()[0..n.to_u64()]))
+        let found = std.mem.replace(mut s.engine.found, Option<bfiles.chess_engine.Found>.None)
+        if move found is .Some(f) {
+            s.take(move f)
+            changed = true
+        }
+    }
+    s.engine.want(if changed { s.wanted() } else { move wanted }, now)
+    if !s.engine.out.is_empty() {
+        let text = std.mem.replace(mut s.engine.out, "")
+        let _ = bfiles.chess_native.Chess.send(text[0..text.len()])
+    }
+    if !c.was_shown && now.saturating_sub(c.seen) > ENGINE_NS && !s.engine.is_busy() {
+        bfiles.chess_native.Chess.stop()
+        c.is_running = false
+        s.engine = bfiles.chess_engine.Engine.new()
+    }
+    changed
+}
+
+/// `areas` are the panes which show the app. True when something has to be drawn.
+pub fn Chess.serve(mut c: Chess, mut s: bfiles.chess.State, mut sh: ui.Window, areas: Vec<ui.Rect>, path: str, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, bfiles.mac.Pictures, bfiles.chess_native.Chess } {
+    c.was_shown = !areas.is_empty()
+    if !c.was_shown && !c.is_loaded { return false }
+    let changed = false
+    if c.was_shown {
+        c.seen = now
+        s.wall = std.time.wall_ns().to_u64() / 1_000_000
+        if !c.is_loaded { load(mut c, mut s); changed = true }
+        let until = std.sys.Clock.now() + SLICE_NS
+        // Also after the last of them.
+        changed = s.is_loading || changed
+        s.is_loading = make_pictures(mut s, mut sh, until) || read_evals(mut c, mut s, until)
+        if s.wants_paste {
+            s.wants_paste = false
+            let text = sh.clipboard_read() ?? ""
+            if s.takes_text() { s.type_in(text.replace("\n", " ")) } else { s.paste(text) }
+            changed = true
+        }
+        if s.shown_changed {
+            s.shown_changed = false
+            find_opening(mut s)
+            measure(mut s, sh)
+            changed = true
+        }
+        changed = draw_arrows(mut s, mut sh) || draw_graph(mut s, mut sh, areas[0]) || s.is_loading || changed
+    }
+    changed = run_engine(mut c, mut s, path, now) || changed
+    save(mut s)
+    changed
+}
+
+/// At the end of bfiles. The last files are written before it goes.
+pub fn close() needs { bfiles.chess_native.Chess } {
+    bfiles.chess_native.Chess.stop()
+    bfiles.chess_native.Chess.keep_all()
+}

@@ -773,7 +773,7 @@ priv fn follow(mut script: bfiles.script.Script, now: u64, mut w: ui.Scene<bfile
     true
 }
 
-priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfiles.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfiles.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, bfiles.chess_native.Chess, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "bfiles", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -802,6 +802,8 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     let moving = Moving {}
     let source = bfiles.settings.Source {}
     let settings = bfiles.settings.Settings {}
+    let chess = bfiles.chess_serve.Chess.new()
+    d.app.apps.chess.offset = d.offset
     let read_at: u64 = 0
     let kept_at: u64 = 0
     load(mut d.app)
@@ -851,7 +853,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
             }
         }
         changed = follow_sun(mut d, mut sh, settings) || changed
-        changed = serve(mut d, settings) || changed
+        changed = serve(mut d, settings, mut sh, mut chess) || changed
         // Not after every key.
         if d.app.is_dirty && now - kept_at > KEEP_NS {
             kept_at = now
@@ -923,6 +925,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     let last_name = d.app.panes[d.app.active].files.name()
     if !last_name.is_empty() { d.app.remembered.insert(last_dir, last_name); d.app.is_dirty = true }
     keep(mut d.app)
+    bfiles.chess_serve.close()
     say_times(mut frames)
     for shell in move shells { let _ = shell.kill_and_close() }
     std.sync.Channel.close(makers.photos)
@@ -949,16 +952,28 @@ priv fn follow_sun(mut d: bfiles.paint.Desk, mut sh: ui.Window, settings: bfiles
     // They are drawn again in the other colors.
     for (_, image) in d.icons.entries() { sh.release_image(image) }
     d.icons.clear()
+    bfiles.chess_serve.show_look(mut d.app.apps.chess, mut sh, d.app.look)
     true
 }
 
 /// What the apps need from the system, in every round. It must never wait. True when something has to be drawn.
-priv fn serve(mut _d: bfiles.paint.Desk, _settings: bfiles.settings.Settings) -> bool { false }
+priv fn serve(mut d: bfiles.paint.Desk, settings: bfiles.settings.Settings, mut sh: ui.Window, mut chess: bfiles.chess_serve.Chess) -> bool needs { std.sys.Host, ui.WindowHost, bfiles.mac.Pictures, bfiles.chess_native.Chess } {
+    let changed = chess.serve(mut d.app.apps.chess, mut sh, areas_of(d.app, .Chess), settings.engine, d.app.now)
+    for ask in std.mem.replace(mut d.app.apps.chess.asks, []) { d.app.do_ask(ask) }
+    changed
+}
+
+/// The panes which show an app.
+priv fn areas_of(s: bfiles.app.App, p: bfiles.app.Program) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    for i in 0..s.panes.len() { if s.panes[i].program == p { out.push(s.app_area(i)) } }
+    out
+}
 
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, bfiles.mac.Mac, bfiles.mac.Pictures, bfiles.chess_native.Chess } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()

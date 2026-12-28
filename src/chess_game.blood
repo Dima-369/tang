@@ -1,0 +1,307 @@
+/// A game with its positions, and what Stockfish thinks of it: the numbers and texts of Lichess, as in Kotlin Explorer.
+namespace bfiles.chess_game
+
+/// From the side of White.
+@derive(Copy, Eq, Show)
+pub enum Score {
+    Pawns { cp: i32 }
+    /// Moves until the mate, more than 0 when White mates.
+    Mate { n: i32 }
+}
+
+/// What the engine found in a position. The first move of `line` is the best one.
+@derive(Eq)
+pub struct Eval { pub score: Score, pub line: Vec<bfiles.chess_rules.Move> = [] }
+
+@derive(Copy, Eq, Show) pub enum Quality { Best, Good, Inaccuracy, Mistake, Blunder }
+
+pub fn Quality.label(q: Quality) -> str {
+    match q { .Best => "Best move", .Good => "Good move", .Inaccuracy => "Inaccuracy", .Mistake => "Mistake", .Blunder => "Blunder" }
+}
+pub fn Quality.symbol(q: Quality) -> str { match q { .Inaccuracy => "?!", .Mistake => "?", .Blunder => "??", _ => "" } }
+pub fn Quality.is_bad(q: Quality) -> bool { match q { .Best | .Good => false, _ => true } }
+
+/// `boards`, `keys` and `names` belong to `moves`, so nothing is played again only to draw it.
+pub struct Game {
+    pub moves: Vec<bfiles.chess_rules.Move> = []
+    /// One more than there are moves.
+    pub boards: Vec<bfiles.chess_rules.Board>
+    pub keys: Vec<str>
+    pub names: Vec<str> = []
+}
+
+pub fn Game.from(start: bfiles.chess_rules.Board) -> Game { Game { boards: [start], keys: [start.key()] } }
+pub fn Game.new() -> Game { Game.from(bfiles.chess_rules.Board.start()) }
+
+pub fn Game.len(g: Game) -> u64 { g.moves.len() }
+pub fn Game.board(g: Game) -> bfiles.chess_rules.Board { g.boards[g.moves.len()] }
+pub fn Game.is_standard(g: Game) -> bool { g.boards[0] == bfiles.chess_rules.Board.start() }
+
+/// False when the move is not legal.
+pub fn Game.play(mut g: Game, m: bfiles.chess_rules.Move) -> bool {
+    let b = g.board()
+    let .Some(next) = b.play(m) else { return false }
+    g.names.push(b.san(m))
+    g.moves.push(m)
+    g.boards.push(next)
+    g.keys.push(next.key())
+    true
+}
+
+pub fn Game.cut(mut g: Game, len: u64) {
+    while g.moves.len() > len {
+        let _ = try g.moves.pop()
+        let _ = try g.names.pop()
+        let _ = try g.boards.pop()
+        let _ = try g.keys.pop()
+    }
+}
+
+/// The first `len` moves, and then others.
+pub fn Game.branch(g: Game, len: u64, others: [bfiles.chess_rules.Move]) -> Game {
+    let n = Game.from(g.boards[0])
+    for i in 0..std.num.min(len, g.len()) {
+        n.moves.push(g.moves[i])
+        n.names.push(g.names[i].clone())
+        n.boards.push(g.boards[i + 1])
+        n.keys.push(g.keys[i + 1].clone())
+    }
+    for m in others { if !n.play(m) { break } }
+    n
+}
+
+/// None when a move is not legal, like in a file someone has edited.
+pub fn Game.of(start: str, moves: str) -> Option<Game> {
+    let g = Game.from(if start.is_empty() { bfiles.chess_rules.Board.start() } else { bfiles.chess_rules.Board.of(start)? })
+    for uci in moves.split(" ") {
+        if uci.is_empty() { continue }
+        if !g.play(bfiles.chess_rules.move_of(uci)?) { return .None }
+    }
+    .Some(g)
+}
+
+pub fn Game.uci(g: Game, len: u64) -> str {
+    let all: Vec<str> = []
+    for i in 0..len { all.push(g.moves[i].uci()) }
+    std.text.join(all, " ")
+}
+
+/// Empty for the usual start.
+pub fn Game.start_fen(g: Game) -> str { if g.is_standard() { "" } else { g.boards[0].fen() } }
+
+/// The number of the move which leads to position `ply`, and if White has made it.
+pub fn Game.mover(g: Game, ply: u64) -> (u32, bool) { let b = g.boards[ply - 1]; (b.number, b.is_white) }
+
+priv fn Game.is_repeated(g: Game, ply: u64) -> bool {
+    let n: u32 = 0
+    for i in 0..ply + 1 { if g.keys[i] == g.keys[ply] { n += 1 } }
+    n >= 3
+}
+
+@derive(Copy, Eq, Show) pub enum End { Mate, Stalemate, Material, Repetition, Fifty }
+
+pub fn Game.end(g: Game, ply: u64) -> Option<End> {
+    let b = g.boards[ply]
+    if !b.has_moves() { return if b.in_check() { .Some(.Mate) } else { .Some(.Stalemate) } }
+    if b.lacks_material() { return .Some(.Material) }
+    if g.is_repeated(ply) { return .Some(.Repetition) }
+    if b.quiet >= 100 { .Some(.Fifty) } else { .None }
+}
+
+/// An ended position needs no search.
+pub fn Game.last_score(g: Game, ply: u64) -> Option<Score> {
+    match g.end(ply)? { .Mate => .Some(.Mate { n: if g.boards[ply].is_white { -1 } else { 1 } }), _ => .Some(.Pawns { cp: 0 }) }
+}
+
+pub fn end_text(end: End, you_lost: bool, other: str) -> str {
+    match end {
+        .Mate => if you_lost { "$other wins by checkmate" } else { "You win by checkmate" }
+        .Stalemate => "Draw by stalemate"
+        .Material => "Draw, not enough material to mate"
+        .Repetition => "Draw by threefold repetition"
+        .Fifty => "Draw by the fifty move rule"
+    }
+}
+
+// The numbers of Lichess.
+
+/// From -1 to 1 for White.
+pub fn chances(s: Score) -> f64 {
+    match s {
+        .Mate { n } => if n > 0 { 1.0 } else { -1.0 }
+        .Pawns { cp } => 2.0 / (1.0 + std.f64.exp(-0.00368208 * std.num.clamp(cp, -1_000, 1_000).to_f64())) - 1.0
+    }
+}
+
+/// By how much the chances of the side which moved have dropped.
+pub fn quality_of(before: Score, after: Score, is_white: bool, is_best: bool) -> Quality {
+    if is_best { return .Best }
+    let drop = (chances(before) - chances(after)) * (if is_white { 1.0 } else { -1.0 })
+    if drop >= 0.3 { .Blunder } else if drop >= 0.2 { .Mistake } else if drop >= 0.1 { .Inaccuracy } else { .Good }
+}
+
+/// Like +0.4, -1.2 or #3.
+pub fn score_text(s: Score, for_white: bool) -> str {
+    let sign: i32 = if for_white { 1 } else { -1 }
+    match s {
+        .Mate { n } => "#${n * sign}"
+        .Pawns { cp } => {
+            let mine = cp * sign
+            let size = if mine < 0 { -mine } else { mine }
+            let tenths = (size + 5) / 10
+            "${if mine < 0 && tenths > 0 { "-" } else { "+" }}${tenths / 10}.${tenths % 10}"
+        }
+    }
+}
+
+/// 100 when the chances of the side which moved stayed, falling fast with what it lost.
+pub fn accuracy_of(before: Score, after: Score, is_white: bool) -> f64 {
+    let drop = std.f64.max((chances(before) - chances(after)) * (if is_white { 50.0 } else { -50.0 }), 0.0)
+    std.f64.min(std.f64.max(103.1668 * std.f64.exp(-0.04354 * drop) - 3.1669, 0.0), 100.0)
+}
+
+priv fn pawns_for(s: Score, white: bool) -> i32 {
+    let sign: i32 = if white { 1 } else { -1 }
+    let all = match s { .Mate { n } => if n > 0 { 1_000i32 } else { -1_000i32 }, .Pawns { cp } => cp }
+    std.num.clamp(all * sign, -1_000, 1_000)
+}
+
+/// One move in the analysis.
+@derive(Copy)
+pub struct Ply { pub is_white: bool, pub quality: Quality, pub accuracy: f64, pub loss: i32 }
+
+pub fn ply_of(m: bfiles.chess_rules.Move, is_white: bool, before: Score, after: Score, best: Option<bfiles.chess_rules.Move>) -> Ply {
+    let is_best = if best is .Some(b) { b == m } else { false }
+    Ply {
+        is_white
+        quality: quality_of(before, after, is_white, is_best)
+        accuracy: accuracy_of(before, after, is_white)
+        loss: std.num.max(pawns_for(before, is_white) - pawns_for(after, is_white), 0)
+    }
+}
+
+/// `accuracy` is None without moves.
+@derive(Copy)
+pub struct Summary { pub inaccuracies: u32 = 0, pub mistakes: u32 = 0, pub blunders: u32 = 0, pub loss: i32 = 0, pub accuracy: Option<u32> = .None }
+
+/// The accuracy is the mean of the plain and the harmonic mean, which is close to Lichess.
+pub fn summary_of(plies: [Ply], white: bool) -> Summary {
+    let s = Summary {}
+    let n: u32 = 0
+    let sum: f64 = 0.0
+    let inverse: f64 = 0.0
+    for p in plies {
+        if p.is_white != white { continue }
+        n += 1
+        sum += p.accuracy
+        inverse += 1.0 / std.f64.max(p.accuracy, 1.0)
+        s.loss += p.loss
+        match p.quality { .Inaccuracy => s.inaccuracies += 1, .Mistake => s.mistakes += 1, .Blunder => s.blunders += 1, _ => {} }
+    }
+    if n == 0 { return s }
+    s.loss /= n.to_i32()
+    s.accuracy = .Some(((sum / n.to_f64() + n.to_f64() / inverse) / 2.0).to_u32())
+    s
+}
+
+// The material.
+
+pub fn value(kind: u8) -> i32 { match kind { bfiles.chess_rules.PAWN => 1, bfiles.chess_rules.KNIGHT | bfiles.chess_rules.BISHOP => 3, bfiles.chess_rules.ROOK => 5, bfiles.chess_rules.QUEEN => 9, _ => 0 } }
+
+/// The kinds of pieces this side has taken, the most valuable first, and by how many points it is ahead.
+pub fn material_of(b: bfiles.chess_rules.Board, white: bool) -> (Vec<u8>, i32) {
+    let own: u8 = if white { 0 } else { bfiles.chess_rules.BLACK }
+    let other: u8 = if white { bfiles.chess_rules.BLACK } else { 0 }
+    let taken: Vec<u8> = []
+    let ahead: i32 = 0
+    for (kind, start) in [(bfiles.chess_rules.QUEEN, 1u32), (bfiles.chess_rules.ROOK, 2u32), (bfiles.chess_rules.BISHOP, 2u32), (bfiles.chess_rules.KNIGHT, 2u32), (bfiles.chess_rules.PAWN, 8u32)] {
+        let left = b.count(kind + other)
+        for _ in 0..start.saturating_sub(left) { taken.push(kind) }
+        ahead += (b.count(kind + own).to_i32() - left.to_i32()) * value(kind)
+    }
+    (taken, std.num.max(ahead, 0))
+}
+
+/// With a selected piece the keys jump between the squares it can go to, so a bishop reaches its diagonals with up and
+/// down. The nearest one in the direction wins, a step to the side costs double.
+pub fn next_square(from: u8, all: [u8], files: i32, ranks: i32) -> Option<u8> {
+    let best: Option<u8> = .None
+    let least: i32 = 1_000
+    for s in all {
+        let df = bfiles.chess_rules.file(s).to_i32() - bfiles.chess_rules.file(from).to_i32()
+        let dr = bfiles.chess_rules.rank(s).to_i32() - bfiles.chess_rules.rank(from).to_i32()
+        let along = df * files + dr * ranks
+        let aside = df * ranks - dr * files
+        let cost = along + 2 * (if aside < 0 { -aside } else { aside })
+        if along > 0 && cost < least {
+            best = .Some(s)
+            least = cost
+        }
+    }
+    best
+}
+
+// PGN.
+
+/// `date` is like 2026.12.27, `result` like 1-0.
+pub fn Game.pgn(g: Game, white: str, black: str, date: str, result: str) -> str {
+    let out = "[Event \"bfiles\"]\n[Date \"$date\"]\n[White \"$white\"]\n[Black \"$black\"]\n[Result \"$result\"]\n"
+    if !g.is_standard() { out.push("[SetUp \"1\"]\n[FEN \"${g.boards[0].fen()}\"]\n") }
+    out.push("\n")
+    let line = ""
+    for i in 0..g.len() + 1 {
+        let word = if i == g.len() { result.clone() } else {
+            let (number, is_white) = g.mover(i + 1)
+            if is_white { "$number. ${g.names[i]}" } else if i == 0 { "$number... ${g.names[i]}" } else { g.names[i].clone() }
+        }
+        if line.len() + word.len() >= 80 {
+            out.push("$line\n")
+            line = word
+        } else { line = if line.is_empty() { word } else { "$line $word" } }
+    }
+    out.push("$line\n")
+    out
+}
+
+/// A PGN or only moves like "1. e4 e5 2. Nf3", without the comments and the variations. The error names the wrong move.
+pub fn game_of_pgn(text: str) -> Game fails { std.Malformed } {
+    let g = Game.new()
+    let moves = ""
+    for l in text.replace("\r", "").split("\n") {
+        let line = l.trim()
+        if line.starts_with("[") && line.ends_with("]") {
+            if line.starts_with("[FEN \"") && line.len() > 8 {
+                let .Some(b) = bfiles.chess_rules.Board.of(line[6..line.len() - 2]) else { fail std.Malformed { at: 0 } }
+                g = Game.from(b)
+            }
+            continue
+        }
+        let end = std.text.find(line, ";") catch { _ => line.len() }
+        moves.push("${line[0..end]} ")
+    }
+    let depth: u64 = 0
+    let comment = false
+    let word = ""
+    for c in moves.chars() {
+        if comment { if c == '}' { comment = false }; continue }
+        let is_end = c == ' ' || c == '\t' || c == '.' || c == '{' || c == '(' || c == ')'
+        if !is_end { if depth == 0 { std.text.push_char(mut word, std.text.Char.check(c) ?? '?') }; continue }
+        if !word.is_empty() && depth == 0 {
+            if !is_noise(word) {
+                let .Some(m) = g.board().move_named(word) else { fail std.Malformed { at: g.len() + 1 } }
+                let _ = g.play(m)
+            }
+            word = ""
+        }
+        if c == '{' { comment = true } else if c == '(' { depth += 1 } else if c == ')' { depth = depth.saturating_sub(1) }
+    }
+    if g.len() == 0 && g.is_standard() { fail std.Malformed { at: 0 } }
+    g
+}
+
+/// The number of a move, a mark like $1 or the result.
+priv fn is_noise(word: str) -> bool {
+    if word.starts_with("$$") || word == "*" || word == "1-0" || word == "0-1" || word == "1/2-1/2" { return true }
+    for i in 0..word.len() { if word.byte(i) < '0' || word.byte(i) > '9' { return false } }
+    true
+}

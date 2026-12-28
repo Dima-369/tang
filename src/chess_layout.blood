@@ -1,0 +1,339 @@
+/// Where everything of the Chess App is, for the mouse and for drawing.
+namespace bfiles.chess
+
+/// Below this the panel goes under the board.
+const NARROW: f32 = 900.0
+const PANEL_W: f32 = 380.0
+const GAP: f32 = 20.0
+/// The bar of the evaluation and the space before it.
+const BAR_W: f32 = 34.0
+const ROW: f32 = 30.0
+const NUMBER_W: f32 = 34.0
+const THUMB: f32 = 72.0
+
+const ACTIONS: [(str, str); 8] = [("plus", "New"), ("arrow-up-down", "Flip"), ("flag", "Resign"), ("chart-line", "Analysis"), ("bookmark", "Save"), ("folder-open", "Load"), ("undo-2", "Undo"), ("lightbulb", "Hint")]
+
+/// A place which is not there has no height.
+@derive(Copy)
+pub struct Places {
+    pub is_narrow: bool
+    pub board: ui.Rect
+    pub bar: ui.Rect
+    pub panel: ui.Rect
+    pub head: ui.Rect
+    /// Below the head, the arrow back in the analysis.
+    pub back: ui.Rect
+    pub opening: ui.Rect
+    /// The pieces the other side has taken, and the player.
+    pub taken: ui.Rect
+    pub own_taken: ui.Rect
+    pub graph: ui.Rect
+    pub table: ui.Rect
+    pub list: ui.Rect
+    pub buttons: ui.Rect
+    pub status: ui.Rect
+    /// The judgement, or the comment of the analysis.
+    pub feedback: ui.Rect
+}
+
+pub fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+/// The place of a square.
+pub fn State.square_box(s: State, board: ui.Rect, square: u8) -> ui.Rect {
+    let side = board.w / 8.0
+    let (f, r) = (bfiles.chess_rules.file(square).to_f32(), bfiles.chess_rules.rank(square).to_f32())
+    let (column, row) = if s.white_below() { (f, 7.0f32 - r) } else { (7.0f32 - f, r) }
+    ui.Rect.new(board.x + column * side, board.y + row * side, side, side)
+}
+
+/// One when the game starts with a move of Black, which is in the right column.
+pub fn State.offset_of(s: State) -> u64 { if s.game.boards[0].is_white { 0 } else { 1 } }
+
+/// The rows of the name of the opening, and in the practice of the best move and the book.
+priv fn State.opening_rows(s: State) -> f32 { if s.is_practice { 3.0 } else if s.opening.is_empty() { 0.0 } else { 1.0 } }
+
+priv fn row(panel: ui.Rect, y: f32, h: f32) -> ui.Rect { ui.Rect.new(panel.x, y, panel.w, h) }
+
+pub fn State.places(s: State, area: ui.Rect) -> Places {
+    let all = ui.Rect.new(area.x + 16.0, area.y + 6.0, std.f32.max(area.w - 32.0, 1.0), std.f32.max(area.h - 22.0, 1.0))
+    let is_narrow = all.w < NARROW
+    let least: f32 = if s.in_analysis { 420.0 } else { 250.0 }
+    let side = std.f32.floor(std.f32.max(if is_narrow { std.f32.min(all.w - BAR_W, all.h - GAP - least) } else { std.f32.min(all.w - PANEL_W - GAP - BAR_W, all.h) }, 8.0))
+    let room = if is_narrow { all.w } else { all.w - PANEL_W - GAP }
+    let left = std.f32.floor(all.x + (room - side - BAR_W) / 2.0)
+    let board = ui.Rect.new(left, all.y, side, side)
+    let bar = ui.Rect.new(left + side + 10.0, all.y, 24.0, side)
+    let panel = if is_narrow { ui.Rect.new(all.x, all.y + side + GAP, all.w, all.h - side - GAP) } else { ui.Rect.new(all.x + all.w - PANEL_W, all.y, PANEL_W, all.h) }
+    let gap: f32 = if is_narrow { 8.0 } else { 10.0 }
+    let none = ui.Rect.new(panel.x, panel.y, 0.0, 0.0)
+    let at = Places { is_narrow, board, bar, panel, head: none, back: none, opening: none, taken: none, own_taken: none, graph: none, table: none, list: none, buttons: none, status: none, feedback: none }
+    let y = panel.y
+    let below = panel.y + panel.h
+    if s.in_analysis {
+        at.head = row(panel, y, 24.0)
+        at.back = ui.Rect.new(panel.x, y, 28.0, 24.0)
+        y += 24.0 + gap
+        if s.is_over() { at.status = row(panel, y, 18.0); y += 18.0 + gap }
+        at.graph = row(panel, y, 96.0)
+        y += 96.0 + gap
+        at.table = row(panel, y, 82.0)
+        y += 82.0 + gap
+        at.feedback = row(panel, below - 112.0, 112.0)
+        at.list = row(panel, y, std.f32.max(below - 112.0 - gap - y, 0.0))
+        return at
+    }
+    let rows = s.opening_rows()
+    if is_narrow {
+        at.head = row(panel, y, 26.0)
+        at.status = ui.Rect.new(panel.x + 300.0, y + 3.0, std.f32.max(panel.w - 420.0, 0.0), 20.0)
+        at.taken = ui.Rect.new(panel.x + 180.0, y + 3.0, 116.0, 20.0)
+        at.own_taken = ui.Rect.new(panel.x + panel.w - 116.0, y + 3.0, 116.0, 20.0)
+        y += 26.0 + gap
+    } else {
+        at.head = row(panel, y, 36.0)
+        y += 36.0 + gap
+    }
+    if rows > 0.0 {
+        at.opening = row(panel, y, rows * 23.0)
+        y += rows * 23.0 + gap
+    }
+    if !is_narrow {
+        at.taken = row(panel, y, 20.0)
+        y += 20.0 + gap
+        at.own_taken = row(panel, below - 20.0, 20.0)
+        below -= 20.0 + gap
+    }
+    at.feedback = row(panel, below - 64.0, 64.0)
+    below -= 64.0 + gap
+    if !is_narrow {
+        at.status = row(panel, below - 21.0, 21.0)
+        below -= 21.0 + gap
+    }
+    let h: f32 = if is_narrow { 40.0 } else { 57.0 }
+    at.buttons = row(panel, below - h, h)
+    below -= h + gap
+    at.list = row(panel, y, std.f32.max(below - y, 0.0))
+    at
+}
+
+/// The part of the row which belongs to a button.
+pub fn State.action_box(_s: State, at: Places, i: u64) -> ui.Rect {
+    let w = at.buttons.w / 8.0
+    ui.Rect.new(at.buttons.x + i.to_f32() * w, at.buttons.y, w, at.buttons.h)
+}
+
+/// The place of a move in the list, which is scrolled.
+pub fn State.cell(s: State, at: Places, i: u64) -> ui.Rect {
+    let k = i + s.offset_of()
+    let w: f32 = if s.in_analysis { 130.0 } else { 120.0 }
+    ui.Rect.new(at.list.x + 12.0 + NUMBER_W + (k % 2).to_f32() * w, at.list.y + 12.0 + (k / 2).to_f32() * ROW - s.list_y + 2.0, w, ROW - 4.0)
+}
+
+/// Where the line below the comment is, and the text of its moves.
+pub fn State.line_names(s: State) -> Vec<str> {
+    if s.comment is .Some(c) { return if s.shown_line() == .Better { c.better_line.clone() } else { c.next_line.clone() } }
+    []
+}
+
+/// How wide these moves of the line are, with the dots before them.
+priv fn State.used(s: State, from: u64, to: u64) -> f32 {
+    let sum: f32 = if from > 0 { 16.0 } else { 0.0 }
+    for i in from..to + 1 { sum += s.widths[i] }
+    sum
+}
+
+/// The moves of the line which fit, always with the current one. The key is the place in the line. A "…" before and
+/// after has the place of the move it leads to.
+pub fn State.line_boxes(s: State, at: Places) -> Vec<(u64, ui.Rect)> {
+    let n = s.widths.len()
+    let out: Vec<(u64, ui.Rect)> = []
+    if n == 0 { return out }
+    let dots: f32 = 16.0
+    let room = at.feedback.w - 64.0
+    let current: u64 = if s.preview is .Some(p) { std.num.min(p.step.saturating_sub(1), n - 1) } else { 0 }
+    let start: u64 = 0
+    while start < current && s.used(start, current) + dots > room { start += 1 }
+    let end = current
+    while end + 1 < n && s.used(start, end + 1) + (if end + 2 == n { 0.0f32 } else { dots }) <= room { end += 1 }
+    let x = at.feedback.x + 50.0
+    let y = at.feedback.y + at.feedback.h - 30.0
+    if start > 0 {
+        out.push((std.num.max(current, 1) - 1, ui.Rect.new(x, y, dots, 22.0)))
+        x += dots
+    }
+    for i in start..end + 1 {
+        out.push((i, ui.Rect.new(x, y, s.widths[i], 22.0)))
+        x += s.widths[i]
+    }
+    if end + 1 < n { out.push((if s.preview is .Some(_) { std.num.min(current + 1, n - 1) } else { 0 }, ui.Rect.new(x, y, dots, 22.0))) }
+    out
+}
+
+// The dialogs.
+
+pub fn State.dialog_box(s: State, area: ui.Rect) -> ui.Rect {
+    let w = std.f32.min(if s.dialog is .Load { 640.0 } else { 520.0 }, area.w - 24.0)
+    let rows = s.choices()
+    let groups: f32 = 0.0
+    let last = ""
+    for c in rows { if c.group != last { groups += 1.0; last = c.group.clone() } }
+    let (_, sub) = s.dialog_title()
+    let h: f32 = match s.dialog {
+        .Load => std.f32.min(620.0, area.h - 24.0)
+        .Save => 170.0
+        _ => 60.0 + rows.len().to_f32() * 28.0 + groups * 28.0 + (if sub.is_empty() { 0.0f32 } else { 26.0f32 })
+    }
+    ui.Rect.new(std.f32.floor(area.x + (area.w - w) / 2.0), std.f32.floor(area.y + std.f32.max((area.h - h) / 2.0, 0.0)), w, h)
+}
+
+/// The rows of `choices`, below the title of their group.
+pub fn State.choice_boxes(s: State, box: ui.Rect) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    let (_, sub) = s.dialog_title()
+    let y = box.y + 48.0 + (if sub.is_empty() { 0.0f32 } else { 26.0f32 })
+    let last = ""
+    for c in s.choices() {
+        if c.group != last { y += 28.0; last = c.group.clone() }
+        out.push(ui.Rect.new(box.x + 12.0, y, box.w - 24.0, 28.0))
+        y += 28.0
+    }
+    out
+}
+
+pub const PICK_H: f32 = 84.0
+
+/// The list of the saved positions.
+pub fn picks_box(box: ui.Rect) -> ui.Rect { ui.Rect.new(box.x + 8.0, box.y + 106.0, box.w - 16.0, std.f32.max(box.h - 150.0, 0.0)) }
+
+/// Keeps the picked position in sight.
+fn State.settle_load(mut s: State, area: ui.Rect, dt: f32) -> bool {
+    let list = picks_box(s.dialog_box(area))
+    let most = std.f32.max(s.found().len().to_f32() * PICK_H - list.h, 0.0)
+    let top = s.picked.to_f32() * PICK_H
+    let to = if s.picks_free { s.picked_y } else { std.f32.min(std.f32.max(s.picked_y, top + PICK_H - list.h), top) }
+    let end = std.f32.max(std.f32.min(to, most), 0.0)
+    if s.picked_y == end { return false }
+    s.picked_y = if std.f32.abs(end - s.picked_y) < 0.5 { end } else { eased(s.picked_y, end, dt, 25.0) }
+    true
+}
+
+fn State.dialog_down(mut s: State, x: f32, y: f32, area: ui.Rect) {
+    let box = s.dialog_box(area)
+    if !inside(box, x, y) { s.dialog = .Nothing; return }
+    if s.dialog is .Load {
+        let list = picks_box(box)
+        if !inside(list, x, y) { return }
+        let i = ((y - list.y + s.picked_y) / PICK_H).to_u64()
+        if i < s.found().len() {
+            s.picked = i
+            s.load_picked()
+        }
+        return
+    }
+    let rows = s.choices()
+    let boxes = s.choice_boxes(box)
+    for i in 0..rows.len() { if inside(boxes[i], x, y) { s.choose(rows[i].key); return } }
+}
+
+// What is drawn over the board as a picture.
+
+@derive(Copy, Eq) pub struct Arrow { pub from: u8, pub to: u8, pub color: u32, pub alpha: f32, pub w: f32, pub head: f32, pub is_drawn: bool }
+
+priv fn hint_arrow(m: bfiles.chess_rules.Move, color: u32, alpha: f32) -> Arrow { Arrow { from: m.from, to: m.to, color, alpha, w: 0.16, head: 0.42, is_drawn: false } }
+
+pub fn ink_color(i: Ink) -> u32 { match i { .Red => 0x882020, .Green => 0x15781B, .Blue => 0x003088, .Yellow => 0xE68F00 } }
+
+const BETTER: u32 = 0x155FD6
+const NEXT: u32 = 0x82B83C
+const HINT: u32 = 0x15781B
+const THREAT: u32 = 0xDC2626
+
+/// The arrows of Stockfish, then the ones the player has drawn.
+pub fn State.arrows(s: State) -> Vec<Arrow> {
+    let out: Vec<Arrow> = []
+    if s.in_analysis {
+        if s.preview is .Some(p) {
+            let line = s.line_of(p.kind)
+            if p.step < line.len() { out.push(hint_arrow(line[p.step], if p.kind == .Better { BETTER } else { NEXT }, if p.kind == .Better { 0.7 } else { 0.6 })) }
+        } else {
+            let better = s.line_of(.Better)
+            let next = s.line_of(.Next)
+            if better.len() > 0 { out.push(hint_arrow(better[0], BETTER, 0.7)) }
+            if next.len() > 0 { out.push(hint_arrow(next[0], NEXT, 0.6)) }
+        }
+    } else {
+        if s.shows_better { if s.feedback is .Some(f) { if f.better_move is .Some(m) { out.push(hint_arrow(m, BETTER, 0.7)) } } }
+        if s.hint == .Move { if s.best() is .Some(m) { out.push(hint_arrow(m, HINT, 0.8)) } }
+        if s.threat is .Some(t) { if t.arrow is .Some(m) { out.push(hint_arrow(m, THREAT, 0.7)) } }
+    }
+    for d in s.drawn() { if d.from != d.to { out.push(Arrow { from: d.from, to: d.to, color: ink_color(d.ink), alpha: 0.8, w: 0.15, head: 0.4, is_drawn: true }) } }
+    out
+}
+
+/// The one which is being drawn instead of the same one in another color.
+pub fn State.drawn(s: State) -> Vec<Drawing> {
+    let out: Vec<Drawing> = []
+    for d in s.drawings {
+        if s.drawing is .Some(n) { if n.from == d.from && n.to == d.to { continue } }
+        out.push(d)
+    }
+    if s.drawing is .Some(n) { out.push(n) }
+    out
+}
+
+priv fn State.center(s: State, square: u8) -> (f32, f32) {
+    let b = s.square_box(ui.Rect.new(0.0, 0.0, 8.0, 8.0), square)
+    (b.x + 0.5f32, b.y + 0.5f32)
+}
+
+/// One shape, so the color is not darker where its parts lie over each other. `at` is where it belongs on a board of
+/// 8 x 8, and the size of the picture. The arrow of a knight goes around the corner like on chess.com.
+pub fn State.arrow_svg(s: State, a: Arrow) -> (str, ui.Rect) {
+    let points: Vec<(f32, f32)> = [s.center(a.from)]
+    let files = bfiles.chess_rules.file(a.to).to_i32() - bfiles.chess_rules.file(a.from).to_i32()
+    let ranks = bfiles.chess_rules.rank(a.to).to_i32() - bfiles.chess_rules.rank(a.from).to_i32()
+    if a.is_drawn && files * files == 1 && ranks * ranks == 4 { points.push(s.center(bfiles.chess_rules.at(bfiles.chess_rules.file(a.from), bfiles.chess_rules.rank(a.to)))) }
+    if a.is_drawn && files * files == 4 && ranks * ranks == 1 { points.push(s.center(bfiles.chess_rules.at(bfiles.chess_rules.file(a.to), bfiles.chess_rules.rank(a.from)))) }
+    points.push(s.center(a.to))
+    let (ex, ey) = points[points.len() - 1]
+    let (px, py) = points[points.len() - 2]
+    let far = std.f32.sqrt((ex - px) * (ex - px) + (ey - py) * (ey - py))
+    let (dx, dy) = ((ex - px) / far, (ey - py) / far)
+    let (bx, by) = (ex - dx * a.head, ey - dy * a.head)
+    let (left, top, right, low) = (8.0f32, 8.0f32, 0.0f32, 0.0f32)
+    let path = ""
+    for i in 0..points.len() {
+        let (x, y) = points[i]
+        left = std.f32.min(left, x)
+        top = std.f32.min(top, y)
+        right = std.f32.max(right, x)
+        low = std.f32.max(low, y)
+        // The last part only goes to the base of the head.
+        let (tx, ty) = if i + 1 == points.len() { (bx, by) } else { (x, y) }
+        path.push("${if i == 0 { "M" } else { "L" }}$tx $ty")
+    }
+    let edge = a.head / 2.0 + 0.02
+    let box = ui.Rect.new(left - edge, top - edge, right - left + edge * 2.0, low - top + edge * 2.0)
+    let h = a.head / 2.0
+    let color = "rgb(${a.color >> 16},${(a.color >> 8) & 255},${a.color & 255})"
+    let head = "M$ex ${ey}L${bx - dy * h} ${by + dx * h}L${bx + dy * h} ${by - dx * h}Z"
+    ("<svg xmlns='http://www.w3.org/2000/svg' width='${box.w}' height='${box.h}' viewBox='${box.x} ${box.y} ${box.w} ${box.h}'><path d='$path' fill='none' stroke='$color' stroke-width='${a.w}' stroke-linecap='round' stroke-linejoin='round'/><path d='$head' fill='$color'/></svg>", box)
+}
+
+priv fn graph_y(h: f32, x: bfiles.chess_game.Score) -> f32 { h / 2.0 * (1.0 - bfiles.chess_game.chances(x).to_f32()) }
+
+/// The curve of Lichess: white above the middle when White is better, the mistakes as dots in their color.
+pub fn State.graph_svg(s: State, w: f32, h: f32) -> str {
+    let step = w / std.num.max(s.game.len(), 1).to_f32()
+    let path = "M0 $h"
+    for i in 0..s.scores.len() { path.push("L${i.to_f32() * step} ${graph_y(h, s.scores[i])}") }
+    path.push("L${s.scores.len().saturating_sub(1).to_f32() * step} ${h}Z")
+    let dots = ""
+    for i in 0..s.plies.len() {
+        let p = s.plies[i]
+        if !p.quality.is_bad() { continue }
+        let color = match p.quality { .Inaccuracy => "D08700", .Mistake => "F54900", _ => "E7000B" }
+        dots.push("<circle cx='${(i + 1).to_f32() * step}' cy='${graph_y(h, s.scores[i + 1])}' r='3.75' fill='#${if p.is_white { "fff" } else { "000" }}' stroke='#$color' stroke-width='2.5'/>")
+    }
+    "<svg xmlns='http://www.w3.org/2000/svg' width='$w' height='$h' viewBox='0 0 $w $h'><path d='$path' fill='#f5f5f5'/><rect y='${h / 2.0 - 0.5}' width='$w' height='1' fill='#ff9800' fill-opacity='.4'/>$dots</svg>"
+}

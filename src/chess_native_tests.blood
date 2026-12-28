@@ -1,0 +1,16 @@
+namespace bfiles.chess_native_tests
+
+priv fn name(moves: str) -> str needs { bfiles.chess_native.Chess } {
+    let g = bfiles.chess_game.Game.of("", moves) ?? bfiles.chess_game.Game.new()
+    if bfiles.chess_native.opening_of(g.keys[g.len()]) is .Some((code, text)) { "$code $text" } else { "" }
+}
+
+test "the openings of Lichess are found by their position" {
+    provide { bfiles.chess_native.Chess } {
+        assert name("d2d4 d7d5 b1c3 g8f6 c1f4") == "D01 Rapport-Jobava System"
+        // Another order of the moves.
+        assert name("d2d4 d7d5 c1f4 g8f6 b1c3") == "D01 Rapport-Jobava System"
+        assert name("e2e4 e7e5") == "C20 King's Pawn Game"
+        assert name("") == "" && name("a2a3 h7h6 h2h3 a7a6 g2g3 g7g6 b2b3") == ""
+    }
+}
