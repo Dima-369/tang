@@ -4,11 +4,14 @@ namespace tang.paint
 /// The directory of the path in the field, and the preview of its entry.
 fn draw_path(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tang.app.Layer, has_keys: bool, has_preview: bool) {
     let at = d.app.side_areas(l)
+    // What is typed behind the directory which is shown.
+    let typed = d.app.full(l.line.text)
+    let query = if !typed.ends_with("/") && (tang.files.parent(typed) ?? "") == l.side.files.dir { tang.files.last(typed) } else { "" }
     // Paints have to come before all children.
     draw_bar(mut v, look, tang.explorer.list_bar(l.side.files, ui.Rect.new(at.list.x + at.list.w + 12.0, at.list.y, 0.0, at.list.h)))
     let shows = l.side.files.entry() is .Some(_) && has_preview
     if shows { draw_preview(mut v, look, d, l.side, at.preview, false) }
-    cut(mut v, "side", at.list) { mut v => if !l.side.files.shown.is_empty() { draw_list(mut v, look, d, l.side.files, ui.Rect.new(0.0, 0.0, at.list.w, at.list.h), has_keys, false) } }
+    cut(mut v, "side", at.list) { mut v => if !l.side.files.shown.is_empty() { draw_list(mut v, look, d, l.side.files, query, ui.Rect.new(0.0, 0.0, at.list.w, at.list.h), has_keys, false) } }
     draw_thumbs(mut v, look, d, l.side.files, "side", at.list, false)
     if shows { draw_inside(mut v, look, d, l.side, "side", at.preview) }
 }
@@ -50,21 +53,25 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tan
     }
 }
 
-/// A text with the marks of a search.
-fn write_found(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, query: str, at: ui.Rect) {
+/// A text with the marks of a search. Every list which can be searched writes its rows with it.
+fn write_found(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, query: str, at: ui.Rect, color: u32 = INK, font: ui.Font = ui.Font { size_pt: 15.0, face: TEXT }) {
+    let marks = tang.search.marks(text, query)
+    if marks.is_empty() { write(mut v, look, text, at, color, font); return }
+    // The parts are painted from the left.
+    let part_font = ui.Font { align: .Left, ..font }
+    let free = std.f32.max(at.w - v.measure_text(text, part_font) - 1.0, 0.0)
+    let left = at.x + (if font.align == .Right { free } else if font.align == .Center { free / 2.0 } else { 0.0 })
+    let end_x = at.x + at.w
     let from: u64 = 0
-    let x = at.x
-    let parts = tang.search.marks(text, query)
-    parts.push((text.len(), text.len()))
-    for (a, z) in parts {
+    marks.push((text.len(), text.len()))
+    for (a, z) in marks {
         for (start, end, is_found) in [(from, a, false), (a, z, true)] {
             if end <= start { continue }
-            let part = text[start..end].clone()
-            let left = v.measure_text(text[0..start].clone(), NAME)
-            let w = v.measure_text(text[0..end].clone(), NAME) - left
-            x = at.x + left
+            let x = left + v.measure_text(text[0..start].clone(), part_font)
+            let w = std.f32.min(left + v.measure_text(text[0..end].clone(), part_font), end_x) - x
+            if w <= 1.0 { continue }
             if is_found { fill(mut v, look, ui.Rect.new(x, at.y, w, at.h), FOUND) }
-            write(mut v, look, part, ui.Rect.new(x, at.y, std.f32.min(w + 2.0, at.x + at.w - x), at.h), if is_found { FOUND_INK } else { INK }, NAME)
+            write(mut v, look, text[start..end].clone(), ui.Rect.new(x, at.y, std.f32.min(w + 2.0, end_x - x), at.h), if is_found { FOUND_INK } else { color }, part_font)
         }
         from = z
     }

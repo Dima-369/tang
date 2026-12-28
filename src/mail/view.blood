@@ -82,11 +82,7 @@ priv fn hits(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.St
     let h = tang.mail.layout.height(font)
     tang.paint.write(mut v, look, shown, ui.Rect.new(x, y, w + 4.0, h), color, face)
     if s.search.text.is_empty() { return }
-    for t in tang.search.terms(s.search.text) {
-        if t.is_excluded || t.text.is_empty() { continue }
-        let at = std.text.find_fold_from(shown, t.text, 0) catch { _ => continue }
-        let end = std.num.min(at + t.text.len(), shown.len())
-        if !std.text.is_char_boundary(shown, at) || !std.text.is_char_boundary(shown, end) { continue }
+    for (at, end) in tang.search.marks(shown, s.search.text) {
         let piece = shown[at..end].clone()
         let from = x + s.widths.text(font, shown[0..at].clone())
         let wide = s.widths.text(font, piece)

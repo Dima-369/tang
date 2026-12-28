@@ -59,7 +59,7 @@ fn info_width(f: tang.explorer.Files) -> f32 { match f.sort { .Name => 0.0, .Siz
 pub fn name_left(f: tang.explorer.Files, e: tang.files.Entry) -> f32 { info_left(f, e) + info_width(f) }
 
 /// The rows of a pane, or with `is_inner` of the directory in its preview.
-fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.explorer.Files, list: ui.Rect, has_keys: bool, is_inner: bool) {
+fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.explorer.Files, query: str, list: ui.Rect, has_keys: bool, is_inner: bool) {
     let (first, last) = in_sight(f, list)
     if f.shown.is_empty() && is_inner {
         fill(mut v, look, ui.Rect.new(0.0, 0.0, list.w, 50.0), MARKED, 6.0)
@@ -77,7 +77,7 @@ fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tan
             if p.is_broken() { write(mut v, look, "${std.text.ascii_upper_str(tang.files.extension(e.name))} broken", ui.Rect.new(box.x, box.y + box.h - 26.0, box.w, 16.0), AMBER, ui.Font { size_pt: 13.0, align: .Center }) }
         }
         if f.thumbs == .Grid {
-            write(mut v, look, e.name, ui.Rect.new(at.x + 6.0, at.y + tang.explorer.THUMB + 10.0, at.w - 12.0, 17.0), ink, ui.Font { size_pt: 11.5, align: .Center })
+            write_found(mut v, look, e.name, query, ui.Rect.new(at.x + 6.0, at.y + tang.explorer.THUMB + 10.0, at.w - 12.0, 17.0), ink, ui.Font { size_pt: 11.5, face: TEXT, align: .Center })
             continue
         }
         let y = at.y + (at.h - 20.0) / 2.0
@@ -88,9 +88,9 @@ fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tan
         let x = at.x + name_left(f, e)
         let w = at.x + at.w - x - 6.0
         let rows = f.lines_at(f.shown[k])
-        if rows == 1 { write(mut v, look, e.name, ui.Rect.new(x, y, w, 20.0), ink, NAME) } else {
+        if rows == 1 { write_found(mut v, look, e.name, query, ui.Rect.new(x, y, w, 20.0), ink, NAME) } else {
             let first_y = at.y + (at.h - rows.to_f32() * tang.explorer.NAME_LINE) / 2.0
-            for n in 0..rows { write(mut v, look, f.broken[f.shown[k]][n], ui.Rect.new(x, first_y + n.to_f32() * tang.explorer.NAME_LINE, w, 20.0), ink, NAME) }
+            for n in 0..rows { write_found(mut v, look, f.broken[f.shown[k]][n], query, ui.Rect.new(x, first_y + n.to_f32() * tang.explorer.NAME_LINE, w, 20.0), ink, NAME) }
         }
     }
 }
@@ -254,7 +254,7 @@ fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: t
     }
     if f.kind() == .Directory {
         let text = tang.explorer.text_box(preview)
-        cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }
+        cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, "", ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }
         draw_thumbs(mut v, look, d, p.inner, "in$i", text, true)
     } else if p.glance is .Some(g) {
         tang.editor.paint.draw_vim(mut v, "glance$i", g.vim, d.app.apps.editor.faces, tang.editor.text_area(tang.editor.glance.area_of(preview), false), false)
@@ -267,7 +267,7 @@ fn draw_list_and_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: 
     let (list, preview) = s.areas(i)
     let f = s.apps.files.all[s.shown(i)].files
     let has_keys = i == s.active && s.in_file_list() && !f.in_preview
-    cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
+    cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, f.search.text, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
     draw_thumbs(mut v, look, d, f, "$i", list, false)
     if s.edited(i) is .Some((path, area)) && s.apps.editor.is_ready(path, s.now) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.apps.files.all[s.shown(i)], "$i", preview) }
 }

@@ -7,7 +7,8 @@ const NOTE_NS: u64 = 3_000_000_000
 const ERROR_NS: u64 = 5_000_000_000
 /// The others are only counted.
 const SEEN_NOTES: u64 = 5
-const NOTE_LINES: u64 = 6
+/// The rest of a long text is only in the app with the recent notifications.
+const NOTE_LINES: u64 = 3
 const CARD_W: f32 = 400.0
 /// The colored edge of a row.
 pub const CARD_EDGE: f32 = 4.0
@@ -25,6 +26,13 @@ pub struct Note { pub text: str, pub is_error: bool = false, pub until: u64 = 0,
 
 /// The width for the text.
 pub fn note_room() -> f32 { CARD_W - CARD_LEFT - CARD_RIGHT }
+
+/// Cuts what is behind the last line which is shown.
+pub fn Note.trim(mut n: Note) {
+    if n.lines.len() <= NOTE_LINES { return }
+    n.lines = n.lines[0..NOTE_LINES].to_vec()
+    n.lines[NOTE_LINES - 1] = "${n.lines[NOTE_LINES - 1].trim_end()}…"
+}
 
 /// The rows with a text, those of a short note are one.
 pub fn Note.rows(n: Note) -> u64 { if n.is_beside { 1 } else { std.num.max(std.num.min(n.lines.len(), NOTE_LINES), 1) } }
