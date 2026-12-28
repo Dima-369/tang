@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import <objc/runtime.h>
 #include "web.h"
 
 @interface FxWebEvent : NSObject
@@ -81,6 +82,24 @@ static NSString *text_of(const uint8_t *p, uint64_t len) { return [[NSString all
 }
 @end
 
+static BOOL (*give_keys)(NSWindow *, SEL, NSResponder *);
+
+/// A page which focuses a field asks the window for the keyboard and gets it, whatever `acceptsFirstResponder` says.
+static BOOL give_keys_if_wanted(NSWindow *w, SEL call, NSResponder *to) {
+    if ([to isKindOfClass:FxWeb.class] && !((FxWeb *)to).takesKeys) return NO;
+    return give_keys(w, call, to);
+}
+
+/// The view of Blood which hears the keys.
+static NSView *view_for_keys(NSView *in) {
+    if ([in.className containsString:@"MetalView"] && ![in.className containsString:@"Overlay"]) return in;
+    for (NSView *v in in.subviews) {
+        NSView *found = view_for_keys(v);
+        if (found) return found;
+    }
+    return nil;
+}
+
 static void darken(FxWeb *w) {
     // Its bundle looks for the loader of a page, which the world of the app does not have. It is big, so only pages which are dark get it.
     NSString *js = w.isDark ? [NSString stringWithFormat:@"if (!window.DarkReader) {\n%@\n}\ntang.dark(true)", text_of(DARK_JS, sizeof DARK_JS)] : @"tang.dark(false)";
@@ -143,11 +162,19 @@ int32_t fx_web_attach(void) {
             hidden_window.releasedWhenClosed = NO;
             window = hidden_window;
         }
-        own = [window.firstResponder isKindOfClass:NSView.class] ? (NSView *)window.firstResponder : window.contentView;
+        own = view_for_keys(window.contentView) ?: window.contentView;
+        Method gives = class_getInstanceMethod(NSWindow.class, @selector(makeFirstResponder:));
+        give_keys = (void *)method_setImplementation(gives, (IMP)give_keys_if_wanted);
         events = [NSMutableArray new];
         tabs = [NSMutableDictionary new];
         guide = [FxWebGuide new];
         world = [WKContentWorld worldWithName:@"tang"];
+        // The panel of a correction takes all keys until it is closed, so the first Escape after a word would be lost.
+        Method shows = class_getInstanceMethod(NSSpellChecker.class, @selector(showCorrectionIndicatorOfType:primaryString:alternativeStrings:forStringInRect:view:completionHandler:));
+        method_setImplementation(shows, imp_implementationWithBlock(^(id c, NSCorrectionIndicatorType t, NSString *a, NSArray *b, NSRect r, NSView *v, void (^done)(NSString *)) {
+            (void)c; (void)t; (void)a; (void)b; (void)r; (void)v;
+            if (done) done(nil);
+        }));
         config = [WKWebViewConfiguration new];
         // A test keeps nothing.
         config.websiteDataStore = hidden_window ? WKWebsiteDataStore.nonPersistentDataStore : WKWebsiteDataStore.defaultDataStore;
