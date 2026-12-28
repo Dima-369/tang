@@ -4,39 +4,13 @@ namespace tang
 
 const W: f32 = 1400.0
 const H: f32 = 860.0
-const FONT_PT: f32 = 13.0
-const TEXT_MAX: u64 = 262_144
 /// The history is saved at most this often.
 const KEEP_NS: u64 = 5_000_000_000
-const MAX_THUMB_JOBS: u64 = 6
 const BROWSER: str = "Developer/bbrowser/bbrowser"
-
-/// What the threads are busy with, by the key of the picture.
-struct Busy {
-    photo: str = ""
-    ahead: str = ""
-    thumbs: Vec<str> = []
-    /// Until when the pixels of the last picture stay with the thread.
-    keeps: bool = false
-}
-priv fn Busy.any(b: Busy) -> bool { !b.photo.is_empty() || !b.ahead.is_empty() || !b.thumbs.is_empty() }
 
 priv fn on(mut d: tang.paint.Desk, move msg: tang.app.Msg, move cmds: ui.Cmds<tang.app.Msg>) -> ui.Cmds<tang.app.Msg> {
     match msg { .Input { ev } => d.app.input(ev) }
     cmds
-}
-
-priv fn read_start(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .Read)?
-    defer { let _ = try std.sys.Fs.close(move fd) }
-    let data = std.bytes.Bytes.new()
-    let _ = std.sys.Fs.read_at(fd, 0, TEXT_MAX, mut data)?
-    data
-}
-
-priv fn is_binary(data: [u8]) -> bool {
-    for b in data { if b == 0 { return true } }
-    false
 }
 
 priv fn width(sh: ui.Window, name: str) -> f32 needs { ui.WindowHost } { sh.measure_text(name, tang.paint.NAME.size_pt, tang.paint.NAME.face, "") }
@@ -98,378 +72,6 @@ priv fn fit_all(mut s: tang.app.App, sh: ui.Window) -> bool needs { ui.WindowHos
     any
 }
 
-/// The preview has no room for a grid.
-priv fn inner_thumbs(t: tang.app.Thumbs) -> tang.app.Thumbs { if t == .Grid { .List } else { t } }
-
-/// The text or the entries of the selected file. `last` is what was selected in each directory.
-priv fn peek(mut p: tang.app.Explorer, last: std.Map<str, str>) -> bool needs { std.sys.Fs } {
-    let .Some(e) = p.files.entry() else { return false }
-    let shows = p.files.shows_hidden
-    let key = "${tang.paint.key_of(p.files, e)} $shows"
-    if p.files.lines_of == key { return false }
-    p.files.lines_of = key
-    let path = p.files.path()
-    p.glance = match p.files.all[e].kind {
-        .Directory => {
-            let all = tang.files.list(path, shows) catch { _ => [] }
-            let name = last.get(path) ?? ""
-            let inner = tang.app.Files.new(path, name)
-            inner.thumbs = inner_thumbs(p.files.thumbs)
-            inner.fill(move all)
-            // Only what was selected there is marked.
-            if name.is_empty() || inner.name() != name { inner.at = inner.shown.len() }
-            p.inner = move inner
-            .None
-        }
-        .Text => {
-            let data = read_start(path) catch { _ => std.bytes.Bytes.new() }
-            let shown = if is_binary(data.view_of()) { std.bytes.of_str("No text").view_of() } else { data.view_of() }
-            .Some(tang.editor.glance.Glance.of(path, shown))
-        }
-        _ => .None
-    }
-    if p.files.want_line > 0.0 { p.files.line = p.files.want_line; p.files.want_line = 0.0 }
-    true
-}
-
-priv fn list(mut s: tang.app.App, id: str) needs { std.sys.Fs } {
-    let .Some(k) = s.explorer(id) else { return }
-    let dir = s.explorers[k].files.dir.clone()
-    let shows = s.explorers[k].files.shows_hidden
-    let all = tang.files.list(dir, shows) catch {
-        _ => {
-            s.say("Failed to list ${s.short(dir)}", true)
-            []
-        }
-    }
-    s.explorers[k].files.fill(move all)
-}
-
-priv fn list_all(mut s: tang.app.App) needs { std.sys.Fs } { for id in s.seen_explorers() { list(mut s, id) } }
-
-/// Moves on to a neighbour, never over a file which is there.
-priv fn rename(mut s: tang.app.App, from: str, to: str) needs { std.sys.Fs } {
-    let is_case = std.text.eq_fold(from, to)
-    if !is_case && (std.sys.Fs.exists(to) catch { _ => true }) {
-        s.say("${tang.files.last(to)} exists already", true)
-        return
-    }
-    if (try std.sys.Fs.rename(from, to)) is .Err(_) {
-        s.say("Failed to rename", true)
-        return
-    }
-    let i = s.active
-    s.explorers[s.shown(i)].files.want = tang.files.last(to)
-    list_all(mut s)
-}
-
-priv fn go_to(mut s: tang.app.App, typed: str) needs { std.sys.Fs } {
-    let t = typed.trim()
-    let path = if t == "~" { s.home.clone() } else if t.starts_with("~/") { "${s.home}${t[1..t.len()]}" } else { t.clone() }
-    let st = std.sys.Fs.stat(path) catch {
-        _ => {
-            s.say("The clipboard has no path which exists", true)
-            return
-        }
-    }
-    if !path.starts_with("/") { s.say("The clipboard has no path which exists", true) } else if st.kind is .Dir { s.show_dir(path, "") } else {
-        s.show_dir(tang.files.parent(path) ?? "/", tang.files.last(path))
-    }
-}
-
-priv fn metrics(sh: ui.Window) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
-    let base = ui.terminal.CellMetrics.default_mono()
-    let w = sh.measure_text("MMMMMMMMMM", FONT_PT, tang.paint.TERM, "") / 10.0
-    let m = ui.terminal.CellMetrics { cell_w: if w > 2.0 { w } else { base.cell_w }, scale_factor: 2.0, ..base }
-    if sh.font_metrics(FONT_PT, tang.paint.TERM) is .Some(f) {
-        if f.valid() { return ui.terminal.CellMetrics { cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..m } }
-    }
-    m
-}
-
-/// The picture is read as large as it is on the screen, then twice, four times ... as large while someone zooms in.
-priv fn wanted_edge(box: ui.Rect, p: Option<tang.shelf.Picture>, f: tang.app.Files, scale: f32) -> u32 {
-    let base = std.num.max((std.f32.max(box.w, box.h) * scale / 256.0).to_u32() + 1, 1) * 256
-    let .Some(known) = p else { return base }
-    if known.is_broken() { return 0 }
-    let at = tang.paint.placed(box, known.w, known.h, f)
-    let need = std.f32.max(at.w, at.h) * scale
-    let edge = base
-    while edge.to_f32() < need && edge < tang.photo.MAX_EDGE { edge *= 2 }
-    std.num.min(std.num.min(edge, tang.photo.MAX_EDGE), std.num.max(known.w, known.h))
-}
-
-priv fn job(f: tang.app.Files, i: u64, edge: u32, is_thumb: bool, keep: bool) -> tang.photo.Job {
-    let name = f.all[i].name
-    tang.photo.Job { key: tang.paint.key_of(f, i), path: tang.files.join(f.dir, name), edge, is_own: tang.files.is_own_photo(name), is_thumb, keep }
-}
-
-/// The threads which make the pictures.
-/// Three lanes, so that the picture someone looks at never waits for the small ones.
-linear struct Makers { photos: tang.worker.Lane<tang.photo.Job>, ahead: tang.worker.Lane<tang.photo.Job>, thumbs: tang.worker.Lane<tang.photo.Job>, done: std.sync.Channel<tang.photo.Done> }
-
-priv fn Makers.start() -> Makers needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
-    let done = std.sync.Channel.new<tang.photo.Done>(32)
-    let photos = tang.worker.Lane.new<tang.photo.Job>(4)
-    let ahead = tang.worker.Lane.new<tang.photo.Job>(4)
-    let thumbs = tang.worker.Lane.new<tang.photo.Job>(16)
-    photos.add(std.sys.Thread.spawn(photos.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() }))
-    ahead.add(std.sys.Thread.spawn(ahead.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() }))
-    for _ in 0..2 { thumbs.add(std.sys.Thread.spawn(thumbs.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() })) }
-    Makers { photos: move photos, ahead: move ahead, thumbs: move thumbs, done: move done }
-}
-
-priv fn Makers.stop(move m: Makers) {
-    let Makers { photos, ahead, thumbs, done } = move m
-    std.sync.Channel.close(done)
-    photos.close()
-    ahead.close()
-    thumbs.close()
-    photos.stop()
-    ahead.stop()
-    thumbs.stop()
-    std.sync.Channel.release(move done)
-}
-
-/// Gives the threads what is seen first, then the neighbours. Never more than they can do, so nothing old waits in a queue.
-priv fn plan(d: tang.paint.Desk, mut b: Busy, m: Makers) {
-    let s = d.app
-    if s.top.has_side() {
-        let at = s.side_areas(s.top)
-        plan_pane(d, mut b, m, s.top.side, at.list, at.preview, true, s.top.has_path())
-    } else if s.sees_below() {
-        let k = s.below.len() - 1
-        let at = s.side_areas(s.below[k])
-        plan_pane(d, mut b, m, s.below[k].side, at.list, at.preview, true, s.below[k].has_path())
-    }
-    for step in 0..s.panes.len() {
-        let i = (s.active + step) % s.panes.len()
-        if !s.has_files(i) { continue }
-        let (list, preview) = s.areas(i)
-        plan_pane(d, mut b, m, s.explorers[s.shown(i)], list, preview, step == 0 && !s.top.has_side() && !s.sees_below(), true)
-    }
-}
-
-priv fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.app.Explorer, list: ui.Rect, preview: ui.Rect, is_first: bool, has_list: bool) {
-    let scale: f32 = 2.0
-    let f = p.files
-    // A cover is at most 300 wide.
-    let box = if f.kind() == .Audio { ui.Rect.new(0.0, 0.0, 300.0, 300.0) } else { tang.app.picture_box(preview) }
-    if f.entry() is .Some(e) {
-        if f.all[e].kind.is_read() && b.photo.is_empty() {
-            let key = tang.paint.key_of(f, e)
-            let known = d.photos.get(key)
-            let edge = wanted_edge(box, known, f, scale)
-            let has = if known is .Some(x) { x.edge } else { 0 }
-            if edge > has && b.ahead != key {
-                let keep = is_first && f.in_preview
-                b.photo = key
-                b.keeps = b.keeps || keep
-                m.photos.ask(job(f, e, edge, false, keep))
-            }
-        }
-    }
-    if is_first && b.photo.is_empty() && b.ahead.is_empty() {
-        for k in [f.at + 1, f.at.saturating_sub(1)] {
-            if k >= f.shown.len() || !b.ahead.is_empty() { continue }
-            let e = f.shown[k]
-            if f.all[e].kind.is_read() && d.photos.get(tang.paint.key_of(f, e)) is .None {
-                b.ahead = tang.paint.key_of(f, e)
-                m.ahead.ask(job(f, e, wanted_edge(box, .None, f, scale), false, false))
-            }
-        }
-    }
-    for is_inner in [false, true] {
-        if (is_inner && f.kind() != .Directory) || (!is_inner && !has_list) { continue }
-        let f = if is_inner { p.inner } else { p.files }
-        if f.thumbs == .No { continue }
-        let (first, last) = tang.paint.in_sight(f, if is_inner { tang.app.text_box(preview) } else { list })
-        for k in first..last {
-            if b.thumbs.len() >= MAX_THUMB_JOBS { break }
-            let e = f.shown[k]
-            let key = tang.paint.key_of(f, e)
-            if f.all[e].kind.is_read() && d.thumbs.get(key) is .None && !b.thumbs.contains(key) {
-                m.thumbs.ask(job(f, e, (tang.app.THUMB * scale * 2.0).to_u32(), true, false))
-                b.thumbs.push(key)
-            }
-        }
-    }
-}
-
-priv fn keep_in_sight(mut d: tang.paint.Desk) {
-    for i in 0..d.app.panes.len() {
-        let f = d.app.explorers[d.app.shown(i)].files
-        let .Some(e) = f.entry() else { continue }
-        let .Some(p) = d.photos.get(tang.paint.key_of(f, e)) else { continue }
-        if p.is_broken() { continue }
-        let (_, preview) = d.app.areas(i)
-        let (x, y) = tang.paint.limits(tang.app.picture_box(preview), p.w, p.h, f)
-        d.app.explorers[d.app.shown(i)].files.x = std.f32.max(std.f32.min(d.app.explorers[d.app.shown(i)].files.x, x), -x)
-        d.app.explorers[d.app.shown(i)].files.y = std.f32.max(std.f32.min(d.app.explorers[d.app.shown(i)].files.y, y), -y)
-    }
-}
-
-/// Puts what the threads have made on the GPU. One big picture per round, a copy of 96 MB takes its time.
-priv fn collect(mut d: tang.paint.Desk, mut b: Busy, mut sh: ui.Window, done: std.sync.Channel<tang.photo.Done>) -> bool needs { ui.WindowHost } {
-    let any = false
-    loop {
-        let got = done.try_recv()
-        let .Ok(x) = move got else { return any }
-        any = true
-        let key = x.key.clone()
-        if x.facts is .Some(facts) { d.facts.insert(key.clone(), facts.clone()) }
-        if x.is_thumb {
-            let left: Vec<str> = []
-            for t in b.thumbs { if t != key { left.push(t.clone()) } }
-            b.thumbs = left
-            d.thumbs.put(mut sh, key, x)
-            continue
-        }
-        if b.photo == key { b.photo = "" }
-        if b.ahead == key { b.ahead = "" }
-        // A broken larger size must not take away the smaller one.
-        if x.made is .Some(_) || d.photos.get(key) is .None { d.photos.put(mut sh, key, x) }
-        return true
-    }
-}
-
-priv fn term_key(key: ui.KeyIn) -> Option<vt.Key> {
-    match key {
-        .Tab => .Some(.Tab)
-        .Enter => .Some(.Enter)
-        .Escape => .Some(.Escape)
-        .Backspace => .Some(.Backspace)
-        .Insert => .Some(.Insert)
-        .Delete => .Some(.Delete)
-        .Home => .Some(.Home)
-        .End => .Some(.End)
-        .PageUp => .Some(.PageUp)
-        .PageDown => .Some(.PageDown)
-        .Left => .Some(.Left)
-        .Right => .Some(.Right)
-        .Up => .Some(.Up)
-        .Down => .Some(.Down)
-        .F { n } => .Some(.F(n))
-        .Space => .Some(.Char(32))
-        .Char { ch } => .Some(.Char(ch))
-        .Hotkey { .. } => .None
-    }
-}
-
-fn term_input(ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> {
-    let c: u32 = 'c'
-    let l: u32 = 'l'
-    match ev.kind {
-        .Text { text } => .Some(.Commit { text: text.clone(), composed: false })
-        .Key { key, repeat } => {
-            if key is .Space && !ev.mods.ctrl { return .Some(.Commit { text: " ", composed: false }) }
-            // Cmd Escape and Cmd L are the Escape of the program.
-            let is_escape = ev.mods.cmd && (key is .Escape || key == (ui.KeyIn.Char { ch: l }))
-            if is_escape { return .Some(.Key(vt.KeyEvent { key: .Escape })) }
-            if ev.mods.cmd { return if key == (ui.KeyIn.Char { ch: c }) { .Some(.Copy) } else { .None } }
-            let k = term_key(key)?
-            .Some(.Key(vt.KeyEvent { key: k, mods: vt.KeyMods { shift: ev.mods.shift, alt: ev.mods.opt, ctrl: ev.mods.ctrl }, action: if repeat { .Repeat } else { .Press } }))
-        }
-        _ => .None
-    }
-}
-
-/// Keys to the shell and its output to the screen. True when something has to be drawn, false in the second when it ended.
-priv fn run_term(mut d: tang.paint.Desk, mut shell: ui.terminal.LocalSession, sh: ui.Window, mut room: std.bytes.Bytes, now: u64) -> (bool, bool) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
-    let actions: Vec<ui.terminal.PaneAction> = []
-    let any = false
-    let lives = true
-    let events: Vec<ui.InputEvent> = std.mem.replace(mut d.app.to_terminal, [])
-    for ev in events {
-        if term_input(ev) is .Some(input) { d.term.handle_input(input, now, mut actions) }
-        any = true
-    }
-    // At most 1 MB per round, so that the window stays quick.
-    for _ in 0..16 {
-        room.clear()
-        let got = shell.poll_read(mut room) catch { _ => ui.terminal.PollRead.Eof }
-        if got is .Eof { lives = false }
-        if room.len() == 0 { break }
-        d.term.feed(room.view_of(), now, mut actions)
-        any = true
-    }
-    d.term.tick(now, mut actions)
-    for a in actions {
-        match a {
-            .SendBytes(bytes) => { let _ = shell.send(bytes.view_of()) catch { _ => 0 } }
-            .ResizePty { size, pixels } => { let _ = try shell.resize(size, pixels) }
-            .CopyText(text) => { let _ = sh.clipboard_write(text) }
-            _ => {}
-        }
-        any = true
-    }
-    if shell.has_pending_tx() { let _ = try shell.flush_tx() }
-    (any, lives)
-}
-
-/// Good enough to pick a song.
-priv fn chance(below: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000 % std.num.max(below, 1) }
-
-priv fn play(mut s: tang.app.App, path: str, permille: u32) needs { std.sys.Fs, tang.mac.Mac } {
-    let cover = path.clone()
-    let base = path[0..path.len() - tang.files.extension(path).len()].clone()
-    // yt-dlp puts them beside the sound.
-    for end in ["webp", "jpg"] {
-        let beside = "$base$end"
-        if std.sys.Fs.exists(beside) catch { _ => false } { cover = beside }
-    }
-    s.sound = tang.sound.Player { path: path.clone(), state: .Loading, cover, is_quiet: s.sound.is_quiet, loops: s.sound.loops, is_random: s.sound.is_random }
-    tang.mac.Mac.sound_play(path[0..path.len()], permille, s.sound.volume())
-}
-
-/// Another sound of the directory of the track, or of the pane when nothing plays.
-priv fn play_random(mut s: tang.app.App) needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac } {
-    let dir = if s.sound.path.is_empty() { s.explorers[s.shown(s.active)].files.dir.clone() } else { tang.files.parent(s.sound.path) ?? "/" }
-    let all = tang.files.list(dir, false) catch { _ => [] }
-    let tracks: Vec<str> = []
-    for e in all {
-        let path = tang.files.join(dir, e.name)
-        if e.kind == .Audio && path != s.sound.path { tracks.push(path) }
-    }
-    if tracks.is_empty() {
-        s.sound.is_random = false
-        s.say("No tracks found")
-        return
-    }
-    let next = tracks[chance(tracks.len())].clone()
-    s.say("Playing ${tang.files.stem(tang.files.last(next))}")
-    play(mut s, next, chance(800).to_u32())
-}
-
-/// How far the player is. True when something has to be drawn.
-priv fn hear(mut d: tang.paint.Desk) -> bool needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac } {
-    if d.app.sound.path.is_empty() { return false }
-    let at: u64 = 0
-    let all: u64 = 0
-    let code = tang.mac.Mac.sound_state(mut at, mut all)
-    if code == 1 { return false }
-    if code == 2 || code == 3 {
-        let state: tang.sound.State = if code == 2 { .Playing } else { .Paused }
-        // Only what is seen: the seconds at the top, and each pixel of the bar in the dialog.
-        let step = if d.app.sound.cover_w > 0.0 { 1_000 } else { std.num.max(std.num.min(all / 600, 1_000), 1) }
-        let moved = d.app.sound.state != state || d.app.sound.at / 1_000 != at / 1_000 || (d.app.top.dialog is .Sound && d.app.sound.at / step != at / step)
-        d.app.sound.state = state
-        d.app.sound.at = at
-        d.app.sound.all = all
-        return moved
-    }
-    let path = d.app.sound.path.clone()
-    if code == 5 {
-        d.app.forget_track()
-        tang.mac.Mac.sound_stop()
-        d.app.say("Failed to play ${tang.files.last(path)}", true)
-    } else if d.app.sound.loops { play(mut d.app, path, 0) } else if d.app.sound.is_random { play_random(mut d.app) } else {
-        d.app.forget_track()
-        tang.mac.Mac.sound_stop()
-    }
-    true
-}
-
 /// True when another second of Spotify is seen.
 priv fn spotify_moved(s: tang.app.App, mut second: u64) -> bool {
     let at = s.spotify.place(s.now) / 1_000
@@ -478,265 +80,7 @@ priv fn spotify_moved(s: tang.app.App, mut second: u64) -> bool {
     true
 }
 
-/// The covers of Spotify which are seen and there.
-priv fn plan_spotify(d: tang.paint.Desk, mut b: Busy, m: Makers) {
-    let is_list = d.app.top.dialog is .Play
-    for url in d.app.spotify_covers() {
-        let path = d.app.spotify.cover(url)
-        let key = tang.paint.cover_key(path)
-        if path.is_empty() { continue }
-        if d.photos.get(key) is .None && b.photo.is_empty() && !is_list {
-            b.photo = key.clone()
-            m.photos.ask(tang.photo.Job { key, path, edge: 640, is_own: true })
-        } else if is_list && d.thumbs.get(key) is .None && !b.thumbs.contains(key) && b.thumbs.len() < MAX_THUMB_JOBS {
-            b.thumbs.push(key.clone())
-            m.thumbs.ask(tang.photo.Job { key, path, edge: 80, is_own: true, is_thumb: true })
-        }
-    }
-}
-
-/// The cover of the track, for its dialog.
-priv fn plan_cover(mut d: tang.paint.Desk, mut b: Busy, photos: tang.worker.Lane<tang.photo.Job>) {
-    if !(d.app.top.dialog is .Sound) || d.app.sound.path.is_empty() { return }
-    let key = tang.paint.cover_key(d.app.sound.path)
-    if d.photos.get(key) is .Some(p) {
-        d.app.sound.cover_w = p.w.to_f32()
-        d.app.sound.cover_h = p.h.to_f32()
-    } else if b.photo.is_empty() {
-        b.photo = key.clone()
-        let path = d.app.sound.cover.clone()
-        photos.ask(tang.photo.Job { key, path, edge: 1024, is_own: tang.files.is_own_photo(path) })
-    }
-}
-
-/// The icons are drawn when they are seen for the first time.
-priv fn need_icon(mut d: tang.paint.Desk, mut sh: ui.Window, key: str) needs { ui.WindowHost, tang.mac.Pictures } {
-    if d.icons.get_cloned_str(key) is .Some(_) { return }
-    let is_big = key.starts_with("big ")
-    let made = tang.mac.svg(tang.icons.svg(if is_big { key[4..key.len()].clone() } else { key.clone() }, d.app.look.is_light), if is_big { 72 } else { 48 })
-    let id = if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }
-    d.icons.insert(key.clone(), id)
-}
-
-priv fn icons_of(mut keys: Vec<str>, p: tang.app.Explorer, list: ui.Rect, preview: ui.Rect) {
-    for is_inner in [false, true] {
-        if is_inner && p.files.kind() != .Directory { continue }
-        let f = if is_inner { p.inner } else { p.files }
-        let (first, last) = tang.paint.in_sight(f, if is_inner { tang.app.text_box(preview) } else { list })
-        for k in first..last {
-            let key = tang.icons.key_of(f.all[f.shown[k]])
-            if keys.contains(key) { continue }
-            if f.thumbs != .No { keys.push("big $key") }
-            keys.push(key)
-        }
-    }
-}
-
-priv fn need_icons(mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
-    let keys: Vec<str> = [tang.icons.MARK.clone(), tang.icons.CORNER_DOC.clone(), tang.icons.CORNER_VIDEO.clone()]
-    for key in tang.bar.keys(d.app) { keys.push(key.clone()) }
-    for i in 0..d.app.panes.len() {
-        let (list, preview) = d.app.areas(i)
-        icons_of(mut keys, d.app.explorers[d.app.shown(i)], list, preview)
-    }
-    if d.app.top.has_side() {
-        let at = d.app.side_areas(d.app.top)
-        icons_of(mut keys, d.app.top.side, at.list, at.preview)
-    } else if d.app.sees_below() {
-        let k = d.app.below.len() - 1
-        let at = d.app.side_areas(d.app.below[k])
-        icons_of(mut keys, d.app.below[k].side, at.list, at.preview)
-    }
-    for key in keys { need_icon(mut d, mut sh, key) }
-}
-
 // The dialogs.
-
-/// The path itself, or the first directory above it which exists, and the name below it.
-priv fn nearest(path: str) -> Option<(str, str)> needs { std.sys.Fs } {
-    if !path.starts_with("/") { return .None }
-    let dir = path.clone()
-    let name = ""
-    loop {
-        while dir.len() > 1 && dir.ends_with("/") { dir = dir[0..dir.len() - 1].clone() }
-        if is_dir(dir) { return .Some((dir, name)) }
-        name = tang.files.last(dir)
-        dir = tang.files.parent(dir)?
-    }
-}
-
-priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat(path) catch { _ => return false }
-    st.kind is .Dir
-}
-priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
-
-/// The list to move or copy to: what was used before comes first.
-priv fn list_side(mut s: tang.app.App, depth: u64, path: str, only_dirs: bool, is_jump: bool) needs { std.sys.Fs } {
-    let place = nearest(path)
-    // There what is behind the last slash is always the search, also when it is a directory already.
-    if is_jump && !path.ends_with("/") && tang.files.parent(path) is .Some(up) { if is_dir(up) { place = .Some((up, tang.files.last(path))) } }
-    let .Some((dir, name)) = place else {
-        s.fill_side(depth, "/", [])
-        return
-    }
-    let all = tang.files.list(dir, s.explorers[s.shown(s.active)].files.shows_hidden) catch { _ => [] }
-    tang.files.sorted(mut all, .Name)
-    let used: std.Map<str, u64> = std.Map.new<str, u64>()
-    for i in 0..s.recent.len() { if (tang.files.parent(s.recent[i]) ?? "") == dir { used.insert(tang.files.last(s.recent[i]), i) } }
-    let found: Vec<(u64, u64)> = []
-    let words = tang.search.terms(name)
-    for i in 0..all.len() {
-        if only_dirs && all[i].kind != .Directory { continue }
-        let .Some(cost) = tang.search.cost([all[i].name.clone()], words) else { continue }
-        let place = used.get(all[i].name) ?? (s.recent.len() + i)
-        found.push((if is_jump { cost * 1_000_000 + place } else { place }, i))
-    }
-    found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => a.0.cmp(b.0) })
-    let next: Vec<tang.files.Entry> = []
-    for (_, i) in found { next.push(tang.files.Entry { name: all[i].name.clone(), kind: all[i].kind, size: all[i].size, modified: all[i].modified }) }
-    s.fill_side(depth, dir, move next)
-}
-
-/// The preview of the picked path.
-priv fn show_side(mut s: tang.app.App, depth: u64, path: str) needs { std.sys.Fs } {
-    let entry = if path.is_empty() { Option<tang.files.Entry>.None } else { tang.files.entry_of(path) }
-    let all: Vec<tang.files.Entry> = []
-    if entry is .Some(e) { all.push(tang.files.Entry { name: e.name.clone(), kind: e.kind, size: e.size, modified: e.modified }) }
-    s.fill_side(depth, tang.files.parent(path) ?? "/", move all)
-}
-
-priv fn open_recent(mut s: tang.app.App, use: tang.app.PickUse) needs { std.sys.Fs } {
-    let only_dirs = use is .Target
-    let here = s.explorers[s.shown(s.active)].files.dir.clone()
-    let selected = s.explorers[s.shown(s.active)].files.path()
-    let items: Vec<str> = []
-    for p in s.recent {
-        if (!only_dirs && (p == here || p == selected)) || !(if only_dirs { is_dir(p) } else { is_there(p) }) { continue }
-        items.push(p.clone())
-    }
-    s.open_picker(if only_dirs { "Select directory" } else { "Open recent path in file explorer" }, items, use)
-}
-
-/// What moves now, for the history when all is done.
-priv fn transfer(mut s: tang.app.App, sources: Vec<str>, typed: str, is_copy: bool, overwrites: bool, mut moving: Moving) needs { std.sys.Fs, tang.mac.Mac } {
-    let target = typed.clone()
-    while target.len() > 1 && target.ends_with("/") { target = target[0..target.len() - 1].clone() }
-    let into = sources.len() > 1 || typed.ends_with("/") || is_dir(target)
-    let pairs: Vec<(str, str)> = []
-    let names: Vec<str> = []
-    for from in sources {
-        let to = if into { tang.files.join(target, tang.files.last(from)) } else { target.clone() }
-        if from == to {
-            s.say("${tang.files.last(from)} is there already", true)
-            return
-        }
-        if to.starts_with("$from/") {
-            s.say("A directory can not go into itself", true)
-            return
-        }
-        // Another case of the same name is a rename.
-        if is_there(to) && !(!is_copy && std.text.eq_fold(from, to)) { names.push(tang.files.last(to)) }
-        pairs.push((from.clone(), to))
-    }
-    if into && is_there(target) && !is_dir(target) {
-        s.say("Target path is not a directory", true)
-        return
-    }
-    if !names.is_empty() && !overwrites {
-        s.open(.Overwrite { sources: sources.clone(), target: typed.clone(), is_copy, names })
-        return
-    }
-    s.close_all()
-    for (from, to) in pairs {
-        tang.mac.Mac.transfer(from[0..from.len()], to[0..to.len()], if is_copy { 0 } else { 1 })
-        if !is_copy { moving.pairs.push((from.clone(), to.clone())) }
-    }
-    moving.text = "${if is_copy { "Copied" } else { "Moved" }} ${if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }} to ${s.short(target)}"
-    moving.is_on = true
-}
-
-struct Moving { is_on: bool = false, pairs: Vec<(str, str)> = [], text: str = "" }
-
-/// True when all is moved and copied.
-priv fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, tang.mac.Mac } {
-    if !m.is_on { return false }
-    let done: u64 = 0
-    let failed: u64 = 0
-    if tang.mac.Mac.transfer_left(mut done, mut failed) > 0 { return false }
-    m.is_on = false
-    if failed > 0 { s.say("Failed to move or copy $failed", true) } else { s.say(m.text) }
-    for (from, to) in m.pairs {
-        if is_there(from) || !is_there(to) { continue }
-        for i in 0..s.recent.len() { s.recent[i] = tang.store.moved(s.recent[i], from, to) }
-        let marked: Vec<str> = []
-        for p in s.marked { if p != from { marked.push(p.clone()) } }
-        s.marked = marked
-        s.is_dirty = true
-    }
-    m.pairs = []
-    // What was unmarked by copying stays marked, like in Kotlin Explorer.
-    list_all(mut s)
-    for i in 0..s.panes.len() { s.explorers[s.shown(i)].files.lines_of = "" }
-    true
-}
-
-priv fn load(mut s: tang.app.App) needs { std.sys.Fs } {
-    let dir = tang.store.dir(s.home)
-    s.recent = tang.store.lines("$dir/recent")
-    s.searches = tang.store.lines("$dir/searches")
-    s.emojis = tang.store.lines("$dir/emojis")
-    for l in tang.store.lines("$dir/selected") {
-        let at = std.text.find(l, "\t") catch { _ => continue }
-        s.remembered.insert(l[0..at].clone(), l[at + 1..l.len()].clone())
-    }
-}
-
-priv fn keep(mut s: tang.app.App) needs { std.sys.Fs, tang.mac.Mac } {
-    if !s.is_dirty { return }
-    s.is_dirty = false
-    let dir = tang.store.dir(s.home)
-    let _ = tang.store.save("$dir/recent", std.text.join(s.recent, "\n"))
-    let _ = tang.store.save("$dir/searches", std.text.join(s.searches, "\n"))
-    let _ = tang.store.save("$dir/emojis", std.text.join(s.emojis, "\n"))
-    let lines: Vec<str> = []
-    for (k, v) in s.remembered.entries() { if !k.contains("\t") && !k.contains("\n") && !v.contains("\n") { lines.push("$k\t$v") } }
-    let _ = tang.store.save("$dir/selected", std.text.join(lines, "\n"))
-}
-
-/// A directory which is gone becomes the nearest one above it.
-priv fn there(dir: str) -> str needs { std.sys.Fs } {
-    let at = dir.clone()
-    while at.len() > 1 {
-        let st = try std.sys.Fs.stat(at)
-        if st is .Ok(x) && x.kind is .Dir { return at }
-        at = tang.files.parent(at) ?? "/"
-    }
-    "/"
-}
-
-/// Like it was at the end of the last start. True when there was one.
-priv fn go_on(mut d: tang.paint.Desk) -> bool needs { std.sys.Fs } {
-    let data = std.sys.Fs.read(tang.session.path(d.app.home)) catch { _ => return false }
-    let .Some(x) = tang.session.parse(std.text.from_utf8_lossy(data)) else { return false }
-    if !(std.sys.Fs.exists(x.edited) catch { _ => false }) { x.edited = "" }
-    for i in 0..x.panes.len() { x.panes[i].dir = there(x.panes[i].dir) }
-    let marked: Vec<str> = []
-    for p in x.marked { if std.sys.Fs.exists(p) catch { _ => false } { marked.push(p.clone()) } }
-    x.marked = marked
-    d.app.wishes = []
-    tang.session.put(x, mut d.app, mut d.mode)
-    list_all(mut d.app)
-    tang.session.settle(x, mut d.app)
-    true
-}
-
-/// Only when something is different.
-priv fn keep_session(d: tang.paint.Desk, mut last: str) needs { std.sys.Fs, tang.mac.Mac } {
-    let text = tang.session.text_of(tang.session.of(d.app, d.mode))
-    if text == last { return }
-    if tang.store.save(tang.session.path(d.app.home), text) { last = text }
-}
 
 /// True when the new program is there and this one can end.
 priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs, tang.mac.Mac } {
@@ -760,12 +104,7 @@ priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs
     why.is_empty()
 }
 
-priv fn drawn(mut sh: ui.Window, which: u32, w: u32, h: u32) -> ui.ImageId needs { ui.WindowHost, tang.mac.Pictures } {
-    let .Some(m) = tang.mac.drawing(which, w, h) else { return ui.ImageId.none() }
-    sh.upload_image(m.pixels.view_of(), w.to_u64(), h.to_u64())
-}
-
-priv fn fulfil(mut d: tang.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, pty.PtySys, std.os.Libc } {
+priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, pty.PtySys, std.os.Libc } {
     if d.app.wishes.is_empty() { return true }
     while d.app.wishes.len() > 0 {
         let now: Vec<tang.app.Wish> = std.mem.replace(mut d.app.wishes, [])
@@ -799,20 +138,8 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>
                     let path = "${d.app.home}/$BROWSER"
                     if tang.mac.Mac.launch(path[0..path.len()]) == 0 { d.app.say("Can not start $path", true) }
                 }
-                .Terminal { dir } => if shells.is_empty() {
-                    let size = d.term.metrics.grid_for(600.0, 700.0)
-                    d.term = fresh_term(sh)
-                    let made = try ui.terminal.LocalSession.spawn(std.sys.Env.var("SHELL") ?? "/bin/zsh", ["-il"], dir, size)
-                    match move made {
-                        .Ok(shell) => shells.push(move shell)
-                        .Err(_) => d.app.say("The shell does not start", true)
-                    }
-                }
-                .PasteToTerminal => {
-                    let actions: Vec<ui.terminal.PaneAction> = []
-                    d.term.handle_input(.Paste(sh.clipboard_read() ?? ""), d.app.now, mut actions)
-                    for a in actions { if a is .SendBytes(bytes) && !shells.is_empty() { let _ = shells[0].send(bytes.view_of()) catch { _ => 0 } } }
-                }
+                .Terminal { dir } => shell.start(mut d, dir, sh)
+                .PasteToTerminal => shell.paste(mut d, sh.clipboard_read() ?? "")
                 .Play { path, permille } => play(mut d.app, path, permille)
                 .PlayRandom => play_random(mut d.app)
                 .TogglePlay => tang.mac.Mac.sound_toggle()
@@ -840,16 +167,6 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shells: Vec<ui.terminal.LocalSession>
         }
     }
     true
-}
-
-priv fn fresh_term(sh: ui.Window) -> ui.terminal.PaneState needs { ui.WindowHost } {
-    let term = ui.terminal.PaneState.new(30, 90, .Dark)
-    term.set_metrics(metrics(sh), FONT_PT)
-    tang.paint.use_font(mut term)
-    let none: Vec<ui.terminal.PaneAction> = []
-    term.feed(tang.agents.LOOK, 0, mut none)
-    term.feed(tang.agents.BRIGHT, 0, mut none)
-    term
 }
 
 priv fn say_times(mut frames: Vec<f32>) needs { std.sys.Stdio } {
@@ -906,6 +223,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         art: tang.paint.Art { tile: drawn(mut sh, 0, 300, 300), small_tile: drawn(mut sh, 0, 128, 128), play: drawn(mut sh, 1, 104, 104), pause: drawn(mut sh, 2, 104, 104), bar: drawn(mut sh, 3, 600, 12) }
     }
     let makers = Makers.start()
+    let busy = Busy {}
     let editor = tang.editor.host.Host.start()
     let moving = Moving {}
     let finder = tang.finder.Finder.start()
@@ -913,12 +231,9 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let spotify = tang.spotify_run.Runner.start(mut d.app, sh, start.is_test)
     let tray = tang.tray.Tray {}
     let links = tang.mail_run.Links.new()
-    let source = tang.settings.Source {}
-    let settings = tang.settings.Settings {}
-    let deepl = std.sys.Env.var("DEEPL_API_KEY") ?? ""
+    let live = tang.settings.Live {}
     let chess = tang.chess_serve.Chess.new()
     d.app.apps.chess.offset = d.offset
-    let read_at: u64 = 0
     let kept_at: u64 = 0
     load(mut d.app)
     let session = ""
@@ -931,12 +246,9 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     d.app.now = std.sys.Clock.now()
     if start.is_again { d.app.say("Restarted with the new code") }
     tang.editor.host.remind(mut d.app)
-    let shells: Vec<ui.terminal.LocalSession> = []
-    let wake: Option<ui.FdWake> = .None
-    let b = Busy {}
+    let shell = Shell {}
     let w = ui.Scene.open<tang.app.Msg>(512, W, H)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
-    let room = std.bytes.Bytes.new()
     let text = ui.OutlineText {}
     let page = ui.key("page")
     let before = std.sys.Clock.now()
@@ -946,9 +258,6 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let rounds: Vec<(f32, f32)> = []
     let began = before
     let rested = true
-    let was_typing = true
-    let term_w: f32 = 0.0
-    let term_h: f32 = 0.0
     loop {
         let size = w.draft.vp()
         // macOS makes a window smaller which does not fit on the screen.
@@ -964,11 +273,11 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if start.times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
         was_moving = moves
         before = now
-        if !fulfil(mut d, mut shells, sh, mut moving, finder) { break }
+        if !fulfil(mut d, mut shell, sh, mut moving, finder) { break }
         // Before the tick, so that the list goes to its place with the right heights.
         let changed = fit_all(mut d.app, sh) || resized
         changed = d.app.tick(now, dt) || changed
-        changed = collect(mut d, mut b, mut sh, makers.done) || changed
+        changed = collect(mut d, mut busy, mut sh, makers.done) || changed
         changed = hear(mut d) || changed
         changed = spotify.serve(mut d.app) || spotify_moved(d.app, mut second) || changed
         while finder.take() is .Some(done) { d.app.found(move done); changed = true }
@@ -978,16 +287,8 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
             changed = true
             if rebuilt(mut d.app, moving.is_on) { code = tang.rebuild.AGAIN; break }
         }
-        if now - read_at > 1_000_000_000 {
-            read_at = now
-            if source.look(d.app.home) is .Some(next) {
-                settings = move next
-                deepl = if settings.deepl.is_empty() { std.sys.Env.var("DEEPL_API_KEY") ?? "" } else { tang.settings.secret(settings.deepl) }
-            } else if !source.error.is_empty() {
-                d.app.say(source.error, true)
-                source.error = ""
-            }
-        }
+        if live.serve(d.app.home, now) is .Some(error) { d.app.say(error, true) }
+        let settings = live.now
         // Nobody wants the icons of a test in his menu bar.
         if !start.is_test { changed = tray.serve(mut d.app, settings.has_menu_bar) || changed }
         if settings.has_menu_bar { d.app.apps.mail.is_open = true }
@@ -996,7 +297,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         changed = tang.agents.serve(mut d.app.apps.agents, mut agents, settings.agents, sh, now) || changed
         // What it has to say after its work, not after a key.
         for ask in std.mem.replace(mut d.app.apps.agents.asks, []) { d.app.do_ask(ask); changed = true }
-        changed = editor.serve(mut d.app, deepl, mut sh) || changed
+        changed = editor.serve(mut d.app, live.deepl, mut sh) || changed
         changed = d.app.apps.editor.set_tab(settings.tab_width.to_f32()) || changed
         // Not after every key.
         if now - kept_at > KEEP_NS {
@@ -1004,68 +305,19 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
             keep_session(d, mut session)
             keep(mut d.app)
         }
-        plan_cover(mut d, mut b, makers.photos)
-        plan_spotify(d, mut b, makers)
-        for i in 0..d.app.panes.len() { if d.app.has_files(i) { changed = peek(mut d.app.explorers[d.app.shown(i)], d.app.remembered) || changed } }
-        if d.app.top.has_side() { changed = peek(mut d.app.top.side, d.app.remembered) || changed }
-        if d.app.sees_below() { let k = d.app.below.len() - 1; changed = peek(mut d.app.below[k].side, d.app.remembered) || changed }
+        changed = peek_all(mut d.app) || changed
         changed = editor.show_glances(mut d.app, mut sh) || changed
-        keep_in_sight(mut d)
-        need_icons(mut d, mut sh)
-        plan(d, mut b, makers)
-        if b.keeps && !d.app.explorers[d.app.shown(d.app.active)].files.in_preview && b.photo.is_empty() {
-            // Nobody zooms any more, so the thread lets the pixels go.
-            b.keeps = false
-            makers.photos.ask(tang.photo.Job { key: "", path: "", edge: 0, is_own: true })
-        }
-        if !shells.is_empty() {
-            if wake is .None && shells[0].wait_handle().as_raw_fd() is .Some(fd) { wake = sh.watch_fd(fd) }
-            for i in 0..d.app.panes.len() {
-                if d.app.panes[i].program == .Terminal {
-                    let at = tang.paint.term_box(d.app, i)
-                    if at.w != term_w || at.h != term_h {
-                        term_w = at.w
-                        term_h = at.h
-                        let actions: Vec<ui.terminal.PaneAction> = []
-                        d.term.handle_input(.Resize { width_pt: at.w, height_pt: at.h }, now, mut actions)
-                        lively = 30
-                    }
-                }
-            }
-            let types = d.app.types_in_terminal && d.app.program() == .Terminal
-            if types != was_typing {
-                was_typing = types
-                let none: Vec<ui.terminal.PaneAction> = []
-                d.term.feed(if types { tang.agents.BRIGHT } else { tang.agents.DULL }, now, mut none)
-                changed = true
-            }
-            let (moved, lives) = run_term(mut d, mut shells[0], sh, mut room, now)
-            changed = moved || changed
-            if !lives {
-                if wake is .Some(x) { let last = x; last.close() }
-                wake = .None
-                term_w = 0.0
-                if (try shells.pop()) is .Ok(gone) { let _ = gone.close() }
-                d.app.terminal_ended()
-                changed = true
-            } else if wake is .Some(x) { let _ = x.rearm() }
-        }
-        let seen = d.app.seen_explorers()
-        for i in folders.look([d.app.explorers[d.app.shown(i)].files.dir.clone() for i in 0..d.app.panes.len()], now) { list(mut d.app, seen[i]); changed = true }
+        makers.serve(mut busy, mut d, mut sh)
+        changed = shell.serve(mut d, sh) || changed
+        changed = list_news(mut d.app, mut folders) || changed
         if changed { w.invalidate() }
         let kind = w.step_host_with(d, mut sh, tang.paint.draw)
         if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, tang.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
-        let wait: u64 = if d.app.is_moving() || lively > 0 || w.wants_frame() { 8 } else if b.any() || moving.is_on { 12 } else if d.app.sound.state == .Loading { 12 } else if d.app.sound.state == .Playing { if d.app.top.dialog is .Sound { 50 } else { 250 } } else if !d.app.notes.is_empty() { 200 } else { 2_000 }
-        for p in d.app.panes { wait = std.num.min(wait, d.app.apps.rest(p.program)) }
-        wait = std.num.min(wait, d.app.apps.editor.rest())
-        if d.app.top.hunt.is_busy || (d.app.sees_below() && d.app.below[d.app.below.len() - 1].hunt.is_busy) { wait = std.num.min(wait, 12) }
-        wait = std.num.min(wait, spotify.rest(d.app))
-        if folders.waits() { wait = std.num.min(wait, 50) }
-        if editor.waits { wait = std.num.min(wait, 8) }
-        if script.is_on() { wait = std.num.min(wait, script.rest(now)) }
-        rested = wait > 12
+        let wait = if lively > 0 || w.wants_frame() { tang.app.FRAME } else { d.app.rest() }
+        for ms in [busy.rest(), moving.rest(), folders.rest(), editor.rest(), spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
+        rested = wait > tang.app.SOON
         if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut(mut ev, 0, 32)
@@ -1080,17 +332,16 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     finder.stop()
     folders.stop()
     spotify.stop()
-    if wake is .Some(x) { let last = x; last.close() }
     let last_dir = d.app.explorers[d.app.shown(d.app.active)].files.dir.clone()
     let last_name = d.app.explorers[d.app.shown(d.app.active)].files.name()
     if !last_name.is_empty() { d.app.remembered.insert(last_dir, last_name); d.app.is_dirty = true }
     keep(mut d.app)
-    tang.chess_serve.close()
-    agents.close(mut d.app.apps.agents)
+    tang.chess_serve.stop()
+    agents.stop(mut d.app.apps.agents)
     say_times(mut frames)
     say_rounds(mut rounds)
-    for shell in move shells { let _ = shell.kill_and_close() }
-    tang.mail_run.Links.finish(move links)
+    shell.stop()
+    links.stop()
     makers.stop()
     code
 }

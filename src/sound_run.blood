@@ -1,0 +1,65 @@
+/// Plays the sounds and hears how far they are.
+namespace tang
+
+/// Good enough to pick a song.
+fn chance(below: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000 % std.num.max(below, 1) }
+
+fn play(mut s: tang.app.App, path: str, permille: u32) needs { std.sys.Fs, tang.mac.Mac } {
+    let cover = path.clone()
+    let base = path[0..path.len() - tang.files.extension(path).len()].clone()
+    // yt-dlp puts them beside the sound.
+    for end in ["webp", "jpg"] {
+        let beside = "$base$end"
+        if std.sys.Fs.exists(beside) catch { _ => false } { cover = beside }
+    }
+    s.sound = tang.sound.Player { path: path.clone(), state: .Loading, cover, is_quiet: s.sound.is_quiet, loops: s.sound.loops, is_random: s.sound.is_random }
+    tang.mac.Mac.sound_play(path[0..path.len()], permille, s.sound.volume())
+}
+
+/// Another sound of the directory of the track, or of the pane when nothing plays.
+fn play_random(mut s: tang.app.App) needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac } {
+    let dir = if s.sound.path.is_empty() { s.explorers[s.shown(s.active)].files.dir.clone() } else { tang.files.parent(s.sound.path) ?? "/" }
+    let all = tang.files.list(dir, false) catch { _ => [] }
+    let tracks: Vec<str> = []
+    for e in all {
+        let path = tang.files.join(dir, e.name)
+        if e.kind == .Audio && path != s.sound.path { tracks.push(path) }
+    }
+    if tracks.is_empty() {
+        s.sound.is_random = false
+        s.say("No tracks found")
+        return
+    }
+    let next = tracks[chance(tracks.len())].clone()
+    s.say("Playing ${tang.files.stem(tang.files.last(next))}")
+    play(mut s, next, chance(800).to_u32())
+}
+
+/// How far the player is. True when something has to be drawn.
+fn hear(mut d: tang.paint.Desk) -> bool needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac } {
+    if d.app.sound.path.is_empty() { return false }
+    let at: u64 = 0
+    let all: u64 = 0
+    let code = tang.mac.Mac.sound_state(mut at, mut all)
+    if code == 1 { return false }
+    if code == 2 || code == 3 {
+        let state: tang.sound.State = if code == 2 { .Playing } else { .Paused }
+        // Only what is seen: the seconds at the top, and each pixel of the bar in the dialog.
+        let step = if d.app.sound.cover_w > 0.0 { 1_000 } else { std.num.max(std.num.min(all / 600, 1_000), 1) }
+        let moved = d.app.sound.state != state || d.app.sound.at / 1_000 != at / 1_000 || (d.app.top.dialog is .Sound && d.app.sound.at / step != at / step)
+        d.app.sound.state = state
+        d.app.sound.at = at
+        d.app.sound.all = all
+        return moved
+    }
+    let path = d.app.sound.path.clone()
+    if code == 5 {
+        d.app.forget_track()
+        tang.mac.Mac.sound_stop()
+        d.app.say("Failed to play ${tang.files.last(path)}", true)
+    } else if d.app.sound.loops { play(mut d.app, path, 0) } else if d.app.sound.is_random { play_random(mut d.app) } else {
+        d.app.forget_track()
+        tang.mac.Mac.sound_stop()
+    }
+    true
+}

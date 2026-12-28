@@ -26,6 +26,7 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 - Each file explorer is an `Explorer` with an ID in `App.explorers` (`explorers.blood`), a pane or a tab of the agents (Cmd O) only shows one.
   Get it with `s.explorers[s.shown(i)]`. Ask `has_files(i)` whether a pane shows files, `in_file_list()` whether they have the keys and `files_rect(i)`
   where they are, never `program == .Files`.
+- Notifications are a list (`notes.blood`), `s.say(text, is_error)` adds one, the same text again only stays longer.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
 - Slow work is behind a `tang.worker.Lane` (`src/worker.blood`): a queue with its threads. Never start a thread in another way.
 - The icons in the menu bar of macOS are in `tray.blood` (`look.menu_bar_icons`, off by default): `tip` says whether one is there, `click` what it does.
@@ -41,7 +42,14 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 ## An app beside the files
 
 `src/frame.blood` connects it: `State.new`, `takes_text`, `input` (returns `Ask`s), `tick`, `rest`, `KEYS` and `draw`.
-I/O is in `serve` of `src/main.blood`: keep there only one call to a function in the files of the app.
+Its I/O is a part of its own beside it (`chess_serve`, `mail_run`, `agents_serve`), with one call in `serve` of `src/main.blood`.
+
+## The main loop
+
+`run` in `main.blood` only calls the parts in their order. A part has `start`, `serve` (in every round, never waits, true when something has to be
+drawn), `rest` (so many ms it can wait, `tang.app.LONG` when it needs nothing) and `stop`. A new part goes into the list of the rests, there is no other
+place which decides how long the window sleeps. The parts of the window: `pictures`, `shell`, `files_run` (lists, previews, moving), `sound_run`,
+`keep` (what is saved), `settings` (`Live`), `folders`, `finder`, `spotify_run`, `tray` and `editor/host`.
 
 ## Blood
 

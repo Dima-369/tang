@@ -265,3 +265,21 @@ pub fn Source.look(mut s: Source, home: str) -> Option<Settings> needs { std.sys
         }
     }
 }
+
+/// What is set now.
+pub struct Live { pub now: Settings = Settings {}, pub deepl: str = "", source: Source = Source {}, looked: u64 = 0 }
+
+const LOOK_NS: u64 = 1_000_000_000
+
+/// In every round, but the file is only looked at once a second. Says what is wrong with it, else nothing.
+pub fn Live.serve(mut l: Live, home: str, now: u64) -> Option<str> needs { std.sys.Fs, std.sys.Env, tang.mac.Mac } {
+    if l.looked != 0 && now - l.looked <= LOOK_NS { return .None }
+    l.looked = now
+    if l.source.look(home) is .Some(next) {
+        l.now = move next
+        l.deepl = if l.now.deepl.is_empty() { std.sys.Env.var("DEEPL_API_KEY") ?? "" } else { secret(l.now.deepl) }
+        return .None
+    }
+    if l.deepl.is_empty() && l.now.deepl.is_empty() { l.deepl = std.sys.Env.var("DEEPL_API_KEY") ?? "" }
+    if l.source.error.is_empty() { .None } else { .Some(std.mem.replace(mut l.source.error, "")) }
+}

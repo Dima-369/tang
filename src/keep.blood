@@ -1,0 +1,59 @@
+/// What is saved, and how the last start comes back.
+namespace tang
+
+fn load(mut s: tang.app.App) needs { std.sys.Fs } {
+    let dir = tang.store.dir(s.home)
+    s.recent = tang.store.lines("$dir/recent")
+    s.searches = tang.store.lines("$dir/searches")
+    s.emojis = tang.store.lines("$dir/emojis")
+    for l in tang.store.lines("$dir/selected") {
+        let at = std.text.find(l, "\t") catch { _ => continue }
+        s.remembered.insert(l[0..at].clone(), l[at + 1..l.len()].clone())
+    }
+}
+
+fn keep(mut s: tang.app.App) needs { std.sys.Fs, tang.mac.Mac } {
+    if !s.is_dirty { return }
+    s.is_dirty = false
+    let dir = tang.store.dir(s.home)
+    let _ = tang.store.save("$dir/recent", std.text.join(s.recent, "\n"))
+    let _ = tang.store.save("$dir/searches", std.text.join(s.searches, "\n"))
+    let _ = tang.store.save("$dir/emojis", std.text.join(s.emojis, "\n"))
+    let lines: Vec<str> = []
+    for (k, v) in s.remembered.entries() { if !k.contains("\t") && !k.contains("\n") && !v.contains("\n") { lines.push("$k\t$v") } }
+    let _ = tang.store.save("$dir/selected", std.text.join(lines, "\n"))
+}
+
+/// A directory which is gone becomes the nearest one above it.
+fn there(dir: str) -> str needs { std.sys.Fs } {
+    let at = dir.clone()
+    while at.len() > 1 {
+        let st = try std.sys.Fs.stat(at)
+        if st is .Ok(x) && x.kind is .Dir { return at }
+        at = tang.files.parent(at) ?? "/"
+    }
+    "/"
+}
+
+/// Like it was at the end of the last start. True when there was one.
+fn go_on(mut d: tang.paint.Desk) -> bool needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(tang.session.path(d.app.home)) catch { _ => return false }
+    let .Some(x) = tang.session.parse(std.text.from_utf8_lossy(data)) else { return false }
+    if !(std.sys.Fs.exists(x.edited) catch { _ => false }) { x.edited = "" }
+    for i in 0..x.panes.len() { x.panes[i].dir = there(x.panes[i].dir) }
+    let marked: Vec<str> = []
+    for p in x.marked { if std.sys.Fs.exists(p) catch { _ => false } { marked.push(p.clone()) } }
+    x.marked = marked
+    d.app.wishes = []
+    tang.session.put(x, mut d.app, mut d.mode)
+    list_all(mut d.app)
+    tang.session.settle(x, mut d.app)
+    true
+}
+
+/// Only when something is different.
+fn keep_session(d: tang.paint.Desk, mut last: str) needs { std.sys.Fs, tang.mac.Mac } {
+    let text = tang.session.text_of(tang.session.of(d.app, d.mode))
+    if text == last { return }
+    if tang.store.save(tang.session.path(d.app.home), text) { last = text }
+}

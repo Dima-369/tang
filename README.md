@@ -43,7 +43,7 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
 
 ## How it works
 
-- `src/app.blood` is the state and what each key does to it, without any I/O. It asks in `wishes`, which `src/main.blood` fulfils.
+- `src/app.blood` is the state and what each key does to it, without any I/O. It asks in `wishes`, which `src/main.blood` fulfils with the parts beside it.
 - `src/photo.blood` decodes on four threads: the selected picture, its neighbours, and two for thumbnails.
   JPEG, PNG, WebP, GIF and BMP are decoded by Blood, everything else (HEIC, PDF, video, Office) by macOS over `native/mac.m`.
 - A picture is read as large as it is on the screen. Zooming in reads it twice, four times ... as large, up to all its pixels.

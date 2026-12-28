@@ -72,7 +72,7 @@ pub fn Folders.look(mut f: Folders, paths: Vec<str>, now: u64) -> Vec<u64> needs
 }
 
 /// Something changed which was not told yet.
-pub fn Folders.waits(f: Folders) -> bool {
+priv fn Folders.waits(f: Folders) -> bool {
     for x in f.all { if x.has_news { return true } }
     false
 }
@@ -84,3 +84,5 @@ priv fn watched(i: u64, path: str) -> Folder needs { Native, std.sys.Fs } {
     let time = { let st = std.sys.Fs.stat(path) catch { _ => return Folder { path: path.clone(), is_watched } }; st.modified.ns }
     Folder { path: path.clone(), is_watched, time }
 }
+
+pub fn Folders.rest(f: Folders) -> u64 { if f.waits() { 50 } else { tang.app.LONG } }

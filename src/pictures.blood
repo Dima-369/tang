@@ -1,0 +1,254 @@
+/// The pictures: which ones are needed next, the threads which read them, and the icons.
+namespace tang
+
+const MAX_THUMB_JOBS: u64 = 6
+
+/// What the threads are busy with, by the key of the picture.
+struct Busy {
+    photo: str = ""
+    ahead: str = ""
+    thumbs: Vec<str> = []
+    /// Until when the pixels of the last picture stay with the thread.
+    keeps: bool = false
+}
+
+fn Busy.any(b: Busy) -> bool { !b.photo.is_empty() || !b.ahead.is_empty() || !b.thumbs.is_empty() }
+
+fn Busy.rest(b: Busy) -> u64 { if b.any() { tang.app.SOON } else { tang.app.LONG } }
+
+/// The picture is read as large as it is on the screen, then twice, four times ... as large while someone zooms in.
+fn wanted_edge(box: ui.Rect, p: Option<tang.shelf.Picture>, f: tang.app.Files, scale: f32) -> u32 {
+    let base = std.num.max((std.f32.max(box.w, box.h) * scale / 256.0).to_u32() + 1, 1) * 256
+    let .Some(known) = p else { return base }
+    if known.is_broken() { return 0 }
+    let at = tang.paint.placed(box, known.w, known.h, f)
+    let need = std.f32.max(at.w, at.h) * scale
+    let edge = base
+    while edge.to_f32() < need && edge < tang.photo.MAX_EDGE { edge *= 2 }
+    std.num.min(std.num.min(edge, tang.photo.MAX_EDGE), std.num.max(known.w, known.h))
+}
+
+fn job(f: tang.app.Files, i: u64, edge: u32, is_thumb: bool, keep: bool) -> tang.photo.Job {
+    let name = f.all[i].name
+    tang.photo.Job { key: tang.paint.key_of(f, i), path: tang.files.join(f.dir, name), edge, is_own: tang.files.is_own_photo(name), is_thumb, keep }
+}
+
+/// The threads which make the pictures.
+/// Three lanes, so that the picture someone looks at never waits for the small ones.
+linear struct Makers { photos: tang.worker.Lane<tang.photo.Job>, ahead: tang.worker.Lane<tang.photo.Job>, thumbs: tang.worker.Lane<tang.photo.Job>, done: std.sync.Channel<tang.photo.Done> }
+
+fn Makers.start() -> Makers needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
+    let done = std.sync.Channel.new<tang.photo.Done>(32)
+    let photos = tang.worker.Lane.new<tang.photo.Job>(4)
+    let ahead = tang.worker.Lane.new<tang.photo.Job>(4)
+    let thumbs = tang.worker.Lane.new<tang.photo.Job>(16)
+    photos.add(std.sys.Thread.spawn(photos.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() }))
+    ahead.add(std.sys.Thread.spawn(ahead.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() }))
+    for _ in 0..2 { thumbs.add(std.sys.Thread.spawn(thumbs.ends(done, 0u8), { move e => tang.photo.worker(e.jobs, e.done); e.close() })) }
+    Makers { photos: move photos, ahead: move ahead, thumbs: move thumbs, done: move done }
+}
+
+fn Makers.stop(move m: Makers) {
+    let Makers { photos, ahead, thumbs, done } = move m
+    std.sync.Channel.close(done)
+    photos.close()
+    ahead.close()
+    thumbs.close()
+    photos.stop()
+    ahead.stop()
+    thumbs.stop()
+    std.sync.Channel.release(move done)
+}
+
+/// Gives the threads what is seen first, then the neighbours. Never more than they can do, so nothing old waits in a queue.
+fn plan(d: tang.paint.Desk, mut b: Busy, m: Makers) {
+    let s = d.app
+    if s.top.has_side() {
+        let at = s.side_areas(s.top)
+        plan_pane(d, mut b, m, s.top.side, at.list, at.preview, true, s.top.has_path())
+    } else if s.sees_below() {
+        let k = s.below.len() - 1
+        let at = s.side_areas(s.below[k])
+        plan_pane(d, mut b, m, s.below[k].side, at.list, at.preview, true, s.below[k].has_path())
+    }
+    for step in 0..s.panes.len() {
+        let i = (s.active + step) % s.panes.len()
+        if !s.has_files(i) { continue }
+        let (list, preview) = s.areas(i)
+        plan_pane(d, mut b, m, s.explorers[s.shown(i)], list, preview, step == 0 && !s.top.has_side() && !s.sees_below(), true)
+    }
+}
+
+fn plan_pane(d: tang.paint.Desk, mut b: Busy, m: Makers, p: tang.app.Explorer, list: ui.Rect, preview: ui.Rect, is_first: bool, has_list: bool) {
+    let scale: f32 = 2.0
+    let f = p.files
+    // A cover is at most 300 wide.
+    let box = if f.kind() == .Audio { ui.Rect.new(0.0, 0.0, 300.0, 300.0) } else { tang.app.picture_box(preview) }
+    if f.entry() is .Some(e) {
+        if f.all[e].kind.is_read() && b.photo.is_empty() {
+            let key = tang.paint.key_of(f, e)
+            let known = d.photos.get(key)
+            let edge = wanted_edge(box, known, f, scale)
+            let has = if known is .Some(x) { x.edge } else { 0 }
+            if edge > has && b.ahead != key {
+                let keep = is_first && f.in_preview
+                b.photo = key
+                b.keeps = b.keeps || keep
+                m.photos.ask(job(f, e, edge, false, keep))
+            }
+        }
+    }
+    if is_first && b.photo.is_empty() && b.ahead.is_empty() {
+        for k in [f.at + 1, f.at.saturating_sub(1)] {
+            if k >= f.shown.len() || !b.ahead.is_empty() { continue }
+            let e = f.shown[k]
+            if f.all[e].kind.is_read() && d.photos.get(tang.paint.key_of(f, e)) is .None {
+                b.ahead = tang.paint.key_of(f, e)
+                m.ahead.ask(job(f, e, wanted_edge(box, .None, f, scale), false, false))
+            }
+        }
+    }
+    for is_inner in [false, true] {
+        if (is_inner && f.kind() != .Directory) || (!is_inner && !has_list) { continue }
+        let f = if is_inner { p.inner } else { p.files }
+        if f.thumbs == .No { continue }
+        let (first, last) = tang.paint.in_sight(f, if is_inner { tang.app.text_box(preview) } else { list })
+        for k in first..last {
+            if b.thumbs.len() >= MAX_THUMB_JOBS { break }
+            let e = f.shown[k]
+            let key = tang.paint.key_of(f, e)
+            if f.all[e].kind.is_read() && d.thumbs.get(key) is .None && !b.thumbs.contains(key) {
+                m.thumbs.ask(job(f, e, (tang.app.THUMB * scale * 2.0).to_u32(), true, false))
+                b.thumbs.push(key)
+            }
+        }
+    }
+}
+
+fn keep_in_sight(mut d: tang.paint.Desk) {
+    for i in 0..d.app.panes.len() {
+        let f = d.app.explorers[d.app.shown(i)].files
+        let .Some(e) = f.entry() else { continue }
+        let .Some(p) = d.photos.get(tang.paint.key_of(f, e)) else { continue }
+        if p.is_broken() { continue }
+        let (_, preview) = d.app.areas(i)
+        let (x, y) = tang.paint.limits(tang.app.picture_box(preview), p.w, p.h, f)
+        d.app.explorers[d.app.shown(i)].files.x = std.f32.max(std.f32.min(d.app.explorers[d.app.shown(i)].files.x, x), -x)
+        d.app.explorers[d.app.shown(i)].files.y = std.f32.max(std.f32.min(d.app.explorers[d.app.shown(i)].files.y, y), -y)
+    }
+}
+
+/// Puts what the threads have made on the GPU. One big picture per round, a copy of 96 MB takes its time.
+fn collect(mut d: tang.paint.Desk, mut b: Busy, mut sh: ui.Window, done: std.sync.Channel<tang.photo.Done>) -> bool needs { ui.WindowHost } {
+    let any = false
+    loop {
+        let got = done.try_recv()
+        let .Ok(x) = move got else { return any }
+        any = true
+        let key = x.key.clone()
+        if x.facts is .Some(facts) { d.facts.insert(key.clone(), facts.clone()) }
+        if x.is_thumb {
+            let left: Vec<str> = []
+            for t in b.thumbs { if t != key { left.push(t.clone()) } }
+            b.thumbs = left
+            d.thumbs.put(mut sh, key, x)
+            continue
+        }
+        if b.photo == key { b.photo = "" }
+        if b.ahead == key { b.ahead = "" }
+        // A broken larger size must not take away the smaller one.
+        if x.made is .Some(_) || d.photos.get(key) is .None { d.photos.put(mut sh, key, x) }
+        return true
+    }
+}
+
+/// The covers of Spotify which are seen and there.
+fn plan_spotify(d: tang.paint.Desk, mut b: Busy, m: Makers) {
+    let is_list = d.app.top.dialog is .Play
+    for url in d.app.spotify_covers() {
+        let path = d.app.spotify.cover(url)
+        let key = tang.paint.cover_key(path)
+        if path.is_empty() { continue }
+        if d.photos.get(key) is .None && b.photo.is_empty() && !is_list {
+            b.photo = key.clone()
+            m.photos.ask(tang.photo.Job { key, path, edge: 640, is_own: true })
+        } else if is_list && d.thumbs.get(key) is .None && !b.thumbs.contains(key) && b.thumbs.len() < MAX_THUMB_JOBS {
+            b.thumbs.push(key.clone())
+            m.thumbs.ask(tang.photo.Job { key, path, edge: 80, is_own: true, is_thumb: true })
+        }
+    }
+}
+
+/// The cover of the track, for its dialog.
+fn plan_cover(mut d: tang.paint.Desk, mut b: Busy, photos: tang.worker.Lane<tang.photo.Job>) {
+    if !(d.app.top.dialog is .Sound) || d.app.sound.path.is_empty() { return }
+    let key = tang.paint.cover_key(d.app.sound.path)
+    if d.photos.get(key) is .Some(p) {
+        d.app.sound.cover_w = p.w.to_f32()
+        d.app.sound.cover_h = p.h.to_f32()
+    } else if b.photo.is_empty() {
+        b.photo = key.clone()
+        let path = d.app.sound.cover.clone()
+        photos.ask(tang.photo.Job { key, path, edge: 1024, is_own: tang.files.is_own_photo(path) })
+    }
+}
+
+/// The icons are drawn when they are seen for the first time.
+fn need_icon(mut d: tang.paint.Desk, mut sh: ui.Window, key: str) needs { ui.WindowHost, tang.mac.Pictures } {
+    if d.icons.get_cloned_str(key) is .Some(_) { return }
+    let is_big = key.starts_with("big ")
+    let made = tang.mac.svg(tang.icons.svg(if is_big { key[4..key.len()].clone() } else { key.clone() }, d.app.look.is_light), if is_big { 72 } else { 48 })
+    let id = if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }
+    d.icons.insert(key.clone(), id)
+}
+
+fn icons_of(mut keys: Vec<str>, p: tang.app.Explorer, list: ui.Rect, preview: ui.Rect) {
+    for is_inner in [false, true] {
+        if is_inner && p.files.kind() != .Directory { continue }
+        let f = if is_inner { p.inner } else { p.files }
+        let (first, last) = tang.paint.in_sight(f, if is_inner { tang.app.text_box(preview) } else { list })
+        for k in first..last {
+            let key = tang.icons.key_of(f.all[f.shown[k]])
+            if keys.contains(key) { continue }
+            if f.thumbs != .No { keys.push("big $key") }
+            keys.push(key)
+        }
+    }
+}
+
+fn need_icons(mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
+    let keys: Vec<str> = [tang.icons.MARK.clone(), tang.icons.CORNER_DOC.clone(), tang.icons.CORNER_VIDEO.clone()]
+    for key in tang.bar.keys(d.app) { keys.push(key.clone()) }
+    for i in 0..d.app.panes.len() {
+        let (list, preview) = d.app.areas(i)
+        icons_of(mut keys, d.app.explorers[d.app.shown(i)], list, preview)
+    }
+    if d.app.top.has_side() {
+        let at = d.app.side_areas(d.app.top)
+        icons_of(mut keys, d.app.top.side, at.list, at.preview)
+    } else if d.app.sees_below() {
+        let k = d.app.below.len() - 1
+        let at = d.app.side_areas(d.app.below[k])
+        icons_of(mut keys, d.app.below[k].side, at.list, at.preview)
+    }
+    for key in keys { need_icon(mut d, mut sh, key) }
+}
+
+fn drawn(mut sh: ui.Window, which: u32, w: u32, h: u32) -> ui.ImageId needs { ui.WindowHost, tang.mac.Pictures } {
+    let .Some(m) = tang.mac.drawing(which, w, h) else { return ui.ImageId.none() }
+    sh.upload_image(m.pixels.view_of(), w.to_u64(), h.to_u64())
+}
+
+/// After the panes are where they belong: reads what is new to see, and asks for the pictures.
+fn Makers.serve(m: Makers, mut b: Busy, mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
+    plan_cover(mut d, mut b, m.photos)
+    plan_spotify(d, mut b, m)
+    keep_in_sight(mut d)
+    need_icons(mut d, mut sh)
+    plan(d, mut b, m)
+    if b.keeps && !d.app.explorers[d.app.shown(d.app.active)].files.in_preview && b.photo.is_empty() {
+        // Nobody zooms any more, so the thread lets the pixels go.
+        b.keeps = false
+        m.photos.ask(tang.photo.Job { key: "", path: "", edge: 0, is_own: true })
+    }
+}

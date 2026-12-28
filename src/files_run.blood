@@ -1,0 +1,245 @@
+/// What the file explorers need from the disk: lists, previews, moving and copying.
+namespace tang
+
+const TEXT_MAX: u64 = 262_144
+
+fn read_start(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    let data = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, TEXT_MAX, mut data)?
+    data
+}
+
+fn is_binary(data: [u8]) -> bool {
+    for b in data { if b == 0 { return true } }
+    false
+}
+
+/// The text or the entries of the selected file. `last` is what was selected in each directory.
+fn peek(mut p: tang.app.Explorer, last: std.Map<str, str>) -> bool needs { std.sys.Fs } {
+    let .Some(e) = p.files.entry() else { return false }
+    let shows = p.files.shows_hidden
+    let key = "${tang.paint.key_of(p.files, e)} $shows"
+    if p.files.lines_of == key { return false }
+    p.files.lines_of = key
+    let path = p.files.path()
+    p.glance = match p.files.all[e].kind {
+        .Directory => {
+            let all = tang.files.list(path, shows) catch { _ => [] }
+            let name = last.get(path) ?? ""
+            let inner = tang.app.Files.new(path, name)
+            inner.thumbs = inner_thumbs(p.files.thumbs)
+            inner.fill(move all)
+            // Only what was selected there is marked.
+            if name.is_empty() || inner.name() != name { inner.at = inner.shown.len() }
+            p.inner = move inner
+            .None
+        }
+        .Text => {
+            let data = read_start(path) catch { _ => std.bytes.Bytes.new() }
+            let shown = if is_binary(data.view_of()) { std.bytes.of_str("No text").view_of() } else { data.view_of() }
+            .Some(tang.editor.glance.Glance.of(path, shown))
+        }
+        _ => .None
+    }
+    if p.files.want_line > 0.0 { p.files.line = p.files.want_line; p.files.want_line = 0.0 }
+    true
+}
+
+fn list(mut s: tang.app.App, id: str) needs { std.sys.Fs } {
+    let .Some(k) = s.explorer(id) else { return }
+    let dir = s.explorers[k].files.dir.clone()
+    let shows = s.explorers[k].files.shows_hidden
+    let all = tang.files.list(dir, shows) catch {
+        _ => {
+            s.say("Failed to list ${s.short(dir)}", true)
+            []
+        }
+    }
+    s.explorers[k].files.fill(move all)
+}
+
+fn list_all(mut s: tang.app.App) needs { std.sys.Fs } { for id in s.seen_explorers() { list(mut s, id) } }
+
+/// Moves on to a neighbour, never over a file which is there.
+fn rename(mut s: tang.app.App, from: str, to: str) needs { std.sys.Fs } {
+    let is_case = std.text.eq_fold(from, to)
+    if !is_case && (std.sys.Fs.exists(to) catch { _ => true }) {
+        s.say("${tang.files.last(to)} exists already", true)
+        return
+    }
+    if (try std.sys.Fs.rename(from, to)) is .Err(_) {
+        s.say("Failed to rename", true)
+        return
+    }
+    let i = s.active
+    s.explorers[s.shown(i)].files.want = tang.files.last(to)
+    list_all(mut s)
+}
+
+fn go_to(mut s: tang.app.App, typed: str) needs { std.sys.Fs } {
+    let t = typed.trim()
+    let path = if t == "~" { s.home.clone() } else if t.starts_with("~/") { "${s.home}${t[1..t.len()]}" } else { t.clone() }
+    let st = std.sys.Fs.stat(path) catch {
+        _ => {
+            s.say("The clipboard has no path which exists", true)
+            return
+        }
+    }
+    if !path.starts_with("/") { s.say("The clipboard has no path which exists", true) } else if st.kind is .Dir { s.show_dir(path, "") } else {
+        s.show_dir(tang.files.parent(path) ?? "/", tang.files.last(path))
+    }
+}
+
+/// The path itself, or the first directory above it which exists, and the name below it.
+fn nearest(path: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    if !path.starts_with("/") { return .None }
+    let dir = path.clone()
+    let name = ""
+    loop {
+        while dir.len() > 1 && dir.ends_with("/") { dir = dir[0..dir.len() - 1].clone() }
+        if is_dir(dir) { return .Some((dir, name)) }
+        name = tang.files.last(dir)
+        dir = tang.files.parent(dir)?
+    }
+}
+
+fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return false }
+    st.kind is .Dir
+}
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// The list to move or copy to: what was used before comes first.
+fn list_side(mut s: tang.app.App, depth: u64, path: str, only_dirs: bool, is_jump: bool) needs { std.sys.Fs } {
+    let place = nearest(path)
+    // There what is behind the last slash is always the search, also when it is a directory already.
+    if is_jump && !path.ends_with("/") && tang.files.parent(path) is .Some(up) { if is_dir(up) { place = .Some((up, tang.files.last(path))) } }
+    let .Some((dir, name)) = place else {
+        s.fill_side(depth, "/", [])
+        return
+    }
+    let all = tang.files.list(dir, s.explorers[s.shown(s.active)].files.shows_hidden) catch { _ => [] }
+    tang.files.sorted(mut all, .Name)
+    let used: std.Map<str, u64> = std.Map.new<str, u64>()
+    for i in 0..s.recent.len() { if (tang.files.parent(s.recent[i]) ?? "") == dir { used.insert(tang.files.last(s.recent[i]), i) } }
+    let found: Vec<(u64, u64)> = []
+    let words = tang.search.terms(name)
+    for i in 0..all.len() {
+        if only_dirs && all[i].kind != .Directory { continue }
+        let .Some(cost) = tang.search.cost([all[i].name.clone()], words) else { continue }
+        let place = used.get(all[i].name) ?? (s.recent.len() + i)
+        found.push((if is_jump { cost * 1_000_000 + place } else { place }, i))
+    }
+    found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => a.0.cmp(b.0) })
+    let next: Vec<tang.files.Entry> = []
+    for (_, i) in found { next.push(tang.files.Entry { name: all[i].name.clone(), kind: all[i].kind, size: all[i].size, modified: all[i].modified }) }
+    s.fill_side(depth, dir, move next)
+}
+
+/// The preview of the picked path.
+fn show_side(mut s: tang.app.App, depth: u64, path: str) needs { std.sys.Fs } {
+    let entry = if path.is_empty() { Option<tang.files.Entry>.None } else { tang.files.entry_of(path) }
+    let all: Vec<tang.files.Entry> = []
+    if entry is .Some(e) { all.push(tang.files.Entry { name: e.name.clone(), kind: e.kind, size: e.size, modified: e.modified }) }
+    s.fill_side(depth, tang.files.parent(path) ?? "/", move all)
+}
+
+fn open_recent(mut s: tang.app.App, use: tang.app.PickUse) needs { std.sys.Fs } {
+    let only_dirs = use is .Target
+    let here = s.explorers[s.shown(s.active)].files.dir.clone()
+    let selected = s.explorers[s.shown(s.active)].files.path()
+    let items: Vec<str> = []
+    for p in s.recent {
+        if (!only_dirs && (p == here || p == selected)) || !(if only_dirs { is_dir(p) } else { is_there(p) }) { continue }
+        items.push(p.clone())
+    }
+    s.open_picker(if only_dirs { "Select directory" } else { "Open recent path in file explorer" }, items, use)
+}
+
+/// What moves now, for the history when all is done.
+fn transfer(mut s: tang.app.App, sources: Vec<str>, typed: str, is_copy: bool, overwrites: bool, mut moving: Moving) needs { std.sys.Fs, tang.mac.Mac } {
+    let target = typed.clone()
+    while target.len() > 1 && target.ends_with("/") { target = target[0..target.len() - 1].clone() }
+    let into = sources.len() > 1 || typed.ends_with("/") || is_dir(target)
+    let pairs: Vec<(str, str)> = []
+    let names: Vec<str> = []
+    for from in sources {
+        let to = if into { tang.files.join(target, tang.files.last(from)) } else { target.clone() }
+        if from == to {
+            s.say("${tang.files.last(from)} is there already", true)
+            return
+        }
+        if to.starts_with("$from/") {
+            s.say("A directory can not go into itself", true)
+            return
+        }
+        // Another case of the same name is a rename.
+        if is_there(to) && !(!is_copy && std.text.eq_fold(from, to)) { names.push(tang.files.last(to)) }
+        pairs.push((from.clone(), to))
+    }
+    if into && is_there(target) && !is_dir(target) {
+        s.say("Target path is not a directory", true)
+        return
+    }
+    if !names.is_empty() && !overwrites {
+        s.open(.Overwrite { sources: sources.clone(), target: typed.clone(), is_copy, names })
+        return
+    }
+    s.close_all()
+    for (from, to) in pairs {
+        tang.mac.Mac.transfer(from[0..from.len()], to[0..to.len()], if is_copy { 0 } else { 1 })
+        if !is_copy { moving.pairs.push((from.clone(), to.clone())) }
+    }
+    moving.text = "${if is_copy { "Copied" } else { "Moved" }} ${if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }} to ${s.short(target)}"
+    moving.is_on = true
+}
+
+struct Moving { is_on: bool = false, pairs: Vec<(str, str)> = [], text: str = "" }
+
+fn Moving.rest(m: Moving) -> u64 { if m.is_on { tang.app.SOON } else { tang.app.LONG } }
+
+/// True when all is moved and copied.
+fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, tang.mac.Mac } {
+    if !m.is_on { return false }
+    let done: u64 = 0
+    let failed: u64 = 0
+    if tang.mac.Mac.transfer_left(mut done, mut failed) > 0 { return false }
+    m.is_on = false
+    if failed > 0 { s.say("Failed to move or copy $failed", true) } else { s.say(m.text) }
+    for (from, to) in m.pairs {
+        if is_there(from) || !is_there(to) { continue }
+        for i in 0..s.recent.len() { s.recent[i] = tang.store.moved(s.recent[i], from, to) }
+        let marked: Vec<str> = []
+        for p in s.marked { if p != from { marked.push(p.clone()) } }
+        s.marked = marked
+        s.is_dirty = true
+    }
+    m.pairs = []
+    // What was unmarked by copying stays marked, like in Kotlin Explorer.
+    list_all(mut s)
+    for i in 0..s.panes.len() { s.explorers[s.shown(i)].files.lines_of = "" }
+    true
+}
+
+/// The preview has no room for a grid.
+fn inner_thumbs(t: tang.app.Thumbs) -> tang.app.Thumbs { if t == .Grid { .List } else { t } }
+
+/// The previews of all file explorers which are seen, also of those in dialogs. True when one is new.
+fn peek_all(mut s: tang.app.App) -> bool needs { std.sys.Fs } {
+    let any = false
+    for i in 0..s.panes.len() { if s.has_files(i) { any = peek(mut s.explorers[s.shown(i)], s.remembered) || any } }
+    if s.top.has_side() { any = peek(mut s.top.side, s.remembered) || any }
+    if s.sees_below() { let k = s.below.len() - 1; any = peek(mut s.below[k].side, s.remembered) || any }
+    any
+}
+
+/// Lists the directories again which have changed on the disk.
+fn list_news(mut s: tang.app.App, mut folders: tang.folders.Folders) -> bool needs { std.sys.Fs, tang.folders.Native, ui.WindowHost } {
+    let ids = [s.explorers[s.shown(i)].id.clone() for i in 0..s.panes.len()]
+    let news = folders.look([s.explorers[s.shown(i)].files.dir.clone() for i in 0..s.panes.len()], s.now)
+    for i in news { list(mut s, ids[i]) }
+    !news.is_empty()
+}

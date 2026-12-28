@@ -412,3 +412,21 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
         _ => {}
     }
 }
+
+/// So many ms the window may sleep when nobody needs anything. Each part has a `rest` which says how long it can wait.
+pub const LONG: u64 = 2_000
+/// The next frame of something which moves.
+pub const FRAME: u64 = 8
+/// A thread is about to answer.
+pub const SOON: u64 = 12
+
+/// The longest pause in ms until something of the window or of its apps has to go on.
+pub fn App.rest(s: App) -> u64 {
+    if s.is_moving() { return FRAME }
+    let hunts = s.top.hunt.is_busy || (s.sees_below() && s.below[s.below.len() - 1].hunt.is_busy)
+    if hunts || s.sound.state == .Loading { return SOON }
+    let ms = if s.sound.state == .Playing { if s.top.dialog is .Sound { 50 } else { 250 } } else if !s.notes.is_empty() { 200 } else { LONG }
+    for p in s.panes { ms = std.num.min(ms, s.apps.rest(p.program)) }
+    // Its files are also in the tabs of the agents.
+    std.num.min(ms, s.apps.editor.rest())
+}

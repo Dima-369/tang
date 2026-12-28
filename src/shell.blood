@@ -1,0 +1,170 @@
+/// The terminal in a pane and its shell.
+namespace tang
+
+const FONT_PT: f32 = 13.0
+
+fn metrics(sh: ui.Window) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let base = ui.terminal.CellMetrics.default_mono()
+    let w = sh.measure_text("MMMMMMMMMM", FONT_PT, tang.paint.TERM, "") / 10.0
+    let m = ui.terminal.CellMetrics { cell_w: if w > 2.0 { w } else { base.cell_w }, scale_factor: 2.0, ..base }
+    if sh.font_metrics(FONT_PT, tang.paint.TERM) is .Some(f) {
+        if f.valid() { return ui.terminal.CellMetrics { cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..m } }
+    }
+    m
+}
+
+fn term_key(key: ui.KeyIn) -> Option<vt.Key> {
+    match key {
+        .Tab => .Some(.Tab)
+        .Enter => .Some(.Enter)
+        .Escape => .Some(.Escape)
+        .Backspace => .Some(.Backspace)
+        .Insert => .Some(.Insert)
+        .Delete => .Some(.Delete)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .F { n } => .Some(.F(n))
+        .Space => .Some(.Char(32))
+        .Char { ch } => .Some(.Char(ch))
+        .Hotkey { .. } => .None
+    }
+}
+
+fn term_input(ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> {
+    let c: u32 = 'c'
+    let l: u32 = 'l'
+    match ev.kind {
+        .Text { text } => .Some(.Commit { text: text.clone(), composed: false })
+        .Key { key, repeat } => {
+            if key is .Space && !ev.mods.ctrl { return .Some(.Commit { text: " ", composed: false }) }
+            // Cmd Escape and Cmd L are the Escape of the program.
+            let is_escape = ev.mods.cmd && (key is .Escape || key == (ui.KeyIn.Char { ch: l }))
+            if is_escape { return .Some(.Key(vt.KeyEvent { key: .Escape })) }
+            if ev.mods.cmd { return if key == (ui.KeyIn.Char { ch: c }) { .Some(.Copy) } else { .None } }
+            let k = term_key(key)?
+            .Some(.Key(vt.KeyEvent { key: k, mods: vt.KeyMods { shift: ev.mods.shift, alt: ev.mods.opt, ctrl: ev.mods.ctrl }, action: if repeat { .Repeat } else { .Press } }))
+        }
+        _ => .None
+    }
+}
+
+/// Keys to the shell and its output to the screen. True when something has to be drawn, false in the second when it ended.
+fn run_term(mut d: tang.paint.Desk, mut shell: ui.terminal.LocalSession, sh: ui.Window, mut room: std.bytes.Bytes, now: u64) -> (bool, bool) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+    let actions: Vec<ui.terminal.PaneAction> = []
+    let any = false
+    let lives = true
+    let events: Vec<ui.InputEvent> = std.mem.replace(mut d.app.to_terminal, [])
+    for ev in events {
+        if term_input(ev) is .Some(input) { d.term.handle_input(input, now, mut actions) }
+        any = true
+    }
+    // At most 1 MB per round, so that the window stays quick.
+    for _ in 0..16 {
+        room.clear()
+        let got = shell.poll_read(mut room) catch { _ => ui.terminal.PollRead.Eof }
+        if got is .Eof { lives = false }
+        if room.len() == 0 { break }
+        d.term.feed(room.view_of(), now, mut actions)
+        any = true
+    }
+    d.term.tick(now, mut actions)
+    for a in actions {
+        match a {
+            .SendBytes(bytes) => { let _ = shell.send(bytes.view_of()) catch { _ => 0 } }
+            .ResizePty { size, pixels } => { let _ = try shell.resize(size, pixels) }
+            .CopyText(text) => { let _ = sh.clipboard_write(text) }
+            _ => {}
+        }
+        any = true
+    }
+    if shell.has_pending_tx() { let _ = try shell.flush_tx() }
+    (any, lives)
+}
+
+fn fresh_term(sh: ui.Window) -> ui.terminal.PaneState needs { ui.WindowHost } {
+    let term = ui.terminal.PaneState.new(30, 90, .Dark)
+    term.set_metrics(metrics(sh), FONT_PT)
+    tang.paint.use_font(mut term)
+    let none: Vec<ui.terminal.PaneAction> = []
+    term.feed(tang.agents.LOOK, 0, mut none)
+    term.feed(tang.agents.BRIGHT, 0, mut none)
+    term
+}
+
+/// The shell, at most one, and what it needs from round to round.
+struct Shell {
+    all: Vec<ui.terminal.LocalSession> = []
+    wake: Option<ui.FdWake> = .None
+    w: f32 = 0.0
+    h: f32 = 0.0
+    was_typing: bool = true
+    room: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+fn Shell.start(mut t: Shell, mut d: tang.paint.Desk, dir: str, sh: ui.Window) needs { std.sys.Env, ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if !t.all.is_empty() { return }
+    let size = d.term.metrics.grid_for(600.0, 700.0)
+    d.term = fresh_term(sh)
+    let made = try ui.terminal.LocalSession.spawn(std.sys.Env.var("SHELL") ?? "/bin/zsh", ["-il"], dir, size)
+    match move made {
+        .Ok(shell) => t.all.push(move shell)
+        .Err(_) => d.app.say("The shell does not start", true)
+    }
+}
+
+fn Shell.paste(mut t: Shell, mut d: tang.paint.Desk, text: str) needs { pty.PtySys, std.os.Libc } {
+    let actions: Vec<ui.terminal.PaneAction> = []
+    d.term.handle_input(.Paste(text.clone()), d.app.now, mut actions)
+    for a in actions { if a is .SendBytes(bytes) && !t.all.is_empty() { let _ = t.all[0].send(bytes.view_of()) catch { _ => 0 } } }
+}
+
+/// In every round. True when something has to be drawn.
+fn Shell.serve(mut t: Shell, mut d: tang.paint.Desk, sh: ui.Window) -> bool needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+    if t.all.is_empty() { return false }
+    let any = false
+    let now = d.app.now
+    if t.wake is .None && t.all[0].wait_handle().as_raw_fd() is .Some(fd) { t.wake = sh.watch_fd(fd) }
+    for i in 0..d.app.panes.len() {
+        if d.app.panes[i].program != .Terminal { continue }
+        let at = tang.paint.term_box(d.app, i)
+        if at.w == t.w && at.h == t.h { continue }
+        t.w = at.w
+        t.h = at.h
+        let actions: Vec<ui.terminal.PaneAction> = []
+        d.term.handle_input(.Resize { width_pt: at.w, height_pt: at.h }, now, mut actions)
+        any = true
+    }
+    let types = d.app.types_in_terminal && d.app.program() == .Terminal
+    if types != t.was_typing {
+        t.was_typing = types
+        let none: Vec<ui.terminal.PaneAction> = []
+        d.term.feed(if types { tang.agents.BRIGHT } else { tang.agents.DULL }, now, mut none)
+        any = true
+    }
+    let (moved, lives) = run_term(mut d, mut t.all[0], sh, mut t.room, now)
+    if lives {
+        if t.wake is .Some(x) { let _ = x.rearm() }
+        return any || moved
+    }
+    t.sleep()
+    t.w = 0.0
+    if (try t.all.pop()) is .Ok(gone) { let _ = gone.close() }
+    d.app.terminal_ended()
+    true
+}
+
+priv fn Shell.sleep(mut t: Shell) needs { ui.WindowHost } {
+    if std.mem.replace(mut t.wake, .None) is .Some(x) { let last = x; last.close() }
+}
+
+fn Shell.stop(move t: Shell) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    t.sleep()
+    let Shell { all, .. } = move t
+    for shell in move all { let _ = shell.kill_and_close() }
+}
