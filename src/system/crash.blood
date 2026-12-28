@@ -1,0 +1,71 @@
+/// After a crash `tools/run.sh` starts tang again. Here is what it needs for that: the reason, and the edits which nobody saved.
+namespace tang.crash
+
+const MOST: u64 = 20_000_000
+
+/// Which edits are on the disk already, by the path and the version of the text.
+pub struct Kept { all: Vec<(str, u64)> = [], is_empty: bool = true }
+
+priv fn folder(home: str) -> str { "${tang.editor.host.folder(home)}/open" }
+
+/// Every few seconds. A crash can not save anything any more.
+pub fn keep_edits(mut k: Kept, s: tang.app.App) needs { std.sys.Fs, tang.mac.Mac } {
+    let now: Vec<(str, u64)> = [(d.path.clone(), d.vim.rev) for d in s.apps.editor.docs if d.is_edited() && !d.vim.is_secret && d.vim.text.len() < MOST]
+    if now == k.all { return }
+    let dir = folder(s.home)
+    for (path, rev) in now {
+        if k.all.contains((path.clone(), rev)) { continue }
+        for d in s.apps.editor.docs { if d.path == path { let _ = tang.mac.Mac.write_private(std.bytes.of_str(file(dir, path)), d.vim.text.whole()) } }
+    }
+    // Those which were saved meanwhile.
+    for (path, _) in k.all {
+        let is_open = false
+        for (p, _) in now { if p == path { is_open = true } }
+        if !is_open { let _ = try std.sys.Fs.remove(file(dir, path)) }
+    }
+    k.all = now
+}
+
+/// Two files with the same name are in different folders, so a number of the path is before it.
+priv fn file(dir: str, path: str) -> str {
+    let sum: u64 = 5381
+    for b in std.bytes.of_str(path) { sum = (sum * 33 + b.to_u64()) % 1_000_000_007 }
+    "$dir/$sum-${tang.files.last(path)}"
+}
+
+/// tang has ended as it should, `rescue` has kept the edits.
+pub fn forget(home: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(folder(home)) }
+
+/// What is still there is from a crash. It goes to the other edits, of which the next start tells.
+pub fn recover(home: str) needs { std.sys.Fs, std.sys.Clock } {
+    let dir = folder(home)
+    let all = try std.sys.Fs.list(dir)
+    if move all is .Ok(files) {
+        for f in files { let _ = try std.sys.Fs.rename("$dir/${f.name}", "${tang.editor.host.folder(home)}/${std.time.wall_ns()}-${f.name}") }
+        forget(home)
+    }
+}
+
+/// The line of Blood which says what went wrong, out of all that was printed.
+pub fn reason(text: str) -> str {
+    let last = ""
+    for l in text.split("\n") {
+        let line = l.trim()
+        if line.starts_with("blood trap") || line.starts_with("blood crash") || line.contains("panicked") { return line.clone() }
+        if !line.is_empty() && !line.starts_with("#") && !line.starts_with("backtrace") { last = line.clone() }
+    }
+    if last.is_empty() { "Nothing was printed" } else { last }
+}
+
+/// `path` is what was printed by the one which crashed.
+pub fn tell(mut s: tang.app.App, path: str) needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { _ => [] }
+    s.say("tang crashed and was started again\n${reason(std.text.from_utf8_lossy(data))}", true)
+}
+
+test "the reason of a crash is the line with the place in the code" {
+    assert reason("warning x\nblood trap: bounds_check at src/a.blood:3: index 1\nbacktrace:\n  #0 main (0x1)\n") == "blood trap: bounds_check at src/a.blood:3: index 1"
+    assert reason("killed\nbacktrace:\n  #0 main") == "killed"
+    assert reason("") == "Nothing was printed"
+    assert file("/x", "/a/n.txt") != file("/x", "/b/n.txt")
+}

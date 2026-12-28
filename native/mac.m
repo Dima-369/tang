@@ -6,6 +6,8 @@
 #include "mac.h"
 #include <copyfile.h>
 #include <errno.h>
+#include <pwd.h>
+#include <sandbox.h>
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <sys/stat.h>
@@ -152,6 +154,28 @@ int32_t fx_picture_take(uint64_t picture, uint8_t *out, uint64_t cap) {
     }
     CGImageRelease(image);
     return ok;
+}
+
+// By the sandbox of macOS, so nothing in this process gets around it. The home of the user is never open, also not when a
+// test was started with it.
+int32_t fx_lock_in(const uint8_t *home, uint64_t len) {
+    @autoreleasepool {
+        char at[PATH_MAX], real[PATH_MAX];
+        NSString *path = [[NSString alloc] initWithBytes:home length:len encoding:NSUTF8StringEncoding];
+        struct passwd *user = getpwuid(getuid());
+        if (!path || !user || !realpath(path.fileSystemRepresentation, at) || !realpath(user->pw_dir, real)) return 0;
+        NSString *open = @"";
+        if (strcmp(at, real) != 0 && strcmp(at, "/") != 0 && !strpbrk(at, "\"\\")) open = [NSString stringWithFormat:@"(subpath \"%s\")", at];
+        NSString *rules = [NSString stringWithFormat:@"(version 1)(allow default)(deny file-write*)(allow file-write* "
+                                                      "(subpath \"/private/tmp\")(subpath \"/private/var/folders\")(subpath \"/private/var/tmp\")(subpath \"/dev\")%@)", open];
+        char *why = NULL;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        int failed = sandbox_init(rules.UTF8String, 0, &why);
+        if (why) { fprintf(stderr, "tang: %s\n", why); sandbox_free_error(why); }
+#pragma clang diagnostic pop
+        return failed == 0;
+    }
 }
 
 int32_t fx_trash(const uint8_t *path, uint64_t len) {

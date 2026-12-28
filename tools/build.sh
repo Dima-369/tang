@@ -2,6 +2,8 @@
 # The running program keeps its old file, the new one only takes its place when everything compiled.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Blood stops a build when another one begins in the same folder. So the second one waits, and mostly has nothing to do then.
+if [ "${TANG_BUILDS:-}" != "$PWD" ]; then TANG_BUILDS="$PWD" exec lockf -k .build.lock tools/build.sh "$@"; fi
 blood="${BLOOD:-$HOME/.blood/bin/blood}"
 # Blood links again even when nothing changed, which takes seconds. So the state of the sources is kept in tang.stamp.
 stamp() {

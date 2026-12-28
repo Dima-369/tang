@@ -17,6 +17,10 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 - The app of the user is compiled from `~/Developer/tang` at any time (Space H R), so unfinished work belongs into a `git worktree`.
 - Try it in the real app without a window, see `src/system/script.blood`. Use another home, so the history of the user stays:
   `HOME=/some/test/home ./tang --headless-daemon --script FILE DIR`, then look at the pictures.
+  `--headless-daemon` locks itself in (`fx_lock_in`): only that home and the folders for temporary files can be written, so a wrong key trashes nothing of the user. Never weaken it.
+- `src/window/random_tests.blood` presses thousands of random keys in every app and draws after each. A new app needs a line there and some content in `filled`.
+- `text[a..b]` ends the program inside of a letter like ü. For what someone types or a server sends use `tang.cut.part`.
+- After a crash `tools/run.sh` starts tang again with `--crashed FILE`, see `src/system/crash.blood`.
 
 ## Folders
 
