@@ -1,0 +1,83 @@
+/// Light and dark. All colors in the code are those of the dark mode, here they become the ones of the light mode.
+namespace bfiles.look
+
+/// White text on a colored box, in both modes.
+pub const ON: u32 = 0xFFFFFE
+
+/// The light mode of Kotlin Explorer. What is not in the list keeps its hue and changes its lightness.
+pub fn light(c: u32) -> u32 {
+    match c {
+        0xFFFFFE | 0x000000 | 0xE5E7EB | 0x155DFC | 0xF54900 | 0xE7000B => c
+        0x262626 => 0xFFFFFF
+        0x171717 => 0xF5F5F5
+        0x18181B => 0xF3F4F6
+        0xFFFFFF | 0xD1D5DC => 0x000000
+        0x99A1AF => 0x4A5565
+        0x8D9096 => 0x6A7282
+        0x4A5565 => 0xD1D5DC
+        0x333333 => 0xE5E7EB
+        0x2E2E2E => 0xEDEDED
+        0x6B6B6B => 0xA3A3A3
+        0x4A4A4A => 0xD4D4D4
+        0x1C398E => 0xBEDBFF
+        0x364153 => 0xD1D5DC
+        0x9F2D00 => 0xFFD6A7
+        0xFE9A00 | 0x51A2FF => 0x155DFC
+        0x05DF72 => 0x00A63E
+        0x00D492 => 0x009966
+        0x00D5BE => 0x009689
+        0x00BCFF => 0x0084D1
+        0xFF6467 => 0xE7000B
+        0xFF8904 => 0xF54900
+        0xFDC700 => 0xD08700
+        0xC27AFF => 0x9810FA
+        0xA684FF => 0x7F22FE
+        0x7C86FF => 0x4F39F6
+        0xFB64B6 => 0xE60076
+        0xED6AFF => 0xC800DE
+        _ => {
+            let (r, g, b) = (c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF)
+            let sum = std.num.max(std.num.max(r, g), b) + std.num.min(std.num.min(r, g), b)
+            (255 + r - sum) << 16 | (255 + g - sum) << 8 | (255 + b - sum)
+        }
+    }
+}
+
+/// Given to all functions which draw.
+@derive(Copy, Eq, Show)
+pub struct Look { pub is_light: bool = false }
+
+/// The color for this mode, `c` is the one of the dark mode.
+pub fn Look.of(l: Look, c: u32) -> u32 { if l.is_light { light(c) } else { c } }
+
+/// How high the sun is, as its sine. Good to a minute or two for the next decades.
+priv fn height(seconds: i64, latitude: f64, longitude: f64) -> f64 {
+    let turn: f64 = 0.017453292519943295
+    // Days since the noon of 2000-01-01 in Greenwich.
+    let d = seconds.to_f64() / 86_400.0 - 10_957.5
+    let m = (357.5291 + 0.98560028 * d) * turn
+    let center = 1.9148 * std.f64.sin(m) + 0.02 * std.f64.sin(2.0 * m)
+    let l = m + (center + 180.0 + 102.9372) * turn
+    let sine = std.f64.sin(l) * 0.39779
+    let cosine = std.f64.sqrt(1.0 - sine * sine)
+    let late = 0.0053 * std.f64.sin(m) - 0.0069 * std.f64.sin(2.0 * l)
+    let hour = (d - late) * 360.0 * turn + longitude * turn
+    std.f64.sin(latitude * turn) * sine + std.f64.cos(latitude * turn) * cosine * std.f64.cos(hour)
+}
+
+/// From sunset to sunrise, `seconds` since 1970.
+pub fn is_night(seconds: i64, latitude: f64, longitude: f64) -> bool { height(seconds, latitude, longitude) < -0.01454 }
+
+/// Which mode is on, and what Space W N chose until the next sunrise or sunset.
+pub struct Mode { chosen: Option<bool> = .None, was_night: bool = false }
+
+pub fn Mode.is_light(mut m: Mode, want: str, is_night: bool) -> bool {
+    if is_night != m.was_night {
+        m.was_night = is_night
+        m.chosen = .None
+    }
+    if m.chosen is .Some(light) { return light }
+    match want { "light" => true, "dark" => false, _ => !is_night }
+}
+
+pub fn Mode.choose(mut m: Mode, light: bool) { m.chosen = .Some(light) }

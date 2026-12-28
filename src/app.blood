@@ -28,6 +28,8 @@ const SWING_NS: u64 = 100_000_000
 pub enum Wish {
     /// The window over the screen or its left half.
     Place { is_half: bool }
+    /// Light or dark, until the next sunrise or sunset.
+    SwitchLook
     List { pane: u64 }
     Trash { paths: Vec<str> }
     Rename { from: str, to: str }
@@ -294,6 +296,7 @@ pub struct App {
     pub now: u64 = 0
     /// Days since 1970 here, for the moon.
     pub today: i64 = 0
+    pub look: bfiles.look.Look = bfiles.look.Look {}
     held: Vec<str> = []
     /// The window is only over the left half of the screen.
     is_half: bool = false
@@ -540,6 +543,7 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         "b" => s.to_edge(true)
         "-" => s.dialog = .Sound
         "w w" => s.note_until = 0
+        "w n" => s.wishes.push(.SwitchLook)
         "u" => s.wishes.push(.Recent { use: .Open })
         "y" | "p" | "f" | "c" | "r" | "t c" | "t k" | "t d" | "t f" | "t j" | "t v" | "t ." | "t w" | "t o" | "t m" => s.say("SPC $keys is only in Kotlin Explorer")
         _ => s.say("SPC $keys is not bound", true)

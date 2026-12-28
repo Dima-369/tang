@@ -13,6 +13,8 @@ blood build --release -o bfiles
 Up to four panes: `2` opens the next one, right, bottom right, bottom left. The window has no frame, `4` puts it over
 the left half of the screen and back. Above the panes is a line with the sound which plays, chess, the help and the moon.
 
+It is light by day and dark from sunset to sunrise in Madrid (`[look]` in the settings), `Space W N` switches until the sun does.
+
 `R` and `S` move and copy to the directory of the other pane, `Space U` has the last used paths. Replaced files go to the trash.
 Settings are in `~/.config/bfiles/settings.toml` (`Space H S`), never in this repository. The history is beside it.
 

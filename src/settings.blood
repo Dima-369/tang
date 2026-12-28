@@ -22,6 +22,11 @@ command = "claude"   # started in a new thread
 [chess]
 engine = "/opt/homebrew/bin/stockfish"
 
+[look]
+mode = "auto"        # light by day and dark from sunset to sunrise, or always "light" or "dark"
+latitude = 40.4168   # Madrid
+longitude = -3.7038
+
 [editor]
 tab_width = 4
 
@@ -36,17 +41,29 @@ pub struct Settings {
     pub agents: Agents = Agents {}
     pub engine: str = "/opt/homebrew/bin/stockfish"
     pub tab_width: u64 = 4
+    /// "auto", "light" or "dark".
+    pub mode: str = "auto"
+    pub latitude: f64 = 40.4168
+    pub longitude: f64 = -3.7038
 }
 
 pub fn path(home: str) -> str { "${bfiles.store.dir(home)}/settings.toml" }
 
 priv fn text(t: Option<toml.Value>, key: str, other: str) -> str { if t is .Some(v) { v.get_str(key) ?? other.clone() } else { other.clone() } }
 
+/// Also without a decimal point.
+priv fn number(t: Option<toml.Value>, key: str, other: f64) -> f64 {
+    let .Some(v) = t else { return other }
+    if v.get_float(key) is .Some(x) { return x }
+    if v.get_int(key) is .Some(n) { n.to_f64() } else { other }
+}
+
 /// The error says where the file is wrong.
 pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     let doc = toml.parse(source)?
     let email = doc.get_table("email")
     let agents = doc.get_table("agents")
+    let look = doc.get_table("look")
     let projects: Vec<str> = []
     if agents is .Some(a) {
         for p in a.get_array("projects") ?? [] {
@@ -58,6 +75,9 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
         email: Email { address: text(email, "address", ""), password: text(email, "password", ""), imap: text(email, "imap", ""), smtp: text(email, "smtp", "") }
         agents: Agents { projects, command: text(agents, "command", "claude") }
         engine: text(doc.get_table("chess"), "engine", "/opt/homebrew/bin/stockfish")
+        mode: text(look, "mode", "auto")
+        latitude: number(look, "latitude", 40.4168)
+        longitude: number(look, "longitude", -3.7038)
         tab_width: std.num.min(std.num.max(width, 1), 16).to_u64()
     }
 }

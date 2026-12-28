@@ -62,20 +62,39 @@ pub fn corner_of(name: str) -> str {
     }
 }
 
+priv const DIGITS: str = "0123456789ABCDEF"
+
+priv fn number(hex: str) -> u32 {
+    let n: u32 = 0
+    for i in 0..hex.len() { n = n * 16 + (std.text.find(DIGITS, hex[i..i + 1]) catch { _ => 0 }).to_u32() }
+    n
+}
+
+priv fn hex(n: u32) -> str {
+    let out = ""
+    for i in 0..6 {
+        let at = (n >> (20 - 4 * i.to_u32()) & 15).to_u64()
+        out.push(DIGITS[at..at + 1])
+    }
+    out
+}
+
 /// The whole drawing of a key.
-pub fn svg(key: str) -> str {
+pub fn svg(key: str, is_light: bool) -> str {
     let at = std.text.rfind(key, " ") catch { _ => return "" }
     let name = key[0..at]
-    let color = key[at + 1..key.len()]
+    let color = key[at + 1..key.len()].clone()
+    let back = if is_light { "fff" } else { "262626" }
+    if is_light && name != "mark" { color = hex(bfiles.look.light(number(color))) }
     let head = "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'"
     if name == "folder" { return "$head fill='#$color'><path d='M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z'/></svg>" }
     if name == "mark" { return "$head><circle cx='12' cy='12' r='12' fill='#$color'/><circle cx='12' cy='12' r='10.2' fill='#fff'/><path d='m7 12.5 3.5 3.5 6.5-7.5' fill='none' stroke='#000' stroke-width='2'/></svg>" }
     // The dark parts have the color of the window.
-    if name == "help" { return "$head fill='none'><circle cx='12' cy='12' r='10.5' fill='#$color'/><path d='M8.6,8.6a3.5,3.5 0 0 1 6.8,1.1c0,2.3 -3.4,2.9 -3.4,4.6' stroke='#262626' stroke-width='2.2' stroke-linecap='round'/><circle cx='12' cy='17.4' r='1.35' fill='#262626'/></svg>" }
+    if name == "help" { return "$head fill='none'><circle cx='12' cy='12' r='10.5' fill='#$color'/><path d='M8.6,8.6a3.5,3.5 0 0 1 6.8,1.1c0,2.3 -3.4,2.9 -3.4,4.6' stroke='#$back' stroke-width='2.2' stroke-linecap='round'/><circle cx='12' cy='17.4' r='1.35' fill='#$back'/></svg>" }
     // The knight of the chess pieces by Colin M.L. Burnett (BSD License).
-    if name == "knight" { return "<svg xmlns='http://www.w3.org/2000/svg' width='34' height='34' viewBox='5 6 34 34'><g fill='#$color' stroke='#$color' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21'/><path d='M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.04-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-1-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-2 2.5-3c1 0 1 3 1 3'/></g><g fill='#262626'><circle cx='9' cy='25.5' r='1.2'/><circle cx='14.5' cy='15.5' r='1.6'/><path d='m24.55 10.4-.45 1.45.5.15c3.15 1 5.65 2.49 7.9 6.75S35.75 29.06 35.25 39l-.05.5h2.25l.05-.5c.5-10.06-.88-16.85-3.25-21.34s-5.79-6.64-9.19-7.16z'/></g></svg>" }
+    if name == "knight" { return "<svg xmlns='http://www.w3.org/2000/svg' width='34' height='34' viewBox='5 6 34 34'><g fill='#$color' stroke='#$color' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21'/><path d='M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.04-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-1-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-2 2.5-3c1 0 1 3 1 3'/></g><g fill='#$back'><circle cx='9' cy='25.5' r='1.2'/><circle cx='14.5' cy='15.5' r='1.6'/><path d='m24.55 10.4-.45 1.45.5.15c3.15 1 5.65 2.49 7.9 6.75S35.75 29.06 35.25 39l-.05.5h2.25l.05-.5c.5-10.06-.88-16.85-3.25-21.34s-5.79-6.64-9.19-7.16z'/></g></svg>" }
     // The kind in the corner of a picture, on the color of the window.
-    if name == "corner-doc" { return "$head fill='none' stroke='#$color' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='-1' y='-1' width='26' height='26' fill='#262626' stroke='none'/><g transform='translate(2 2) scale(.84)'>${shape("file-text")}</g></svg>" }
-    if name == "corner-video" { return "$head fill='none' stroke='#$color' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='-1' y='-1' width='26' height='26' fill='#262626' stroke='none'/><g transform='translate(2 2) scale(.84)'>${shape("file-video")}</g></svg>" }
+    if name == "corner-doc" { return "$head fill='none' stroke='#$color' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='-1' y='-1' width='26' height='26' fill='#$back' stroke='none'/><g transform='translate(2 2) scale(.84)'>${shape("file-text")}</g></svg>" }
+    if name == "corner-video" { return "$head fill='none' stroke='#$color' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='-1' y='-1' width='26' height='26' fill='#$back' stroke='none'/><g transform='translate(2 2) scale(.84)'>${shape("file-video")}</g></svg>" }
     "$head fill='none' stroke='#$color' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>${shape(name)}</svg>"
 }

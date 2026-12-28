@@ -470,7 +470,7 @@ priv fn plan_cover(mut d: bfiles.paint.Desk, mut b: Busy, photos: std.sync.Chann
 priv fn need_icon(mut d: bfiles.paint.Desk, mut sh: ui.Window, key: str) needs { ui.WindowHost, bfiles.mac.Pictures } {
     if d.icons.get_cloned_str(key) is .Some(_) { return }
     let is_big = key.starts_with("big ")
-    let made = bfiles.mac.svg(bfiles.icons.svg(if is_big { key[4..key.len()].clone() } else { key.clone() }), if is_big { 72 } else { 48 })
+    let made = bfiles.mac.svg(bfiles.icons.svg(if is_big { key[4..key.len()].clone() } else { key.clone() }, d.app.look.is_light), if is_big { 72 } else { 48 })
     let id = if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }
     d.icons.insert(key.clone(), id)
 }
@@ -661,6 +661,7 @@ priv fn fulfil(mut d: bfiles.paint.Desk, mut shells: Vec<ui.terminal.LocalSessio
         for wish in now {
             match wish {
                 .List { pane } => list(mut d.app, pane)
+                .SwitchLook => d.mode.choose(!d.app.look.is_light)
                 .Place { is_half } => bfiles.mac.Mac.place_window(if is_half { 1 } else { 0 })
                 .Trash { paths } => {
                     let failed: u64 = 0
@@ -849,6 +850,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
                 source.error = ""
             }
         }
+        changed = follow_sun(mut d, mut sh, settings) || changed
         changed = serve(mut d, settings) || changed
         // Not after every key.
         if d.app.is_dirty && now - kept_at > KEEP_NS {
@@ -934,6 +936,20 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
     std.sync.Channel.release(move e)
     std.sync.Channel.release(move done)
     0
+}
+
+/// True when the mode has changed.
+priv fn follow_sun(mut d: bfiles.paint.Desk, mut sh: ui.Window, settings: bfiles.settings.Settings) -> bool needs { std.sys.Clock, ui.WindowHost } {
+    let is_night = bfiles.look.is_night(std.time.wall_ns() / 1_000_000_000, settings.latitude, settings.longitude)
+    let is_light = d.mode.is_light(settings.mode, is_night)
+    if is_light == d.app.look.is_light { return false }
+    d.app.look.is_light = is_light
+    let _ = sh.set_theme(if is_light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
+    d.term.set_theme(if is_light { ui.terminal.ThemeKind.Light } else { ui.terminal.ThemeKind.Dark })
+    // They are drawn again in the other colors.
+    for (_, image) in d.icons.entries() { sh.release_image(image) }
+    d.icons.clear()
+    true
 }
 
 /// What the apps need from the system, in every round. It must never wait. True when something has to be drawn.

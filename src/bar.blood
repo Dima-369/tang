@@ -67,21 +67,21 @@ pub fn keys(p: bfiles.sound.Player) -> Vec<str> {
 }
 
 /// The part below the icons.
-pub fn draw(mut v: ui.View<bfiles.app.Msg>, s: bfiles.app.App) {
-    bfiles.paint.fill(mut v, ui.Rect.new(0.0, H - 1.0, s.w, 1.0), bfiles.paint.RIM)
+pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.app.App) {
+    bfiles.paint.fill(mut v, look, ui.Rect.new(0.0, H - 1.0, s.w, 1.0), bfiles.paint.RIM)
     let x: f32 = 8.0
     for (_, side) in sound_icons(s.sound) { x += side + 6.0 }
     if !s.sound.path.is_empty() {
         let name = bfiles.files.last(s.sound.path)
         let end = std.text.rfind(name, ".") catch { _ => name.len() }
         let text = "${short(name[0..end].clone(), 45)}   ${bfiles.sound.clock(s.sound.at)} / ${bfiles.sound.clock(s.sound.all)}"
-        bfiles.paint.write(mut v, text, ui.Rect.new(x, 6.0, std.f32.max(s.w * 0.6 - x, 1.0), 18.0), if s.sound.state == .Playing { FUCHSIA } else { bfiles.paint.DIM })
+        bfiles.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, std.f32.max(s.w * 0.6 - x, 1.0), 18.0), if s.sound.state == .Playing { FUCHSIA } else { bfiles.paint.DIM })
     }
     let at = place(.Moon, s.w)
-    bfiles.paint.write(mut v, moon(s.today), ui.Rect.new(at.x, 6.0, at.w + 6.0, 18.0), bfiles.paint.WHITE)
+    bfiles.paint.write(mut v, look, moon(s.today), ui.Rect.new(at.x, 6.0, at.w + 6.0, 18.0), bfiles.paint.WHITE)
 }
 
-pub fn draw_icons(mut v: ui.View<bfiles.app.Msg>, d: bfiles.paint.Desk) {
+pub fn draw_icons(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: bfiles.paint.Desk) {
     let clip = ui.Rect.new(0.0, 0.0, d.app.w, H)
     let x: f32 = 8.0
     for (key, side) in sound_icons(d.app.sound) {
