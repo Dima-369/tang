@@ -1,0 +1,91 @@
+namespace bfiles.chess_reasons_tests
+
+priv fn game(moves: str) -> bfiles.chess_game.Game { bfiles.chess_game.Game.of("", moves) ?? bfiles.chess_game.Game.new() }
+priv fn line(text: str) -> Vec<bfiles.chess_rules.Move> {
+    let out: Vec<bfiles.chess_rules.Move> = []
+    for w in text.split(" ") { if bfiles.chess_rules.move_of(w) is .Some(m) { out.push(m) } }
+    out
+}
+priv fn why(b: bfiles.chess_rules.Board, moves: str, cp: i32, white: bool = true) -> str { bfiles.chess_reasons.reason(b, line(moves).view_of(), .Pawns { cp }, white) ?? "" }
+priv fn mate(b: bfiles.chess_rules.Board, moves: str, n: i32, white: bool = true) -> str { bfiles.chess_reasons.reason(b, line(moves).view_of(), .Mate { n }, white) ?? "" }
+priv fn of(fen: str) -> bfiles.chess_rules.Board { bfiles.chess_rules.Board.of(fen) ?? bfiles.chess_rules.Board.start() }
+
+const BEFORE_CASTLING: str = "e2e4 e7e5 g1f3 b8c6 f1b5 g8f6 d2d3 a7a6 b5c6 d7c6 f3e5 f8d6 e5c4 e8g8 c4d6 d8d6"
+
+test "a taken knight is won, but not when the score does not see it" {
+    let b = game("e2e4 b8c6 d2d4 c6d4").board()
+    assert why(b, "d1d4", 300) == "wins the knight on d4"
+    assert why(b, "d1d4", 300, false) == "loses the knight on d4"
+    assert why(b, "d1d4", -100) == ""
+    // A knight lost while a rook ahead is still lost.
+    assert why(of("4k3/8/8/3q4/3N4/8/8/R3K2R b - - 0 1"), "d5d4", 100) == "loses the knight on d4"
+}
+
+test "an exchange of pawns is not worth a word, two pawns are material" {
+    let b = game("e2e4 d7d5").board()
+    assert why(b, "e4d5 d8d5", 0) == ""
+    assert why(b, "e4d5 e7e6 d5e6 g7g6", 200) == "wins material (+2)"
+    assert why(b, "e4e6", 0) == ""
+}
+
+test "a mate is named from both sides" {
+    let b = game("e2e4 e7e5 f1c4 b8c6 d1h5 g8f6").board()
+    assert mate(b, "h5f7", 1) == "leads to mate in 1"
+    assert mate(b, "h5f7", 1, false) == "allows mate in 1"
+    assert mate(of("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1"), "a1a8", 1) == "leads to a back-rank mate in 1"
+    assert mate(of("6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1"), "g5f7", 1) == "leads to a smothered mate in 1"
+    assert mate(game("f2f3 e7e5 g2g4").board(), "d8h4", -1, false) == "leads to mate in 1"
+}
+
+test "promotions and draws" {
+    let pawn = of("8/4P3/8/8/8/8/k7/4K3 w - - 0 1")
+    assert why(pawn, "e7e8q", 900) == "promotes to a queen"
+    assert why(pawn, "e7e8n", 300) == "promotes to a knight"
+    let stale = of("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1")
+    assert why(stale, "g6h6", 0) == "leads to a draw"
+    assert why(stale, "g6h6", 500) == ""
+    assert why(of("8/8/4P3/8/8/k7/8/6K1 w - - 0 1"), "e6e7", 800) == "threatens to promote"
+    // The black king guards e8.
+    assert !bfiles.chess_reasons.threatens_to_promote(of("3k4/8/4P3/8/8/8/8/6K1 w - - 0 1"), line("e6e7").view_of())
+}
+
+test "castling into Ng4 and Qxh2 allows a threat of mate" {
+    let b = game("$BEFORE_CASTLING e1g1").board()
+    assert why(b, "f6g4 g2g3 f7f5", 67) == "allows a threat of mate"
+    assert why(b, "f6g4 g2g3 f7f5", 67, false) == "threatens mate"
+    assert why(game("e2e4 e7e5").board(), "d1h5", 0) == ""
+}
+
+test "the tactics have their names" {
+    let fork = of("r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1")
+    assert why(fork, "b5c7 e8d7 c7a8", 500) == "wins the rook on a8 with a fork"
+    assert why(fork, "b5c7 e8d7 c7a8", 500, false) == "loses the rook on a8 to a fork"
+    assert why(of("4k2q/2P5/8/8/8/8/8/3RK3 w - - 0 1"), "d1d8 e8e7 d8h8", 900) == "wins the queen on h8 with a skewer"
+    assert why(of("4q1k1/8/2n5/3P4/8/8/8/5BK1 w - - 0 1"), "f1b5 g8f7 d5c6", 300) == "wins the knight on c6 with a pin"
+    assert why(of("4k3/8/8/4n3/8/8/8/4QK2 w - - 0 1"), "e1e5", 1200) == "wins the knight on e5 with check"
+    assert why(of("4k2r/p7/8/8/3N4/8/1B6/4K3 w - - 0 1"), "d4b5 a7a6 b2h8", 500) == "wins the rook on h8 with a discovered attack"
+}
+
+test "a fork on a later move is named" {
+    assert why(of("r3k3/7p/8/1N6/8/8/7P/4K3 w - - 0 1"), "h2h3 h7h6 b5c7 e8d7 c7a8", 500) == "wins the rook on a8 with a fork"
+    assert why(of("4k3/2r5/8/8/1N6/8/8/3QK3 w - - 0 1"), "d1a4 e8e7 b4d5 e7e6 d5c7", 1200) == "wins the rook on c7 with a fork"
+}
+
+test "the lost knight is named, not the one which is traded later" {
+    let b = of("r1bqr1k1/ppp2pp1/5n1p/3pn3/3P4/2PB1N2/PP3PPP/RN1Q1RK1 w - - 0 12")
+    assert why(b, "d4e5 f6e4 b1d2 c8g4 d3e4 d5e4 d2e4 d8d1 f1d1 g4f3 g2f3 e8e5", 672, false) == "loses the knight on e5"
+}
+
+test "the rook of a castling is no discovered attack" {
+    for t in bfiles.chess_reasons.tactics_of(of("4k3/8/8/5n2/8/8/8/4K2R w K - 0 1"), line("e1g1")[0]) { assert t.kind != .Discovered }
+}
+
+test "the better move stops the answer, unless it only takes the piece which moved" {
+    let g = game("$BEFORE_CASTLING e1g1")
+    let before = bfiles.chess_game.Eval { score: .Pawns { cp: 300 }, line: line("b1c3 c8e6") }
+    let c = bfiles.chess_reasons.comment_of(g, g.len(), before, bfiles.chess_game.Eval { score: .Pawns { cp: 67 }, line: line("f6g4 g2g3 f7f5") })
+    assert c.played == "allows a threat of mate" && c.stops == "Ng4" && c.better_line[0] == "Nc3"
+    let taken = game("e2e4 e7e5 b1c3 c7c6 c3d5")
+    let d = bfiles.chess_reasons.comment_of(taken, 5, bfiles.chess_game.Eval { score: .Pawns { cp: 0 }, line: line("g1f3 b8d7") }, bfiles.chess_game.Eval { score: .Pawns { cp: -300 }, line: line("c6d5 g1f3") })
+    assert d.played == "loses the knight on d5" && d.stops == ""
+}
