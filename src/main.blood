@@ -350,7 +350,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         }
         if live.serve(d.app.home, now) is .Some(error) { d.app.say(error, true) }
         let settings = live.now
-        if d.app.sites != settings.sites { d.app.sites = settings.sites.clone() }
+        if d.app.apps.sites.sites != settings.sites { d.app.apps.sites.sites = settings.sites.clone(); changed = true }
         d.app.sites_line = settings.sites_line
         // Nobody wants the icons of a test in his menu bar.
         if !start.is_test { changed = tray.serve(mut d.app, settings.has_menu_bar) || changed }
@@ -442,18 +442,22 @@ priv fn serve(mut d: tang.paint.Desk, settings: tang.settings.Settings, mut sh: 
     changed || has_mail
 }
 
-/// The page is in the pane with the keys, else in the first one with the browser.
+/// A page is in the pane with the keys, else in the first one with its app.
 priv fn serve_browser(mut s: tang.app.App, mut web: tang.browser.Pages, mut sh: ui.Window, now: u64) -> bool needs { tang.browser.Web, ui.WindowHost, std.sys.Fs, std.sys.Clock, tang.mac.Mac, tang.mac.Pictures } {
-    let all = areas_of(s, .Browser)
-    let area: Option<ui.Rect> = .None
-    if s.program() == .Browser { area = .Some(s.app_area(s.active)) } else if !all.is_empty() { area = .Some(all[0]) }
     let asks: Vec<tang.frame.Ask> = []
     let home = s.home.clone()
-    let at = tang.browser.Where { area, is_covered: s.is_covered(), notes: s.notes_area(), is_dark: !s.look.is_light }
-    let (changed, clicked) = web.serve(mut s.apps.browser, mut sh, home, at, now, mut asks)
+    let at = tang.browser.Where { area: area_of(s, .Browser), sites: area_of(s, .Sites), picks_site: s.top.dialog is .Sites, is_covered: s.is_covered(), notes: s.notes_area(), is_dark: !s.look.is_light }
+    let (changed, clicked) = web.serve(mut s.apps.browser, mut s.apps.sites, mut sh, home, at, now, mut asks)
     for ask in asks { s.do_ask(ask) }
-    if clicked && s.program() != .Browser { s.show_app(.Browser) }
+    let to: tang.app.Program = if clicked == .Sites { .Sites } else { .Browser }
+    if clicked != .Nothing && s.program() != to { s.show_app(to) }
     changed
+}
+
+priv fn area_of(s: tang.app.App, p: tang.app.Program) -> Option<ui.Rect> {
+    if s.program() == p { return .Some(s.app_area(s.active)) }
+    let all = areas_of(s, p)
+    if all.is_empty() { .None } else { .Some(all[0]) }
 }
 
 /// The panes which show an app.

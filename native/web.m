@@ -73,6 +73,14 @@ static NSString *text_of(const uint8_t *p, uint64_t len) { return [[NSString all
         push(FX_WEB_COMMAND, self.tab, 0, 0, key);
         return YES;
     }
+    if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagOption) && key.length == 1) {
+        NSDictionary *arrows = @{ @(NSUpArrowFunctionKey) : @"⌥ ↑", @(NSDownArrowFunctionKey) : @"⌥ ↓", @(NSLeftArrowFunctionKey) : @"⌥ ←", @(NSRightArrowFunctionKey) : @"⌥ →" };
+        NSString *arrow = arrows[@([key characterAtIndex:0])];
+        if (arrow) {
+            push(FX_WEB_COMMAND, self.tab, 0, 0, arrow);
+            return YES;
+        }
+    }
     // There is no menu with them.
     if (mods == NSEventModifierFlagCommand && key.length == 1) {
         SEL does = [key isEqualToString:@"c"] ? @selector(copy:) : [key isEqualToString:@"v"] ? @selector(paste:) : [key isEqualToString:@"x"] ? @selector(cut:)
@@ -279,10 +287,14 @@ void fx_web_go(uint32_t tab, int32_t where) {
 void fx_web_show(uint32_t tab, float x, float y, float width, float height) {
     NSView *root = window.contentView;
     NSRect frame = NSMakeRect(x, root.isFlipped ? y : root.bounds.size.height - y - height, width, height);
+    FxWeb *w = tabs[@(tab)];
+    if (!NSEqualRects(w.frame, frame)) w.frame = frame;
+    if (w.hidden) w.hidden = NO;
+}
+
+void fx_web_hide_others(uint32_t one, uint32_t other) {
     for (FxWeb *w in tabs.objectEnumerator) {
-        BOOL hides = w.tab != tab;
-        if (!hides && !NSEqualRects(w.frame, frame)) w.frame = frame;
-        if (w.hidden != hides) w.hidden = hides;
+        if (w.tab != one && w.tab != other && !w.hidden) w.hidden = YES;
     }
 }
 

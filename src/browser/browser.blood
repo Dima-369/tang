@@ -1,4 +1,5 @@
 /// The browser app: tabs, keys and dialogs like in Kotlin Explorer. Pure, `run.blood` has the pages of WebKit.
+/// The web sites of Space F are a second `State`, `site_app.blood` has what is different there.
 namespace tang.browser
 
 pub const SIDE_W: f32 = 230.0
@@ -35,6 +36,9 @@ pub struct Tab {
     pub has_page: bool = false
     /// The last address which is in the history.
     pub noted: str = ""
+    /// The address of its site, and when it was shown last. Only for Space F.
+    pub home: str = ""
+    pub left_at: u64 = 0
 }
 
 pub fn Tab.label(t: Tab) -> str {
@@ -57,6 +61,8 @@ pub enum What { Nothing, Hints, Pick, Count, Save, Selected, Icon }
 @derive(Eq)
 pub enum Wish {
     Load { url: str }
+    /// In a page which is not shown any more.
+    Behind { view: u32, js: str }
     Go { to: i32 }
     Script { js: str, what: What }
     Keyboard { on: bool }
@@ -73,7 +79,7 @@ pub struct Seen { url: str, title: str, @std.Json(default: true) count: u64 }
 @derive(std.Json)
 pub struct Kept { url: str, @std.Json(default: true) title: str, @std.Json(default: true) name: str, @std.Json(default: true) login: str }
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct Zoom { host: str, percent: u32 }
 
 /// The file. What was visited is private, so only the user can read it.
@@ -115,9 +121,19 @@ pub struct State {
     /// The tab below the mouse, it has an x to close it.
     pub over: Option<u64> = .None
     last: u64 = 0
+    /// It shows the web sites of Space F: each has one tab, and the list of all sites is at the left.
+    pub is_sites: bool = false
+    pub sites: Vec<tang.browser.sites.Site> = []
+    /// The name and the login of the site which is shown or was shown last.
+    pub shown: str = ""
+    pub shown_login: str = ""
+    pub tiles: Vec<ui.ImageId> = []
+    /// Some pane had it in the last round.
+    pub is_seen: bool = false
 }
 
 pub fn State.new() -> State { State {} }
+pub fn State.of_sites() -> State { State { is_sites: true } }
 
 pub fn State.tab(s: State) -> Option<Tab> { if s.at < s.tabs.len() { .Some(s.tabs[s.at].clone()) } else { .None } }
 pub fn State.index(s: State, view: u32) -> Option<u64> { for i in 0..s.tabs.len() { if s.tabs[i].view == view && view != 0 { return .Some(i) } }; .None }
@@ -126,10 +142,11 @@ pub struct Places { pub side: ui.Rect, pub address: ui.Rect, pub page: ui.Rect }
 
 pub fn State.places(s: State, area: ui.Rect) -> Places {
     // Without room for both the page is more important.
-    let w = if s.hides_tabs || area.w < 480.0 { 0.0f32 } else { SIDE_W }
+    let w = if s.hides_tabs || area.w < 480.0 { 0.0f32 } else if s.is_sites { SITES_W } else { SIDE_W }
+    let h = if s.is_sites { 0.0f32 } else { ADDRESS_H }
     Places {
-        side: ui.Rect.new(area.x, area.y, w, area.h), address: ui.Rect.new(area.x + w, area.y, area.w - w, ADDRESS_H)
-        page: ui.Rect.new(area.x + w, area.y + ADDRESS_H, area.w - w, std.f32.max(area.h - ADDRESS_H, 1.0))
+        side: ui.Rect.new(area.x, area.y, w, area.h), address: ui.Rect.new(area.x + w, area.y, area.w - w, h)
+        page: ui.Rect.new(area.x + w, area.y + h, area.w - w, std.f32.max(area.h - h, 1.0))
     }
 }
 
@@ -174,18 +191,11 @@ pub fn State.open(mut s: State, url: str, is_behind: bool = false, login: str = 
 
 fn State.login(s: State) -> str { if s.tab() is .Some(t) { t.login.clone() } else { "" } }
 
-/// Shows the tab of this site, or a new one with its name. A tab can not change its login, so one with another is replaced.
-pub fn State.open_site(mut s: State, name: str, url: str, login: str) {
-    s.dialog = .Nothing
-    for k in 0..s.tabs.len() { if s.tabs[k].name == name && s.tabs[k].login == login { s.pick(k); return } }
-    for k in 0..s.tabs.len() { if s.tabs[k].name == name { s.close_tab(k); break } }
-    s.open(url, false, login)
-    s.tabs[s.at].name = name.clone()
-}
-
 fn State.pick(mut s: State, k: u64) {
     if s.mode == .Insert { s.wishes.push(.Keyboard { on: false }) }
-    if s.mode == .Hints { s.wishes.push(.Script { js: "tang.clear()", what: .Nothing }) }
+    if k != s.at { if s.tab() is .Some(t) {
+        if s.is_sites { s.wishes.push(.Behind { view: t.view, js: REST }) } else if s.mode == .Hints { s.wishes.push(.Behind { view: t.view, js: "tang.clear()" }) }
+    } }
     s.page_goes()
     s.at = k
     s.is_dirty = true
@@ -195,7 +205,7 @@ fn State.close_tab(mut s: State, k: u64) {
     if k >= s.tabs.len() { return }
     let t = s.tabs[k].clone()
     if k == s.at { if s.mode == .Insert { s.wishes.push(.Keyboard { on: false }) }; s.page_goes() }
-    if !t.url.is_empty() { s.closed.push(Kept { url: t.url.clone(), title: t.title.clone(), name: t.name.clone(), login: t.login.clone() }) }
+    if !t.url.is_empty() && !s.is_sites { s.closed.push(Kept { url: t.url.clone(), title: t.title.clone(), name: t.name.clone(), login: t.login.clone() }) }
     if s.closed.len() > MOST_CLOSED { let _ = try s.closed.remove(0) }
     s.wishes.push(.Close { view: t.view, icon: t.icon })
     let _ = try s.tabs.remove(k)
@@ -241,16 +251,18 @@ pub fn State.resume(mut s: State, m: Memory) {
 
 @derive(Copy, Eq)
 pub enum Does {
-    Address, NewTab, Close, Reopen, Next, Before, Name, AddSite, Sidebar, Inspect, Back, Forward, Reload, Hints, Insert, Copy, Outside, Dark, Save, CopyText, Find, Areas, Out, In, Plain, Up, Down, More, Less, Top, Bottom
+    Sites, EditSites, Address, NewTab, Close, Reopen, Next, Before, Name, AddSite, Sidebar, Inspect, Back, Forward, Reload, Hints, Insert, Copy, Outside, Dark, Save, CopyText, Find, Areas, Out, In, Plain, Up, Down, More, Less, Top, Bottom
 }
 
-const TABS: [tang.keys.Key<Does>; 11] = [
+const TABS: [tang.keys.Key<Does>; 13] = [
     tang.keys.Key { on: "l", text: "Go to an address or Google it, in this tab", does: .Address },
     tang.keys.Key { on: "o", text: "Go to an address or Google it, in a new tab", does: .NewTab },
     tang.keys.Key { on: "x", text: "Close tab", does: .Close },
     tang.keys.Key { on: "X", text: "Reopen the last closed tab", does: .Reopen, also: "F" },
-    tang.keys.Key { on: "n", text: "Next tab", does: .Next, also: "⌘ ⌥ →" },
-    tang.keys.Key { on: "h", text: "Previous tab", does: .Before, also: "⌘ ⌥ ←" },
+    tang.keys.Key { on: "n", text: "Next tab, also ⌘ ⌥ and ↓ or ←", does: .Next, also: "⌘ ⌥ ↓" },
+    tang.keys.Key { on: "⌘ ⌥ ←", text: "", does: .Next },
+    tang.keys.Key { on: "h", text: "Previous tab, also ⌘ ⌥ and ↑ or →", does: .Before, also: "⌘ ⌥ ↑" },
+    tang.keys.Key { on: "⌘ ⌥ →", text: "", does: .Before },
     tang.keys.Key { on: "a", text: "Name the tab, empty for the title of the page", does: .Name },
     tang.keys.Key { on: "A", text: "Add the page to the web sites of Space F", does: .AddSite },
     tang.keys.Key { on: "⌘ s", text: "Hide or show the tabs on the left", does: .Sidebar },
@@ -285,14 +297,14 @@ const PAGE: [tang.keys.Key<Does>; 22] = [
 
 pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Browser: Tabs", TABS), tang.keys.group("Browser: Page", PAGE)] }
 
-fn does_of(key: ui.KeyIn, mods: ui.Mods) -> Option<Does> {
-    if tang.app.find_key(TABS, key, mods) is .Some(x) { return .Some(x) }
+fn State.does_of(s: State, key: ui.KeyIn, mods: ui.Mods) -> Option<Does> {
+    if (if s.is_sites { tang.app.find_key(SITES, key, mods) } else { tang.app.find_key(TABS, key, mods) }) is .Some(x) { return .Some(x) }
     tang.app.find_key(PAGE, key, mods)
 }
 
 /// Cmd F and Cmd S are for the page while the app has the keys. Cmd - stays the one for the other pane.
-pub fn State.takes_key(_s: State, ev: ui.InputEvent) -> bool {
-    if ev.kind is .Key { key, .. } { ev.mods.cmd && tang.app.letter_of(key) != "-" && !(does_of(key, ev.mods) is .None) } else { false }
+pub fn State.takes_key(s: State, ev: ui.InputEvent) -> bool {
+    if ev.kind is .Key { key, .. } { ev.mods.cmd && tang.app.letter_of(key) != "-" && !(s.does_of(key, ev.mods) is .None) } else { false }
 }
 /// Letters are typed, or are the ones of a hint.
 pub fn State.takes_text(s: State) -> bool { !(s.dialog is .Nothing) || s.mode != .Normal }
@@ -306,8 +318,17 @@ fn State.offer(mut s: State) {
     s.list = tang.pick.List.of([tang.pick.Row { text: if e.title.is_empty() { tang.browser.address.short(e.url) } else { e.title.clone() }, detail: tang.bar.cut(tang.browser.address.short(e.url), 60), value: e.url.clone() } for e in all])
 }
 
+fn State.named(s: State, on: str) -> Option<Does> {
+    if (if s.is_sites { tang.keys.find(SITES, on) } else { tang.keys.find(TABS, on) }) is .Some(x) { return .Some(x) }
+    tang.keys.find(PAGE, on)
+}
+
 fn State.run(mut s: State, does: Does) -> Vec<tang.frame.Ask> {
     match does {
+        .Sites => return [.PickSite]
+        .EditSites => return [.EditSites]
+        .Next if s.is_sites => return s.step(true)
+        .Before if s.is_sites => return s.step(false)
         .Address => { s.dialog = .Address { in_new: s.tabs.is_empty() }; s.line = tang.app.Line {}; s.offer(); return [] }
         .NewTab => { s.dialog = .Address { in_new: true }; s.line = tang.app.Line {}; s.offer(); return [] }
         .Reopen => {
@@ -359,7 +380,7 @@ fn State.run(mut s: State, does: Does) -> Vec<tang.frame.Ask> {
         .Down => s.hold("t", SPEED)
         .Less => s.hold("v", -FAST)
         .More => s.hold("m", FAST)
-        .Address | .NewTab | .Reopen | .Sidebar => {}
+        .Address | .NewTab | .Reopen | .Sidebar | .Sites | .EditSites => {}
     }
     []
 }
@@ -407,7 +428,7 @@ pub fn State.answered(mut s: State, what: What, text: str) -> Vec<tang.frame.Ask
             "edit" => s.insert()
             _ => {
                 s.mode = .Normal
-                if text.starts_with("tab ") { s.open(text[4..text.len()].clone(), true, s.login()) }
+                if text.starts_with("tab ") { let url = text[4..text.len()].clone(); if s.is_sites { s.wishes.push(.Load { url }) } else { s.open(url, true, s.login()) } }
             }
         }
         .Count => s.found = .Some(std.num.parse_u64(text) ?? 0)
@@ -453,8 +474,9 @@ fn State.take(mut s: State, as_typed: bool) {
 
 fn State.tab_at(s: State, side: ui.Rect, x: f32, y: f32) -> Option<u64> {
     if s.covers() || !tang.app.inside(side, x, y) { return .None }
-    let at = (y - side.y - EDGE + s.scroll) / (ROW_H + 2.0)
-    if at < 0.0 || at.to_u64() >= s.tabs.len() { .None } else { .Some(at.to_u64()) }
+    let to = y - side.y + s.scroll
+    for k in 0..s.rows() { if to >= s.row_y(k) - 1.0 && to < s.row_y(k) + s.row_h() + 1.0 { return .Some(k) } }
+    .None
 }
 
 pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
@@ -473,16 +495,14 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             let out: Vec<tang.frame.Ask> = []
             for c in text.chars() {
                 let ch = tang.app.letter_of(.Char { ch: c })
-                let does = tang.keys.find(TABS, ch)
-                if does is .None { does = tang.keys.find(PAGE, ch) }
-                if does is .Some(x) { out.append_move(s.run(x)) }
+                if s.named(ch) is .Some(x) { out.append_move(s.run(x)) }
             }
             return out
         }
         .Key { key, .. } => {
             if !(s.dialog is .Nothing) && !(s.dialog is .Find && ev.mods.cmd) { s.dialog_key(key, ev.mods); return [] }
             if s.mode != .Normal { if key is .Escape { s.leave() }; return [] }
-            if does_of(key, ev.mods) is .Some(does) { return s.run(does) }
+            if s.does_of(key, ev.mods) is .Some(does) { return s.run(does) }
         }
         .KeyUp { key } => {
             let name = match key { .Up => "c", .Down => "t", _ => std.text.lower(tang.app.letter_of(key)) }
@@ -490,14 +510,14 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
         }
         .Move => s.over = s.tab_at(at.side, ev.x, ev.y)
         .Blur => { s.over = .None; s.let_go(); s.leave() }
-        .Wheel { dy, .. } => if s.covers() { s.list.wheel(dy) } else if tang.app.inside(at.side, ev.x, ev.y) { s.goal = std.f32.clamp(s.goal + dy, 0.0, std.f32.max(s.tabs.len().to_f32() * (ROW_H + 2.0) + 2.0 * EDGE - at.side.h, 0.0)); s.scroll = s.goal }
+        .Wheel { dy, .. } => if s.covers() { s.list.wheel(dy) } else if tang.app.inside(at.side, ev.x, ev.y) { s.goal = std.f32.clamp(s.goal + dy, 0.0, std.f32.max(s.row_y(s.rows()) + EDGE - at.side.h, 0.0)); s.scroll = s.goal }
         .Down { .. } => {
             if s.covers() {
                 match tang.pick_view.mouse(mut s.list, ev, tang.pick_view.place(area)) { .Close => s.dialog = .Nothing, .Take => s.take(false), .Nothing => {} }
                 return []
             }
             if tang.app.inside(at.side, ev.x, ev.y) {
-                if s.tab_at(at.side, ev.x, ev.y) is .Some(k) { if ev.x >= at.side.x + at.side.w - EDGE - CROSS { s.close_tab(k) } else { s.pick(k) } }
+                if s.tab_at(at.side, ev.x, ev.y) is .Some(k) { if s.is_sites { return [.OpenSite { k }] } else if ev.x >= at.side.x + at.side.w - EDGE - CROSS { s.close_tab(k) } else { s.pick(k) } }
                 return []
             }
             if tang.app.inside(at.address, ev.x, ev.y) {
@@ -515,8 +535,10 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect) -> bool {
     let any = s.covers() && s.list.settle(tang.pick_view.place(area).list.h, dt)
     // The tab which is picked stays in sight.
     let h = s.places(area).side.h
-    let top = s.at.to_f32() * (ROW_H + 2.0)
-    if s.goal > top { s.goal = top } else if s.goal + h < top + ROW_H + 2.0 * EDGE { s.goal = top + ROW_H + 2.0 * EDGE - h }
+    if s.chosen() is .Some(k) {
+        let top = s.row_y(k) - EDGE
+        if s.goal > top { s.goal = top } else if s.goal + h < top + s.row_h() + 2.0 * EDGE { s.goal = top + s.row_h() + 2.0 * EDGE - h }
+    }
     let y = tang.pick.glide(s.scroll, s.goal, dt)
     if y != s.scroll { s.scroll = y; any = true }
     for t in s.tabs { if t.is_loading { any = true } }
@@ -530,9 +552,7 @@ pub fn State.rest(s: State) -> u64 {
 
 /// A key with Cmd while the page has the keyboard.
 pub fn State.command(mut s: State, key: str) -> Vec<tang.frame.Ask> {
-    let does = tang.keys.find(TABS, "⌘ $key")
-    if does is .None { does = tang.keys.find(PAGE, "⌘ $key") }
-    let .Some(x) = does else { return [] }
+    let .Some(x) = s.named("⌘ $key") else { return [] }
     // The field of the search needs the keys.
     if x == .Find { s.leave() }
     s.run(x)

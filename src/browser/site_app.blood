@@ -1,0 +1,91 @@
+/// Space F: one web site without an address line, next to the list of all sites.
+namespace tang.browser
+
+pub const SITES_W: f32 = 190.0
+const SITE_H: f32 = 36.0
+/// The line between two groups, with the room around it.
+const BREAK: f32 = 11.0
+/// A page which was left stays ready for five minutes.
+const HOT_NS: u64 = 300_000_000_000
+/// What a page does when another site is shown.
+const REST: str = "tang.rest()"
+
+const SITES: [tang.keys.Key<Does>; 4] = [
+    tang.keys.Key { on: "o", text: "Pick another web site, also ⎋", does: .Sites, also: "⎋" },
+    tang.keys.Key { on: "⌘ ⌥ ↓", text: "Next web site, also with ←", does: .Next, also: "⌘ ⌥ ←" },
+    tang.keys.Key { on: "⌘ ⌥ ↑", text: "Previous web site, also with →", does: .Before, also: "⌘ ⌥ →" },
+    tang.keys.Key { on: "⌘ e", text: "Edit the list of the sites in the settings", does: .EditSites },
+]
+
+pub fn site_keys() -> Vec<tang.keys.Group> { [tang.keys.group("Web Site", SITES), tang.keys.group("Web Site: Page", PAGE)] }
+
+// The rows at the left.
+
+pub fn State.rows(s: State) -> u64 { if s.is_sites { s.sites.len() } else { s.tabs.len() } }
+pub fn State.row_h(s: State) -> f32 { if s.is_sites { SITE_H } else { ROW_H } }
+/// A line is above this site.
+pub fn State.begins_group(s: State, k: u64) -> bool { s.is_sites && k > 0 && k < s.sites.len() && s.sites[k].group != s.sites[k - 1].group }
+pub fn State.row_y(s: State, k: u64) -> f32 {
+    let y = EDGE + k.to_f32() * (s.row_h() + 2.0)
+    if s.is_sites { for i in 0..k + 1 { if s.begins_group(i) { y += BREAK } } }
+    y
+}
+/// The row which is marked.
+pub fn State.chosen(s: State) -> Option<u64> {
+    if !s.is_sites { return if s.tabs.is_empty() { .None } else { .Some(s.at) } }
+    for k in 0..s.sites.len() { if s.sites[k].name == s.shown && s.sites[k].login == s.shown_login { return .Some(k) } }
+    .None
+}
+
+/// Wraps around at both ends.
+fn State.step(s: State, is_down: bool) -> Vec<tang.frame.Ask> {
+    let n = s.sites.len()
+    if n == 0 { return [] }
+    let k = if s.chosen() is .Some(at) { if is_down { (at + 1) % n } else { (at + n - 1) % n } } else if is_down { 0 } else { n - 1 }
+    [.OpenSite { k }]
+}
+
+/// The page of the site is shown again as it was left, unless its line in the settings has another address or login now.
+pub fn State.open_site(mut s: State, k: u64) {
+    if k >= s.sites.len() { return }
+    let x = s.sites[k].clone()
+    s.dialog = .Nothing
+    s.shown = x.name.clone()
+    s.shown_login = x.login.clone()
+    for i in 0..s.tabs.len() { if s.tabs[i].name == x.name && s.tabs[i].login == x.login && s.tabs[i].home == x.url { s.pick(i); return } }
+    s.open(x.url, false, x.login)
+    s.tabs[s.at].name = x.name.clone()
+    s.tabs[s.at].home = x.url.clone()
+    let i = s.tabs.len()
+    while i > 0 { i -= 1; if i != s.at && s.tabs[i].name == x.name { s.close_tab(i) } }
+}
+
+/// In every round. A site is shown when a pane has the app, also after a restart, and pages which were left long ago end.
+pub fn State.keep_hot(mut s: State, is_seen: bool, now: u64) {
+    if is_seen && s.tabs.is_empty() { s.open_site(s.chosen() ?? 0) }
+    if s.is_seen && !is_seen { if s.tab() is .Some(t) { s.leave(); s.wishes.push(.Behind { view: t.view, js: REST }) } }
+    s.is_seen = is_seen
+    let i = s.tabs.len()
+    while i > 0 {
+        i -= 1
+        if (is_seen && i == s.at) || s.tabs[i].left_at == 0 { s.tabs[i].left_at = now } else if now.saturating_sub(s.tabs[i].left_at) > HOT_NS { s.close_tab(i) }
+    }
+}
+
+/// The history, the zoom and the dark mode of a site are the same in the browser and in Space F.
+pub fn share(mut browser: State, mut sites: State) {
+    let is_same = browser.zooms == sites.zooms && browser.light == sites.light
+    if sites.is_dirty {
+        sites.is_dirty = false
+        for e in std.mem.replace(mut sites.seen, []) { browser.visited(e.url, e.title) }
+        if is_same { return }
+        browser.zooms = sites.zooms.clone()
+        browser.light = sites.light.clone()
+        browser.is_dirty = true
+        browser.wishes.push(.Zoom)
+    } else if !is_same {
+        sites.zooms = browser.zooms.clone()
+        sites.light = browser.light.clone()
+        sites.wishes.push(.Zoom)
+    }
+}

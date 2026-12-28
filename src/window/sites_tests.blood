@@ -1,39 +1,117 @@
 namespace tang.app
 
-test "space f opens a site in a tab of its own, the next time that tab is shown" {
+priv fn site(key: str, name: str, group: str = "", login: str = "") -> tang.browser.sites.Site { tang.browser.sites.Site { key: key.clone(), name: name.clone(), url: "https://${std.text.lower(name)}.example", group: group.clone(), login: login.clone() } }
+priv fn shown(s: App) -> str { if s.apps.sites.tab() is .Some(t) { t.name.clone() } else { "" } }
+priv fn pressed(mut s: App, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { s.input(ui.InputEvent { kind: .Key { key, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods, time_ns: 0 }) }
+
+test "space f shows the last web site in a single pane, escape there picks another one" {
     let s = App.new("/home", "/tmp", "")
     s.leader_key("", "f")
-    assert s.top.dialog is .Nothing && s.notes[0].is_error
-    s.sites = [tang.browser.sites.Site { key: "h", name: "News", url: "https://a.example/new" }, tang.browser.sites.Site { key: "b", name: "Boats", url: "https://b.example", group: "Sea" }]
-    assert s.site_rows() == [("h", "News"), ("", "Sea"), ("b", "Boats")]
-    for key in ["h", "b", "h"] {
-        s.leader_key("", "f")
-        assert s.top.dialog is .Sites
-        s.dialog_letter("x")
-        assert s.top.dialog is .Sites
-        s.dialog_letter(key)
-        assert s.top.dialog is .Nothing && s.program() == .Browser
-    }
-    assert s.apps.browser.tabs.len() == 2 && s.apps.browser.tabs[s.apps.browser.at].name == "News"
+    assert s.program() == .Files && s.notes[0].is_error
+    s.apps.sites.sites = [site("h", "News"), site("b", "Boats", "Sea"), site("s", "Ships", "Sea")]
+    s.open_pane()
+    s.leader_key("", "f")
+    assert s.top.dialog is .Nothing && s.program() == .Sites && s.panes.len() == 1 && shown(s) == "News"
+    pressed(mut s, .Escape)
+    assert s.top.dialog is .Sites && s.top.chosen == 0
+    s.dialog_letter("x")
+    assert s.top.dialog is .Sites
+    s.dialog_letter("s")
+    assert s.top.dialog is .Nothing && shown(s) == "Ships"
+    s.switch_to(.Files)
+    s.leader_key("", "f")
+    assert shown(s) == "Ships" && s.apps.sites.tabs.len() == 2 && s.apps.browser.tabs.is_empty()
+    // The shown one is chosen, so Enter stays at it.
+    pressed(mut s, .Escape)
+    assert s.top.chosen == 2
+    pressed(mut s, .Down)
+    s.dialog_letter("c")
+    pressed(mut s, .Enter)
+    assert s.top.dialog is .Nothing && shown(s) == "Boats"
 }
 
-test "a site with a login of its own has it in all tabs which come from it, also after a restart" {
+test "cmd alt and an arrow go through the web sites, around both ends" {
     let s = App.new("/home", "/tmp", "")
-    s.apps.browser.open_site("Boats", "https://a.example", "")
-    s.sites = [tang.browser.sites.Site { key: "b", name: "Boats", url: "https://a.example", login: "crew" }]
-    for _ in 0..2 { s.leader_key("", "f"); s.dialog_letter("b") }
-    // The old one with the shared login is gone.
-    assert s.apps.browser.tabs.len() == 1 && s.apps.browser.tabs[0].login == "crew"
-    let next = tang.browser.State.new()
-    next.resume(s.apps.browser.memory())
-    assert next.tabs.len() == 1 && next.tabs[0].login == "crew" && next.tabs[0].name == "Boats"
-    next.open("https://b.example")
-    assert next.tabs[1].login.is_empty()
+    s.apps.sites.sites = [site("h", "News"), site("b", "Boats"), site("s", "Ships")]
+    s.leader_key("", "f")
+    let mods = ui.Mods { cmd: true, opt: true }
+    for (key, name) in [(ui.KeyIn.Down, "Boats"), (.Left, "Ships"), (.Down, "News"), (.Up, "Ships"), (.Right, "Boats")] {
+        pressed(mut s, key, mods)
+        assert shown(s) == name
+    }
+    // The same while a page has the keyboard.
+    s.apps.sites.insert()
+    for ask in s.apps.sites.command("⌥ ↓") { s.do_ask(ask) }
+    assert shown(s) == "Ships" && s.apps.sites.mode == .Normal
+}
+
+test "a click takes a web site, in the list at the left and in the dialog" {
+    let s = App.new("/home", "/tmp", "")
+    s.apps.sites.sites = [site("h", "News"), site("b", "Boats", "Sea"), site("s", "Ships", "Sea")]
+    s.leader_key("", "f")
+    let at = s.app_area(0)
+    let y = at.y + s.apps.sites.row_y(2) + 5.0
+    assert s.apps.sites.row_y(2) == 6.0 + 2.0 * 38.0 + 11.0
+    let ev = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: at.x + 20.0, y, rect: at, mods: ui.Mods {}, time_ns: 0 }
+    for ask in s.apps.sites.input(ev, at) { s.do_ask(ask) }
+    assert shown(s) == "Ships"
+    s.pick_site()
+    let row = s.sites_place().1[1]
+    s.dialog_down(row.x + 5.0, row.y + 5.0, 1)
+    assert s.top.dialog is .Nothing && shown(s) == "Boats"
+}
+
+test "a site has its own login, another one in the settings needs a new page" {
+    let s = App.new("/home", "/tmp", "")
+    s.apps.sites.sites = [site("b", "Boats")]
+    s.leader_key("", "f")
+    s.apps.sites.sites = [site("b", "Boats", "", "crew")]
+    s.leader_key("", "f")
+    assert s.apps.sites.tabs.len() == 1 && s.apps.sites.tabs[0].login == "crew" && s.apps.sites.closed.is_empty()
+}
+
+test "a page which was left ends after five minutes, and the last site is there again after a restart" {
+    let s = App.new("/home", "/tmp", "")
+    s.apps.sites.sites = [site("h", "News"), site("b", "Boats")]
+    s.open_site(0)
+    s.open_site(1)
+    let minute: u64 = 60_000_000_000
+    s.apps.sites.keep_hot(true, minute)
+    s.apps.sites.keep_hot(true, 5 * minute)
+    assert s.apps.sites.tabs.len() == 2
+    s.apps.sites.keep_hot(true, 7 * minute)
+    assert s.apps.sites.tabs.len() == 1 && shown(s) == "Boats"
+    s.apps.sites.keep_hot(false, 8 * minute)
+    assert s.apps.sites.tabs.len() == 1
+    s.apps.sites.keep_hot(false, 13 * minute)
+    assert s.apps.sites.tabs.is_empty()
+    // Like after a restart, the pane has the app but no page.
+    s.apps.sites.keep_hot(true, 14 * minute)
+    assert shown(s) == "Boats"
+}
+
+test "the zoom of a site is the same in the browser, and its pages are in the history" {
+    let (a, b) = (tang.browser.State.new(), tang.browser.State.of_sites())
+    b.sites = [site("b", "Boats")]
+    b.open_site(0)
+    b.visited("https://boats.example/x", "Boats")
+    b.zooms = [tang.browser.Zoom { host: "boats.example", percent: 120 }]
+    tang.browser.share(mut a, mut b)
+    assert a.zoom("https://boats.example") == 120 && a.seen.len() == 1 && b.seen.is_empty()
+    a.zooms = []
+    tang.browser.share(mut a, mut b)
+    assert b.zoom("https://boats.example") == 100
+}
+
+test "the logo comes from the address, mail gives an envelope" {
+    let (all, faults) = tang.browser.sites.read("a A www.linkedin.com\nb B notlinkedin.example\nc C box.example login mail\nd D box.example mail login:x")
+    assert faults.is_empty() && all[2].login == "C" && all[3].login == "x"
+    assert [tang.browser.tile_of(x) is .None for x in all] == [false, true, false, false]
 }
 
 test "shift a asks for the line of the page and a wrong one is asked again" {
     let s = App.new("/home", "/tmp", "")
-    s.sites = [tang.browser.sites.Site { key: "b", name: "Boats", url: "https://b.example" }]
+    s.apps.sites.sites = [tang.browser.sites.Site { key: "b", name: "Boats", url: "https://b.example" }]
     s.apps.browser.open("https://news.example/today", false, "crew")
     s.apps.browser.tabs[0].title = "Big News"
     s.do_ask(.NewSite { name: "Big News", url: "https://news.example/today", login: "crew" })
@@ -49,8 +127,8 @@ test "shift a asks for the line of the page and a wrong one is asked again" {
 
 test "cmd e in space f goes to the list in the settings" {
     let s = App.new("/home", "/tmp", "")
-    s.sites = [tang.browser.sites.Site { key: "b", name: "Boats", url: "https://b.example" }]
-    s.leader_key("", "f")
+    s.apps.sites.sites = [tang.browser.sites.Site { key: "b", name: "Boats", url: "https://b.example" }]
+    s.pick_site()
     s.command(.Char { ch: std.text.Char.check(101) ?? 'e' }, ui.Mods { cmd: true })
     assert s.top.dialog is .Nothing && s.program() == .Editor && s.apps.editor.shown == tang.settings.path("/home")
 }

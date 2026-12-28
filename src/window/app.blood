@@ -2,7 +2,7 @@
 /// asked for in `wishes`, which `main.blood` fulfils.
 namespace tang.app
 
-@derive(Copy, Eq, Show) pub enum Program { Files, Terminal, Chess, Mail, Agents, Editor, Processes, Browser }
+@derive(Copy, Eq, Show) pub enum Program { Files, Terminal, Chess, Mail, Agents, Editor, Processes, Browser, Sites }
 
 @derive(Eq)
 pub enum Wish {
@@ -80,8 +80,6 @@ pub struct App {
     pub below: Vec<Layer> = []
     /// The search for a text looks for exactly what was typed.
     is_exact: bool = false
-    /// Those of the settings, for Space F.
-    pub sites: Vec<tang.browser.sites.Site> = []
     /// The clipboard history, and whether it has to be written.
     pub clips: Vec<tang.clips.Clip> = []
     pub has_new_clips: bool = false
@@ -158,7 +156,10 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Edit { path } => { s.apps.editor.show(path); s.switch_to(.Editor) }
         .Switch { to } => s.switch_to(to)
         .Write { title, text, tag } => { let program = s.program(); s.apps.editor.open_text(title, text, program, tag) }
-        .NewSite { name, url, login } => { let line = tang.browser.sites.line(name, url, login, s.sites); s.apps.editor.open_text("Add to Space F: key, name, address, and login for its own cookies", line, .Browser, SITE) }
+        .NewSite { name, url, login } => { let line = tang.browser.sites.line(name, url, login, s.apps.sites.sites); s.apps.editor.open_text("Add to Space F: key, name, address, and login for its own cookies", line, .Browser, SITE) }
+        .PickSite => s.pick_site()
+        .EditSites => s.edit_sites()
+        .OpenSite { k } => s.open_site(k)
         .Written { program, tag, text } => if tag == SITE { s.add_site(text) } else { for next in s.apps.written(program, tag, text) { s.do_ask(next) } }
         .Typed { text, at } => s.typed(text, at)
         .Leader { first, key } => s.leader_key(first, key)

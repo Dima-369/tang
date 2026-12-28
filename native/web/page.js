@@ -161,5 +161,7 @@ window.tang = (() => {
         if (on) { d.setFetchMethod(window.fetch.bind(window)); d.enable({brightness: 100, contrast: 100, sepia: 0}, {invert: [], css: '', ignoreInlineStyle: ['.tang-hints', '.tang-hints *'], ignoreImageAnalysis: []}); } else d.disable();
         return '';
     }
-    return {scroll, hold, show, pick, clear, insert, icon, count, dom, dark, blur: () => { document.activeElement?.blur(); return ''; }};
+    return {scroll, hold, show, pick, clear, insert, icon, count, dom, dark, blur: () => { document.activeElement?.blur(); return ''; },
+        // Another site is shown, so this one is silent and has no hints.
+        rest: () => { clear(); document.activeElement?.blur(); for (const m of document.querySelectorAll('video, audio')) m.pause(); return ''; }};
 })();

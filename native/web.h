@@ -13,8 +13,9 @@ void fx_web_close(uint32_t tab);
 int32_t fx_web_load(uint32_t tab, const uint8_t *url, uint64_t len);
 // -1 back, 1 forward, 0 again.
 void fx_web_go(uint32_t tab, int32_t where);
-// Only this tab is seen, 0 hides all.
 void fx_web_show(uint32_t tab, float x, float y, float w, float h);
+// Only these two stay seen, 0 is none.
+void fx_web_hide_others(uint32_t one, uint32_t other);
 // The mouse is for the app: everywhere, or in the rectangle.
 void fx_web_cover(int32_t all, float x, float y, float w, float h);
 void fx_web_keyboard(uint32_t tab, int32_t on);

@@ -1,25 +1,33 @@
 /// Space F: the web sites of the settings, each with its key.
 namespace tang.app
 
-/// A row without a key is the title of a group.
-fn App.site_rows(s: App) -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = []
-    let group = ""
-    for x in s.sites {
-        if x.group != group { group = x.group.clone(); if !group.is_empty() { out.push(("", group.clone())) } }
-        out.push((x.key.clone(), x.name.clone()))
-    }
-    out
-}
-
 const EDIT: str = "⌘ e"
 /// Of the text which is a new line for the sites.
 const SITE: str = "site"
 
+/// For the help of the dialog.
 fn App.site_menu(s: App) -> Vec<(str, str)> {
-    let out = s.site_rows()
-    out.push((EDIT, "Edit this list in the settings"))
+    let out: Vec<(str, str)> = [(x.key.clone(), x.name.clone()) for x in s.apps.sites.sites]
+    out.append_move([("↑", "Select above, also c"), ("↓", "Select below, also t"), ("↵", "Pick selected"), (EDIT, "Edit this list in the settings")])
     out
+}
+
+/// The one which was shown last, like in Kotlin Explorer.
+fn App.open_last_site(mut s: App) {
+    if s.apps.sites.sites.is_empty() { s.say("No web sites yet, Shift A in the browser adds the open page", true) } else { s.open_site(s.apps.sites.chosen() ?? 0) }
+}
+
+fn App.open_site(mut s: App, k: u64) {
+    s.close_all()
+    s.apps.sites.open_site(k)
+    s.switch_to(.Sites)
+    s.single_pane()
+}
+
+fn App.pick_site(mut s: App) {
+    if s.apps.sites.sites.is_empty() { s.open_last_site(); return }
+    s.open(.Sites)
+    s.top.chosen = s.apps.sites.chosen() ?? 0
 }
 
 fn App.edit_sites(mut s: App) {
@@ -34,19 +42,38 @@ fn App.add_site(mut s: App, text: str) {
     let line = text.replace("\n", " ").trim().clone()
     if line.is_empty() { return }
     let (one, wrong) = tang.browser.sites.one(line)
-    for x in s.sites { if wrong.is_empty() && x.key == one.key { wrong = "The key ${one.key} has another site already, ${x.name}" } }
+    for x in s.apps.sites.sites { if wrong.is_empty() && x.key == one.key { wrong = "The key ${one.key} has another site already, ${x.name}" } }
     if wrong.is_empty() { s.wishes.push(.AddSite { line }); return }
     s.say(wrong, true)
     s.apps.editor.open_text("Add to Space F", line, .Browser, SITE)
 }
 
 fn App.site_key(mut s: App, key: str) {
-    if key == EDIT { s.edit_sites(); return }
-    for x in s.sites.clone() {
-        if x.key != key { continue }
-        s.close_all()
-        s.apps.browser.open_site(x.name, x.url, x.login)
-        s.switch_to(.Browser)
-        return
-    }
+    for k in 0..s.apps.sites.sites.len() { if s.apps.sites.sites[k].key == key { s.open_site(k); return } }
+    if key == "c" { s.move_site(false) } else if key == "t" { s.move_site(true) }
+}
+
+fn App.move_site(mut s: App, is_down: bool) {
+    s.top.chosen = if is_down { std.num.min(s.top.chosen + 1, s.apps.sites.sites.len().saturating_sub(1)) } else { s.top.chosen.saturating_sub(1) }
+}
+
+// Where its rows are. They get lower when the window has no room for all of them.
+
+const SITES_TOP: f32 = 40.0
+const SITES_BREAK: f32 = 9.0
+
+priv fn breaks(s: App, to: u64) -> f32 {
+    let n: f32 = 0.0
+    for k in 0..to { if s.apps.sites.begins_group(k) { n += SITES_BREAK } }
+    n
+}
+
+/// The box, and the rows with their line above.
+pub fn App.sites_place(s: App) -> (ui.Rect, Vec<ui.Rect>) {
+    let n = s.apps.sites.sites.len()
+    let lines = breaks(s, n)
+    let row = std.f32.clamp((s.h - 20.0 - SITES_TOP - 8.0 - lines) / std.f32.max(n.to_f32(), 1.0), 20.0, 38.0)
+    let (w, h) = (std.f32.min(420.0, s.w - 20.0), SITES_TOP + 8.0 + lines + row * n.to_f32())
+    let box = ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.5, 10.0), w, h)
+    (box, [ui.Rect.new(box.x + 8.0, box.y + SITES_TOP + k.to_f32() * row + breaks(s, k + 1), w - 16.0, row) for k in 0..n])
 }

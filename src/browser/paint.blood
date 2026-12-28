@@ -34,24 +34,25 @@ priv fn icon(mut v: ui.View<tang.app.Msg>, s: State, key: str, k: u64, at: ui.Re
 
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) {
     let at = s.places(area)
-    if at.side.w > 0.0 { tang.paint.fill(mut v, look, ui.Rect.new(at.side.x + at.side.w - 1.0, at.side.y, 1.0, at.side.h), tang.paint.RIM) }
+    if at.side.w > 0.0 && !s.is_sites { tang.paint.fill(mut v, look, ui.Rect.new(at.side.x + at.side.w - 1.0, at.side.y, 1.0, at.side.h), tang.paint.RIM) }
     draw_page(mut v, look, s, at, has_keys, id)
-    if at.side.w > 0.0 { tang.paint.cut(mut v, "${id}tabs", ui.Rect.new(at.side.x, at.side.y, at.side.w - 1.0, at.side.h)) { mut v => draw_tabs(mut v, look, s, at.side, id) } }
+    if at.side.w > 0.0 { tang.paint.cut(mut v, "${id}tabs", ui.Rect.new(at.side.x, at.side.y, at.side.w - 1.0, at.side.h)) { mut v => if s.is_sites { draw_sites(mut v, look, s, at.side, id) } else { draw_tabs(mut v, look, s, at.side, id) } } }
     draw_dialog(mut v, look, s, area)
 }
 
 fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: Places, has_keys: bool, id: str) {
     let .Some(t) = s.tab() else {
         let middle = at.page.y + at.page.h / 2.0
-        tang.paint.write(mut v, look, "l opens an address or googles it", ui.Rect.new(at.page.x, middle + 64.0, at.page.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+        tang.paint.write(mut v, look, if s.is_sites { "o picks a web site" } else { "l opens an address or googles it" }, ui.Rect.new(at.page.x, middle + 64.0, at.page.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
         icon(mut v, s, "${id}globe", BIG_GLOBE, ui.Rect.new(at.page.x + at.page.w / 2.0 - 48.0, middle - 48.0, 96.0, 96.0))
         return
     }
     let bar = at.address
+    let has_bar = !s.is_sites
     let zoom = s.zoom(t.url)
     let right = if zoom == 100 { 12.0f32 } else { 66.0f32 }
-    tang.paint.write(mut v, look, tang.browser.address.short(t.url), ui.Rect.new(bar.x + 62.0, bar.y + 4.0, bar.w - 62.0 - right, 18.0), tang.paint.DIM, ui.Font { size_pt: 12.0 })
-    if zoom != 100 {
+    if has_bar { tang.paint.write(mut v, look, tang.browser.address.short(t.url), ui.Rect.new(bar.x + 62.0, bar.y + 4.0, bar.w - 62.0 - right, 18.0), tang.paint.DIM, ui.Font { size_pt: 12.0 }) }
+    if has_bar && zoom != 100 {
         let pill = ui.Rect.new(bar.x + bar.w - 58.0, bar.y + 4.0, 50.0, 18.0)
         tang.paint.fill(mut v, look, pill, tang.paint.SELECTED, 9.0)
         tang.paint.write(mut v, look, "$zoom %", ui.Rect.new(pill.x, pill.y + 1.0, pill.w, 16.0), tang.paint.INK, ui.Font { size_pt: 11.0, align: .Center })
@@ -60,8 +61,10 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: P
         tang.paint.write(mut v, look, "The page can not be opened", ui.Rect.new(at.page.x, at.page.y + at.page.h / 2.0 - 30.0, at.page.w, 22.0), tang.paint.INK, ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD, align: .Center })
         tang.paint.write(mut v, look, t.error, ui.Rect.new(at.page.x + 20.0, at.page.y + at.page.h / 2.0, at.page.w - 40.0, 20.0), 0xFF6467, ui.Font { size_pt: 14.0, align: .Center })
     } else if t.has_page { tang.paint.write(mut v, look, "This page is in another pane", ui.Rect.new(at.page.x, at.page.y + at.page.h / 2.0, at.page.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center }) }
-    icon(mut v, s, "${id}back", if t.can_back { BACK } else { NO_BACK }, ui.Rect.new(bar.x + 10.0, bar.y + 5.0, 16.0, 16.0))
-    icon(mut v, s, "${id}forward", if t.can_forward { FORWARD } else { NO_FORWARD }, ui.Rect.new(bar.x + 36.0, bar.y + 5.0, 16.0, 16.0))
+    if has_bar {
+        icon(mut v, s, "${id}back", if t.can_back { BACK } else { NO_BACK }, ui.Rect.new(bar.x + 10.0, bar.y + 5.0, 16.0, 16.0))
+        icon(mut v, s, "${id}forward", if t.can_forward { FORWARD } else { NO_FORWARD }, ui.Rect.new(bar.x + 36.0, bar.y + 5.0, 16.0, 16.0))
+    }
     // What is over the page.
     let is_insert = s.mode == .Insert && has_keys
     if t.is_loading || is_insert || s.dialog is .Find {
@@ -108,5 +111,22 @@ fn draw_tabs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, side:
         let t = s.tabs[k]
         let at = ui.Rect.new(EDGE + 8.0, y + 8.0, 16.0, 16.0)
         if t.is_loading { icon(mut v, s, "${id}t$k", TURN + s.now / 80_000_000 % TURNS, at) } else if t.icon != ui.ImageId.none() { tang.paint.picture(mut v, "${id}t$k", at, at, t.icon) } else { icon(mut v, s, "${id}t$k", GLOBE, at) }
+    }
+}
+
+fn draw_sites(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, side: ui.Rect, id: str) {
+    let w = side.w - 2.0 * EDGE
+    for k in 0..s.sites.len() {
+        let y = s.row_y(k) - s.scroll
+        if y > side.h || y + SITE_H < 0.0 { continue }
+        let is_shown = s.chosen() == .Some(k)
+        if s.begins_group(k) { tang.paint.fill(mut v, look, ui.Rect.new(EDGE, y - 7.0, w, 1.0), tang.paint.RIM) }
+        if is_shown { tang.paint.fill(mut v, look, ui.Rect.new(EDGE, y, w, SITE_H), tang.paint.SELECTED, 6.0) }
+        draw_letter(mut v, look, s.sites[k], ui.Rect.new(EDGE + 6.0, y + 5.0, 26.0, 26.0))
+        tang.paint.write(mut v, look, s.sites[k].name, ui.Rect.new(EDGE + 40.0, y + 9.0, w - 46.0, 18.0), tang.paint.INK, ui.Font { size_pt: 13.0, face: if is_shown { ui.FACE_BOLD } else { ui.FACE_REGULAR } })
+    }
+    for k in 0..s.sites.len() {
+        let y = s.row_y(k) - s.scroll
+        if y <= side.h && y + SITE_H >= 0.0 { draw_logo(mut v, s, "${id}site$k", s.sites[k], ui.Rect.new(EDGE + 6.0, y + 5.0, 26.0, 26.0)) }
     }
 }

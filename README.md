@@ -81,7 +81,7 @@ Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an e
 | `2` | One more pane, up to four |
 | `=` | The browser |
 | `Space N H` | Everything you have copied, in any app. Passwords are left out |
-| `Space F` | A web site of yours. `A` in the browser adds the open page, `⌘ E` edits the list |
+| `Space F` | Your web sites, listed at the left. `⎋` or `O` picks one, `⌘ ⌥ ↓` goes to the next, `⌘ E` edits the list. `A` in the browser adds the open page |
 | `Space K` | Chess |
 | `I` | Jump to a file by its path |
 | `Space T G` / `Space W F` | Find files / lines with all of the words |

@@ -17,6 +17,10 @@ pub enum Ask {
     Write { title: str, text: str, tag: str }
     /// Asks for the line of this page in Space F.
     NewSite { name: str, url: str, login: str }
+    /// The dialog of Space F, its list in the settings, and one of its sites.
+    PickSite
+    EditSites
+    OpenSite { k: u64 }
     // These come from the editor.
     Written { program: tang.app.Program, tag: str, text: str }
     /// The text of the field with the cursor.
@@ -61,18 +65,18 @@ pub enum Ask {
 pub fn say(text: str) -> Ask { .Say { text: text.clone(), is_error: false } }
 pub fn fail(text: str) -> Ask { .Say { text: text.clone(), is_error: true } }
 
-pub struct Apps { pub files: tang.explorer.State, pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State, pub processes: tang.processes.State, pub browser: tang.browser.State }
+pub struct Apps { pub files: tang.explorer.State, pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State, pub processes: tang.processes.State, pub browser: tang.browser.State, pub sites: tang.browser.State }
 
 pub fn Apps.new(home: str) -> Apps {
-    Apps { files: tang.explorer.State.new(home), chess: tang.chess.State.new(home), mail: tang.mail.State.new(home), agents: tang.agents.State.new(home), editor: tang.editor.State.new(home), processes: tang.processes.State.new(), browser: tang.browser.State.new() }
+    Apps { files: tang.explorer.State.new(home), chess: tang.chess.State.new(home), mail: tang.mail.State.new(home), agents: tang.agents.State.new(home), editor: tang.editor.State.new(home), processes: tang.processes.State.new(), browser: tang.browser.State.new(), sites: tang.browser.State.of_sites() }
 }
 
 pub fn Apps.takes_text(a: Apps, p: tang.app.Program) -> bool {
-    match p { .Chess => a.chess.takes_text(), .Mail => a.mail.takes_text(), .Agents => a.agents.takes_text(), .Editor => a.editor.takes_text(), .Browser => a.browser.takes_text(), _ => false }
+    match p { .Chess => a.chess.takes_text(), .Mail => a.mail.takes_text(), .Agents => a.agents.takes_text(), .Editor => a.editor.takes_text(), .Browser => a.browser.takes_text(), .Sites => a.sites.takes_text(), _ => false }
 }
 
 /// Keys with Cmd and F3 which the window leaves to the app.
-pub fn Apps.takes_key(a: Apps, p: tang.app.Program, ev: ui.InputEvent) -> bool { match p { .Agents => a.agents.takes_key(ev), .Mail => a.mail.takes_key(ev), .Browser => a.browser.takes_key(ev), _ => false } }
+pub fn Apps.takes_key(a: Apps, p: tang.app.Program, ev: ui.InputEvent) -> bool { match p { .Agents => a.agents.takes_key(ev), .Mail => a.mail.takes_key(ev), .Browser => a.browser.takes_key(ev), .Sites => a.sites.takes_key(ev), _ => false } }
 
 /// The keys after Space, like "t i". None when the app has nothing for them.
 pub fn Apps.leader(mut a: Apps, p: tang.app.Program, keys: str) -> Option<Vec<Ask>> {
@@ -86,6 +90,7 @@ pub fn Apps.line(a: Apps, p: tang.app.Program) -> Option<tang.app.Line> {
         .Mail => a.mail.field()
         .Agents => if a.agents.dialog is .Nothing || a.agents.dialog is .Confirm { .. } { .None } else { .Some(a.agents.line.clone()) }
         .Browser => if a.browser.dialog is .Nothing { .None } else { .Some(a.browser.line.clone()) }
+        .Sites => if a.sites.dialog is .Nothing { .None } else { .Some(a.sites.line.clone()) }
         _ => .None
     }
 }
@@ -96,6 +101,7 @@ pub fn Apps.put_line(mut a: Apps, p: tang.app.Program, line: tang.app.Line, is_n
         .Mail => a.mail.put_field(line, is_new)
         .Agents => { a.agents.line = line.clone(); if is_new && a.agents.dialog is .Pick { .. } { a.agents.filter() } }
         .Browser => { a.browser.line = line.clone(); if is_new { a.browser.typed() } }
+        .Sites => { a.sites.line = line.clone(); if is_new { a.sites.typed() } }
         _ => {}
     }
 }
@@ -126,6 +132,7 @@ pub fn Apps.input(mut a: Apps, p: tang.app.Program, ev: ui.InputEvent, area: ui.
         .Editor => a.editor.input(ev, area)
         .Processes => a.processes.input(ev, area)
         .Browser => a.browser.input(ev, area)
+        .Sites => a.sites.input(ev, area)
         _ => []
     }
 }
@@ -145,6 +152,7 @@ pub fn Apps.tick(mut a: Apps, p: tang.app.Program, now: u64, dt: f32, area: ui.R
         .Editor => a.editor.tick(now, dt, area)
         .Processes => a.processes.tick(now, dt, area, a.editor.small)
         .Browser => a.browser.tick(now, dt, area)
+        .Sites => a.sites.tick(now, dt, area)
         _ => false
     }
 }
@@ -152,16 +160,16 @@ pub fn Apps.tick(mut a: Apps, p: tang.app.Program, now: u64, dt: f32, area: ui.R
 pub fn Apps.wrap_agents(mut a: Apps) -> bool { a.agents.wrap_lines(a.editor.small) }
 
 pub fn Apps.rest(a: Apps, p: tang.app.Program) -> u64 {
-    match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), .Files => a.files.rest(), .Processes => a.processes.rest(), .Browser => a.browser.rest(), .Terminal => tang.app.LONG }
+    match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), .Files => a.files.rest(), .Processes => a.processes.rest(), .Browser => a.browser.rest(), .Sites => a.sites.rest(), .Terminal => tang.app.LONG }
 }
 
 /// For the help. The files are of the window.
 pub fn keys(p: tang.app.Program) -> Vec<tang.keys.Group> {
-    match p { .Chess => tang.chess.keys(), .Mail => tang.mail.keys(), .Agents => tang.agents.keys(), .Editor => tang.editor.vim.keys(), .Files => tang.explorer.keys(), .Processes => tang.processes.keys(), .Browser => tang.browser.keys(), .Terminal => [tang.keys.Group { title: "Terminal" }] }
+    match p { .Chess => tang.chess.keys(), .Mail => tang.mail.keys(), .Agents => tang.agents.keys(), .Editor => tang.editor.vim.keys(), .Files => tang.explorer.keys(), .Processes => tang.processes.keys(), .Browser => tang.browser.keys(), .Sites => tang.browser.site_keys(), .Terminal => [tang.keys.Group { title: "Terminal" }] }
 }
 
 pub fn title(p: tang.app.Program) -> str {
-    match p { .Files => "File Explorer", .Terminal => "Terminal", .Chess => "Chess App", .Mail => "Email App", .Agents => "Agents App", .Editor => "Text Editor", .Processes => "Process List", .Browser => "Browser" }
+    match p { .Files => "File Explorer", .Terminal => "Terminal", .Chess => "Chess App", .Mail => "Email App", .Agents => "Agents App", .Editor => "Text Editor", .Processes => "Process List", .Browser => "Browser", .Sites => "Web Site" }
 }
 
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, a: Apps, p: tang.app.Program, area: ui.Rect, has_keys: bool, id: str) {
@@ -172,6 +180,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, a: Apps, p: tang
         .Editor => tang.editor.draw(mut v, look, a.editor, area, has_keys, id)
         .Processes => tang.processes.draw(mut v, look, a.processes, area, has_keys, id)
         .Browser => tang.browser.draw(mut v, look, a.browser, area, has_keys, id)
+        .Sites => tang.browser.draw(mut v, look, a.sites, area, has_keys, id)
         _ => {}
     }
 }

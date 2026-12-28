@@ -1,5 +1,5 @@
 /// The sites of Space F, one in each line of the settings: the key, the name, the address, and `login` at the end when
-/// it has its own cookies. A line with # is the title of the ones below it. One space between the parts is enough, the
+/// it has its own cookies. The word `mail` there gives it an envelope as its logo. A line with # is the title of the ones below it. One space between the parts is enough, the
 /// name may have some too.
 namespace tang.browser.sites
 
@@ -7,7 +7,7 @@ const SAMPLE: str = "h Hacker News news.ycombinator.com"
 
 /// `login` is whose cookies it has, empty for those which all tabs share.
 @derive(Eq)
-pub struct Site { pub key: str, pub name: str, pub url: str, pub group: str = "", pub login: str = "" }
+pub struct Site { pub key: str, pub name: str, pub url: str, pub group: str = "", pub login: str = "", pub is_mail: bool = false }
 
 priv fn words(line: str) -> Vec<str> { [w.clone() for w in line.replace("\t", " ").split(" ") if !w.is_empty()] }
 
@@ -20,13 +20,16 @@ pub fn one(line: str) -> (Site, str) {
     if all.is_empty() { return (site, "The line is empty, it should be like: $SAMPLE") }
     site.key = all[0].clone()
     let to = all.len()
-    let last = all[to - 1].clone()
-    let has_login = to > 1 && (last == "login" || last.starts_with("login:"))
-    if has_login { to -= 1 }
+    let login = ""
+    while to > 1 {
+        let last = all[to - 1]
+        if last == "mail" { site.is_mail = true } else if last == "login" || last.starts_with("login:") { login = last.clone() } else { break }
+        to -= 1
+    }
     if to < 2 || !is_address(all[to - 1]) { return (site, "The address is missing, a line is like: $SAMPLE") }
     site.url = tang.browser.address.of(all[to - 1])
     site.name = if to > 2 { std.text.join(all[1..to - 1].to_vec(), " ") } else { tang.browser.address.short(site.url) }
-    if has_login { site.login = if last.len() > 6 { last[6..last.len()].clone() } else { site.name.clone() } }
+    if !login.is_empty() { site.login = if login.len() > 6 { login[6..login.len()].clone() } else { site.name.clone() } }
     if std.text.char_count(site.key) != 1 || site.key == "?" { return (site, "The line must begin with a key, one letter or digit, like: $SAMPLE") }
     (site, "")
 }

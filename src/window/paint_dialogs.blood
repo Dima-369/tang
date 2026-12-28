@@ -151,7 +151,31 @@ fn draw_button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, 
 }
 
 fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
-    if s.top.has_help() { draw_help(mut v, look, s) } else if s.message_box() is .Some(b) { draw_box(mut v, look, s, b) }
+    if s.top.has_help() { draw_help(mut v, look, s) } else if s.top.dialog is .Sites { draw_sites(mut v, look, s) } else if s.message_box() is .Some(b) { draw_box(mut v, look, s, b) }
+}
+
+/// The web sites of Space F with their tiles, a line is between two groups.
+fn draw_sites(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
+    let (box, rows) = s.sites_place()
+    let web = s.apps.sites
+    over_all(mut v, look, box) { mut v =>
+        write(mut v, look, "Open web site", ui.Rect.new(box.x + 16.0, box.y + 11.0, box.w - 32.0, 20.0), WHITE, ui.Font { size_pt: 15.0, face: ui.FACE_BOLD })
+        let tiles: Vec<ui.Rect> = []
+        for k in 0..rows.len() {
+            let at = rows[k]
+            let middle = at.y + at.h / 2.0
+            if web.begins_group(k) { fill(mut v, look, ui.Rect.new(at.x, at.y - 5.0, at.w, 1.0), RIM) }
+            if k == s.top.chosen { fill(mut v, look, at, SELECTED, 6.0) }
+            let _ = draw_key(mut v, look, at.x + 8.0, middle - 10.0, web.sites[k].key)
+            // Some keys are wider, the logos are below each other all the same.
+            let x = at.x + 37.0
+            let edge = std.f32.min(26.0, at.h)
+            tiles.push(ui.Rect.new(x, middle - edge / 2.0, edge, edge))
+            tang.browser.draw_letter(mut v, look, web.sites[k], tiles[k])
+            write(mut v, look, web.sites[k].name, ui.Rect.new(x + 34.0, middle - 10.0, at.x + at.w - x - 40.0, 20.0), INK, ui.Font { size_pt: 15.0, face: ui.FACE_BOLD })
+        }
+        for k in 0..rows.len() { tang.browser.draw_logo(mut v, web, "pick site$k", web.sites[k], tiles[k]) }
+    }
 }
 
 /// The pages of a PDF beside each other.
