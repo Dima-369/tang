@@ -1,72 +1,110 @@
-<img src="native/icon.png" width="128" alt="">
+<div align="center">
+
+<img src="native/icon.png" alt="tang" width="160">
 
 # tang
 
-A prototype of a file explorer in [Blood](https://blood-lang.org) with the keys of Kotlin Explorer,
-for big pictures. macOS only.
+**Files, text, web, mail, terminals and chess in one fast window. All with the keyboard.**
+
+Written in [Blood](https://blood-lang.org) · macOS on Apple Silicon
+
+[Why](#why) · [What it can do](#what-it-can-do) · [Get started](#get-started) · [Keys](#keys) · [How it works](#how-it-works)
+
+</div>
+
+<img src="docs/panes.webp" alt="Three panes: pictures with a large preview, a web page and more pictures">
+
+> [!NOTE]
+> tang is made for one person and shaped by their habits. It works every day, but keys and settings change without notice.
+
+## Why
+
+I have a private app of my own for all of this. It does a lot, but it sometimes pauses while its memory is cleaned up, and now and then
+the keyboard focus gets lost between its widgets.
+
+tang began as a test whether a young language could do better. It draws everything itself on the GPU, has no garbage collector and no
+focus to lose: one plain state decides what each key does. The test felt so quick that it became the real thing.
+
+## What it can do
+
+- **Files.** Thumbnails, and a preview of pictures, PDFs, Office files, sounds and code, without waiting when you hold a key. Copy, move, zip,
+  rename a whole directory by editing its names as a text. Whatever is replaced goes to the trash.
+- **Text.** An editor with its own vim-like keys, colors for 24 languages, search and replace with a preview, and a cursor with a trail.
+  Only what is on the screen is wrapped and colored, so the size of a file hardly matters.
+- **Web.** WebKit in a pane, with keys for links, tabs, history and a dark mode. Pages go on running below the dialogs.
+- **Agents and terminals.** Claude Code sessions with their changes, files and shells beside them.
+- **Mail**, **chess** against Maia with explanations by Stockfish, a dialog for **Spotify**, and Git without leaving the files.
+- **Up to four panes**, light by day and dark after sunset, and everything is where it was after a restart.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/editor.webp" alt="The editor with the list of a search"></td>
+<td width="50%"><img src="docs/pdf.webp" alt="A PDF in the light mode"></td>
+</tr>
+<tr>
+<td align="center">Each hit of a search in its colors</td>
+<td align="center">All pages of a PDF, light by day</td>
+</tr>
+</table>
+
+<img src="docs/actions.webp" alt="The actions for a picture">
+
+<p align="center"><code>z</code> shows what can be done with a file</p>
+
+## Get started
+
+You need macOS 15 or newer on Apple Silicon, the Xcode Command Line Tools and [Blood 0.0.25](https://blood-lang.org).
 
 ```sh
-just build        # or tools/build.sh
-dekit             # starts it as the task `run`, or tools/run.sh without dekit
+git clone https://github.com/Dima-369/tang && cd tang
+tools/build.sh
 ./tang ~/Downloads
 ```
 
-`Space H R` compiles the code in the background and restarts the app only when it compiles, else it shows the errors. That needs
-a start by `dekit` or `tools/run.sh`. Panes, places, searches, marks, cursors, the mail and a mail which is not sent yet are kept in
-`~/.config/tang/session.json`, so the app goes on where it was. A start with a path only shows that path.
+Some parts use other programs when they are there: `brew install ripgrep` for the search in files, `tmux` for the agents, `ffmpeg` for videos,
+`lc0` and `stockfish` for chess, LibreOffice for the pages of Office files.
 
-`?` shows all keys. `--times` prints at the end how long the frames took while a key was held.
+Chess against Maia needs its networks, `maia-1100.pb.gz` to `maia-1900.pb.gz`, in `~/.config/tang/chess/`. Without them Stockfish plays.
 
-Up to four panes: `2` opens the next one, right, bottom right, bottom left. The window has no frame, `4` puts it over
-the left half of the screen and back. Below the panes is a line with the sound which plays, chess, the help and the moon.
+Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an explanation of each beside it.
 
-It is light by day and dark from sunset to sunrise in Madrid (`[look]` in the settings), `Space W N` switches until the sun does.
+## Keys
 
-`I` jumps to a file by its path, `Space T G` finds files below the directory and `Space W F` lines with all of the words, both with ripgrep (`brew install ripgrep`). There `⌘ E` leaves one extension, `⌘ F` the files with a name, `⌘ T` jumps to a file with matches and `⌃ C` has the last searches.
+`?` shows all keys of the place where you are, also in dialogs.
 
-`Z` has more for the selected file: `W` shows all names of the directory as a text, which renames the files and moves the ones with an empty line to the trash. `X` makes a ZIP, `H` copies the hash, and pictures, sounds and PDFs have keys of their own. `Space C` commits and pushes, pulls or pushes, `Space T O` lists all what runs or ran in the background. In each dialog `?` shows its keys and `J` copies its text.
-`R` and `S` move and copy to the directory of the other pane, `Space U` has the last used paths. Replaced files go to the trash.
-Settings are in `~/.config/tang/settings.toml` (`Space H S`, with all settings explained beside it), never in this repository. It can be a link, like into private dotfiles. The history is beside it.
-
-Enter plays a sound (MP3, M4A, WAV, FLAC, OGG, Opus), Space - opens the player.
-
-The trackpad scrolls the list and texts and zooms a picture. The list then stays where it is until a key moves the selection.
-The scrollbars can be dragged, or clicked beside the thumb.
-
-## Tests
-
-`just test` tests the state, `just lint` checks and lints, `just` lists all. The tests are for the state, the drawing and the pictures. The real app can also run without a window, with real
-drawing on the GPU: `src/system/script.blood` has the words of a script.
-
-```sh
-echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/try
-./tang --headless-daemon --script /tmp/try ~/Downloads
-```
+| Key | |
+|---|---|
+| `Enter` / `Esc` | Edit the file in the preview / back to the list |
+| `z` | More for the selected file |
+| `2` | One more pane, up to four |
+| `=` | The browser |
+| `Space K` | Chess |
+| `I` | Jump to a file by its path |
+| `Space T G` / `Space W F` | Find files / lines with all of the words |
+| `R` / `S` | Move / copy to the other pane |
+| `Space C` | Git: commit, push, pull |
+| `Space T O` | What runs in the background |
+| `Space W N` | Light or dark |
+| `Space H R` | Build tang and restart it when that worked |
 
 ## How it works
 
-- `src/window/app.blood` is the state and what each key does to it, without any I/O. It asks in `wishes`, which `src/main.blood` fulfils with the parts beside it.
-- `src/pictures/photo.blood` decodes on four threads: the selected picture, its neighbours, and two for thumbnails.
-  JPEG, PNG, WebP, GIF and BMP are decoded by Blood, everything else (HEIC, PDF, video, Office) by macOS over `native/mac.m`.
-- A picture is read as large as it is on the screen. Zooming in reads it twice, four times ... as large, up to all its pixels.
-- `src/sound/sound.blood` and `native/sound.m`: macOS reads and plays the sounds, on a queue of its own.
-- `src/pictures/icons.blood` has the icons of the files, from [Lucide](https://lucide.dev) (`LICENSE-lucide`), `logos.blood` the logos of the languages from [Simple Icons](https://simpleicons.org) (CC0).
-- `src/pictures/shelf.blood` keeps the textures and releases the ones not used for longest.
-- The Chess App (Space k) plays with Maia, `brew install lc0`, and Stockfish judges, `brew install stockfish`. The networks of Maia are
-  `maia-1100.pb.gz` to `maia-1900.pb.gz` in `~/.config/tang/chess/`, else in the cache of Kotlin Explorer. Without them Stockfish plays.
-  `core/src/chess/rules.blood` has the rules, `reasons` the explanations, `engine` speaks UCI, `src/chess/chess.blood` is the state, and
-  `serve` with `native/chess.m` runs both engines, which end a minute after the app was shown last. The pieces are the
-  cburnett set and the names of the openings are from Lichess (`LICENSE-cburnett`).
-- `src/editor/vim.blood` is a text with the keys of the vim input of Kotlin Explorer, `src/editor/editor.blood` the files which are
-  edited. A text is in chunks and only the rows on the screen are wrapped and colored, so its size does not matter.
-  `src/editor/disk.blood` reads and writes in a thread, `native/syntax.c` colors with tree-sitter in another one.
-- The terminal is `ui.terminal` of Blood with the login shell.
+- **The state is pure.** Each app is a struct and a function from a key to a new state, without files or network. That is why
+  about 300 tests need no window.
+- **The main loop never waits.** Decoding, searching, mail and coloring are on threads. An idle window needs no CPU.
+- **C only where macOS wants it.** `native` has the bridge to PDFKit, WebKit, QuickLook and the sound, and tree-sitter.
 
-## Missing
+`just` lists the commands: `just lint`, `just test`, `just build`. The real app also runs without a window, a script presses the keys and takes pictures:
 
-New files (O), playing video,
-color profiles for the pictures which Blood decodes, and all other apps of Kotlin Explorer.
+```sh
+echo 'wait ret wait shot:/tmp/a.png' > /tmp/try
+./tang --headless-daemon --script /tmp/try ~/Downloads
+```
+
+[AGENTS.md](AGENTS.md) says where what is, for people and for coding agents.
 
 ## License
 
-MIT, see `LICENSE`.
+MIT, see [LICENSE](LICENSE). It contains work of others under their own licenses:
+[Lucide](https://lucide.dev) and [Simple Icons](https://simpleicons.org) (icons), [Dark Reader](https://darkreader.org) (dark web pages),
+[tree-sitter](https://tree-sitter.github.io) and its grammars, the cburnett chess pieces, and the names of the openings from Lichess.

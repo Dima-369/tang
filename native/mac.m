@@ -52,15 +52,19 @@ static CGImageRef copy_with_quick_look(NSURL *url, uint32_t edge) {
                                             representationTypes:QLThumbnailGenerationRequestRepresentationTypeThumbnail];
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block CGImageRef image = NULL;
+    // Who comes second cleans up: a late answer belongs to nobody.
+    __block atomic_bool is_over = false;
     [QLThumbnailGenerator.sharedGenerator
         generateBestRepresentationForRequest:ask
                            completionHandler:^(QLThumbnailRepresentation *made, NSError *error) {
                                (void)error;
-                               if (made.CGImage) image = CGImageRetain(made.CGImage);
+                               CGImageRef copy = made.CGImage ? CGImageRetain(made.CGImage) : NULL;
+                               image = copy;
+                               if (atomic_exchange(&is_over, true)) CGImageRelease(copy);
                                dispatch_semaphore_signal(done);
                            }];
-    // A late answer would write into a variable nobody reads, and leak one picture.
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC))) {
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+    if (!atomic_exchange(&is_over, true)) {
         [QLThumbnailGenerator.sharedGenerator cancelRequest:ask];
         return NULL;
     }
