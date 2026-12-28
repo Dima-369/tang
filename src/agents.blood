@@ -338,7 +338,8 @@ pub fn State.load(mut s: State, lines: Vec<str>, wanted: Vec<str>) {
     for t in saved.threads { if s.project_at(t.dir) is .None { s.projects.push(tang.agents_threads.Project { dir: t.dir.clone() }) } }
     for k in saved.tabs {
         let d = s.need_desk(k.dir)
-        if k.kind == "file" { s.desks[d].tabs.push(Tab { kind: .File { path: k.value.clone() } }) } else if tang.agents_threads.is_id(k.value) { s.desks[d].tabs.push(Tab { kind: .Term { id: k.value.clone() } }) }
+        if k.kind == "file" { s.desks[d].tabs.push(Tab { kind: .File { path: k.value.clone() }, at: k.at, follows: true }) } else if tang.agents_threads.is_id(k.value) { s.desks[d].tabs.push(Tab { kind: .Term { id: k.value.clone() } }) } else { continue }
+        if k.is_shown { s.desks[d].tab = s.desks[d].tabs.len() - 1 }
     }
     s.select(saved.pick)
     s.keep_pick(0)
@@ -354,11 +355,13 @@ pub fn State.want(mut s: State, wanted: Vec<str>) {
 pub fn State.saved(s: State) -> Vec<str> {
     let tabs: Vec<tang.agents_threads.Kept> = []
     for d in s.desks {
-        for t in d.tabs {
+        for i in 0..d.tabs.len() {
+            let t = d.tabs[i]
+            let is_shown = i == d.tab
             match t.kind {
                 .Changes => {}
-                .File { path } => tabs.push(tang.agents_threads.Kept { dir: d.dir.clone(), kind: "file", value: path.clone() })
-                .Term { id } => tabs.push(tang.agents_threads.Kept { dir: d.dir.clone(), kind: "term", value: id.clone() })
+                .File { path } => tabs.push(tang.agents_threads.Kept { dir: d.dir.clone(), kind: "file", value: path.clone(), at: t.at, is_shown })
+                .Term { id } => tabs.push(tang.agents_threads.Kept { dir: d.dir.clone(), kind: "term", value: id.clone(), is_shown })
             }
         }
     }

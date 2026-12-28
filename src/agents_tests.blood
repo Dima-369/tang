@@ -90,6 +90,21 @@ test "what is saved is read again, and only own names go to tmux" {
     assert !tang.agents_threads.is_id("other")
 }
 
+test "the tabs come back with the one which was shown and its row" {
+    let s = start()
+    let .Some(d) = s.desk_at("/a") else { assert false; return }
+    s.desks[d].tabs.push(tang.agents.Tab { kind: .File { path: "/a/x.txt" }, at: 7 })
+    s.desks[d].tabs.push(tang.agents.Tab { kind: .Term { id: "tab-9" } })
+    s.desks[d].tab = 1
+    let again = tang.agents.State.new("/home")
+    again.load(s.saved(), ["/a"])
+    let .Some(k) = again.desk_at("/a") else { assert false; return }
+    assert again.desks[k].tabs.len() == 3 && again.desks[k].tab == 1
+    assert again.desks[k].tabs[1].at == 7
+    // One of an older version has only its path.
+    assert tang.agents_threads.of_lines(["tab\t/a\tfile\t/a/x.txt"]).tabs[0].at == 0
+}
+
 test "a conversation is only resumed with a harmless name" {
     let t = tang.agents_threads.Thread { id: "agent-1", dir: "/a", session: "ab-12" }
     assert tang.agents_threads.paused("/bin/zsh", "claude", t)[9] == "claude --resume ab-12; exec '/bin/zsh' -l"

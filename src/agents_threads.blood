@@ -42,8 +42,8 @@ pub struct Project {
     pub has_binary: bool = false
 }
 
-/// What was open in the tabs: "file" or "term" and its path or id.
-pub struct Kept { pub dir: str, pub kind: str, pub value: str }
+/// What was open in the tabs: "file" or "term" and its path or id, the row of the cursor and whether it was the one shown.
+pub struct Kept { pub dir: str, pub kind: str, pub value: str, pub at: u64 = 0, pub is_shown: bool = false }
 
 pub struct Saved { pub projects: Vec<Project> = [], pub closed: Vec<str> = [], pub threads: Vec<Thread> = [], pub tabs: Vec<Kept> = [], pub pick: str = "" }
 
@@ -114,7 +114,7 @@ pub fn to_lines(s: Saved) -> Vec<str> {
     for p in s.projects { out.push("project\t${flat(p.dir)}\t${if p.folded { "1" } else { "0" }}") }
     for c in s.closed { out.push("closed\t${flat(c)}") }
     for t in s.threads { out.push("thread\t${t.id}\t${flat(t.dir)}\t${t.used}\t${t.session}\t${flat(t.cwd)}\t${flat(t.name)}\t${flat(t.title)}") }
-    for t in s.tabs { out.push("tab\t${flat(t.dir)}\t${t.kind}\t${flat(t.value)}") }
+    for t in s.tabs { out.push("tab\t${flat(t.dir)}\t${t.kind}\t${flat(t.value)}\t${t.at}\t${if t.is_shown { "1" } else { "0" }}") }
     if !s.pick.is_empty() { out.push("pick\t${flat(s.pick)}") }
     out
 }
@@ -133,7 +133,7 @@ pub fn of_lines(lines: Vec<str>) -> Saved {
             "thread" => if f.len() >= 8 && is_id(f[1]) {
                 out.threads.push(Thread { id: f[1].clone(), dir: f[2].clone(), used: std.text.parse_u64(f[3]) catch { _ => 0 }, session: f[4].clone(), cwd: f[5].clone(), name: f[6].clone(), title: f[7].clone() })
             }
-            "tab" => if f.len() >= 4 { out.tabs.push(Kept { dir: f[1].clone(), kind: f[2].clone(), value: f[3].clone() }) }
+            "tab" => if f.len() >= 4 { out.tabs.push(Kept { dir: f[1].clone(), kind: f[2].clone(), value: f[3].clone(), at: if f.len() >= 6 { std.text.parse_u64(f[4]) catch { _ => 0 } } else { 0 }, is_shown: f.len() >= 6 && f[5] == "1" }) }
             "pick" => if f.len() >= 2 { out.pick = f[1].clone() }
             _ => {}
         }
