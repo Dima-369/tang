@@ -1,5 +1,5 @@
-/// The widths of the characters of a font, measured once. It has no kerning and no ligatures, so they add up to the
-/// width of a text and the place of a character is known without asking the font again.
+/// The widths of the characters of a font, measured once, and how much nearer some of them are to the one before them, like
+/// the V in AV. It has no ligatures, so all of it adds up to the width of a text and the place of a character is known without asking the font again.
 namespace tang.editor.face
 
 /// Where the marks begin which belong to the letter before them, in UTF-8.
@@ -12,6 +12,9 @@ pub struct Face {
     pub tab: f32 = 4.0
     priv ascii: Vec<f32>
     priv others: std.Map<u32, f32> = std.Map.new<u32, f32>()
+    /// For two ASCII characters, NaN when it was not measured. Empty for a font without pairs.
+    priv pairs: Vec<f32> = []
+    priv other_pairs: std.Map<u64, f32> = std.Map.new<u64, f32>()
 }
 
 /// Every character is as wide as `w` until `set` says something else.
@@ -20,6 +23,29 @@ pub fn Face.fixed(slot: u8, w: f32) -> Face { Face { slot, ascii: Vec.filled(128
 pub fn Face.set(mut f: Face, code: u32, w: f32) {
     if code < 128 { f.ascii[code.to_u64()] = w } else { f.others.insert(code, w) }
 }
+/// Its letters move nearer to each other, `set_pair` says how much.
+pub fn Face.has_pairs(mut f: Face) { f.pairs = Vec.filled(128 * 128, 0.0f32 / 0.0) }
+
+/// They come from another font and are drawn alone: signs, emojis and the letters of Asia.
+pub fn is_other(code: u32) -> bool { code >= 0x2190 }
+
+/// Two characters which can move, and nobody has measured it yet.
+pub fn Face.asks_pair(f: Face, before: u32, code: u32) -> bool {
+    if f.pairs.is_empty() || before == 0 || before == '\t' || code == '\t' || is_other(before) || is_other(code) { return false }
+    if before < 128 && code < 128 { let k = f.pairs[(before * 128 + code).to_u64()]; return k != k }
+    !f.other_pairs.contains(pair_key(before, code))
+}
+priv fn pair_key(before: u32, code: u32) -> u64 { before.to_u64() << 32 | code.to_u64() }
+pub fn Face.set_pair(mut f: Face, before: u32, code: u32, by: f32) {
+    if before < 128 && code < 128 { f.pairs[(before * 128 + code).to_u64()] = by } else { f.other_pairs.insert(pair_key(before, code), by) }
+}
+/// How far `code` moves to the right behind `before`, which is 0 at the start of a row. Mostly it is negative or 0.
+pub fn Face.kern(f: Face, before: u32, code: u32) -> f32 {
+    if f.pairs.is_empty() || before == 0 { return 0.0 }
+    if before < 128 && code < 128 { let k = f.pairs[(before * 128 + code).to_u64()]; return if k == k { k } else { 0.0 } }
+    f.other_pairs.get(pair_key(before, code)) ?? 0.0
+}
+
 pub fn Face.knows(f: Face, code: u32) -> bool { code < 128 || f.others.contains(code) }
 pub fn Face.space(f: Face) -> f32 { f.ascii[32] }
 
@@ -57,13 +83,18 @@ pub fn Face.width(f: Face, g: Glyph, x: f32) -> f32 {
     f.others.get(g.code) ?? f.ascii[110]
 }
 
+/// Where the character at `byte` begins. `d` has it too, because it can move to the one before it.
 pub fn Face.x_of(f: Face, d: [u8], byte: u64) -> f32 {
     let x: f32 = 0.0
     let i: u64 = 0
-    while i < byte && i < d.len {
+    let before: u32 = 0
+    while i < d.len {
         let g = glyph_at(d, i)
+        x += f.kern(before, g.code)
+        if i >= byte { break }
         x += f.width(g, x)
         i += g.len
+        before = g.code
     }
     x
 }
@@ -72,12 +103,15 @@ pub fn Face.x_of(f: Face, d: [u8], byte: u64) -> f32 {
 pub fn Face.byte_at(f: Face, d: [u8], x: f32) -> u64 {
     let at: f32 = 0.0
     let i: u64 = 0
+    let before: u32 = 0
     while i < d.len {
         let g = glyph_at(d, i)
+        at += f.kern(before, g.code)
         let w = f.width(g, at)
         if x < at + w / 2.0 { return i }
         at += w
         i += g.len
+        before = g.code
     }
     i
 }

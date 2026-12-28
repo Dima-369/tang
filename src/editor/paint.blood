@@ -55,27 +55,38 @@ priv fn run(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, x: f3
     if dress.is_link { tang.paint.fill(mut v, look, ui.Rect.new(x, y + tang.editor.vim.ROW - 3.0, w, 1.0), dress.ink) }
 }
 
-priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: tang.editor.face.Face, d: [u8], looks: Vec<Dress>, x: f32, y: f32, end: f32) {
+/// The letters between `begin` and `end`, all in `ink` when there is one. A part begins where the look changes and never at
+/// the cursor: each part begins at a whole pixel, so the letters behind the cursor would move a bit with it.
+priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: tang.editor.face.Face, d: [u8], looks: Vec<Dress>, x: f32, y: f32, end: f32, begin: f32 = 0.0, ink: Option<u32> = .None) {
     let at: f32 = 0.0
     let i: u64 = 0
+    let before: u32 = 0
     while i < d.len {
         let dress = looks[i]
         let (from, from_x) = (i, at)
         while i < d.len && d[i] != '\t' && looks[i] == dress {
             let g = tang.editor.face.glyph_at(d, i)
+            // Alone, because it comes from another font and is drawn a bit narrower than it is measured.
+            let is_other = tang.editor.face.is_other(g.code)
+            if is_other && i > from { break }
+            at += face.kern(before, g.code)
+            before = g.code
+            if i == from { from_x = at }
             at += face.width(g, at)
             i += g.len
+            if is_other { break }
             // What is hidden at the left is not drawn, nor what is behind the right edge.
-            if x + at < -40.0 { from = i; from_x = at }
+            if x + at < begin - 40.0 { from = i; from_x = at }
             if x + at > end { break }
         }
         if i > from {
             let text = std.text.from_utf8_lossy(d[from..std.num.min(i, d.len)])
-            if !text.trim().is_empty() { run(mut v, look, text, x + from_x, y, at - from_x, dress, face.slot) }
+            if !text.trim().is_empty() { run(mut v, look, text, x + from_x, y, at - from_x, if ink is .Some(own) { Dress { ink: own, is_bold: dress.is_bold, is_link: false } } else { dress }, face.slot) }
         }
         if i < d.len && d[i] == '\t' {
             at += face.width(tang.editor.face.Glyph { code: '\t', len: 1 }, at)
             i += 1
+            before = '\t'
         }
         if x + at > end { return }
     }
@@ -86,6 +97,7 @@ priv fn draw_lines(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces
     let row_h = tang.editor.vim.ROW
     let selected = vim.selection()
     let here: Option<(f32, f32)> = .None
+    let block: Option<(u64, ui.Rect)> = .None
     for k in 0..rows.len() {
         let r = rows[k]
         let y = top + k.to_f32() * row_h
@@ -113,15 +125,27 @@ priv fn draw_lines(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces
                 let g = if i < d.len() { tang.editor.face.glyph_at(d, i) } else { tang.editor.face.Glyph { code: ' ', len: 0 } }
                 let w = std.f32.max(vim.face(faces).width(g, x), 4.0)
                 if has_keys {
-                    tang.paint.fill(mut v, DARK, ui.Rect.new(left + x, y, w, row_h), CURSOR)
-                    // An emoji keeps its colors anyway.
-                    for n in i..i + g.len { dress[n] = Dress { ink: UNDER, is_bold: false, is_link: false } }
+                    block = .Some((k, ui.Rect.new(left + x, y, w, row_h)))
                 } else { tang.paint.frame(mut v, DARK, ui.Rect.new(left + x, y, w, row_h), NUMBER, 1.0) }
             }
         }
         draw_row(mut v, DARK, vim.face(faces), d, dress, left, y, w)
     }
     if here is .Some((x, y)) { tang.paint.fill(mut v, DARK, ui.Rect.new(x - 1.0, y, 3.0, row_h), if has_keys { 0xFFFFFF } else { NUMBER }) }
+    if block is .Some((k, at)) { draw_block(mut v, vim, faces, rows[k], at, left, w) }
+}
+
+/// The cursor with its letter: the same row once more in another color, of which only this place is seen. An emoji keeps its
+/// colors anyway.
+priv fn draw_block(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, r: tang.editor.rows.Row, at: ui.Rect, left: f32, w: f32) {
+    // On whole pixels, else the group is moved there and the letter with it.
+    let (x, y) = (std.f32.floor(at.x * 2.0) / 2.0, std.f32.floor(at.y * 2.0) / 2.0)
+    let box = ui.Rect.new(x, y, std.f32.ceil((at.x + at.w) * 2.0) / 2.0 - x, at.h)
+    tang.paint.cut(mut v, "cursor", box) { mut v =>
+        tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, 0.0, box.w, box.h), CURSOR)
+        let d = vim.text.slice(r.from, r.to)
+        draw_row(mut v, DARK, vim.face(faces), d, looks(vim, r.from, d), left - x, at.y - y, std.f32.min(w - x, box.w + 40.0), 0.0 - x, .Some(UNDER))
+    }
 }
 
 priv fn corner(p: tang.editor.smear.Point, left: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: left + p.x, y: tang.editor.vim.PAD + p.y } }
@@ -234,9 +258,11 @@ priv fn draw_pieces(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: ta
         let d = std.bytes.of_str(p.text)
         let n: u64 = 0
         let w: f32 = 0.0
+        let before: u32 = 0
         while n < d.len() {
             let g = tang.editor.face.glyph_at(d, n)
-            let one = face.width(g, w)
+            let one = face.kern(before, g.code) + face.width(g, w)
+            before = g.code
             if at + w + one > end { break }
             w += one
             n += g.len

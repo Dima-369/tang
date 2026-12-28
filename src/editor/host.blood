@@ -1,11 +1,11 @@
 /// What the texts need from the window: the widths of the letters, the clipboard, their colors and the thread for files.
 namespace tang.editor.host
 
-/// The slots of the fonts, without ligatures and pairs of letters which are closer together.
+/// The slots of the fonts, without ligatures. That pairs of letters are closer together can not be switched off: `-kern` is
+/// taken, but does nothing, so `learn_text` measures them.
 pub const TEXT_SLOT: u8 = 24
 pub const MONO_SLOT: u8 = 25
-const PLAIN: str = "-kern,-liga,-calt,-clig,-dlig,tnum"
-const MEASURED: u64 = 16
+const PLAIN: str = "-liga,-calt,-clig,-dlig,tnum"
 /// So long a frame waits for a small file or for the colors after a key.
 const FILE_NS: u64 = 3_000_000
 const COLORS_US: u32 = 1_500
@@ -73,9 +73,7 @@ pub fn Host.rest(h: Host) -> u64 { if h.waits { tang.app.FRAME } else { tang.app
 
 /// The width at the size of the text, of many so that a rounded one does not matter.
 priv fn width(sh: ui.Window, text: str, slot: u8, size: f32 = tang.editor.vim.SIZE) -> f32 needs { ui.WindowHost } {
-    let all = ""
-    for _ in 0..MEASURED { all.push(text) }
-    sh.measure_text(all, size, slot, "") / MEASURED.to_f32()
+    sh.measure_text(text, size, slot, "")
 }
 
 priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str, weight: u8) -> tang.editor.face.Face needs { ui.WindowHost } {
@@ -112,7 +110,9 @@ priv fn Host.need_fonts(mut h: Host, mut s: tang.editor.State, mut sh: ui.Window
     h.has_fonts = true
     let tab = s.faces.text.tab
     // Menlo has no medium weight, asking for it gives the bold one.
-    s.faces = tang.editor.vim.Faces { text: fresh_face(mut sh, TEXT_SLOT, ".AppleSystemUIFont", 1), mono: fresh_face(mut sh, MONO_SLOT, "Menlo", 0) }
+    let text = fresh_face(mut sh, TEXT_SLOT, ".AppleSystemUIFont", 1)
+    text.has_pairs()
+    s.faces = tang.editor.vim.Faces { text, mono: fresh_face(mut sh, MONO_SLOT, "Menlo", 0) }
     let _ = s.set_tab(tab)
     for i in 0..s.docs.len() { s.docs[i].vim.rewrap(s.faces) }
 }
@@ -325,16 +325,22 @@ priv fn learn(v: tang.editor.vim.Vim, mut faces: tang.editor.vim.Faces, sh: ui.W
 priv fn learn_text(d: Vec<u8>, mut face: tang.editor.face.Face, sh: ui.Window) -> bool needs { ui.WindowHost } {
     let any = false
     let i: u64 = 0
+    let (before, from) = (0u32, 0u64)
     while i < d.len() {
-        if d[i] < 0x80 && (i + 1 >= d.len() || d[i + 1] < 0x80) {
-            i += 1
-            continue
-        }
         let g = tang.editor.face.glyph_at(d, i)
         if !face.knows(g.code) {
             face.set(g.code, width(sh, std.text.from_utf8_lossy(d.view_of()[i..i + g.len]), face.slot))
             any = true
         }
+        if g.code >= 32 && face.asks_pair(before, g.code) {
+            let last = std.text.from_utf8_lossy(d.view_of()[from..i])
+            let own = std.text.from_utf8_lossy(d.view_of()[i..i + g.len])
+            face.set_pair(before, g.code, width(sh, "$last$own", face.slot) - width(sh, last, face.slot) - width(sh, own, face.slot))
+            any = true
+        }
+        // A line does not go on in the next one.
+        before = if g.code >= 32 { g.code } else { 0 }
+        from = i
         i += g.len
     }
     any

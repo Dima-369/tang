@@ -50,8 +50,11 @@ pub fn cuts(data: [u8], face: tang.editor.face.Face, w: f32) -> Vec<u64> {
     let word: u64 = 0
     let word_x: f32 = 0.0
     let i: u64 = 0
+    let before: u32 = 0
     while i < data.len {
         let g = tang.editor.face.glyph_at(data, i)
+        x += face.kern(before, g.code)
+        before = g.code
         let own = face.width(g, x)
         let is_space = g.code == ' ' || g.code == '\t'
         // A space may hang over the edge.
@@ -142,8 +145,9 @@ pub fn last_place(b: tang.editor.buffer.Buffer, r: Row) -> u64 {
 }
 
 pub fn x_of(b: tang.editor.buffer.Buffer, face: tang.editor.face.Face, r: Row, offset: u64) -> f32 {
-    let data = b.slice(r.from, std.num.min(offset, r.to))
-    face.x_of(data, data.len())
+    // With the character there, which can be of several parts.
+    let data = b.slice(r.from, std.num.min(offset + 64, r.to))
+    face.x_of(data, std.num.min(offset, r.to) - r.from)
 }
 
 /// The place in the row which is nearest to `x`.

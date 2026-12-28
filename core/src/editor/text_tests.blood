@@ -139,3 +139,19 @@ test "a link of Markdown is one step, and at the end it is the last word" {
     for _ in 0..6 { now = tang.editor.words.expand(b, 7, now, none); if now == .Some((4, 35)) { seen = true } }
     assert seen
 }
+
+test "letters which move to the one before them count for the cursor and the mouse" {
+    let face = tang.editor.face.Face.fixed(0, 10.0)
+    assert !face.asks_pair('A', 'V')
+    face.has_pairs()
+    assert face.asks_pair('A', 'V') && !face.asks_pair(0, 'V') && face.asks_pair(0xE4, 'V') && !face.asks_pair('A', 0x1F600)
+    face.set_pair('A', 'V', -2.0)
+    face.set_pair(0xE4, 'V', -1.0)
+    assert !face.asks_pair('A', 'V') && !face.asks_pair(0xE4, 'V')
+    assert face.x_of(b"AVA", 1) == 8.0 && face.x_of(b"AVA", 3) == 28.0
+    let other = std.bytes.of_str("äV")
+    assert face.x_of(other, 2) == 9.0 && face.x_of(other, 3) == 19.0
+    assert face.byte_at(b"AVA", 12.0) == 1 && face.byte_at(b"AVA", 14.0) == 2
+    // It fits because of the pair.
+    assert tang.editor.rows.cuts(b"AVAV", face, 36.0).is_empty() && tang.editor.rows.cuts(b"AAAA", face, 36.0) == [3]
+}
