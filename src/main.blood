@@ -1,5 +1,5 @@
 /// `tang [PATH]` shows a directory, or a file in its directory.
-/// `--times` says at the end how long the frames took while a key was held.
+/// `--times` says at the end how long the frames took while a key was held, and which rounds took the longest.
 namespace tang
 
 const W: f32 = 1400.0
@@ -818,6 +818,14 @@ priv fn say_times(mut frames: Vec<f32>) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("${frames.len()} frames, ms: median ${frames[last / 2]}, 99 % ${frames[last * 99 / 100]}, slowest ${frames[last]}")
 }
 
+/// The rounds which took the longest: when they were and how long until everything was drawn.
+priv fn say_rounds(mut rounds: Vec<(f32, f32)>) needs { std.sys.Stdio } {
+    if rounds.is_empty() { return }
+    rounds.sort_by({ (a: (f32, f32), b: (f32, f32)) -> std.Ordering => (b.1 * 1000.0).to_u64().cmp((a.1 * 1000.0).to_u64()) })
+    std.sys.Stdio.eprintln("${rounds.len()} rounds with something new, median ${rounds[rounds.len() / 2].1} ms, the slowest:")
+    for k in 0..std.num.min(rounds.len(), 12) { std.sys.Stdio.eprintln("  at ${rounds[k].0} s  ${rounds[k].1} ms") }
+}
+
 /// Does the next word of the script. False when it is over.
 priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.app.Msg>, mut d: tang.paint.Desk, sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Stdio } {
     match script.next(now) {
@@ -901,6 +909,8 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let lively: u64 = 30
     let frames: Vec<f32> = []
     let was_moving = false
+    let rounds: Vec<(f32, f32)> = []
+    let began = before
     let rested = true
     let was_typing = true
     let term_w: f32 = 0.0
@@ -1017,6 +1027,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if editor.waits { wait = std.num.min(wait, 8) }
         if script.is_on() { wait = std.num.min(wait, script.rest(now)) }
         rested = wait > 12
+        if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut(mut ev, 0, 32)
             sh.poll_inputs_with(wait, mut into, mut w, mut d, text, tang.paint.draw, on)
@@ -1036,6 +1047,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     tang.chess_serve.close()
     agents.close(mut d.app.apps.agents)
     say_times(mut frames)
+    say_rounds(mut rounds)
     for shell in move shells { let _ = shell.kill_and_close() }
     tang.mail_run.Links.finish(move links)
     std.sync.Channel.close(makers.photos)
