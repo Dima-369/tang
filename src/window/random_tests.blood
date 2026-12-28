@@ -1,0 +1,163 @@
+/// Presses thousands of keys nobody would think of, in every app, and draws after each. It finds what ends the program.
+/// The state is pure: nothing here reaches a file, the network or a program, what is wished for is thrown away.
+namespace tang.random_tests
+
+const NOW: i64 = 1_798_452_000
+
+/// Numbers which look random and are the same each time.
+priv struct Dice { at: u64 }
+priv fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.at ^= d.at << 13
+    d.at ^= d.at >> 7
+    d.at ^= d.at << 17
+    d.at % n
+}
+
+priv fn on(mut d: tang.paint.Desk, move msg: tang.app.Msg, move cmds: ui.Cmds<tang.app.Msg>) -> ui.Cmds<tang.app.Msg> {
+    match msg { .Input { ev } => d.app.take(ev) }
+    cmds
+}
+
+priv fn mail(uid: u64, subject: str) -> tang.mail.box.Mail {
+    tang.mail.box.Mail { folder: "INBOX", uid, flags: if uid % 2 == 0 { tang.mail.imap.SEEN } else { 0 }, at: NOW - uid.to_i64() * 5_000, subject: subject.clone(), from: [tang.mail.mime.Address { name: "Erika Ü", email: "e@example.org" }] }
+}
+
+const TEXT: str = "fn main() {\n\tlet x = \"ä😀 日本\"\n}\n\n- [ ] a list https://example.org/page (and) [more]\n\nThe last line is long enough to be wrapped in a narrow pane, and it has no end of line at its end"
+
+priv fn filled() -> tang.paint.Desk {
+    let d = tang.paint.Desk {
+        app: tang.app.App.new("/home", "/home/pics", "")
+        photos: tang.shelf.Shelf.new(8)
+        thumbs: tang.shelf.Shelf.new(8)
+        pages: tang.shelf.Shelf.new(8)
+        frames: tang.shelf.Shelf.new(8)
+        stills: tang.shelf.Shelf.new(8)
+        term: ui.terminal.PaneState.new(24, 80, .Dark)
+    }
+    d.app.w = 1280.0
+    d.app.h = 769.0
+    d.app.wall = NOW
+    d.app.today = 20_815
+    let files: Vec<tang.files.Entry> = [tang.files.Entry { name: "docs ü", kind: .Directory }, tang.files.Entry { name: ".hidden", kind: .Text, size: 3, modified: NOW }]
+    for n in 0..40 { files.push(tang.files.Entry { name: "f$n.${["txt", "png", "mp4", "pdf", "mp3", "zip"][n % 6]}", kind: [tang.files.Kind.Text, .Photo, .Other, .Document, .Audio, .Other][n % 6], size: n * 1000, modified: NOW - n.to_i64() }) }
+    d.app.apps.files.all[d.app.shown(0)].files.fill(move files)
+    let data = std.bytes.of_str(TEXT)
+    d.app.apps.files.all[d.app.shown(0)].glance = .Some(tang.editor.glance.Glance.of("/home/pics/f0.txt", data.view_of()))
+    let a = d.app.apps
+    a.hackernews.front = [tang.hackernews.Story { id: n, title: "Story $n ü", url: "https://example.org/$n", comments: n } for n in 1..30i64]
+    a.feeds.wall = NOW
+    a.feeds.is_loaded = true
+    let _ = a.feeds.hear(.Loaded { run: 0, url: "https://b.example/", feed: "", entries: [tang.feeds.Entry { link: "https://b.example/$n", title: "Entry $n ü", at: NOW - n * 50_000 } for n in 1..30i64] })
+    a.calendar.wall = NOW
+    a.calendar.is_loaded = true
+    a.calendar.set_day(20_815)
+    let _ = a.calendar.hear(.Year { year: 2026, events: [tang.calendar.Event { id: "e$n", title: "Event $n ü", from: 20_800 + n, to: 20_800 + n + n % 4 } for n in 0..20i64] })
+    a.residence.set_day(20_815)
+    let trips = tang.residence.read("[{\"id\":\"b\",\"country\":\"Spanien\",\"startDate\":\"2026-03-01\",\"endDate\":\"2026-08-31\",\"label\":\"Málaga\"},{\"id\":\"a\",\"country\":\"Deutschland\",\"startDate\":\"2026-01-01\",\"endDate\":\"2026-03-01\"}]")
+    if move trips is .Ok(all) { a.residence.load(all) }
+    a.finance.set_day(20_815)
+    for k in 0..400 { a.finance.ids.push("n$k") }
+    a.finance.editor = "Kim"
+    a.finance.clock = "09:30"
+    let pull = "{\"server_time\":\"2026-12-28T09:00:00Z\",\"entries\":[{\"id\":\"a\",\"kind\":\"expense\",\"amount_cents\":1250,\"description\":\"Markt ü\",\"category\":\"Essen\",\"bucket\":\"leben\",\"date\":\"2026-12-20\",\"version\":1},{\"id\":\"b\",\"kind\":\"income\",\"amount_cents\":200000,\"date\":\"2026-12-01\",\"category\":\"Einkommen\",\"version\":1}],\"positions\":[{\"id\":\"p\",\"name\":\"Alpha\",\"platform\":\"Broker\",\"size_text\":\"2\",\"invested_cents\":50000,\"status\":\"open\",\"date\":\"2026-11-01\",\"version\":1}],\"events\":[{\"id\":\"e\",\"position_id\":\"p\",\"event_type\":\"buy\",\"size_text\":\"2\",\"amount_cents\":50000,\"date\":\"2026-11-01\",\"trade_time\":\"10:00\",\"version\":1}],\"buckets\":[]}"
+    let _ = a.finance.data.begin()
+    if (try std.json.decode<tang.finance.Reply>(pull)) is .Ok(r) { a.finance.data.synced(r, "") }
+    a.keepass.file = "test.kdbx"
+    let _ = a.keepass.opened(tang.keepass.Answer { state: "open", rows: [tang.keepass.Row { id: "r$n", title: "Entry $n ü", user: "ada", url: "e$n.example", notes: "one\ntwo 日本", group: "Work / Web", has_code: n % 2 == 0 } for n in 0..12], groups: ["", "Work", "Work / Web"], bin: [] })
+    let _ = a.mail.set_account(tang.settings.Email {
+        address: "t@example.org", password: "p", imap: "i.example.org", smtp: "s.example.org"
+        folders: [tang.settings.EmailFolder { name: "Inbox", kind: "inbox", server: ["INBOX"], is_synced: true }, tang.settings.EmailFolder { name: "Trash", kind: "trash", server: ["Trash"] }]
+    })
+    let _ = a.mail.hear(.Box { box: tang.mail.box.Box { name: "INBOX", mails: [mail(n, "Mail $n ü") for n in 1..25u64] } })
+    a.processes.begin("a", "ls", ["-l", "ü"], "/home")
+    a.processes.begin("b", "ffmpeg", [], "/home")
+    a.processes.end("a", 1, "it failed\nü 日本 because")
+    d.app.apps = move a
+    d.app.say("It failed\nbecause of ü", true)
+    d.app.say("Done")
+    d.app.apps.editor.open_text("Notes", TEXT, .Files, "")
+    d
+}
+
+/// What the programs beside the state would answer, as far as it opens more of an app.
+priv fn answer(mut d: tang.paint.Desk) {
+    d.app.wishes.clear()
+    d.app.to_terminal.clear()
+    if d.app.apps.hackernews.open is .Some(story) {
+        if d.app.apps.hackernews.is_loading {
+            let json = "{\"id\":1,\"children\":[{\"id\":10,\"author\":\"ann\",\"text\":\"one <a href='https://x.example'>ü</a>\",\"children\":[{\"id\":11,\"author\":\"eve\",\"text\":\"two\",\"children\":[]}]},{\"id\":20,\"author\":\"bob\",\"text\":\"three\",\"children\":[]}]}"
+            let run = d.app.apps.hackernews.run
+            let _ = d.app.apps.hackernews.hear(.Comments { run, story: story.clone(), comments: tang.hackernews.comments_of(json, [10, 20]) ?? [] })
+        }
+    }
+}
+
+const LETTERS: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:/?!+-*#[](){}<>=&%$$'\"üß日😀"
+
+/// `n` inputs in one app. Often it is opened again, since keys lead away from it.
+priv fn play(to: tang.app.Program, seed: u64, n: u64) {
+    let d = filled()
+    let dice = Dice { at: seed * 7_919 + 104_729 }
+    let letters = [c for c in LETTERS.chars()]
+    d.app.switch_to(to)
+    let w = ui.Scene.open<tang.app.Msg>(512, 1280.0, 769.0)
+    let shell = ui.FakeShell {}
+    let now: u64 = 1_000_000
+    let _ = d.app.tick(now, 1.0)
+    let _ = w.step_with(d, mut shell, ui.OutlineText {}, tang.paint.draw)
+    w.input_with(mut d, .Focus { id: ui.key("page") }, tang.paint.draw, on)
+    for _ in 0..n {
+        let mods = match dice.roll(12) { 0 => ui.Mods { cmd: true }, 1 => ui.Mods { ctrl: true }, 2 => ui.Mods { shift: true }, _ => ui.Mods {} }
+        let (x, y) = (dice.roll(1280).to_f32(), dice.roll(769).to_f32())
+        match dice.roll(20) {
+            0 | 1 => w.input_with(mut d, .Key { key: .Escape, mods: ui.Mods {} }, tang.paint.draw, on)
+            2 | 3 => w.input_with(mut d, .Key { key: .Enter, mods }, tang.paint.draw, on)
+            4 | 5 => {
+                let key: ui.KeyIn = match dice.roll(9) { 0 => .Up, 1 => .Down, 2 => .Left, 3 => .Right, 4 => .Home, 5 => .End, 6 => .Tab, 7 => .Backspace, _ => .Space }
+                w.input_with(mut d, .Key { key, mods }, tang.paint.draw, on)
+            }
+            6 => w.input_with(mut d, .Wheel { x, y, dy: dice.roll(3000).to_f32() - 1500.0 }, tang.paint.draw, on)
+            7 => { w.input_with(mut d, .Down { x, y }, tang.paint.draw, on); w.input_with(mut d, .Move { x: y, y: x / 2.0 }, tang.paint.draw, on); w.input_with(mut d, .Up { x: y, y: x / 2.0 }, tang.paint.draw, on) }
+            8 => d.app.switch_to(to)
+            _ => {
+                let c = letters[dice.roll(letters.len())]
+                if mods.cmd || mods.ctrl { w.input_with(mut d, .Key { key: .Char { ch: c }, mods }, tang.paint.draw, on) } else {
+                    let text = ""
+                    std.text.push_char(mut text, c)
+                    w.input_with(mut d, .Commit { text }, tang.paint.draw, on)
+                }
+            }
+        }
+        answer(mut d)
+        if dice.roll(3) == 0 {
+            now += 16_000_000
+            let _ = d.app.tick(now, 0.016)
+        }
+        let _ = w.step_with(d, mut shell, ui.OutlineText {}, tang.paint.draw)
+    }
+}
+
+test "random keys: files" { for seed in 1..5u64 { play(.Files, seed, 400) } }
+test "random keys: editor" { for seed in 1..5u64 { play(.Editor, seed, 400) } }
+test "random keys: mail" { for seed in 1..5u64 { play(.Mail, seed, 400) } }
+test "random keys: chess" { for seed in 1..5u64 { play(.Chess, seed, 400) } }
+test "random keys: agents" { for seed in 1..5u64 { play(.Agents, seed, 400) } }
+test "random keys: processes" { for seed in 1..5u64 { play(.Processes, seed, 400) } }
+test "random keys: notifications" { for seed in 1..5u64 { play(.Notices, seed, 400) } }
+test "random keys: residence" { for seed in 1..5u64 { play(.Residence, seed, 400) } }
+test "random keys: Hacker News" { for seed in 1..5u64 { play(.HackerNews, seed, 400) } }
+test "random keys: feeds" { for seed in 1..5u64 { play(.Feeds, seed, 400) } }
+test "random keys: calendar" { for seed in 1..5u64 { play(.Calendar, seed, 400) } }
+test "random keys: finance" { for seed in 1..5u64 { play(.Finance, seed, 400) } }
+test "random keys: KeePass" { for seed in 1..5u64 { play(.KeePass, seed, 400) } }
+test "random keys: browser" { for seed in 1..5u64 { play(.Browser, seed, 400) } }
+test "random keys: sites" { for seed in 1..5u64 { play(.Sites, seed, 400) } }
+
+test "strange letters in the help, in dates of mails and of servers" {
+    let keys = tang.explorer.keys()
+    for typed in ["ü", " ü", " ab", "日", " 日", "  ", " aü", "😀"] {
+        let _ = tang.keys.help(keys, keys, typed)
+        let _ = tang.keys.after(keys, keys, "", typed)
+    }
+    for text in ["Tue, 1 Jül 2003 10:52:37 +0200", "1 a日 2003 10:00:00", "01-Jul-2003 10:52:37 +1ü0", "1 -x üb 10:00", "1 -é éé é", "日 日 日 日 日", "-", "- - - - -"] { let _ = tang.mail.mime.date(text) }
+}

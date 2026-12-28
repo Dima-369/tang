@@ -298,6 +298,7 @@ pub fn addresses(text: str) -> Vec<Address> needs { tang.mail.net.Post } {
 }
 
 priv fn month(name: str) -> i64 {
+    if name.len() != 3 { return 0 }
     let at = std.text.find("janfebmaraprmayjunjulaugsepoctnovdec", std.text.ascii_lower_str(name)) catch { _ => return 0 }
     (at / 3 + 1).to_i64()
 }
@@ -309,11 +310,11 @@ pub fn date(text: str) -> Option<i64> {
     let parts: Vec<str> = []
     for p in text.replace("-", " -").replace(",", " ").split(" ") { if !p.trim().is_empty() { parts.push(p.trim()) } }
     // 01-Jul-2003 was split at its lines, a zone keeps its sign.
-    if parts.len() >= 3 && parts[1].starts_with("-") { parts[1] = parts[1][1..parts[1].len()].clone(); parts[2] = parts[2][1..parts[2].len()].clone() }
+    if parts.len() >= 3 && parts[1].starts_with("-") { parts[1] = tang.cut.rest(parts[1]); parts[2] = tang.cut.rest(parts[2]) }
     let k: u64 = if parts.len() > 0 && !std.text.is_ascii_digit(parts[0].byte(0)) { 1 } else { 0 }
     if parts.len() < k + 4 { return .None }
     let day = number(parts[k])
-    let mon = if parts[k + 1].len() >= 3 { month(parts[k + 1][0..3]) } else { 0 }
+    let mon = if parts[k + 1].len() >= 3 { month(tang.cut.part(parts[k + 1], 0, 3)) } else { 0 }
     let year = number(parts[k + 2])
     if year < 50 { year += 2000 } else if year < 100 { year += 1900 }
     if mon == 0 || day < 1 || day > 31 || year < 1970 || year > 9999 { return .None }
@@ -325,7 +326,7 @@ pub fn date(text: str) -> Option<i64> {
     if parts.len() > k + 4 {
         let z = parts[k + 4]
         if z.len() == 5 && (z.starts_with("+") || z.starts_with("-")) {
-            zone = number(z[1..3]) * 3600 + number(z[3..5]) * 60
+            zone = number(tang.cut.part(z, 1, 3)) * 3600 + number(tang.cut.part(z, 3, 5)) * 60
             if z.starts_with("-") { zone = -zone }
         } else { zone = match std.text.ascii_upper_str(z) { "EST" => -5 * 3600, "EDT" => -4 * 3600, "CST" => -6 * 3600, "CDT" => -5 * 3600, "MST" => -7 * 3600, "MDT" => -6 * 3600, "PST" => -8 * 3600, "PDT" => -7 * 3600, "CET" => 3600, "CEST" => 7200, _ => 0 } }
     }
