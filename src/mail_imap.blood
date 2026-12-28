@@ -1,0 +1,410 @@
+/// IMAP4rev1 with the additions which most servers have: MOVE, UIDPLUS, CONDSTORE and SPECIAL-USE.
+namespace bfiles.mail_imap
+
+/// A file with 50 MB is 70 MB in a mail.
+const MAX_LITERAL: u64 = 150_000_000
+
+pub enum Node { Nil, Atom { text: str }, Text { data: Vec<u8> }, List { items: Vec<Node> } }
+
+pub fn Node.str(n: Node) -> str {
+    match n {
+        .Atom { text } => text.clone()
+        .Text { data } => std.text.from_utf8_lossy(data.view_of())
+        _ => ""
+    }
+}
+pub fn Node.number(n: Node) -> u64 { if n is .Atom { text } { number(text) } else { 0 } }
+pub fn number(text: str) -> u64 { std.text.parse_u64(text) catch { _ => 0 } }
+
+priv fn is_end(c: u8) -> bool { c == ' ' || c == '(' || c == ')' || c == '\r' || c == '\n' }
+
+/// Reads the words of an answer, `at` is moved behind them. Ends at a `)`.
+pub fn nodes(data: [u8], mut at: u64, depth: u64 = 0) -> Vec<Node> {
+    let out: Vec<Node> = []
+    while at < data.len() {
+        let c = data[at]
+        if c == ')' { return out }
+        if c == '(' && depth < 100 {
+            at += 1
+            out.push(.List { items: nodes(data, mut at, depth + 1) })
+            at += 1
+        } else if c == '"' {
+            let text: Vec<u8> = []
+            at += 1
+            while at < data.len() && data[at] != '"' {
+                if data[at] == '\\' && at + 1 < data.len() { at += 1 }
+                text.push(data[at])
+                at += 1
+            }
+            at += 1
+            out.push(.Text { data: text })
+        } else if c == '{' {
+            let n: u64 = 0
+            at += 1
+            while at < data.len() && data[at] != '\n' {
+                if data[at] >= '0' && data[at] <= '9' && n < MAX_LITERAL { n = n * 10 + (data[at] - '0').to_u64() }
+                at += 1
+            }
+            let from = std.num.min(at + 1, data.len())
+            at = std.num.min(from + n, data.len())
+            out.push(.Text { data: data[from..at].to_vec() })
+        } else if is_end(c) { at += 1 } else {
+            let from = at
+            // `BODY[HEADER.FIELDS (DATE)]` is one word.
+            let in_box = false
+            while at < data.len() && (in_box || !is_end(data[at])) {
+                if data[at] == '[' { in_box = true } else if data[at] == ']' { in_box = false }
+                at += 1
+            }
+            let text = std.text.from_utf8_lossy(data[from..at])
+            out.push(if std.text.eq_ignore_ascii_case(text, "NIL") { Node.Nil } else { Node.Atom { text } })
+        }
+    }
+    out
+}
+
+/// A name of a folder is ASCII, all else is UTF-16 in Base64 between `&` and `-`.
+pub fn shown_name(wire: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < wire.len() {
+        let from = at
+        while at < wire.len() && wire.byte(at) != '&' { at += 1 }
+        out.push(wire[from..at])
+        if at >= wire.len() { break }
+        let begin = at + 1
+        at = begin
+        while at < wire.len() && wire.byte(at) != '-' { at += 1 }
+        if at == begin { out.push("&") } else {
+            let data = bfiles.mail_mime.unbased(std.bytes.of_str(wire[begin..at].clone().replace(",", "/")))
+            let high: u32 = 0
+            for k in 0..data.len() / 2 {
+                let unit = data[2 * k].to_u32() * 256 + data[2 * k + 1].to_u32()
+                if unit >= 0xD800 && unit < 0xDC00 { high = unit; continue }
+                let c = if unit >= 0xDC00 && unit < 0xE000 && high != 0 { 0x10000 + (high - 0xD800) * 1024 + (unit - 0xDC00) } else { unit }
+                high = 0
+                std.text.push_scalar(mut out, c)
+            }
+        }
+        at += 1
+    }
+    out
+}
+
+pub fn wire_name(shown: str) -> str {
+    let out = ""
+    let units: Vec<u8> = []
+    for c in shown.chars() {
+        if c >= 32 && c < 127 {
+            flush(mut out, mut units)
+            if c == 38 { out.push("&-") } else { std.text.push_scalar(mut out, c) }
+        } else {
+            let all: Vec<u32> = if c >= 0x10000 { [0xD800 + (c - 0x10000) / 1024, 0xDC00 + (c - 0x10000) % 1024] } else { [c] }
+            for u in all { units.push((u / 256).to_u8()); units.push((u % 256).to_u8()) }
+        }
+    }
+    flush(mut out, mut units)
+    out
+}
+priv fn flush(mut out: str, mut units: Vec<u8>) {
+    if units.is_empty() { return }
+    out.push("&${bfiles.mail_wire.based(units.view_of()).replace("=", "").replace("/", ",")}-")
+    units.clear()
+}
+
+pub struct Folder { pub name: str, pub flags: str = "" }
+
+/// What the server says about an open folder.
+@derive(Copy, Eq, Show)
+pub struct Box { pub validity: u64 = 0, pub next: u64 = 0, pub exists: u64 = 0, pub modseq: u64 = 0 }
+
+pub struct Imap { priv wire: bfiles.mail_wire.Wire, priv count: u64 = 0, priv caps: str = "", pub folder: str = "", pub box: Box = Box {}, pub can_write: bool = false, priv secret: str = "" }
+
+priv fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+pub fn Imap.has(i: Imap, cap: str) -> bool { i.caps.contains(" $cap ") }
+
+pub fn login(host: str, port: u32, user: str, password: str) -> Imap needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let i = Imap { wire: bfiles.mail_wire.open(host, port)?, secret: password.clone() }
+    let made = try i.greet(user, password)
+    if made is .Err(e) {
+        let gone = bfiles.mail_wire.Fail { msg: e.msg.clone(), is_login: e.is_login, is_lost: e.is_lost }
+        i.wire.close()
+        fail gone
+    }
+    i
+}
+
+priv fn Imap.greet(mut i: Imap, user: str, password: str) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let hello = std.text.from_utf8_lossy(i.wire.line()?)
+    if !hello.starts_with("* OK") { fail bfiles.mail_wire.Fail { msg: "The server says: $hello" } }
+    let _ = i.run("CAPABILITY")?
+    // Letters which are not ASCII, and line ends, can only be sent as a literal.
+    let tag = i.next_tag()
+    let words: Vec<str> = [user.clone(), password.clone()]
+    let line = "$tag LOGIN"
+    for w in words {
+        let is_plain = true
+        for c in std.bytes.of_str(w) { if c < 32 || c > 126 { is_plain = false } }
+        if is_plain { line = "$line ${quoted(w)}" } else {
+            i.send("$line {${w.len()}}\r\n")?
+            let go = i.wire.line()?
+            if go.is_empty() || go[0] != '+' { fail bfiles.mail_wire.Fail { msg: "The server does not take the login", is_login: true } }
+            line = w.clone()
+        }
+    }
+    i.send("$line\r\n")?
+    let _ = i.answers(tag) catch { e => fail bfiles.mail_wire.Fail { msg: e.msg.clone(), is_login: !e.is_lost, is_lost: e.is_lost } }
+    // Some servers say all they can only after the login.
+    let _ = i.run("CAPABILITY")?
+}
+
+pub fn Imap.close(mut i: Imap) needs { bfiles.mail_net.Post } {
+    let _ = try i.send("Z LOGOUT\r\n")
+    i.wire.close()
+}
+/// Without a goodbye, after it was lost.
+pub fn Imap.drop(mut i: Imap) needs { bfiles.mail_net.Post } { i.wire.close() }
+
+priv fn Imap.next_tag(mut i: Imap) -> str { i.count += 1; "A${i.count}" }
+priv fn Imap.send(mut i: Imap, text: str) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } { i.wire.send(text[0..text.len()])? }
+
+/// One answer with its literals.
+priv fn Imap.answer(mut i: Imap) -> Vec<u8> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let out: Vec<u8> = []
+    loop {
+        let line = i.wire.line()?
+        out.push_bytes(line.view_of())
+        // `{123}` at the end: so many bytes follow, then the line goes on.
+        let n = literal(line.view_of())
+        let .Some(size) = n else { return out }
+        if size > MAX_LITERAL { fail bfiles.mail_wire.Fail { msg: "The mail is too large", is_lost: true } }
+        out.push('\n')
+        i.wire.bytes(size, mut out)?
+    }
+}
+priv fn literal(line: [u8]) -> Option<u64> {
+    if line.len() < 3 || line[line.len() - 1] != '}' { return .None }
+    let at = line.len() - 1
+    let n: u64 = 0
+    let by: u64 = 1
+    while at > 0 && line[at - 1] >= '0' && line[at - 1] <= '9' && by < 1_000_000_000_000 {
+        at -= 1
+        n += (line[at] - '0').to_u64() * by
+        by *= 10
+    }
+    if at == 0 || line[at - 1] != '{' || by == 1 { .None } else { .Some(n) }
+}
+
+/// All answers of a command, or what the server says when it refuses.
+priv fn Imap.answers(mut i: Imap, tag: str) -> Vec<Vec<Node>> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let out: Vec<Vec<Node>> = []
+    loop {
+        let raw = i.answer()?
+        if raw.len() > 2 && raw[0] == '*' {
+            let at: u64 = 2
+            let words = nodes(raw.view_of(), mut at)
+            i.learn(words)
+            out.push(move words)
+            continue
+        }
+        if !raw.is_empty() && raw[0] == '+' { continue }
+        let text = std.text.from_utf8_lossy(raw.view_of())
+        if !text.starts_with("$tag ") { continue }
+        let rest = text[tag.len() + 1..text.len()].clone()
+        if rest.starts_with("OK") {
+            // COPYUID is in the last line of a COPY.
+            let at: u64 = 0
+            out.push(nodes(std.bytes.of_str(rest).view_of(), mut at))
+            return out
+        }
+        let said = if rest.len() > 3 { rest[3..rest.len()].clone() } else { rest }
+        if i.secret.len() > 3 { said = said.replace(i.secret, "***") }
+        fail bfiles.mail_wire.Fail { msg: said }
+    }
+}
+
+priv fn Imap.learn(mut i: Imap, words: Vec<Node>) {
+    if words.is_empty() { return }
+    let first = std.text.ascii_upper_str(words[0].str())
+    if first == "CAPABILITY" {
+        i.caps = " "
+        for w in words { i.caps.push(std.text.ascii_upper_str(w.str())); i.caps.push(" ") }
+    } else if first == "OK" && words.len() > 1 {
+        let code = words[1].str().replace("[", "").replace("]", "").split(" ")
+        if code.len() > 1 {
+            match std.text.ascii_upper_str(code[0]) {
+                "UIDVALIDITY" => i.box.validity = number(code[1])
+                "UIDNEXT" => i.box.next = number(code[1])
+                "HIGHESTMODSEQ" => i.box.modseq = number(code[1])
+                _ => {}
+            }
+        }
+    } else if words.len() > 1 && std.text.eq_ignore_ascii_case(words[1].str(), "EXISTS") { i.box.exists = number(first) }
+}
+
+priv fn Imap.run(mut i: Imap, command: str) -> Vec<Vec<Node>> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let tag = i.next_tag()
+    i.send("$tag $command\r\n")?
+    i.answers(tag)?
+}
+
+pub fn Imap.is_alive(mut i: Imap) -> bool needs { bfiles.mail_net.Post } { (try i.run("NOOP")) is .Ok(_) }
+
+pub fn Imap.folders(mut i: Imap) -> Vec<Folder> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let out: Vec<Folder> = []
+    for a in i.run("LIST \"\" \"*\"")? {
+        if a.len() < 4 || !std.text.eq_ignore_ascii_case(a[0].str(), "LIST") { continue }
+        let flags = " "
+        if a[1] is .List { items } { for f in items { flags.push(std.text.ascii_lower_str(f.str())); flags.push(" ") } }
+        // Only a place for others, no mails are in it.
+        if flags.contains(" \\noselect ") || flags.contains(" \\nonexistent ") { continue }
+        out.push(Folder { name: a[3].str(), flags })
+    }
+    out
+}
+
+/// Nothing is sent when it is open already, unless `again`.
+pub fn Imap.select(mut i: Imap, folder: str, writes: bool, again: bool = false) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    if i.folder == folder && (i.can_write || !writes) && !again { return }
+    i.folder = ""
+    i.box = Box {}
+    let _ = i.run("${if writes { "SELECT" } else { "EXAMINE" }} ${quoted(folder)}")?
+    i.folder = folder.clone()
+    i.can_write = writes
+}
+
+pub fn Imap.create(mut i: Imap, folder: str) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } { let _ = i.run("CREATE ${quoted(folder)}")? }
+
+pub fn Imap.uids(mut i: Imap) -> Vec<u64> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let out: Vec<u64> = []
+    for a in i.run("UID SEARCH ALL")? {
+        if a.is_empty() || !std.text.eq_ignore_ascii_case(a[0].str(), "SEARCH") { continue }
+        for k in 1..a.len() { if a[k].number() > 0 { out.push(a[k].number()) } }
+    }
+    out
+}
+
+/// What a FETCH says about one mail, nothing for what was not asked.
+pub struct Got { pub uid: u64 = 0, pub flags: Option<u32> = .None, pub date: str = "", pub size: u64 = 0, pub files: u64 = 0, pub head: Vec<u8> = [], pub body: Vec<u8> = [] }
+
+pub const SEEN: u32 = 1
+pub const ANSWERED: u32 = 2
+pub const FLAGGED: u32 = 4
+pub const DELETED: u32 = 8
+pub const DRAFT: u32 = 16
+
+priv fn flags_of(n: Node) -> u32 {
+    let out: u32 = 0
+    if n is .List { items } {
+        for f in items {
+            out |= match std.text.ascii_lower_str(f.str()) { "\\seen" => SEEN, "\\answered" => ANSWERED, "\\flagged" => FLAGGED, "\\deleted" => DELETED, "\\draft" => DRAFT, _ => 0 }
+        }
+    }
+    out
+}
+
+/// How many files a mail has: all with a name or which are attached, no text.
+pub fn files_of(n: Node) -> u64 {
+    let .List { items } = n else { return 0 }
+    if items.is_empty() { return 0 }
+    if items[0] is .List { .. } {
+        let sum: u64 = 0
+        for i in items { if i is .List { .. } { sum += files_of(i) } else { break } }
+        return sum
+    }
+    let kind = std.text.ascii_lower_str(items[0].str())
+    let has_name = false
+    let is_attached = false
+    for k in 2..items.len() {
+        if items[k] is .List { items: inner } {
+            if inner.is_empty() { continue }
+            let first = std.text.ascii_lower_str(inner[0].str())
+            if first == "attachment" { is_attached = true }
+            if k == 2 { for j in 0..inner.len() { if j % 2 == 0 && std.text.ascii_lower_str(inner[j].str()).starts_with("name") { has_name = true } } }
+        }
+    }
+    if is_attached || (kind != "text" && kind != "message" && (has_name || kind == "image" || kind == "application")) { 1 } else { 0 }
+}
+
+pub fn got(a: Vec<Node>) -> Option<Got> {
+    if a.len() < 3 || !std.text.eq_ignore_ascii_case(a[1].str(), "FETCH") { return .None }
+    let .List { items } = a[2] else { return .None }
+    let out = Got {}
+    let k: u64 = 0
+    while k + 1 < items.len() {
+        let name = std.text.ascii_upper_str(items[k].str())
+        let value = items[k + 1]
+        if name == "UID" { out.uid = value.number() } else if name == "FLAGS" { out.flags = .Some(flags_of(value)) } else if name == "INTERNALDATE" { out.date = value.str() } else if name == "RFC822.SIZE" { out.size = value.number() } else if name == "BODYSTRUCTURE" { out.files = files_of(value) } else if name.starts_with("BODY[HEADER") { if value is .Text { data } { out.head = data.clone() } } else if name == "BODY[]" { if value is .Text { data } { out.body = data.clone() } }
+        k += 2
+    }
+    if out.uid == 0 { .None } else { .Some(out) }
+}
+
+/// "1:3,7", from numbers in any order.
+pub fn ranges(all: Vec<u64>) -> str {
+    let uids = all.clone()
+    uids.sort_by({ (a: u64, b: u64) -> std.Ordering => a.cmp(b) })
+    let out = ""
+    let i: u64 = 0
+    while i < uids.len() {
+        let from = i
+        while i + 1 < uids.len() && uids[i + 1] <= uids[i] + 1 { i += 1 }
+        if !out.is_empty() { out.push(",") }
+        out.push(if uids[from] == uids[i] { "${uids[from]}" } else { "${uids[from]}:${uids[i]}" })
+        i += 1
+    }
+    out
+}
+
+priv fn Imap.fetch(mut i: Imap, uids: str, what: str) -> Vec<Got> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let out: Vec<Got> = []
+    for a in i.run("UID FETCH $uids $what")? { if got(a) is .Some(g) { out.push(g) } }
+    out
+}
+
+const FIELDS: str = "DATE FROM TO CC BCC REPLY-TO SUBJECT MESSAGE-ID REFERENCES IN-REPLY-TO"
+
+pub fn Imap.heads(mut i: Imap, uids: Vec<u64>) -> Vec<Got> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    i.fetch(ranges(uids), "(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ($FIELDS)])")?
+}
+
+/// Only what has changed since `modseq` when the server can say it.
+pub fn Imap.flags(mut i: Imap, from: u64, modseq: u64) -> Vec<Got> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    i.fetch("$from:*", if modseq > 0 { "(UID FLAGS) (CHANGEDSINCE $modseq)" } else { "(UID FLAGS)" })?
+}
+
+/// Reading it does not mark it as read. None when it is gone.
+pub fn Imap.body(mut i: Imap, uid: u64) -> Option<Vec<u8>> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    for g in i.fetch("$uid", "(UID BODY.PEEK[])")? { if g.uid == uid && !g.body.is_empty() { return .Some(g.body.clone()) } }
+    .None
+}
+
+pub fn Imap.mark(mut i: Imap, uids: Vec<u64>, flag: str, sets: bool) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let _ = i.run("UID STORE ${ranges(uids)} ${if sets { "+" } else { "-" }}FLAGS.SILENT ($flag)")?
+}
+
+/// False when the mail is not there any more. Without MOVE only this mail is removed after the copy, never all which are marked as deleted.
+pub fn Imap.move_to(mut i: Imap, uid: u64, folder: str) -> bool needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let there = !i.fetch("$uid", "(UID FLAGS)")?.is_empty()
+    if !there { return false }
+    if i.has("MOVE") {
+        let _ = i.run("UID MOVE $uid ${quoted(folder)}")?
+        return true
+    }
+    if !i.has("UIDPLUS") { fail bfiles.mail_wire.Fail { msg: "The server can not move single mails" } }
+    let _ = i.run("UID COPY $uid ${quoted(folder)}")?
+    let _ = i.run("UID STORE $uid +FLAGS.SILENT (\\Deleted)")?
+    let _ = i.run("UID EXPUNGE $uid")?
+    true
+}
+
+pub fn Imap.append(mut i: Imap, folder: str, mail: [u8]) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+    let tag = i.next_tag()
+    i.send("$tag APPEND ${quoted(folder)} (\\Seen) {${mail.len()}}\r\n")?
+    let go = i.wire.line()?
+    if go.is_empty() || go[0] != '+' { fail bfiles.mail_wire.Fail { msg: "The server does not take the mail for $folder" } }
+    i.wire.send(mail)?
+    i.send("\r\n")?
+    let _ = i.answers(tag)?
+}

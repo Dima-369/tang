@@ -1,0 +1,38 @@
+namespace bfiles.mail_imap_tests
+
+priv fn read(text: str) -> Vec<bfiles.mail_imap.Node> {
+    let at: u64 = 0
+    bfiles.mail_imap.nodes(std.bytes.of_str(text).view_of(), mut at)
+}
+
+test "names of folders in both directions" {
+    assert bfiles.mail_imap.shown_name("Entw&APw-rfe") == "Entwürfe"
+    assert bfiles.mail_imap.wire_name("Entwürfe") == "Entw&APw-rfe"
+    assert bfiles.mail_imap.shown_name("A &- B/&ZeVnLIqe-") == "A & B/日本語"
+    for name in ["A & B/日本語", "Müll 🗑 x", "ä", "", "&"] { assert bfiles.mail_imap.shown_name(bfiles.mail_imap.wire_name(name)) == name }
+}
+
+test "a mail with literals, quotes and brackets" {
+    let a = read("3 FETCH (UID 17 FLAGS (\\Seen $$Foo) RFC822.SIZE 99 INTERNALDATE \"01-Jan-2026 10:00:00 +0100\" BODY[HEADER.FIELDS (DATE \"FROM\")] {10}\r\nA: (b)\r\n\r\n BODY[] \"x \\\"y\\\"\")")
+    let .Some(g) = bfiles.mail_imap.got(a) else { assert false; return }
+    assert g.uid == 17
+    assert (g.flags ?? 0) == bfiles.mail_imap.SEEN
+    assert g.size == 99
+    assert std.text.from_utf8_lossy(g.head) == "A: (b)\r\n\r\n"
+    assert std.text.from_utf8_lossy(g.body) == "x \"y\""
+    assert bfiles.mail_imap.got(read("3 FETCH (FLAGS ())")) is .None
+    assert bfiles.mail_imap.got(read("3 FETCH (UID 1 BODY[] {999}\r\ncut")) is .Some(_)
+    assert bfiles.mail_imap.got(read("))((")) is .None
+}
+
+test "files are counted, texts are not" {
+    let two = "((\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL \"7bit\" 3 1)(\"application\" \"pdf\" (\"name\" \"a.pdf\") NIL NIL \"base64\" 24 NIL (\"attachment\" (\"filename\" \"a.pdf\")) NIL)(\"image\" \"png\" NIL \"<x>\" NIL \"base64\" 92) \"mixed\" NIL NIL)"
+    assert bfiles.mail_imap.files_of(read(two)[0]) == 2
+    assert bfiles.mail_imap.files_of(read("(\"text\" \"html\" NIL NIL NIL \"7bit\" 3 1)")[0]) == 0
+    assert bfiles.mail_imap.files_of(read("(\"text\" \"csv\" NIL NIL NIL \"7bit\" 3 1 NIL (\"attachment\" NIL) NIL)")[0]) == 1
+}
+
+test "ranges" {
+    assert bfiles.mail_imap.ranges([7, 3, 1, 2]) == "1:3,7"
+    assert bfiles.mail_imap.ranges([5]) == "5"
+}
