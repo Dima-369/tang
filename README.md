@@ -10,6 +10,12 @@ blood build --release -o bfiles
 
 `?` shows all keys. `--times` prints at the end how long the frames took while a key was held.
 
+Up to four panes: `2` opens the next one, right, bottom right, bottom left. The window has no frame, `4` puts it over
+the left half of the screen and back. Above the panes is a line with the sound which plays, chess, the help and the moon.
+
+`R` and `S` move and copy to the directory of the other pane, `Space U` has the last used paths. Replaced files go to the trash.
+Settings are in `~/.config/bfiles/settings.toml` (`Space H S`), never in this repository. The history is beside it.
+
 Enter plays a sound (MP3, M4A, WAV, FLAC, OGG, Opus), Space - opens the player.
 
 The trackpad scrolls the list and texts and zooms a picture. The list then stays where it is until a key moves the selection.
@@ -38,7 +44,7 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
 
 ## Missing
 
-Moving and copying files (R, S), finding files (I), new files (O), an editor, playing video, scrolling PDFs,
+Finding files (I), new files (O), an editor, playing video, scrolling PDFs,
 color profiles for the pictures which Blood decodes, and all other apps of Kotlin Explorer.
 
 ## License

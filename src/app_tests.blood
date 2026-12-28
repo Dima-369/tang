@@ -172,7 +172,7 @@ test "the trackpad scrolls the list until a key moves the selection" {
     // Never over the ends.
     mouse(mut s, .Wheel { dx: 0.0, dy: 1.0e6, precise: true }, 100.0, 300.0)
     let _ = s.tick(1_020_000_000, 0.01)
-    assert (s.panes[0].files.scroll - (500.0 * bfiles.app.ROW - (860.0 - 48.0))).abs() < 0.1
+    assert (s.panes[0].files.scroll - (500.0 * bfiles.app.ROW - (860.0 - 48.0 - bfiles.bar.H))).abs() < 0.1
     // The rest of the swing does not take the list away from the key.
     text(mut s, "t")
     mouse(mut s, .Wheel { dx: 0.0, dy: 50.0, precise: true }, 100.0, 300.0)
@@ -270,20 +270,21 @@ test "an app gets the keys, but Space, the panes and the terminal key stay with 
 test "panes: right, then bottom right, then bottom left, never more than four" {
     let s = start()
     s.w = 1000.0
-    s.h = 800.0
+    s.h = 800.0 + bfiles.bar.H
+    let top = bfiles.bar.H
     text(mut s, "2")
-    assert s.pane_rect(0) == ui.Rect.new(0.0, 0.0, 500.0, 800.0) && s.pane_rect(1) == ui.Rect.new(500.0, 0.0, 500.0, 800.0)
+    assert s.pane_rect(0) == ui.Rect.new(0.0, top, 500.0, 800.0) && s.pane_rect(1) == ui.Rect.new(500.0, top, 500.0, 800.0)
     release(mut s, '2')
     text(mut s, "2")
-    assert s.pane_rect(0).h == 800.0 && s.pane_rect(1).h == 400.0 && s.pane_rect(2) == ui.Rect.new(500.0, 400.0, 500.0, 400.0)
+    assert s.pane_rect(0).h == 800.0 && s.pane_rect(1).h == 400.0 && s.pane_rect(2) == ui.Rect.new(500.0, top + 400.0, 500.0, 400.0)
     release(mut s, '2')
     text(mut s, "2")
-    assert s.pane_rect(0).h == 400.0 && s.pane_rect(3) == ui.Rect.new(0.0, 400.0, 500.0, 400.0)
+    assert s.pane_rect(0).h == 400.0 && s.pane_rect(3) == ui.Rect.new(0.0, top + 400.0, 500.0, 400.0)
     release(mut s, '2')
     text(mut s, "2")
     assert s.panes.len() == 4 && s.is_error
     let (list, _) = s.areas(3)
-    assert list.y > 400.0 && list.y + list.h <= 800.0
+    assert list.y > top + 400.0 && list.y + list.h <= s.h
 }
 
 test "4 makes the window half as wide and back, also from an app" {

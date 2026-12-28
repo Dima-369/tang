@@ -432,9 +432,9 @@ priv fn hear(mut d: bfiles.paint.Desk) -> bool needs { std.sys.Fs, std.sys.Clock
     if code == 1 { return false }
     if code == 2 || code == 3 {
         let state: bfiles.sound.State = if code == 2 { .Playing } else { .Paused }
-        // Only what is seen: the seconds, and each pixel of the bar.
+        // Only what is seen: the seconds at the top, and each pixel of the bar in the dialog.
         let step = if d.app.sound.cover_w > 0.0 { 1_000 } else { std.num.max(std.num.min(all / 600, 1_000), 1) }
-        let moved = d.app.sound.state != state || (d.app.dialog is .Sound && (d.app.sound.at / step != at / step || d.app.sound.at / 1_000 != at / 1_000))
+        let moved = d.app.sound.state != state || d.app.sound.at / 1_000 != at / 1_000 || (d.app.dialog is .Sound && d.app.sound.at / step != at / step)
         d.app.sound.state = state
         d.app.sound.at = at
         d.app.sound.all = all
@@ -491,6 +491,7 @@ priv fn icons_of(mut keys: Vec<str>, p: bfiles.app.Pane, list: ui.Rect, preview:
 
 priv fn need_icons(mut d: bfiles.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, bfiles.mac.Pictures } {
     let keys: Vec<str> = [bfiles.icons.MARK.clone(), bfiles.icons.CORNER_DOC.clone(), bfiles.icons.CORNER_VIDEO.clone()]
+    for key in bfiles.bar.keys(d.app.sound) { keys.push(key.clone()) }
     for i in 0..d.app.panes.len() {
         let (list, preview) = d.app.areas(i)
         icons_of(mut keys, d.app.panes[i], list, preview)
@@ -826,6 +827,7 @@ priv fn run(dir: str, want: str, home: str, times_frames: bool, move script: bfi
         let resized = size.w != d.app.w || size.h != d.app.h
         d.app.w = size.w
         d.app.h = size.h
+        d.app.today = (std.time.wall_ns() / 1_000_000_000 + d.offset) / 86_400
         let now = std.sys.Clock.now()
         // After a rest the first frame is one like all others, else half of a movement would be over in it.
         let dt = if rested { 0.016 } else { std.f32.min((now - before).to_f32() / 1.0e9, 0.05) }

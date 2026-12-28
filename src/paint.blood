@@ -592,10 +592,11 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
     let s = d.app
     let page = v.style(ui.Style { bg: .Some(rgb(BG)), clip_children: true })
     v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
+        bfiles.bar.draw(mut v, s)
         for i in 0..s.panes.len() {
             let at = s.pane_rect(i)
             if at.x > 0.0 { fill(mut v, ui.Rect.new(at.x - 0.5, at.y, 1.0, at.h), RIM) }
-            if at.y > 0.0 { fill(mut v, ui.Rect.new(at.x, at.y - 0.5, at.w, 1.0), RIM) }
+            if at.y > bfiles.bar.H { fill(mut v, ui.Rect.new(at.x, at.y - 0.5, at.w, 1.0), RIM) }
             if s.panes[i].program == .Files { draw_files(mut v, d, i) } else if s.has_app(i) {
                 let all = s.pane_rect(i)
                 write(mut v, bfiles.frame.title(s.panes[i].program), ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
@@ -606,6 +607,7 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
                 if i == s.active { frame(mut v, ui.Rect.new(all.x + 4.0, all.y + 32.0, all.w - 8.0, all.h - 36.0), if s.types_in_terminal { BLUE } else { RIM }, if s.types_in_terminal { 2.0 } else { 1.0 }) }
             }
         }
+        bfiles.bar.draw_icons(mut v, d)
         for i in 0..s.panes.len() {
             if s.panes[i].program == .Files {
                 let (list, preview) = s.areas(i)

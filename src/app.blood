@@ -292,6 +292,8 @@ pub struct App {
     pub w: f32 = 1400.0
     pub h: f32 = 860.0
     pub now: u64 = 0
+    /// Days since 1970 here, for the moon.
+    pub today: i64 = 0
     held: Vec<str> = []
     /// The window is only over the left half of the screen.
     is_half: bool = false
@@ -334,13 +336,15 @@ pub fn App.is_marked(s: App, path: str) -> bool { s.marked.contains(path) }
 
 /// Two are side by side, the third is at the bottom right, the fourth at the bottom left.
 pub fn App.pane_rect(s: App, i: u64) -> ui.Rect {
-    let (w, h, n) = (s.w / 2.0, s.h / 2.0, s.panes.len())
-    if n <= 1 { return ui.Rect.new(0.0, 0.0, s.w, s.h) }
+    let top = bfiles.bar.H
+    let whole = std.f32.max(s.h - top, 1.0)
+    let (w, h, n) = (s.w / 2.0, whole / 2.0, s.panes.len())
+    if n <= 1 { return ui.Rect.new(0.0, top, s.w, whole) }
     match i {
-        0 => ui.Rect.new(0.0, 0.0, w, if n > 3 { h } else { s.h })
-        1 => ui.Rect.new(w, 0.0, w, if n > 2 { h } else { s.h })
-        2 => ui.Rect.new(w, h, w, h)
-        _ => ui.Rect.new(0.0, h, w, h)
+        0 => ui.Rect.new(0.0, top, w, if n > 3 { h } else { whole })
+        1 => ui.Rect.new(w, top, w, if n > 2 { h } else { whole })
+        2 => ui.Rect.new(w, top + h, w, h)
+        _ => ui.Rect.new(0.0, top + h, w, h)
     }
 }
 
@@ -995,17 +999,19 @@ fn App.letter(mut s: App, ch: str) {
         "2" => s.open_pane()
         "w" => s.next_pane()
         "=" => s.wishes.push(.Browser)
-        "?" => {
-            s.line = Line {}
-            s.help_to = 0.0
-            s.help_scroll = 0.0
-            s.dialog = .Help
-        }
+        "?" => s.open_help()
         "+" => { for p in 0..s.panes.len() { s.wishes.push(.List { pane: p }) }; s.say("Reloaded") }
         "4" => { s.is_half = !s.is_half; s.wishes.push(.Place { is_half: s.is_half }) }
         "6" | "-" => s.say("$ch is only in Kotlin Explorer")
         _ => if s.panes[i].program == .Files { s.files_letter(ch) }
     }
+}
+
+fn App.open_help(mut s: App) {
+    s.line = Line {}
+    s.help_to = 0.0
+    s.help_scroll = 0.0
+    s.dialog = .Help
 }
 
 fn App.searched(mut s: App) {
@@ -1173,6 +1179,11 @@ fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
         s.dialog_down(x, y, clicks)
         return
     }
+    if bfiles.bar.hit(x, y, s.w) is .Some(item) {
+        match item { .Sound => s.dialog = .Sound, .Chess => s.switch_to(.Chess), .Help => s.open_help(), .Moon => {} }
+        return
+    }
+    if y < bfiles.bar.H { return }
     for i in 0..s.panes.len() { if inside(s.pane_rect(i), x, y) { s.active = i } }
     let i = s.active
     if s.panes[i].program == .Terminal {
