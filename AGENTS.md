@@ -39,7 +39,7 @@ I/O is in `serve` of `src/main.blood`: keep there only one call to a function in
 
 ## Drawing
 
-- Write the colors of the dark mode, `look` makes the light ones of them (`src/look.blood`), so give it to all which draws.
+- Write the colors of the dark mode, `look` makes the light ones of them (`core/src/look.blood`), so give it to all which draws.
   White on a colored box is `tang.look.ON`, `fill_exact` is the same in both modes.
 - Tailwind colors, consts in `src/paint.blood` with `fill`, `write`, `frame`, `cut`, `picture`, `draw_field`, `draw_key`, `draw_foot`, `draw_bar`, `over_all`.
 - In one group all paints come before all children (`cut`, `picture`), else they are not seen. Texts are above, pictures above rects.

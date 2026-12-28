@@ -51,7 +51,7 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
 - `src/shelf.blood` keeps the textures and releases the ones not used for longest.
 - The Chess App (Space k) plays with Maia, `brew install lc0`, and Stockfish judges, `brew install stockfish`. The networks of Maia are
   `maia-1100.pb.gz` to `maia-1900.pb.gz` in `~/.config/tang/chess/`, else in the cache of Kotlin Explorer. Without them Stockfish plays.
-  `src/chess_rules.blood` has the rules, `chess_reasons` the explanations, `chess_engine` speaks UCI, `chess.blood` is the state, and
+  `core/src/chess_rules.blood` has the rules, `chess_reasons` the explanations, `chess_engine` speaks UCI, `chess.blood` is the state, and
   `chess_serve` with `native/chess.m` runs both engines, which end a minute after the app was shown last. The pieces are the
   cburnett set and the names of the openings are from Lichess (`LICENSE-cburnett`).
 - `src/editor/vim.blood` is a text with the keys of the vim input of Kotlin Explorer, `src/editor.blood` the files which are
