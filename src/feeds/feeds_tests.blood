@@ -1,0 +1,113 @@
+namespace tang.feeds
+
+priv const AREA: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 700.0 }
+priv const NOW: i64 = 1_798_416_000
+priv const RSS: str = "<?xml version='1.0'?><!-- <item> --><rss version=\"2.0\"><channel><title>Blog</title><link>https://b.example</link><item><title><![CDATA[Ferries & <b>trains</b>]]></title><link>https://b.example/1</link><pubDate>Mon, 28 Dec 2026 02:00:00 +0200</pubDate><description>&lt;p&gt;x&lt;img alt=\"a &gt; b\" src=\"https://b.example/1.jpg\"&gt;</description></item><item><guid>https://b.example/2</guid><description>Only a text</description><enclosure url='https://b.example/2.png' type='image/png'/></item><item><title>Nowhere</title></item></channel></rss>"
+priv const ATOM: str = "<feed xmlns:media='x'><title>C</title><entry><id>yt:video:abcdefghijk</id><title>Film &amp;amp; more</title><link rel=\"alternate\" href=\"https://www.youtube.com/watch?v=abcdefghijk\"/><published>2026-12-27T23:30:00+00:00</published><updated>2026-12-28T00:00:00Z</updated><media:group><media:title>Other</media:title><media:thumbnail url='https://i.example/x.jpg'/></media:group></entry></feed>"
+
+priv fn text(t: str) -> ui.InputEvent { ui.InputEvent { kind: .Text { text: t.clone() }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 } }
+
+priv fn filled() -> State {
+    let s = State.new("/home")
+    s.wall = NOW
+    s.is_loaded = true
+    s.kept.shows_all = false
+    let _ = s.hear(.Loaded { run: 0, url: "https://b.example/", feed: "", entries: [
+        Entry { link: "https://b.example/a", title: "A", at: NOW - 100 }
+        Entry { link: "https://b.example/old", title: "Old", at: NOW - 30 * 86_400 }
+        Entry { link: "https://www.youtube.com/watch?v=abcdefghijk", title: "Film", at: NOW - 50 }
+    ] })
+    let _ = s.tick(0.016, AREA)
+    s
+}
+
+test "the lines of the settings" {
+    let (all, wrong) = read("# Blogs\nMy Blog b.example/feed.xml\n\nFilms youtube.com/@films\nonly.example/rss\nnothing\nMe instagram.com/me\nAgain b.example/feed.xml")
+    assert [c.name.clone() for c in all] == ["My Blog", "Films", "only.example/rss", "Again"]
+    assert all[0].url == "https://b.example/feed.xml" && all[1].is_video && !all[0].is_video
+    assert [w.0 for w in wrong] == [5, 6, 7]
+}
+
+test "the feed of a channel" {
+    assert feed_of("https://b.example/feed.xml") == "https://b.example/feed.xml"
+    assert feed_of("https://www.youtube.com/channel/UCabc_-1/videos").ends_with("?channel_id=UCabc_-1")
+    assert feed_of("https://www.youtube.com/@films") == ""
+    assert feed_in("x \"externalId\":\"UC1234567890123456789012\", y").ends_with("=UC1234567890123456789012")
+    assert feed_in("<html>") == ""
+    assert video_of("https://youtu.be/abcdefghijk?t=1") == "abcdefghijk" && video_of("https://b.example/?v=abcdefghijk") == ""
+}
+
+test "items of RSS" {
+    let all = entries_of(RSS, "Blog", NOW) ?? []
+    assert all.len() == 2
+    assert all[0].title == "Ferries & trains" && all[0].link == "https://b.example/1" && all[0].image == "https://b.example/1.jpg"
+    assert all[0].at == NOW
+    assert all[1].link == "https://b.example/2" && all[1].title == "Only a text" && all[1].image == "https://b.example/2.png"
+    assert entries_of("<html><body>no</body></html>", "x", NOW) is .None
+    // Cut off on its way.
+    assert entries_of("<rss><channel><item><title>open", "x", NOW) is .None
+}
+
+test "Atom of a video" {
+    let all = entries_of(ATOM, "C", NOW) ?? []
+    assert all[0].title == "Film & more" && all[0].at == NOW - 1800
+    assert all[0].image == "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"
+}
+
+test "times" {
+    assert time_of("2026-12-28") == .Some(NOW) && time_of("2026-12-28T02:00:00.5+02:00") == .Some(NOW) && time_of("2026-12-27T19:00-0500") == .Some(NOW)
+    assert time_of("yesterday") is .None
+}
+
+test "of a new feed only the young ones are new, and reading goes on with the next one" {
+    let s = filled()
+    assert s.has_new() && s.rows.len() == 2 && [e.title.clone() for e in s.kept.entries] == ["Film", "A", "Old"]
+    let _ = s.input(text("d"), AREA)
+    assert s.rows.len() == 1 && s.kept.selected == "https://b.example/a"
+    // The last one: back to the app before.
+    assert s.input(text("d"), AREA)[0] == tang.frame.Ask.Leader { first: "", key: "e" }
+    assert !s.has_new()
+    let _ = s.input(text("f"), AREA)
+    let _ = s.tick(0.016, AREA)
+    assert s.rows.len() == 3
+    // The same ones once more, and one which is really new.
+    let _ = s.hear(.Loaded { run: 0, url: "https://b.example/", feed: "", entries: [Entry { link: "https://b.example/a", at: NOW }, Entry { link: "https://b.example/late", at: NOW - 40 * 86_400 }] })
+    assert s.kept.entries.len() == 4 && s.has_new()
+}
+
+test "when it loads" {
+    let s = State.new("/home")
+    s.wall = NOW
+    s.is_loaded = true
+    s.look()
+    assert s.jobs.is_empty()
+    s.set_channels([Channel { name: "R", url: "https://www.reddit.com/r/x/.rss" }, Channel { name: "B", url: "https://b.example/" }])
+    s.look()
+    assert s.jobs.len() == 2 && s.is_loading()
+    assert s.hear(.Failed { run: s.run, channel: s.channels[0].clone(), status: 429, why: "" }).len() == 1
+    assert s.hear(.Failed { run: s.run, channel: s.channels[0].clone(), status: 429, why: "" }).is_empty()
+    assert !s.is_loading()
+    // Reddit is left alone for a while.
+    s.jobs.clear()
+    s.load(true)
+    assert s.jobs.len() == 1
+}
+
+test "a video is downloaded, anything else is not" {
+    let s = filled()
+    assert s.input(text("y"), AREA)[0] is .Form { .. }
+    let .Flow { plan } = s.formed(tang.form.Form { title: "", sub: "Film", tag: "-x", program: .Feeds, rows: [tang.form.Row { id: "what", title: "", value: "Audio to ~/Downloads" }] })[0] else { assert false; return }
+    let args = plan.steps[0]
+    assert plan.dir == "/home/Downloads" && args.contains("mp3") && args[args.len() - 2] == "--" && args[args.len() - 1] == "-x"
+    let _ = s.input(text("t"), AREA)
+    assert s.input(text("y"), AREA)[0] is .Say { is_error: true, .. }
+    assert file_name("a/b: c") == "a b  c" && file_name("..") == "transcript"
+}
+
+test "what is kept is read again" {
+    let k = Kept { loaded: 5, selected: "x", entries: [Entry { link: "l", title: "\"T\"", is_read: true }], known: [Known { url: "u" }] }
+    assert (std.json.decode<Kept>(std.json.encode(k)) catch { _ => Kept {} }) == k
+    assert (std.json.decode<Kept>("{\"loaded\":3}") catch { _ => Kept {} }).loaded == 3
+}
+
+test "each key is there once" { assert tang.keys.twice(KEYS).is_empty() }

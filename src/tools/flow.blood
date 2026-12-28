@@ -18,6 +18,8 @@ pub enum After {
     Show { path: str }
     /// The first word of the output goes to the clipboard.
     CopyWord
+    /// The whole output goes to the clipboard.
+    CopyAll
     /// The output in a dialog.
     Read
     /// The output of `du -kc` as a size.
@@ -125,6 +127,7 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str) {
             s.wishes.push(.Copy { text: word.clone() })
             s.say("${plan.title}: $word")
         }
+        .CopyAll => { s.wishes.push(.Copy { text: out.trim().clone() }); s.say(plan.title) }
         .Read => if out.trim().is_empty() { s.say("Nothing found", true) } else { s.apps.editor.open_shown(plan.title, "", out.trim(), 0) }
         .Size => {
             let lines = out.trim().split("\n")

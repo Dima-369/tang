@@ -1,0 +1,58 @@
+/// Draws the feeds like Kotlin Explorer: a picture, the name of the feed and its title.
+namespace tang.feeds
+
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, _has_keys: bool, id: str) {
+    let at = column(area)
+    tang.paint.write(mut v, look, "Feeds", ui.Rect.new(area.x, area.y + 11.0, area.w, 24.0), tang.paint.WHITE, ui.Font { size_pt: 18.0, face: ui.FACE_BOLD, align: .Center })
+    tang.paint.write(mut v, look, "↻", reload_box(area), tang.paint.DIM, ui.Font { size_pt: 17.0, face: ui.FACE_SEMIBOLD, align: .Center })
+    let check = check_box(area)
+    let box = ui.Rect.new(check.x, check.y + 4.0, 16.0, 16.0)
+    let is_on = !s.kept.shows_all
+    tang.paint.fill(mut v, look, box, if is_on { tang.paint.BLUE } else { tang.paint.DIM }, 4.0)
+    if is_on { tang.paint.write(mut v, look, "✓", box, tang.look.ON, ui.Font { size_pt: 12.0, face: ui.FACE_BOLD, align: .Center }) } else { tang.paint.fill(mut v, look, ui.Rect.new(box.x + 1.5, box.y + 1.5, 13.0, 13.0), tang.paint.DEEP, 3.0) }
+    tang.paint.write(mut v, look, "New only", ui.Rect.new(box.x + 24.0, check.y + 2.0, 90.0, 20.0), tang.paint.INK, tang.paint.NAME)
+    if s.left > 0 {
+        let bar = ui.Rect.new(at.x, area.y + 2.0, at.w, 3.0)
+        tang.paint.fill(mut v, look, bar, tang.paint.UNFOCUSED, 2.0)
+        tang.paint.fill(mut v, look, ui.Rect.new(bar.x, bar.y, bar.w * (0.03 + 0.97 * (s.all - s.left).to_f32() / s.all.to_f32()), bar.h), 0x51A2FF, 2.0)
+    }
+    if s.rows.is_empty() {
+        let why = if s.channels.is_empty() { "No feeds yet, they are lines in the settings: Space H S" } else if s.left > 0 { "Loading the feeds" } else if s.kept.shows_all { "The feeds are empty" } else { "Nothing new" }
+        tang.paint.write(mut v, look, why, ui.Rect.new(area.x + 20.0, area.y + area.h * 0.4, area.w - 40.0, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, face: tang.paint.TEXT, align: .Center })
+        return
+    }
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.x + at.w + 4.0, at.y, 6.0, at.h), s.tall, s.list.y))
+    tang.paint.cut(mut v, "${id}feeds", at) { mut v =>
+        let clip = ui.Rect.new(0.0, 0.0, at.w, at.h)
+        let picked = s.at()
+        let title = tang.mail.layout.FONTS[tang.mail.layout.SUBTITLE.to_u64()]
+        for k in 0..s.tops.len() {
+            let y = s.tops[k] - s.list.y
+            let h = s.row_h(k)
+            if y > at.h { break }
+            if y + h < 0.0 { continue }
+            if k == picked { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, at.w, h), tang.paint.SELECTED, 5.0) }
+            let e = s.kept.entries[s.rows[k]]
+            let left = if e.image.is_empty() { PAD } else { PICTURE + PAD * 2.0 }
+            let tall = 28.0 + s.titles[k].len().to_f32() * LINE
+            let top = y + (h - tall) / 2.0
+            // Beside new ones, what was read is weaker.
+            let ink = if e.is_read && k != picked { tang.paint.DIM } else { tang.paint.WHITE }
+            tang.paint.write(mut v, look, "${e.feed}  ·  ${tang.hackernews.ago(e.at, s.wall)}", ui.Rect.new(left, top, at.w - left - PAD, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, face: tang.paint.TEXT })
+            for i in 0..s.titles[k].len() { tang.paint.write(mut v, look, s.titles[k][i], ui.Rect.new(left, top + 28.0 + i.to_f32() * LINE, at.w - left - PAD, LINE), ink, title) }
+        }
+        // Groups are the last ones.
+        for k in 0..s.tops.len() {
+            let y = s.tops[k] - s.list.y
+            if y > at.h { break }
+            if y + s.row_h(k) < 0.0 { continue }
+            let e = s.kept.entries[s.rows[k]]
+            if e.image.is_empty() { continue }
+            let .Some(p) = s.shelf.get(e.image) else { continue }
+            if p.is_broken() { continue }
+            let by = std.f32.min(PICTURE / p.w.to_f32(), PICTURE_H / p.h.to_f32())
+            let (w, h) = (p.w.to_f32() * by, p.h.to_f32() * by)
+            tang.paint.picture(mut v, "feed$k", clip, ui.Rect.new(PAD + (PICTURE - w) / 2.0, y + PAD + (s.row_h(k) - PAD * 2.0 - h) / 2.0, w, h), p.image)
+        }
+    }
+}

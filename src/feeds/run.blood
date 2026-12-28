@@ -1,0 +1,122 @@
+/// Loads the feeds and their pictures on threads, and keeps what is there in a file.
+namespace tang.feeds
+
+const THREADS: u64 = 6
+/// Reddit wants to know the program, and answers a browser with a page.
+const AGENT: str = "User-Agent: macos:feeds-reader:1.0"
+/// YouTube asks about cookies otherwise.
+const NO_COOKIES: str = "Cookie: SOCS=CAI"
+/// In pixels, for a sharp screen.
+const EDGE: u32 = 360
+
+pub linear struct Links { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done>, is_started: bool = false, asked: Vec<str> = [], saved: u64 = 0 }
+
+pub fn Links.new() -> Links { Links { lane: tang.worker.Lane.new<Job>(), done: std.sync.Channel.unbounded<Done>() } }
+
+pub fn Links.stop(move l: Links) {
+    let Links { lane, done, .. } = move l
+    lane.stop()
+    std.sync.Channel.release(move done)
+}
+
+priv fn work(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, dir: str) needs { tang.net.Net, std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
+    loop {
+        let job: Job = jobs.recv() catch { _ => return }
+        let done: Done = match job {
+            .Load { run, channel, feed, wall } => load(run, channel, feed, wall)
+            .Picture { url } => .Picture { url: url.clone(), made: picture(url, dir) }
+        }
+        if out.send(move done) is .Err(_) { return }
+    }
+}
+
+priv fn load(run: u64, channel: Channel, known: str, wall: i64) -> Done needs { tang.net.Net } {
+    let feed = known.clone()
+    if feed.is_empty() {
+        let page = tang.net.fetch(tang.net.Request { url: channel.url.clone(), headers: [NO_COOKIES.clone()] })
+        if !page.is_ok() { return .Failed { run, channel: channel.clone(), status: page.status, why: page.why() } }
+        feed = feed_in(page.text())
+        if feed.is_empty() { return .Failed { run, channel: channel.clone(), status: page.status, why: "This is not the page of a channel" } }
+    }
+    let a = tang.net.fetch(tang.net.Request { url: feed.clone(), headers: [AGENT.clone()] })
+    if !a.is_ok() { return .Failed { run, channel: channel.clone(), status: a.status, why: a.why() } }
+    let all = entries_of(a.text(), channel.name, wall)
+    match move all { .Some(entries) => .Loaded { run, url: channel.url.clone(), feed, entries: move entries }, .None => .Failed { run, channel: channel.clone(), status: a.status, why: "The answer is not a feed" } }
+}
+
+/// The name for the file of a picture.
+fn file_of(url: str) -> str {
+    let n: u64 = 0xCBF29CE484222325
+    for i in 0..url.len() { n = (n ^ url.byte(i).to_u64()).wrapping_mul(0x100000001B3) }
+    "$n"
+}
+
+priv fn picture(url: str, dir: str) -> tang.photo.Done needs { tang.net.Net, std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
+    let path = "$dir/${file_of(url)}"
+    let is_there = std.sys.Fs.exists(path) catch { _ => false }
+    if !is_there {
+        let a = tang.net.fetch(tang.net.Request { url: url.clone(), headers: [AGENT.clone()], most: 20_000_000 })
+        if !a.is_ok() || (try std.sys.Fs.write(path, a.data.clone())) is .Err(_) { return tang.photo.Done { key: url.clone(), is_thumb: true } }
+    }
+    tang.photo.one(tang.photo.Job { key: url.clone(), path, edge: EDGE, is_own: false, is_thumb: true })
+}
+
+/// In every round. `areas` are the panes which show the app.
+pub fn Links.serve(mut l: Links, mut s: State, areas: Vec<ui.Rect>, home: str, wall: i64, now: u64, mut sh: ui.Window) -> (bool, Vec<tang.frame.Ask>) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.net.Net, tang.mac.Mac, tang.mac.Pictures, ui.WindowHost } {
+    let asks: Vec<tang.frame.Ask> = []
+    let changed = !areas.is_empty() && s.wall / 60 != wall / 60
+    s.wall = wall
+    // Nothing at all for someone without feeds.
+    if s.channels.is_empty() && areas.is_empty() { return (changed, asks) }
+    let file = "${tang.store.dir(home)}/feeds.json"
+    if !s.is_loaded {
+        s.is_loaded = true
+        if std.sys.Fs.exists(file) catch { _ => true } {
+            let text = std.text.join(tang.store.lines(file), "\n")
+            if (try std.json.decode<Kept>(text)) is .Ok(kept) { s.kept = kept.clone() } else { asks.push(tang.frame.fail("feeds.json has a mistake, the feeds begin again")) }
+        }
+        s.is_new = true
+        changed = true
+    }
+    s.look()
+    if !l.is_started && (!s.jobs.is_empty() || !areas.is_empty()) {
+        l.is_started = true
+        let dir = "$home/Library/Caches/tang/feeds"
+        let _ = std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+        for _ in 0..THREADS { l.lane.add(std.sys.Thread.spawn(l.lane.ends(l.done, dir.clone()), { move e => work(e.jobs, e.done, e.with); e.close() })) }
+    }
+    while move l.done.try_recv() is .Ok(x) {
+        changed = true
+        match move x {
+            .Picture { url, made } => { l.asked = [u.clone() for u in l.asked if u != url]; s.shelf.put(mut sh, url, made) }
+            .Loaded { run, url, feed, entries } => asks.append_move(s.hear(.Loaded { run, url, feed, entries: move entries }))
+            .Failed { run, channel, status, why } => asks.append_move(s.hear(.Failed { run, channel, status, why }))
+        }
+    }
+    for job in move std.mem.replace(mut s.jobs, []) { l.lane.ask(move job); changed = true }
+    for area in areas {
+        for url in s.pictures(area) {
+            if s.shelf.get(url) is .Some(_) { s.shelf.touch(url); continue }
+            if l.asked.contains(url) || l.asked.len() >= 12 { continue }
+            l.asked.push(url.clone())
+            l.lane.ask(.Picture { url: url.clone() })
+        }
+    }
+    s.waits = !l.asked.is_empty()
+    if !s.letters.is_empty() {
+        for x in std.mem.replace(mut s.letters, std.Set.new<u64>()).items() { tang.mail.run.measure(mut s.widths, sh, x) }
+        s.is_new = true
+        changed = true
+    }
+    // Not after each key, it is half a megabyte.
+    if s.is_changed && now - l.saved > 1_000_000_000 { l.save(mut s, home); l.saved = now }
+    (changed, asks)
+}
+
+/// Also at the end.
+pub fn Links.save(mut l: Links, mut s: State, home: str) needs { std.sys.Fs, tang.mac.Mac } {
+    if !s.is_changed { return }
+    s.is_changed = false
+    l.saved = 0
+    let _ = tang.store.save("${tang.store.dir(home)}/feeds.json", std.json.encode(s.kept))
+}

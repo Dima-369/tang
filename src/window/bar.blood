@@ -8,9 +8,10 @@ priv const FUCHSIA: u32 = 0xED6AFF
 /// The colors are those of `tang.paint`.
 pub const HELP: str = "help D1D5DC"
 pub const KNIGHT: str = "knight D1D5DC"
+pub const FEEDS: str = "rss D1D5DC"
 
 @derive(Copy, Eq, Show)
-pub enum Item { Sound, Spotify, Agents, Chess, Help, Moon }
+pub enum Item { Sound, Spotify, Feeds, Agents, Chess, Help, Moon }
 
 /// From the right to the left, as wide as their icons. The sound is at the left.
 pub fn place(item: Item, s: tang.app.App) -> ui.Rect {
@@ -22,6 +23,8 @@ pub fn place(item: Item, s: tang.app.App) -> ui.Rect {
         .Help => ui.Rect.new(w - 28.0 - GAP - ICON, y, ICON, H)
         .Chess => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0, y, ICON, H)
         .Agents => { let all = agents_w(s.apps.agents); ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0 - GAP - all, y, all, H) }
+        // Only while there is something new.
+        .Feeds => { let left = place(.Agents, s).x - GAP; ui.Rect.new(left - ICON, y, if s.apps.feeds.has_new() { ICON } else { 0.0 }, H) }
         .Sound => ui.Rect.new(8.0, y, sound, H)
         .Spotify => ui.Rect.new(8.0 + sound + (if sound > 0.0 { GAP } else { 0.0 }), y, if s.spotify.track() is .None { 0.0 } else { std.f32.max(w * 0.6 - sound - 40.0, 1.0) }, H)
     }
@@ -30,7 +33,7 @@ pub fn place(item: Item, s: tang.app.App) -> ui.Rect {
 /// The icons take clicks a bit beside them too.
 pub fn hit(x: f32, y: f32, s: tang.app.App) -> Option<Item> {
     if y < s.h - H || y >= s.h { return .None }
-    for item in [Item.Moon, Item.Help, Item.Chess, Item.Agents, Item.Spotify, Item.Sound] {
+    for item in [Item.Moon, Item.Help, Item.Chess, Item.Agents, Item.Feeds, Item.Spotify, Item.Sound] {
         let at = place(item, s)
         if at.w == 0.0 { continue }
         if x >= at.x - 8.0 && x < at.x + at.w + 8.0 { return .Some(item) }
@@ -95,7 +98,7 @@ pub fn logo(s: tang.spotify.State) -> str {
 }
 
 pub fn keys(s: tang.app.App) -> Vec<str> {
-    let out: Vec<str> = [HELP.clone(), KNIGHT.clone(), CLAUDE.clone(), CLAUDE_DONE.clone(), logo(s.spotify)]
+    let out: Vec<str> = [HELP.clone(), KNIGHT.clone(), FEEDS.clone(), CLAUDE.clone(), CLAUDE_DONE.clone(), logo(s.spotify)]
     for (key, _) in sound_icons(s.sound) { out.push(key.clone()) }
     out
 }
@@ -179,8 +182,9 @@ pub fn draw_icons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: tang.pa
         if sign == .Works || sign == .Done { tang.paint.icon(mut v, d, "bar-claude", clip, ui.Rect.new(left, clip.y + (H - LOGO) / 2.0, LOGO, LOGO), if sign == .Works { CLAUDE } else { CLAUDE_DONE }) }
         left += sign_w(sign, n) + 10.0
     }
-    for item in [Item.Chess, Item.Help] {
+    for item in [Item.Feeds, Item.Chess, Item.Help] {
         let at = place(item, d.app)
-        tang.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, clip.y + (H - ICON) / 2.0, ICON, ICON), if item == .Help { HELP } else { KNIGHT })
+        if at.w == 0.0 { continue }
+        tang.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, clip.y + (H - ICON) / 2.0, ICON, ICON), match item { .Help => HELP, .Feeds => FEEDS, _ => KNIGHT })
     }
 }

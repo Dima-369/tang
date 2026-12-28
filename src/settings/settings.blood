@@ -20,6 +20,7 @@ pub struct Settings {
     pub sites: Vec<tang.browser.sites.Site> = []
     /// Where they are in the file.
     pub sites_line: u64 = 1
+    pub feeds: Vec<tang.feeds.Channel> = []
     pub email: Email = Email {}
     pub agents: Agents = Agents {}
     pub engine: str = "/opt/homebrew/bin/stockfish"
@@ -47,6 +48,14 @@ struct Reader { source: str, doc: toml.Value, table: str = "", nth: u64 = 1, fau
 
 fn Reader.fault(mut r: Reader, key: str, text: str) {
     r.faults.push(Fault { line: line_of(r.source, r.table, key, r.nth), text: text.clone() })
+}
+
+/// What is wrong in the lines of a text, the first one is 0.
+fn Reader.lines_wrong(mut r: Reader, key: str, wrong: Vec<(u64, str)>) {
+    let first = line_of(r.source, r.table, key, 1)
+    // The first line break behind the quotes does not count.
+    if ends_open(line_at(r.source, first)) { first += 1 }
+    for (n, text) in wrong { r.faults.push(Fault { line: first + n, text: text.clone() }) }
 }
 
 /// What is under a key of the table.
@@ -241,10 +250,12 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     let (sites, wrong) = tang.browser.sites.read(r.text("sites"))
     s.sites = sites
     s.sites_line = line_of(source, "quicklinks", "sites", 1)
-    let first = s.sites_line
-    // The first line break behind the quotes does not count.
-    if ends_open(line_at(source, first)) { first += 1 }
-    for (n, text) in wrong { r.faults.push(Fault { line: first + n, text: text.clone() }) }
+    r.lines_wrong("sites", wrong)
+    r.close()
+    r.open("feeds")
+    let (feeds, bad) = tang.feeds.read(r.text("channels"))
+    s.feeds = feeds
+    r.lines_wrong("channels", bad)
     r.close()
     r.open("residence")
     s.trips = r.text("trips")

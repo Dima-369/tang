@@ -20,7 +20,7 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 
 ## Folders
 
-Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`, `browser`, `notices`, `residence`, `hackernews`, and `form` for all of them. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
+Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`, `browser`, `notices`, `residence`, `hackernews`, `feeds`, and `form` for all of them. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
 `frame`, `pictures` what is decoded and kept on the GPU, `settings` the file of the user, `system` all else from macOS (threads, shell, menu bar, saving).
 `core/src` has the same folders for what needs neither a window nor C. A file is named without its folder: `tang.mail.post` is `src/mail/post.blood`,
 its tests are beside it.
@@ -45,6 +45,7 @@ its tests are beside it.
 - The names of a directory as a text (`z w`): `core/src/names.blood` has what the text means and in which order it is renamed, `window/names.blood` the dialog.
 - Notifications are a list (`notes.blood`), `s.say(text, is_error)` adds one, the same text again only stays longer.
 - `notices` is the app of Space H E, `App.say` gives it each one, the last 100 stay until the end of tang. What scrolls beside a list is a `tang.scroll.Scroll` (`core/src/scroll.blood`): it glides, and gets faster while c, t, v or m is held.
+- Feeds (`feeds`): `model.blood` reads the lines of the settings and RSS and Atom with an own small reader. They are loaded every 3 hours, also while the app is not shown, so `Links.serve` is always called and does nothing without a feed. Of a feed which is new, what is older than 3 days counts as read. Reddit is asked at most every 10 minutes.
 - Hacker News (`hackernews`): `model.blood` reads both servers, the comments are a flat list with `below`, so a folded thread is skipped by its number. An answer with an old `run` is dropped. Its texts are laid out with `tang.mail.html` and `tang.mail.layout`, like those of the mails. `Ask.Page` opens a page in the browser app.
 - What is filled in by the user is a `tang.form.Form` (`src/form`), the generic dialog: rows with texts, choices, days and checkboxes. An app returns `Ask.Form` and gets it back in `Apps.form_changed` and `Apps.formed` with its `tag`.
   With one red `Button` it is a question, with `is_list` only a list with a search. Do not write another dialog for these.

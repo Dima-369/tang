@@ -119,3 +119,11 @@ test "the example of the sites belongs to their key" {
     assert tang.settings.key_at(docs, at) == .Some(("quicklinks", "sites"))
     assert tang.settings.key_at(docs, std.text.find(docs, "sites = ") catch { _ => 0 }) == .Some(("quicklinks", "sites"))
 }
+
+test "the feeds, a wrong one is told with its line in the file" {
+    let s = tang.settings.parse("[feeds]\nchannels = '''\n# Blogs\nA Blog a.example/feed\n'''\n", "/home")?
+    assert s.feeds.len() == 1 && s.feeds[0].name == "A Blog"
+    assert wrong("[feeds]\nchannels = '''\n# Blogs\nnothing\n'''").0 == 4
+    // The example is right itself.
+    assert tang.settings.parse(tang.settings.docs(), "/home")?.feeds.len() == 2
+}

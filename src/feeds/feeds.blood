@@ -1,0 +1,372 @@
+/// The feeds app like in Kotlin Explorer: what is new in blogs and on channels of YouTube, the newest first. Pure.
+namespace tang.feeds
+
+/// Loaded again after so many seconds, also while the app is not shown.
+const BETWEEN: i64 = 180 * 60
+/// Reddit refuses who asks more often.
+const REDDIT_PAUSE: i64 = 600
+const REDDIT_SILENCE: i64 = 3600
+/// The oldest ones which are read are forgotten.
+const MOST: u64 = 2000
+const MORE: i64 = 6
+const WIDTH: f32 = 900.0
+const PICTURE: f32 = 180.0
+const PICTURE_H: f32 = 120.0
+const PAD: f32 = 12.0
+const LINE: f32 = 22.0
+const HEAD_H: f32 = 78.0
+const LETTERS: u64 = 900
+
+pub enum Job { Load { run: u64, channel: Channel, feed: str, wall: i64 }, Picture { url: str } }
+pub enum Done { Loaded { run: u64, url: str, feed: str, entries: Vec<Entry> }, Failed { run: u64, channel: Channel, status: u32, why: str }, Picture { url: str, made: tang.photo.Done } }
+
+pub struct State {
+    home: str
+    pub channels: Vec<Channel> = []
+    /// The newest one is the first.
+    pub kept: Kept = Kept {}
+    /// Has to be written.
+    pub is_changed: bool = false
+    pub is_loaded: bool = false
+    run: u64 = 0
+    left: u64 = 0
+    all: u64 = 0
+    /// Someone waits for it, so errors are said.
+    is_asked: bool = false
+    /// When Reddit has answered, by the address, and when it was said that it refuses.
+    reddit: Vec<(str, i64)> = []
+    refused: i64 = 0
+    pub jobs: Vec<Job> = []
+    pub wall: i64 = 0
+    // What is laid out.
+    pub widths: tang.mail.layout.Widths
+    pub letters: std.Set<u64> = std.Set.new<u64>()
+    pub shelf: tang.shelf.Shelf
+    /// A picture is on its way.
+    pub waits: bool = false
+    /// The places in `kept.entries` which are shown.
+    rows: Vec<u64> = []
+    titles: Vec<Vec<str>> = []
+    tops: Vec<f32> = []
+    tall: f32 = 0.0
+    width: f32 = 0.0
+    is_new: bool = true
+    must_center: bool = true
+    list: tang.scroll.Scroll = tang.scroll.Scroll {}
+}
+
+pub fn State.new(home: str) -> State { State { home: home.clone(), widths: tang.mail.layout.Widths.new(), shelf: tang.shelf.Shelf.new(40) } }
+
+pub fn State.has_new(s: State) -> bool { for e in s.kept.entries { if !e.is_read { return true } }; false }
+pub fn State.is_loading(s: State) -> bool { s.left > 0 }
+
+fn State.at(s: State) -> u64 {
+    for k in 0..s.rows.len() { if s.kept.entries[s.rows[k]].link == s.kept.selected { return k } }
+    0
+}
+priv fn State.selected(s: State) -> Option<Entry> { if s.rows.is_empty() { .None } else { .Some(s.kept.entries[s.rows[s.at()]].clone()) } }
+
+// Loading.
+
+priv fn is_reddit(url: str) -> bool { let h = tang.browser.address.host(url); h == "reddit.com" || h.ends_with(".reddit.com") }
+
+/// All feeds, each is one job.
+pub fn State.load(mut s: State, is_asked: bool) {
+    s.run += 1
+    s.is_asked = is_asked
+    s.kept.loaded = s.wall
+    s.is_changed = true
+    s.left = 0
+    for c in s.channels {
+        if is_reddit(c.url) { if s.asked_reddit(c.url) is .Some(t) { if s.wall - t < REDDIT_PAUSE { continue } } }
+        let feed = feed_of(c.url)
+        for k in s.kept.known { if k.url == c.url && feed.is_empty() { feed = k.feed.clone() } }
+        s.jobs.push(.Load { run: s.run, channel: c.clone(), feed, wall: s.wall })
+        s.left += 1
+    }
+    s.all = s.left
+}
+
+priv fn State.asked_reddit(s: State, url: str) -> Option<i64> { for (u, t) in s.reddit { if u == url { return .Some(t) } }; .None }
+
+/// In each round: when they are old.
+pub fn State.look(mut s: State) {
+    if !s.is_loaded || s.channels.is_empty() || s.left > 0 || s.wall == 0 { return }
+    let known = [k.url.clone() for k in s.kept.known]
+    let old = s.wall - s.kept.loaded
+    // The clock may have been wrong. A new line in the settings does not wait.
+    if old >= BETWEEN || old < 0 { s.load(false) } else if old > 60 { for c in s.channels { if !known.contains(c.url) { s.load(false); return } } }
+}
+
+pub fn State.set_channels(mut s: State, channels: Vec<Channel>) { if s.channels != channels { s.channels = channels.clone() } }
+
+pub fn State.hear(mut s: State, move done: Done) -> Vec<tang.frame.Ask> {
+    match move done {
+        .Picture { .. } => {}
+        .Loaded { run, url, feed, entries } => {
+            if is_reddit(url) { s.reddit = [r.clone() for r in s.reddit if r.0 != url]; s.reddit.push((url.clone(), s.wall)) }
+            let is_first = ![k.url.clone() for k in s.kept.known].contains(url)
+            if is_first { s.kept.known.push(Known { url: url.clone(), feed }) }
+            s.add(entries, is_first)
+            if run == s.run { s.left = s.left.saturating_sub(1) }
+        }
+        .Failed { run, channel, status, why } => {
+            if run == s.run { s.left = s.left.saturating_sub(1) }
+            s.is_new = true
+            if is_reddit(channel.url) {
+                s.reddit = [r.clone() for r in s.reddit if r.0 != channel.url]
+                s.reddit.push((channel.url.clone(), s.wall))
+                if status == 429 {
+                    if s.wall - s.refused < REDDIT_SILENCE { return [] }
+                    s.refused = s.wall
+                    return [tang.frame.fail("Reddit limits its feeds right now\nThe feed is loaded again with a later update")]
+                }
+            }
+            // Without an answer the computer is just offline.
+            if s.is_asked || status != 0 { return [tang.frame.fail("Could not load the feed ${channel.name}\n$why")] }
+        }
+    }
+    []
+}
+
+/// What is not there yet. Of a new feed the older ones count as read.
+priv fn State.add(mut s: State, entries: Vec<Entry>, is_first: bool) {
+    s.is_new = true
+    let there = std.Set.new<str>()
+    for e in s.kept.entries { there.insert(e.link.clone()) }
+    let fresh: Vec<Entry> = []
+    for e in entries {
+        if there.contains(e.link) { continue }
+        there.insert(e.link.clone())
+        let next = e.clone()
+        if is_first && s.wall - e.at > YOUNG { next.is_read = true }
+        fresh.push(next)
+    }
+    if fresh.is_empty() { return }
+    let selected = s.at_top()
+    s.kept.entries.append_move(move fresh)
+    s.kept.entries.sort_by({ a, b => if a.at != b.at { b.at.cmp(a.at) } else { a.link.cmp(b.link) } })
+    let keep: Vec<Entry> = []
+    for i in 0..s.kept.entries.len() { if i < MOST || !s.kept.entries[i].is_read { keep.push(s.kept.entries[i].clone()) } }
+    s.kept.entries = keep
+    s.is_changed = true
+    // Who was at the newest one sees the newer ones.
+    if selected { s.kept.selected = "" }
+}
+
+priv fn State.at_top(s: State) -> bool { s.at() == 0 }
+
+// The places.
+
+fn column(area: ui.Rect) -> ui.Rect {
+    let w = std.f32.min(area.w - 28.0, WIDTH)
+    ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + HEAD_H, w, std.f32.max(area.h - HEAD_H - 6.0, 0.0))
+}
+/// The checkbox with its text.
+fn check_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + area.w / 2.0 - 48.0, area.y + 42.0, 96.0, 24.0) }
+fn reload_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + area.w / 2.0 + 30.0, area.y + 11.0, 22.0, 22.0) }
+
+priv fn State.lay_out(mut s: State, area: ui.Rect) -> bool {
+    let w = column(area).w
+    if !s.is_new && w == s.width { return false }
+    s.width = w
+    s.is_new = false
+    s.rows = []
+    s.titles = []
+    s.tops = []
+    let y: f32 = 0.0
+    let font = tang.mail.layout.SUBTITLE
+    for i in 0..s.kept.entries.len() {
+        let e = s.kept.entries[i].clone()
+        if e.is_read && !s.kept.shows_all { continue }
+        let text = if e.title.len() > LETTERS { "${e.title[0..std.text.floor_char_boundary(e.title, LETTERS)]}…" } else { e.title.clone() }
+        s.widths.missing(font, text, mut s.letters)
+        let room = w - PAD * 2.0 - (if e.image.is_empty() { 0.0 } else { PICTURE + PAD })
+        let lines: Vec<str> = [text[a..b].trim().clone() for (a, b) in tang.mail.layout.wrap(text, [tang.mail.layout.Span { to: text.len(), font }], room, s.widths)]
+        s.rows.push(i)
+        s.tops.push(y)
+        y += PAD * 2.0 + std.f32.max(28.0 + lines.len().to_f32() * LINE, if e.image.is_empty() { 0.0 } else { PICTURE_H })
+        s.titles.push(lines)
+    }
+    s.tall = y
+    if s.must_center { s.must_center = false; s.center(area); let to = s.list.goal; s.list.jump(to) }
+    true
+}
+
+fn State.row_h(s: State, k: u64) -> f32 { (if k + 1 < s.tops.len() { s.tops[k + 1] } else { s.tall }) - s.tops[k] }
+
+priv fn State.center(mut s: State, area: ui.Rect) {
+    if s.tops.is_empty() { s.list.to(0.0); return }
+    let k = s.at()
+    let (top, h) = (s.tops[k], s.row_h(k))
+    s.list.center(top, h, column(area).h)
+}
+
+pub fn State.tick(mut s: State, dt: f32, area: ui.Rect) -> bool {
+    let any = s.lay_out(area)
+    let most = s.tall - column(area).h
+    s.list.tick(dt, most) || any
+}
+
+pub fn State.rest(s: State) -> u64 { if s.list.moves() { 8 } else if s.left > 0 || s.waits { 30 } else { tang.app.LONG } }
+
+/// The pictures of the rows which are seen and of the next ones.
+pub fn State.pictures(s: State, area: ui.Rect) -> Vec<str> {
+    let h = column(area).h
+    let out: Vec<str> = []
+    for k in 0..s.tops.len() {
+        let y = s.tops[k] - s.list.y
+        if y > h * 2.0 { break }
+        if y + s.row_h(k) < -h * 0.5 { continue }
+        let url = s.kept.entries[s.rows[k]].image
+        if !url.is_empty() && !out.contains(url) { out.push(url.clone()) }
+    }
+    out
+}
+
+// The input.
+
+@derive(Copy, Eq)
+enum Does { Leave, All, Link, Open, Download, Transcript, Save, Read, Filter, Down, Up, More, Less, Top, Bottom, Reload }
+
+const KEYS: [tang.keys.Key<Does>; 16] = [
+    tang.keys.Key { on: "↵", text: "Open in the browser app and mark as read", does: .Open },
+    tang.keys.Key { on: "d", text: "Mark as read, after the last new one back to the previous app", does: .Read },
+    tang.keys.Key { on: "f", text: "Toggle new only", does: .Filter },
+    tang.keys.Key { on: "j", text: "Copy link", does: .Link },
+    tang.keys.Key { on: "z", text: "Copy all which are shown", does: .All },
+    tang.keys.Key { on: "y", text: "Download the YouTube video or its sound to ~/Downloads", does: .Download },
+    tang.keys.Key { on: "s", text: "Copy the transcript of the YouTube video", does: .Transcript },
+    tang.keys.Key { on: "u", text: "Save the transcript of the YouTube video in ~/Downloads and mark as read", does: .Save },
+    tang.keys.Key { on: "t", text: "Go one down", does: .Down },
+    tang.keys.Key { on: "c", text: "Go one up", does: .Up },
+    tang.keys.Key { on: "m", text: "Go 6 down", does: .More },
+    tang.keys.Key { on: "v", text: "Go 6 up", does: .Less },
+    tang.keys.Key { on: "+", text: "Load all feeds again", does: .Reload },
+    tang.keys.Key { on: "⎋", text: "Switch to the previous app, like Space E", does: .Leave },
+    tang.keys.Key { on: "↖", text: "", does: .Top },
+    tang.keys.Key { on: "↘", text: "", does: .Bottom },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Feeds", KEYS)] }
+
+priv fn State.go(mut s: State, by: i64, area: ui.Rect) {
+    if s.rows.is_empty() { return }
+    let to = std.num.clamp(s.at().to_i64() + by, 0, s.rows.len().to_i64() - 1)
+    s.kept.selected = s.kept.entries[s.rows[to.to_u64()]].link.clone()
+    s.is_changed = true
+    s.center(area)
+}
+
+/// The one below is selected afterwards when only new ones are shown.
+priv fn State.read(mut s: State, area: ui.Rect) {
+    if s.rows.is_empty() { return }
+    let k = s.at()
+    let i = s.rows[k]
+    s.kept.entries[i].is_read = true
+    if !s.kept.shows_all { s.kept.selected = if k + 1 < s.rows.len() { s.kept.entries[s.rows[k + 1]].link.clone() } else if k > 0 { s.kept.entries[s.rows[k - 1]].link.clone() } else { "" } }
+    s.is_changed = true
+    s.is_new = true
+    let _ = s.lay_out(area)
+    s.center(area)
+}
+
+priv fn State.filter(mut s: State) {
+    if s.selected() is .Some(e) { s.kept.selected = e.link.clone() }
+    s.kept.shows_all = !s.kept.shows_all
+    s.is_changed = true
+    s.is_new = true
+    s.must_center = true
+}
+
+/// The text of the subtitles, without their times and the lines which are there twice. Then to the clipboard or a file.
+const TRANSCRIPT: str = "d=$$(mktemp -d) || exit 1; for l in '.*-orig' 'en,en-US,en-GB,de,de-DE'; do yt-dlp -q --no-warnings --skip-download --write-subs --write-auto-subs --sub-langs \"$$l\" --sub-format vtt -o \"$$d/t\" -- \"$$1\" >&2; f=$$(ls \"$$d\" | head -1); [ -n \"$$f\" ] && break; done; [ -n \"$$f\" ] || { rmdir \"$$d\"; echo 'This video has no transcript' >&2; exit 1; }; awk '/-->/ || /^WEBVTT/ || /^Kind:/ || /^Language:/ { next } { gsub(/<[^>]*>/, \"\"); gsub(/&nbsp;/, \" \"); gsub(/&amp;/, \"\\\\&\"); sub(/^[ \\t]+/, \"\"); sub(/[ \\t\\r]+$$/, \"\"); if ($$0 != \"\" && $$0 != last) print; if ($$0 != \"\") last = $$0 }' \"$$d/$$f\" > \"$${2:-/dev/stdout}\"; rm -f \"$$d\"/t.*; rmdir \"$$d\""
+
+priv fn file_name(title: str) -> str {
+    let out = ""
+    for c in title.chars() { if c == '/' || c == ':' || c == '\\' { out.push(" ") } else { std.text.push_char(mut out, c) } }
+    let short = out.trim()
+    if short.len() > 100 { short = short[0..std.text.floor_char_boundary(short, 100)].trim() }
+    if short.is_empty() || short.starts_with(".") { "transcript" } else { short.clone() }
+}
+
+priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    match does {
+        .Leave => return [.Leader { first: "", key: "e" }]
+        .Down => s.go(1, area)
+        .Up => s.go(-1, area)
+        .More => s.go(MORE, area)
+        .Less => s.go(-MORE, area)
+        .Top => s.go(-1_000_000, area)
+        .Bottom => s.go(1_000_000, area)
+        .Filter => s.filter()
+        .Reload => if s.channels.is_empty() { return [tang.frame.fail("There are no feeds in the settings")] } else { s.load(true) }
+        .All => {
+            let out: Vec<str> = ["${s.kept.entries[i].title}\n${if s.kept.entries[i].image.is_empty() { "[NO IMAGE URL]" } else { s.kept.entries[i].image }}\n${s.kept.entries[i].link}" for i in s.rows]
+            return [.Copy { text: std.text.join(out, "\n\n") }, tang.frame.say("Copied ${out.len()} entries")]
+        }
+        _ => {
+            let .Some(e) = s.selected() else { return [tang.frame.fail("No entry selected")] }
+            let video = video_of(e.link)
+            match does {
+                .Link => return [.Copy { text: e.link.clone() }, tang.frame.say("Copied\n${e.link}")]
+                .Open => { s.read(area); return [.Page { url: e.link.clone() }] }
+                .Read => {
+                    s.read(area)
+                    if s.rows.is_empty() && !s.kept.shows_all { return [.Leader { first: "", key: "e" }] }
+                }
+                _ if video.is_empty() => return [tang.frame.fail("Not a YouTube video\n${e.title}")]
+                .Download => return [.Form { form: tang.form.Form { title: "Download YouTube video", sub: e.title.clone(), tag: e.link.clone(), program: .Feeds, is_list: true, rows: [tang.form.Row { id: "what", title: "Download", kind: .Pick, choices: ["Video to ~/Downloads", "Audio to ~/Downloads"] }] } }]
+                .Transcript => return [.Flow { plan: tang.app.Plan { what: "Transcript of ${e.title}", title: "Transcript copied", dir: "${s.home}/Downloads", steps: [["/bin/sh", "-c", TRANSCRIPT, "sh", e.link.clone()]], after: .CopyAll } }]
+                .Save => {
+                    s.read(area)
+                    let name = "${file_name(e.title)}.md"
+                    return [.Flow { plan: tang.app.Plan { what: "Transcript of ${e.title}", title: "Saved the transcript in ~/Downloads/$name", dir: "${s.home}/Downloads", steps: [["/bin/sh", "-c", TRANSCRIPT, "sh", e.link.clone(), name]] } }]
+                }
+                _ => {}
+            }
+        }
+    }
+    []
+}
+
+/// The download which was picked, `tag` is the video.
+pub fn State.formed(s: State, form: tang.form.Form) -> Vec<tang.frame.Ask> {
+    let is_sound = form.value("what").starts_with("Audio")
+    let args: Vec<str> = ["yt-dlp", "--no-playlist", "-q", "--no-warnings"]
+    for a in (if is_sound { "-x --audio-format mp3" } else { "-S vcodec:h264,res,acodec:m4a --merge-output-format mp4" }).split(" ") { args.push(a.clone()) }
+    for a in ["-o", "%(title).150B.%(ext)s", "--"] { args.push(a.clone()) }
+    args.push(form.tag.clone())
+    [.Flow { plan: tang.app.Plan { what: "Download of ${form.sub}", title: "Downloaded to ~/Downloads", dir: "${s.home}/Downloads", steps: [args] } }]
+}
+
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let at = column(area)
+    match ev.kind {
+        .Text { text } => {
+            let out: Vec<tang.frame.Ask> = []
+            for c in text.chars() { if tang.keys.find(KEYS, tang.app.letter_of(.Char { ch: c })) is .Some(d) { out.append_move(s.run_key(d, area)) } }
+            return out
+        }
+        .Key { key, repeat } => {
+            let does: Option<Does> = match key { .Enter if !repeat => .Some(.Open), .Escape if !repeat => .Some(.Leave), .Up => .Some(.Up), .Down => .Some(.Down), .Home => .Some(.Top), .End => .Some(.Bottom), _ => .None }
+            if does is .Some(d) { return s.run_key(d, area) }
+        }
+        .Wheel { dy, .. } => s.list.by(dy)
+        .Down { .. } if tang.app.inside(check_box(area), ev.x, ev.y) => s.filter()
+        .Down { .. } if tang.app.inside(reload_box(area), ev.x, ev.y) => return s.run_key(.Reload, area)
+        // The selected one is opened, another one is only selected.
+        .Down { .. } if tang.app.inside(at, ev.x, ev.y) => {
+            let y = ev.y - at.y + s.list.y
+            for k in 0..s.tops.len() {
+                if y < s.tops[k] || y >= s.tops[k] + s.row_h(k) { continue }
+                if k == s.at() { return s.run_key(.Open, area) }
+                s.kept.selected = s.kept.entries[s.rows[k]].link.clone()
+                s.is_changed = true
+                break
+            }
+        }
+        _ => {}
+    }
+    []
+}
