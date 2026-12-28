@@ -23,8 +23,9 @@ fn Vim.find_targets(mut v: Vim, faces: Faces, ch: str) {
         while k < d.len() {
             let g = tang.editor.face.glyph_at(d, k)
             let is_it = std.text.lower(std.text.from_utf8_lossy(d.view_of()[k..k + g.len])) == wanted
-            if is_it && x - last >= HINT_GAP {
-                all.push(Target { at: r.from + k, x, y: first + i.to_f32() * ROW })
+            let is_seen = x >= v.left && x < v.left + v.area.w
+            if is_it && is_seen && x - last >= HINT_GAP {
+                all.push(Target { at: r.from + k, x: x - v.left, y: first + i.to_f32() * ROW })
                 last = x
             }
             x += face.width(g, x)

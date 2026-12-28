@@ -96,8 +96,8 @@ const TABS: [tang.keys.Key<InTabs>; 21] = [
     tang.keys.Key { on: "c", text: "Previous line", does: .Up, also: "↑" },
     tang.keys.Key { on: "m", text: "6 lines down", does: .Down6 },
     tang.keys.Key { on: "v", text: "6 lines up", does: .Up6 },
-    tang.keys.Key { on: "n", text: "Scroll right", does: .Right },
-    tang.keys.Key { on: "h", text: "Scroll left", does: .Left },
+    tang.keys.Key { on: "n", text: "Scroll right, when long lines are not wrapped", does: .Right },
+    tang.keys.Key { on: "h", text: "Scroll left, when long lines are not wrapped", does: .Left },
     tang.keys.Key { on: "d", text: "Back to the start of the lines", does: .LineStart },
     tang.keys.Key { on: "⌃ t", text: "Next change", does: .NextChange },
     tang.keys.Key { on: "⌃ c", text: "Previous change", does: .LastChange },
@@ -115,15 +115,16 @@ const TABS: [tang.keys.Key<InTabs>; 21] = [
     tang.keys.Key { on: "⎋", text: "Back to the sidebar", does: .Leave },
 ]
 
-@derive(Copy, Eq) enum AfterSpace { PickChanged, PickFile, CloseTab, CopyPath, ShowFile, Revert, Top, Bottom }
+@derive(Copy, Eq) enum AfterSpace { PickChanged, PickFile, CloseTab, CopyPath, ShowFile, Revert, Wrap, Top, Bottom }
 
-const LEADER: [tang.keys.Key<AfterSpace>; 8] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 9] = [
     tang.keys.Key { on: "␣ t i", text: "Jump to a changed file", does: .PickChanged },
     tang.keys.Key { on: "␣ t g", text: "Find a file of the project", does: .PickFile },
     tang.keys.Key { on: "␣ t q", text: "Close the tab", does: .CloseTab },
     tang.keys.Key { on: "␣ l", text: "Copy the path of the file", does: .CopyPath },
     tang.keys.Key { on: "␣ m", text: "Show the file in a new tab with files", does: .ShowFile },
     tang.keys.Key { on: "␣ w u", text: "Take back the change at the cursor", does: .Revert },
+    tang.keys.Key { on: "␣ h t", text: "Wrap long lines or not, in the changes and files", does: .Wrap },
     tang.keys.Key { on: "␣ d", text: "Go to the top", does: .Top },
     tang.keys.Key { on: "␣ b", text: "Go to the bottom", does: .Bottom },
 ]
@@ -144,6 +145,7 @@ pub fn State.leader(mut s: State, keys: str) -> bool {
         .CopyPath => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.say("Copied ${s.short(p)}")) }
         .ShowFile => if s.path() is .Some(p) { s.show_files(p, true) }
         .Revert => s.ask_revert()
+        .Wrap => s.switch_wrap()
         .Top => s.to_edge(false)
         .Bottom => s.to_edge(true)
     }
@@ -475,6 +477,14 @@ fn State.move_by(mut s: State, by: i64) {
     s.move_to(std.num.max(if on_gap && by < 0 { at - 1 } else { at }, 0).to_u64())
 }
 
+/// About so many rows, at least one line.
+fn State.move_rows(mut s: State, by: i64) {
+    let .Some(d) = s.desk() else { return }
+    let t = s.desks[d].tabs[s.desks[d].tab]
+    let to = t.line_of(std.num.max(t.top(t.at).to_i64() + by, 0).to_u64()).to_i64() - t.at.to_i64()
+    s.move_by(if to == 0 { if by < 0 { -1 } else { 1 } } else { to })
+}
+
 /// The next or previous group of changed lines. In a file they are those of the uncommitted changes.
 fn State.jump_change(mut s: State, down: bool) {
     let .Some(d) = s.desk() else { return }
@@ -543,10 +553,10 @@ fn State.in_tabs(mut s: State, does: InTabs) {
         .Up => s.move_by(-1)
         .Down6 => s.move_by(6)
         .Up6 => s.move_by(-6)
-        .HalfDown => s.move_by(page / 2)
-        .PageDown => s.move_by(page - 2)
-        .PageUp => s.move_by(2 - page)
-        .Right => s.desks[d].tabs[k].left += 8
+        .HalfDown => s.move_rows(page / 2)
+        .PageDown => s.move_rows(page - 2)
+        .PageUp => s.move_rows(2 - page)
+        .Right => if s.wraps { s.asks.push(tang.frame.say("Long lines are wrapped, Space H T switches it")) } else { s.desks[d].tabs[k].left += 8 }
         .Left => s.desks[d].tabs[k].left = s.desks[d].tabs[k].left.saturating_sub(8)
         .LineStart => s.desks[d].tabs[k].left = 0
         .NextChange => s.jump_change(true)
@@ -699,7 +709,7 @@ fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
     let .Some(d) = s.desk() else { return }
     if s.focus == .Tabs && is_in(page, ev.x, ev.y) && s.desks[d].len() > 0 {
         let k = s.desks[d].tab
-        s.move_to(((ev.y - page.y + s.desks[d].tabs[k].scroll) / ROW).to_u64())
+        s.move_to(s.desks[d].tabs[k].line_of(((ev.y - page.y + s.desks[d].tabs[k].scroll) / ROW).to_u64()))
         s.desks[d].tabs[k].follows = false
         s.desks[d].tabs[k].from = .None
         if k == 0 && s.desks[d].spots[s.desks[d].tabs[0].at].row == -1 { s.toggle_fold() }

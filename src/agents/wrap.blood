@@ -1,0 +1,87 @@
+/// Long lines of the changes and files go on in the next rows, like in Kotlin Explorer. A tab knows where each line begins,
+/// counted in rows, until its lines or the width change.
+namespace tang.agents
+
+/// No letter is wider for each of its bytes, so a short line is not measured.
+const WIDEST: f32 = 17.0
+
+/// The row where the line begins.
+pub fn Tab.top(t: Tab, i: u64) -> u64 { if i < t.tops.len() { t.tops[i] } else { i } }
+pub fn Tab.tall(t: Tab, i: u64) -> u64 { if i + 1 < t.tops.len() { t.tops[i + 1] - t.tops[i] } else { 1 } }
+/// The line which has this row.
+pub fn Tab.line_of(t: Tab, row: u64) -> u64 {
+    if t.tops.len() < 2 { return row }
+    let (from, to) = (0u64, t.tops.len() - 1)
+    while to - from > 1 {
+        let mid = (from + to) / 2
+        if t.tops[mid] <= row { from = mid } else { to = mid }
+    }
+    from
+}
+/// The bytes of each row of the line.
+pub fn Tab.parts(t: Tab, i: u64, len: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    if i < t.cuts.len() { for c in t.cuts[i] { if c < len { out.push((from, c)); from = c } } }
+    out.push((from, len))
+    out
+}
+
+/// Where the code begins, behind the number and the sign.
+pub fn code_x(code: tang.editor.face.Face) -> f32 { 24.0 + 10.0 * code.space() }
+
+/// Before the open tab is drawn. The line of the cursor stays where it is, or the first one when it is not seen.
+pub fn State.wrap_lines(mut s: State, code: tang.editor.face.Face) -> bool {
+    let .Some(d) = s.desk() else { return false }
+    let page = page_of(s.places().tabs)
+    let k = s.desks[d].tab
+    let n = s.desks[d].len()
+    if page.w <= 1.0 || n == 0 { return false }
+    let w = if s.wraps { std.f32.max(page.w - code_x(code) - 8.0, 80.0) } else { 0.0 }
+    let t = s.desks[d].tabs[k]
+    if t.wrapped_at == w && (w == 0.0 || t.tops.len() == n + 1) { return false }
+    let first = t.line_of((t.scroll / ROW).to_u64())
+    let at_y = t.top(t.at).to_f32() * ROW - t.scroll
+    let anchor = if at_y >= 0.0 && at_y < page.h { t.at } else { std.num.min(first, n - 1) }
+    let was = t.top(anchor)
+    let tops: Vec<u64> = []
+    let cuts: Vec<Vec<u64>> = []
+    if s.wraps {
+        let row: u64 = 0
+        for i in 0..n {
+            tops.push(row)
+            let own = s.desks[d].cuts_of(i, code, w)
+            row += own.len() + 1
+            cuts.push(move own)
+        }
+        tops.push(row)
+    }
+    s.desks[d].tabs[k].tops = move tops
+    s.desks[d].tabs[k].cuts = move cuts
+    s.desks[d].tabs[k].wrapped_at = w
+    let by = (s.desks[d].tabs[k].top(anchor).to_f32() - was.to_f32()) * ROW
+    s.desks[d].tabs[k].scroll = std.f32.max(s.desks[d].tabs[k].scroll + by, 0.0)
+    s.desks[d].tabs[k].to = std.f32.max(s.desks[d].tabs[k].to + by, 0.0)
+    true
+}
+
+priv fn Desk.cuts_of(d: Desk, i: u64, code: tang.editor.face.Face, w: f32) -> Vec<u64> {
+    if d.tab == 0 {
+        let .Some(l) = d.look else { return [] }
+        let p = d.spots[i]
+        if p.row < 0 { return [] }
+        let r = l.files[p.file].rows[p.row.to_u64()]
+        if r.kind == .Gap || r.kind == .Note { return [] }
+        return cuts_in(r.text, code, w)
+    }
+    if d.tabs[d.tab].page is .Some(p) { cuts_in(p.lines[i], code, w) } else { [] }
+}
+priv fn cuts_in(text: str, code: tang.editor.face.Face, w: f32) -> Vec<u64> {
+    if text.len().to_f32() * WIDEST <= w { [] } else { tang.editor.rows.cuts(text[0..text.len()], code, w) }
+}
+
+fn State.switch_wrap(mut s: State) {
+    s.wraps = !s.wraps
+    for d in 0..s.desks.len() { for k in 0..s.desks[d].tabs.len() { s.desks[d].tabs[k].left = 0 } }
+    s.asks.push(tang.frame.say(if s.wraps { "Long lines are wrapped" } else { "Long lines are not wrapped, h and n scroll" }))
+}

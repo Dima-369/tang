@@ -194,13 +194,15 @@ fn count(text: str) -> u64 {
 /// The bytes of a text, for `Face`.
 priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
 
-/// A line of code from `x` on, moved to the left by `left`. Only the seen part, a line can be very long.
-fn draw_code(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, inks: Vec<tang.agents.diff.Ink>, x: f32, y: f32, left: f32, w: f32, code: tang.editor.face.Face) {
+/// The bytes `part` of a line of code from `x` on, moved to the left by `left`. Only the seen part, a line can be very long.
+fn draw_code(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, part: (u64, u64), inks: Vec<tang.agents.diff.Ink>, x: f32, y: f32, left: f32, w: f32, code: tang.editor.face.Face) {
     let d = bytes(text)
     let font = ui.Font { size_pt: CODE_PT, face: code.slot, explicit_face: true }
     let all: Vec<(u64, u64, u32)> = if inks.is_empty() { [(0, text.len(), 0xBCBEC3)] } else { [(k.start.to_u64(), k.end.to_u64(), k.color) for k in inks] }
     let at: f32 = 0.0
-    for (a, b, color) in all {
+    for (first, last, color) in all {
+        let (a, b) = (std.num.max(first, part.0), std.num.min(last, part.1))
+        if a >= b { continue }
         let (from, start) = (b, 0.0f32)
         let i = a
         while i < b && at < left + w {
@@ -214,11 +216,12 @@ fn draw_code(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, inks
     }
 }
 
-/// The part of a line which differs from its other one.
-fn draw_word(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, r: tang.agents.diff.Row, x: f32, y: f32, left: f32, code: tang.editor.face.Face) {
-    if r.to <= r.from { return }
-    let d = bytes(r.text)
-    let (from, to) = (std.f32.max(code.x_of(d, r.from.to_u64()), left), code.x_of(d, r.to.to_u64()))
+/// The part of a line which differs from its other one, as far as it is in this row.
+fn draw_word(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, r: tang.agents.diff.Row, part: (u64, u64), x: f32, y: f32, left: f32, code: tang.editor.face.Face) {
+    let (a, b) = (std.num.max(r.from.to_u64(), part.0), std.num.min(r.to.to_u64(), part.1))
+    if b <= a { return }
+    let d = bytes(r.text[part.0..part.1])
+    let (from, to) = (std.f32.max(code.x_of(d, a - part.0), left), code.x_of(d, b - part.0))
     if to > from { tang.paint.fill(mut v, look, ui.Rect.new(x + from - left, y + 2.0, to - from, ROW - 4.0), if r.kind == .Added { 0x2A5836 } else { 0x59168B }, 3.0) }
 }
 
@@ -240,7 +243,7 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code:
     if l.root.is_empty() { tang.paint.write(mut v, look, "Not a git repository", ui.Rect.new(14.0, 14.0, w - 28.0, 20.0), GRAY, tang.paint.NAME); return }
     if n == 0 { draw_commit(mut v, look, l, w); return }
     // The head of the file stays while its lines go by.
-    let first = std.num.min((t.scroll / ROW).to_u64(), n - 1)
+    let first = std.num.min(t.line_of((t.scroll / ROW).to_u64()), n - 1)
     let top = k.spots[first]
     if top.row >= 0 { draw_head(mut v, look, l.files[top.file], false, 3.0, w, false) } else {
         let (added, removed) = (0u64, 0u64)
@@ -252,22 +255,23 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code:
 
 fn is_selected(t: Tab, i: u64) -> bool { if t.from is .Some(f) { i >= std.num.min(f, t.at) && i <= std.num.max(f, t.at) } else { false } }
 
-fn draw_line_back(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: Tab, i: u64, y: f32, w: f32, has_keys: bool, back: Option<u32>) {
-    if back is .Some(c) { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, w, ROW), c) }
-    if is_selected(t, i) { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, w, ROW), 0x28407D) } else if i == t.at {
-        if back is .None { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, w, ROW), if has_keys { 0x2F3238 } else { 0x3A2D31 }) }
+fn draw_line_back(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: Tab, i: u64, y: f32, w: f32, h: f32, has_keys: bool, back: Option<u32>) {
+    if back is .Some(c) { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, w, h), c) }
+    if is_selected(t, i) { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, w, h), 0x28407D) } else if i == t.at {
+        if back is .None { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, w, h), if has_keys { 0x2F3238 } else { 0x3A2D31 }) }
     }
-    if i == t.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, 4.0, ROW), if has_keys { ORANGE } else { GRAY }) }
+    if i == t.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, 4.0, h), if has_keys { ORANGE } else { GRAY }) }
 }
 
 fn draw_changes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, k: Desk, l: tang.agents.work.Look, w: f32, h: f32, has_keys: bool) {
     let t = k.tabs[0]
-    let first = (t.scroll / ROW).to_u64()
+    let first = t.line_of((t.scroll / ROW).to_u64())
     let digits: f32 = 5.0
     let cell = code.space() * 2.0
-    let x = 10.0 + digits * cell + 14.0
-    for i in first..std.num.min(first + (h / ROW).to_u64() + 2, k.spots.len()) {
-        let y = i.to_f32() * ROW - t.scroll
+    let x = code_x(code)
+    for i in first..k.spots.len() {
+        let y = t.top(i).to_f32() * ROW - t.scroll
+        if y > h { break }
         let p = k.spots[i]
         let f = l.files[p.file]
         if p.row == -2 { continue }
@@ -278,15 +282,21 @@ fn draw_changes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, co
         }
         let r = f.rows[p.row.to_u64()]
         let back = match r.kind { .Added => Option<u32>.Some(0x28322C), .Removed => Option<u32>.Some(0x2F263C), _ => Option<u32>.None }
-        draw_line_back(mut v, look, t, i, y, w, has_keys, back)
+        draw_line_back(mut v, look, t, i, y, w, t.tall(i).to_f32() * ROW, has_keys, back)
         if r.kind == .Gap { tang.paint.fill(mut v, look, ui.Rect.new(12.0, y + ROW / 2.0, w - 24.0, 1.0), 0x4A5565); continue }
         if r.kind == .Note { tang.paint.write(mut v, look, r.text, ui.Rect.new(x, y + 2.0, w - x, ROW), 0xFFD230, ui.Font { size_pt: CODE_PT }); continue }
         let number = if r.kind == .Removed { r.old } else { r.new }
         let color = match r.kind { .Added => ADDED, .Removed => REMOVED, _ => 0x6A7282u32 }
         tang.paint.write(mut v, look, "$number", ui.Rect.new(6.0, y + 3.0, digits * cell, ROW), color, ui.Font { size_pt: 12.0, align: .Right })
         if color != 0x6A7282u32 { tang.paint.write(mut v, look, if r.kind == .Added { "+" } else { "−" }, ui.Rect.new(8.0 + digits * cell, y + 2.0, 14.0, ROW), color, ui.Font { size_pt: CODE_PT }) }
-        draw_word(mut v, look, r, x, y, t.left.to_f32() * cell, code)
-        draw_code(mut v, look, r.text, r.inks, x, y, t.left.to_f32() * cell, w - x, code)
+        let at = y
+        for part in t.parts(i, r.text.len()) {
+            if at > -ROW && at < h {
+                draw_word(mut v, look, r, part, x, at, t.left.to_f32() * cell, code)
+                draw_code(mut v, look, r.text, part, r.inks, x, at, t.left.to_f32() * cell, w - x, code)
+            }
+            at += ROW
+        }
     }
 }
 
@@ -312,20 +322,24 @@ fn draw_file(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code:
     let t = k.tabs[k.tab]
     let .Some(p) = t.page else { return }
     let cell = code.space() * 2.0
-    let first = (t.scroll / ROW).to_u64()
-    let end = std.num.min(first + (h / ROW).to_u64() + 2, p.lines.len())
-    let x = 10.0 + 5.0 * cell + 14.0
+    let first = t.line_of((t.scroll / ROW).to_u64())
+    let end = std.num.min(t.line_of(((t.scroll + h) / ROW).to_u64()) + 1, p.lines.len())
+    let x = code_x(code)
     let marks = k.marks()
     for i in first..end {
-        let y = i.to_f32() * ROW - t.scroll
-        draw_line_back(mut v, look, t, i, y, w, has_keys, .None)
+        let y = t.top(i).to_f32() * ROW - t.scroll
+        draw_line_back(mut v, look, t, i, y, w, t.tall(i).to_f32() * ROW, has_keys, .None)
         tang.paint.write(mut v, look, "${i + 1}", ui.Rect.new(6.0, y + 3.0, 5.0 * cell, ROW), 0x6A7282, ui.Font { size_pt: 12.0, align: .Right })
-        draw_code(mut v, look, p.lines[i], p.inks[i], x, y, t.left.to_f32() * cell, w - x, code)
+        let at = y
+        for part in t.parts(i, p.lines[i].len()) {
+            if at > -ROW && at < h { draw_code(mut v, look, p.lines[i], part, p.inks[i], x, at, t.left.to_f32() * cell, w - x, code) }
+            at += ROW
+        }
     }
     for (line, is_new) in marks {
         if line < first || line >= end { continue }
-        let y = line.to_f32() * ROW - t.scroll
-        if is_new { tang.paint.fill(mut v, look, ui.Rect.new(x - 9.0, y, 3.0, ROW), ADDED) } else { tang.paint.fill(mut v, look, ui.Rect.new(x - 9.0, y - 1.5, 7.0, 3.0), REMOVED) }
+        let y = t.top(line).to_f32() * ROW - t.scroll
+        if is_new { tang.paint.fill(mut v, look, ui.Rect.new(x - 9.0, y, 3.0, t.tall(line).to_f32() * ROW), ADDED) } else { tang.paint.fill(mut v, look, ui.Rect.new(x - 9.0, y - 1.5, 7.0, 3.0), REMOVED) }
     }
 }
 

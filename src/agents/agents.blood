@@ -57,8 +57,13 @@ pub struct Tab {
     pub at: u64 = 0
     pub scroll: f32 = 0.0
     pub to: f32 = 0.0
-    /// Hidden characters at the left.
+    /// Hidden characters at the left, when lines are not wrapped.
     pub left: u64 = 0
+    /// The first row of each line and of the end, and where the lines are cut. Empty when each line is one row.
+    tops: Vec<u64> = []
+    cuts: Vec<Vec<u64>> = []
+    /// The width it was made for, 0 without wrapping.
+    wrapped_at: f32 = 0.0
     pub from: Option<u64> = .None
     pub page: Option<tang.agents.work.Page> = .None
     pub asks: bool = false
@@ -146,6 +151,7 @@ pub struct State {
     pub is_moving: bool = false
     pub left_changes: u64 = 0
     pub has_keys: bool = true
+    pub wraps: bool = true
     wheel_rest: f32 = 0.0
     ticked: u64 = 0
 }
@@ -550,6 +556,9 @@ fn Desk.lay_out(mut d: Desk) {
     }
     if !out.is_empty() { let _ = out.try_pop() }
     d.spots = out
+    // They would cut other texts, also in the middle of a letter.
+    d.tabs[0].cuts = []
+    d.tabs[0].wrapped_at = -1.0
 }
 
 /// The path and row of the cursor, to find it again in other changes.
@@ -652,6 +661,8 @@ pub fn State.take(mut s: State, done: tang.agents.work.Done) -> bool {
                 if !(s.desks[d].tabs[t].kind is .File { path: own } && own == path) { continue }
                 s.desks[d].tabs[t].asks = false
                 s.desks[d].tabs[t].page = .Some(page.clone())
+                s.desks[d].tabs[t].cuts = []
+                s.desks[d].tabs[t].wrapped_at = -1.0
                 let last = page.lines.len().saturating_sub(1)
                 if s.desks[d].tabs[t].line > 0 { s.desks[d].tabs[t].at = s.desks[d].tabs[t].line - 1 }
                 s.desks[d].tabs[t].at = std.num.min(s.desks[d].tabs[t].at, last)
@@ -845,7 +856,7 @@ fn State.pause(s: State) -> u64 {
 }
 
 /// True when it has to be drawn again.
-pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect) -> bool {
+pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, code: tang.editor.face.Face) -> bool {
     s.now = now
     s.shown_at = now
     s.is_open = true
@@ -894,6 +905,7 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect) -> bool {
         s.terms[i].pane.tick(now, mut actions)
         if !actions.is_empty() { s.act(i, move actions); any = true }
     }
+    any = s.wrap_lines(code) || any
     s.settle(dt) || any
 }
 
@@ -910,12 +922,14 @@ fn State.settle(mut s: State, dt: f32) -> bool {
     }
     if h <= 1.0 || n == 0 { return false }
     let t = s.desks[d].tabs[k]
-    let most = std.f32.max(n.to_f32() * ROW - h + ROW, 0.0)
+    let most = std.f32.max(t.top(n).to_f32() * ROW - h + ROW, 0.0)
     let to = t.to
     if t.follows {
-        let y = t.at.to_f32() * ROW
+        let y = t.top(t.at).to_f32() * ROW
         let margin = std.f32.min(ROW * 3.0, h / 4.0)
-        to = std.f32.max(std.f32.min(to, y - margin), y + ROW + margin - h)
+        // Of a line which is higher than the page, the start.
+        let tall = std.f32.max(std.f32.min(t.tall(t.at).to_f32() * ROW, h - margin * 2.0), ROW)
+        to = std.f32.max(std.f32.min(to, y - margin), y + tall + margin - h)
     }
     to = std.f32.max(std.f32.min(to, most), 0.0)
     let at = t.scroll

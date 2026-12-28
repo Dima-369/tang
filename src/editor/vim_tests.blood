@@ -545,3 +545,20 @@ test "a click ends the selection, with Shift it takes its end there" {
     click(mut v, 2.0)
     assert !v.is_visual() && v.cursor == 0
 }
+
+test "space h t switches the wrapping, and the cursor stays in sight" {
+    let line = std.text.join(Vec.filled(40, "words"), " ")
+    let v = of("$line\nend")
+    assert v.wraps && v.seen(faces()).0.len() > 3
+    keys(mut v, "s<s>ht")
+    assert !v.wraps && v.seen(faces()).0.len() == 2
+    // 239 letters of 10, some room is behind the cursor.
+    assert v.cursor == 239 && v.left == 239.0 * 10.0 + 60.0 - v.area.w
+    click(mut v, 101.0)
+    let first = (v.left / 10.0).to_u64()
+    assert v.cursor >= first + 9 && v.cursor <= first + 11
+    keys(mut v, "d")
+    assert v.left == 0.0 && v.cursor == 0
+    keys(mut v, "s<s>ht")
+    assert v.wraps && v.left == 0.0 && v.seen(faces()).0.len() > 3
+}

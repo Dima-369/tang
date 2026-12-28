@@ -55,15 +55,19 @@ priv fn run(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, x: f3
     if dress.is_link { tang.paint.fill(mut v, look, ui.Rect.new(x, y + tang.editor.vim.ROW - 3.0, w, 1.0), dress.ink) }
 }
 
-priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: tang.editor.face.Face, d: [u8], looks: Vec<Dress>, x: f32, y: f32) {
+priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: tang.editor.face.Face, d: [u8], looks: Vec<Dress>, x: f32, y: f32, end: f32) {
     let at: f32 = 0.0
     let i: u64 = 0
     while i < d.len {
-        let (from, from_x, dress) = (i, at, looks[i])
+        let dress = looks[i]
+        let (from, from_x) = (i, at)
         while i < d.len && d[i] != '\t' && looks[i] == dress {
             let g = tang.editor.face.glyph_at(d, i)
             at += face.width(g, at)
             i += g.len
+            // What is hidden at the left is not drawn, nor what is behind the right edge.
+            if x + at < -40.0 { from = i; from_x = at }
+            if x + at > end { break }
         }
         if i > from {
             let text = std.text.from_utf8_lossy(d[from..std.num.min(i, d.len)])
@@ -73,7 +77,51 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: tang.
             at += face.width(tang.editor.face.Glyph { code: '\t', len: 1 }, at)
             i += 1
         }
+        if x + at > end { return }
     }
+}
+
+/// The selection, what is found, the cursor and the letters. The lines begin at `left`.
+priv fn draw_lines(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, rows: Vec<tang.editor.rows.Row>, found: Vec<tang.editor.vim.Hit>, left: f32, top: f32, w: f32, has_keys: bool) {
+    let row_h = tang.editor.vim.ROW
+    let selected = vim.selection()
+    let here: Option<(f32, f32)> = .None
+    for k in 0..rows.len() {
+        let r = rows[k]
+        let y = top + k.to_f32() * row_h
+        let d = vim.text.slice(r.from, r.to)
+        let is_own = vim.cursor >= r.from && (vim.cursor < r.to || (r.ends_line && vim.cursor == r.to))
+        if selected is .Some((from, to)) {
+            let (a, z) = (std.num.max(from, r.from), std.num.min(to, r.to))
+            if a <= z && from <= r.to && to > r.from {
+                let x = vim.face(faces).x_of(d, a - r.from)
+                let end = vim.face(faces).x_of(d, z - r.from) + (if r.ends_line && to > r.to { 8.0 } else { 0.0 })
+                tang.paint.fill(mut v, DARK, ui.Rect.new(left + x, y, end - x, row_h), SELECTION)
+            }
+        }
+        for h in found {
+            if h.from >= r.to || h.to <= r.from { continue }
+            let x = vim.face(faces).x_of(d, std.num.max(h.from, r.from) - r.from)
+            let end = vim.face(faces).x_of(d, std.num.min(h.to, r.to) - r.from)
+            tang.paint.fill(mut v, DARK, ui.Rect.new(left + x, y, end - x, row_h), FOUND)
+        }
+        let dress = looks(vim, r.from, d)
+        if is_own && !vim.is_glance {
+            let i = vim.cursor - r.from
+            let x = vim.face(faces).x_of(d, i)
+            if vim.mode == .Insert { here = .Some((left + x, y)) } else {
+                let g = if i < d.len() { tang.editor.face.glyph_at(d, i) } else { tang.editor.face.Glyph { code: ' ', len: 0 } }
+                let w = std.f32.max(vim.face(faces).width(g, x), 4.0)
+                if has_keys {
+                    tang.paint.fill(mut v, DARK, ui.Rect.new(left + x, y, w, row_h), CURSOR)
+                    // An emoji keeps its colors anyway.
+                    for n in i..i + g.len { dress[n] = Dress { ink: UNDER, is_bold: false, is_link: false } }
+                } else { tang.paint.frame(mut v, DARK, ui.Rect.new(left + x, y, w, row_h), NUMBER, 1.0) }
+            }
+        }
+        draw_row(mut v, DARK, vim.face(faces), d, dress, left, y, w)
+    }
+    if here is .Some((x, y)) { tang.paint.fill(mut v, DARK, ui.Rect.new(x - 1.0, y, 3.0, row_h), if has_keys { 0xFFFFFF } else { NUMBER }) }
 }
 
 priv fn corner(p: tang.editor.smear.Point, left: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: left + p.x, y: tang.editor.vim.PAD + p.y } }
@@ -86,8 +134,6 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
         let (rows, first) = vim.seen(faces)
         let top = tang.editor.vim.PAD + vim.panel() + first
         tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, 0.0, box.w, box.h), BACK)
-        let selected = vim.selection()
-        let here: Option<(f32, f32, u64, u64)> = .None
         let is_one = vim.text.lines() == 1
         let line = if vim.has_numbers { vim.text.line_of(rows[0].from) } else { 0 }
         let own = if vim.has_numbers { vim.text.line_of(vim.cursor) } else { 0 }
@@ -98,45 +144,19 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
         for k in 0..rows.len() {
             let r = rows[k]
             let y = top + k.to_f32() * row_h
-            let d = vim.text.slice(r.from, r.to)
             let is_own = vim.cursor >= r.from && (vim.cursor < r.to || (r.ends_line && vim.cursor == r.to))
             if is_own && has_keys && !is_one { tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, y, box.w, row_h), OWN) }
-            if selected is .Some((from, to)) {
-                let (a, z) = (std.num.max(from, r.from), std.num.min(to, r.to))
-                if a <= z && from <= r.to && to > r.from {
-                    let x = vim.face(faces).x_of(d, a - r.from)
-                    let end = vim.face(faces).x_of(d, z - r.from) + (if r.ends_line && to > r.to { 8.0 } else { 0.0 })
-                    tang.paint.fill(mut v, DARK, ui.Rect.new(left + x, y, end - x, row_h), SELECTION)
-                }
-            }
-            for h in found {
-                if h.from >= r.to || h.to <= r.from { continue }
-                let x = vim.face(faces).x_of(d, std.num.max(h.from, r.from) - r.from)
-                let end = vim.face(faces).x_of(d, std.num.min(h.to, r.to) - r.from)
-                tang.paint.fill(mut v, DARK, ui.Rect.new(left + x, y, end - x, row_h), FOUND)
-            }
-            let dress = looks(vim, r.from, d)
-            if is_own && !vim.is_glance {
-                let i = vim.cursor - r.from
-                let x = vim.face(faces).x_of(d, i)
-                if vim.mode == .Insert { here = .Some((left + x, y, 0, 0)) } else {
-                    let g = if i < d.len() { tang.editor.face.glyph_at(d, i) } else { tang.editor.face.Glyph { code: ' ', len: 0 } }
-                    let w = std.f32.max(vim.face(faces).width(g, x), 4.0)
-                    if has_keys {
-                        tang.paint.fill(mut v, DARK, ui.Rect.new(left + x, y, w, row_h), CURSOR)
-                        // An emoji keeps its colors anyway.
-                        for n in i..i + g.len { dress[n] = Dress { ink: UNDER, is_bold: false, is_link: false } }
-                    } else { tang.paint.frame(mut v, DARK, ui.Rect.new(left + x, y, w, row_h), NUMBER, 1.0) }
-                }
-            }
             if vim.has_numbers && r.begins_line {
                 let font = ui.Font { size_pt: 14.0, align: .Right }
                 tang.paint.write(mut v, DARK, "${line + 1}", ui.Rect.new(0.0, y + 1.0, left - tang.editor.vim.PAD, row_h), if line == own && !vim.is_glance { AMBER } else { NUMBER }, font)
             }
             if r.ends_line { line += 1 }
-            draw_row(mut v, DARK, vim.face(faces), d, dress, left, y)
         }
-        if here is .Some((x, y, _, _)) { tang.paint.fill(mut v, DARK, ui.Rect.new(x - 1.0, y, 3.0, row_h), if has_keys { 0xFFFFFF } else { NUMBER }) }
+        if vim.wraps { draw_lines(mut v, vim, faces, rows, found, left, top, box.w, has_keys) } else {
+            // What is hidden at the left is not seen on the numbers.
+            let edge = left - 2.0
+            tang.paint.cut(mut v, "lines", ui.Rect.new(edge, 0.0, std.f32.max(box.w - edge, 1.0), box.h)) { mut v => draw_lines(mut v, vim, faces, rows, found, 2.0 - vim.left, top, box.w - edge, has_keys) }
+        }
     }
     if has_keys && vim.smear.alpha > 0.0 {
         let text = ui.Rect.new(box.x, box.y + vim.panel(), box.w, std.f32.max(box.h - vim.panel(), 0.0))

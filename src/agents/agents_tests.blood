@@ -286,11 +286,34 @@ test "nothing is asked before the app was open" {
     let s = start()
     s.plan(20_000_000_000)
     assert s.wishes.is_empty()
-    let _ = s.tick(20_000_000_000, 0.016, area())
+    let _ = s.tick(20_000_000_000, 0.016, area(), tang.editor.face.Face.fixed(0, 7.0))
     s.wishes.clear()
     s.plan(20_000_000_000)
     assert s.wishes.len() == 2
     s.plan(20_100_000_000)
     // Not again while the answer is still to come.
     assert s.wishes.len() == 2
+}
+
+test "long lines of a file go on in the next rows until space h t" {
+    let s = start()
+    let _ = s.need_desk(s.dir())
+    let .Some(d) = s.desk() else { assert false; return }
+    let long = std.text.join(Vec.filled(200, "words"), " ")
+    let none: Vec<tang.agents.diff.Ink> = []
+    s.desks[d].tabs.push(tang.agents.Tab { kind: .File { path: "/x" }, page: .Some(tang.agents.work.Page { lines: ["a", long.clone(), "b"], inks: [none.clone(), none.clone(), none.clone()] }) })
+    s.desks[d].tab = s.desks[d].tabs.len() - 1
+    let k = s.desks[d].tab
+    s.go(.Tabs)
+    let code = tang.editor.face.Face.fixed(0, 7.0)
+    let _ = s.tick(20_000_000_000, 0.016, area(), code)
+    let t = s.desks[d].tabs[k]
+    let tall = t.tall(1)
+    assert tall > 1 && t.top(2) == tall + 1 && t.line_of(tall) == 1 && t.line_of(tall + 1) == 2 && t.line_of(1_000) == 2
+    let parts = t.parts(1, long.len())
+    assert parts.len() == tall && parts[0].0 == 0 && parts[parts.len() - 1].1 == long.len()
+    for i in 1..parts.len() { assert parts[i].0 == parts[i - 1].1 }
+    assert s.leader("h t")
+    let _ = s.tick(20_100_000_000, 0.016, area(), code)
+    assert s.desks[d].tabs[k].tall(1) == 1 && s.desks[d].tabs[k].top(2) == 2
 }

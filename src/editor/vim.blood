@@ -6,6 +6,8 @@ namespace tang.editor.vim
 pub const SIZE: f32 = 16.0
 pub const ROW: f32 = 20.0
 pub const PAD: f32 = 8.0
+/// So much is seen beside the cursor when lines are not wrapped.
+const SIDE_ROOM: f32 = 60.0
 const MANY_LINES: u64 = 6
 const MAX_STEPS: u64 = 1_000
 const MAX_PLACES: u64 = 100
@@ -89,6 +91,9 @@ pub struct Vim {
     /// The other end of the selection.
     pub anchor: u64 = 0
     pub is_mono: bool = false
+    /// Else long lines go on behind the right edge, and `left` of them is hidden.
+    pub wraps: bool = true
+    pub left: f32 = 0.0
     pub has_numbers: bool = false
     /// Only to look at, so it has no cursor.
     pub is_glance: bool = false
@@ -395,7 +400,7 @@ pub fn Vim.selection(v: Vim) -> Option<(u64, u64)> {
 
 pub fn Vim.selected_text(v: Vim) -> str { if v.selection() is .Some((a, z)) { v.text.text(a, z) } else { "" } }
 
-priv fn Vim.w(v: Vim) -> f32 { std.f32.max(v.area.w, 40.0) }
+priv fn Vim.w(v: Vim) -> f32 { if v.wraps { std.f32.max(v.area.w, 40.0) } else { tang.editor.rows.NO_EDGE } }
 
 priv fn Vim.move_rows(mut v: Vim, faces: Faces, down: bool, count: u64) {
     let face = v.face(faces)
@@ -425,8 +430,37 @@ priv fn Vim.move_lines(mut v: Vim, faces: Faces, down: bool, count: u64) {
     v.goal = .Some(goal)
 }
 
+/// The cursor is seen between the left and the right edge, with some letters around it.
+priv fn Vim.follow_side(mut v: Vim, faces: Faces) {
+    if v.wraps { v.left = 0.0; return }
+    let face = v.face(faces)
+    let x = tang.editor.rows.x_of(v.text, face, tang.editor.rows.near(v.text, face, v.w(), v.cursor, 0, 0).rows[0], v.cursor)
+    let room = std.f32.min(SIDE_ROOM, v.area.w / 4.0)
+    v.left = std.f32.max(std.f32.min(std.f32.max(v.left, x + room - v.area.w), x - room), 0.0)
+}
+
+/// To the side by the trackpad, up to the end of the longest line on the screen.
+priv fn Vim.scroll_side(mut v: Vim, faces: Faces, dx: f32) {
+    if v.wraps { return }
+    let widest: f32 = 0.0
+    for r in v.seen(faces).0 { widest = std.f32.max(widest, tang.editor.rows.x_of(v.text, v.face(faces), r, r.to)) }
+    v.left = std.f32.max(std.f32.min(v.left + dx, std.f32.max(widest + SIDE_ROOM - v.area.w, v.left)), 0.0)
+    v.is_free = true
+}
+
+priv fn Vim.switch_wrap(mut v: Vim, faces: Faces) {
+    v.wraps = !v.wraps
+    v.goal = .None
+    v.top = std.num.min(v.top, v.text.len())
+    v.follow(faces)
+    v.slide = 0.0
+    v.smear.rest()
+    v.say(if v.wraps { "Long lines are wrapped" } else { "Long lines are not wrapped" })
+}
+
 /// The row of the cursor stays in the middle, except at the start and the end of the text.
 fn Vim.follow(mut v: Vim, faces: Faces) {
+    v.follow_side(faces)
     let face = v.face(faces)
     let h = v.area.h
     let half = (h / ROW).to_u64() / 2 + 2
@@ -524,7 +558,7 @@ pub fn Vim.seen(v: Vim, faces: Faces) -> (Vec<tang.editor.rows.Row>, f32) {
 priv fn Vim.place_of(v: Vim, faces: Faces, x: f32, y: f32) -> u64 {
     let (rows, first) = v.seen(faces)
     let i = std.num.min((std.f32.max(y - v.area.y - first, 0.0) / ROW).to_u64(), rows.len() - 1)
-    tang.editor.rows.place_at(v.text, v.face(faces), rows[i], x - v.area.x)
+    tang.editor.rows.place_at(v.text, v.face(faces), rows[i], x - v.area.x + v.left)
 }
 
 /// Its place is new when the pane or the numbers became wider.
@@ -579,7 +613,7 @@ pub fn Vim.bar(v: Vim, faces: Faces) -> Option<tang.app.Bar> {
     if above <= 0.0 && left <= 0.001 { return .None }
     let track = ui.Rect.new(v.area.x + v.area.w + (PAD - 6.0) / 2.0, v.area.y, 6.0, v.area.h)
     // As many letters as fit into a row. It does not depend on what is seen, so the thumb keeps its size.
-    let rows = std.f32.max(v.text.lines().to_f32(), v.text.len().to_f32() * 8.0 / v.area.w)
+    let rows = std.f32.max(v.text.lines().to_f32(), if v.wraps { v.text.len().to_f32() * 8.0 / v.area.w } else { 0.0 })
     let h = std.f32.min(std.f32.max(track.h * track.h / (rows * ROW), 32.0), track.h * 0.95)
     let y = track.y + (track.h - h) * (above / (above + std.f64.max(left, 0.0))).to_f32()
     .Some(tang.app.Bar { track, thumb: ui.Rect.new(track.x, y, track.w, h), most: track.h - h })
@@ -636,11 +670,11 @@ pub fn Vim.cursor_box(v: Vim, faces: Faces, rows: Vec<tang.editor.rows.Row>, fir
         if v.cursor < r.from || !(v.cursor < r.to || (r.ends_line && v.cursor == r.to)) { continue }
         let d = v.text.slice(r.from, r.to)
         let i = v.cursor - r.from
-        let x = v.face(faces).x_of(d, i)
+        let x = v.face(faces).x_of(d, i) - v.left
         let y = first + k.to_f32() * ROW
         if v.mode == .Insert { return .Some(ui.Rect.new(x - 1.0, y, 3.0, ROW)) }
         let g = if i < d.len() { tang.editor.face.glyph_at(d, i) } else { tang.editor.face.Glyph { code: ' ', len: 0 } }
-        return .Some(ui.Rect.new(x, y, std.f32.max(v.face(faces).width(g, x), 4.0), ROW))
+        return .Some(ui.Rect.new(x, y, std.f32.max(v.face(faces).width(g, x + v.left), 4.0), ROW))
     }
     .None
 }
@@ -701,6 +735,7 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
         .Move => {
             if !(v.grab is .None) { v.drag_bar(faces, ev.y); return }
             if !v.is_dragging { return }
+            if ev.x < v.area.x { v.scroll_side(faces, -ROW) } else if ev.x > v.area.x + v.area.w { v.scroll_side(faces, ROW) }
             if ev.y < v.area.y { v.scroll(faces, -ROW) } else if ev.y > v.area.y + v.area.h { v.scroll(faces, ROW) }
             let at = v.place_of(faces, ev.x, ev.y)
             if at != v.anchor && v.mode != .VisualLine { v.mode = .Visual }
@@ -708,7 +743,7 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
             return
         }
         .Up { .. } | .Cancel | .Blur => { v.is_dragging = false; v.grab = .None; return }
-        .Wheel { dy, .. } => { v.scroll(faces, dy); return }
+        .Wheel { dx, dy, .. } => { if !v.wraps && dx.abs() > dy.abs() { v.scroll_side(faces, dx) } else { v.scroll(faces, dy) }; return }
         _ => return
     }
     v.settled(faces, rev, cursor, mode)
@@ -787,7 +822,7 @@ priv fn Vim.letter(mut v: Vim, faces: Faces, ch: str) {
     if v.leader is .Waits { first } {
         let before = first.clone()
         v.leader = .Off
-        v.leader_key(before, ch)
+        v.leader_key(faces, before, ch)
         return
     }
     if v.jump is .Letter { v.find_targets(faces, ch); return }
@@ -970,7 +1005,7 @@ priv fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
     }
 }
 
-priv fn Vim.leader_key(mut v: Vim, first: str, key: str) {
+priv fn Vim.leader_key(mut v: Vim, faces: Faces, first: str, key: str) {
     let k = std.text.ascii_lower_str(key)
     if first.is_empty() && tang.keys.goes_on(LEADER, k) { v.leader = .Waits { first: k }; return }
     match tang.keys.find(LEADER, if first.is_empty() { "␣ $k" } else { "␣ $first $k" }) {
@@ -987,6 +1022,7 @@ priv fn Vim.leader_key(mut v: Vim, first: str, key: str) {
         }
         .Some(.Duplicate) => v.duplicate()
         .Some(.Join) => v.join_line()
+        .Some(.Wrap) => v.switch_wrap(faces)
         .Some(.Link) => if tang.editor.words.link_at(v.text, v.cursor) is .Some((a, z)) { v.wants.push(.Link { url: v.text.text(a, z) }) } else { v.say("No link at the cursor", true) }
     }
 }

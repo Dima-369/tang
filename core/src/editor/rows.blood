@@ -3,6 +3,8 @@
 namespace tang.editor.rows
 
 const PIECE: u64 = 8_192
+/// The width for lines which are not wrapped.
+pub const NO_EDGE: f32 = 1.0e9
 
 @derive(Copy, Eq, Show)
 pub struct Row {
@@ -39,23 +41,23 @@ priv fn piece_at(b: tang.editor.buffer.Buffer, at: u64) -> Piece {
     Piece { from, to, begins_line: k == 0, ends_line: to == end }
 }
 
-priv fn wrap(b: tang.editor.buffer.Buffer, face: tang.editor.face.Face, w: f32, p: Piece) -> Vec<Row> {
-    let out: Vec<Row> = []
-    let data = b.slice(p.from, p.to)
+/// Where the rows of a text begin behind the first one, so none when it fits into `w`.
+pub fn cuts(data: [u8], face: tang.editor.face.Face, w: f32) -> Vec<u64> {
+    let out: Vec<u64> = []
     let start: u64 = 0
     let x: f32 = 0.0
     // Behind the last space, where a word begins.
     let word: u64 = 0
     let word_x: f32 = 0.0
     let i: u64 = 0
-    while i < data.len() {
+    while i < data.len {
         let g = tang.editor.face.glyph_at(data, i)
         let own = face.width(g, x)
         let is_space = g.code == ' ' || g.code == '\t'
         // A space may hang over the edge.
         if x + own > w && !is_space && i > start {
             let cut = if word > start { word } else { i }
-            out.push(Row { from: p.from + start, to: p.from + cut, begins_line: p.begins_line && start == 0, ends_line: false })
+            out.push(cut)
             x = if word > start { x - word_x } else { 0.0 }
             start = cut
             word = cut
@@ -67,6 +69,19 @@ priv fn wrap(b: tang.editor.buffer.Buffer, face: tang.editor.face.Face, w: f32, 
             word = i
             word_x = x
         }
+    }
+    out
+}
+
+priv fn wrap(b: tang.editor.buffer.Buffer, face: tang.editor.face.Face, w: f32, p: Piece) -> Vec<Row> {
+    // Without wrapping nothing is measured.
+    if w == NO_EDGE { return [Row { from: p.from, to: p.to, begins_line: p.begins_line, ends_line: p.ends_line }] }
+    let out: Vec<Row> = []
+    let start: u64 = 0
+    let data = b.slice(p.from, p.to)
+    for cut in cuts(data, face, w) {
+        out.push(Row { from: p.from + start, to: p.from + cut, begins_line: p.begins_line && start == 0, ends_line: false })
+        start = cut
     }
     out.push(Row { from: p.from + start, to: p.to, begins_line: p.begins_line && start == 0, ends_line: p.ends_line })
     out
