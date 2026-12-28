@@ -1,0 +1,37 @@
+/// O: a new file or directory, like in Kotlin Explorer. First its name, then its text, which begins with the clipboard.
+namespace tang.app
+
+/// Why nothing can be created with this name, empty when it can. `names` are those which are there.
+fn no_name(typed: str, names: Vec<str>) -> str {
+    let name = bare(typed)
+    if name.is_empty() || name == "." || name == ".." { return "This is no name" }
+    if name.contains("/") { return "Name is not allowed to contain /" }
+    for n in names { if std.text.eq_fold(n, name) { return "${if typed.trim().ends_with("/") { "Directory" } else { "File" }} already exists" } }
+    ""
+}
+
+/// Without the slash of a directory.
+priv fn bare(typed: str) -> str {
+    let name = typed.trim().clone()
+    while name.ends_with("/") { name = name[0..name.len() - 1].clone() }
+    name
+}
+
+fn App.open_create(mut s: App, dir: str, typed: str) {
+    s.open(.Create { dir: dir.clone() })
+    s.top.line = Line.of(typed)
+}
+
+/// Enter on the name.
+fn App.take_new_name(mut s: App) {
+    let .Create { dir } = s.top.dialog else { return }
+    let to = dir.clone()
+    let typed = s.top.line.text.trim().clone()
+    let f = s.apps.files.all[s.shown(s.active)].files
+    let names: Vec<str> = if f.dir == to { [e.name.clone() for e in f.all] } else { [] }
+    let why = no_name(typed, names)
+    if !why.is_empty() { s.say(why, true); return }
+    s.close()
+    let path = tang.files.join(to, bare(typed))
+    if typed.ends_with("/") { s.wishes.push(.Create { path, text: .None }) } else { s.apps.editor.open_new(path, s.short(path), .None) }
+}

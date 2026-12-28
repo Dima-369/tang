@@ -47,6 +47,7 @@ pub fn App.message_box(s: App) -> Option<Box> {
         .PageNumber { count } => .Some(message("Select page (1 to $count)", tang.paint.with_cursor(s.top.line), [], "Select"))
         .MiniHelp { title, rows } => .Some(Box { title: title.clone(), rows: rows.clone() })
         .Rename { .. } => .Some(message("Rename", tang.paint.with_cursor(s.top.line), [], "Rename"))
+        .Create { dir } => .Some(message("New file in ${s.short(dir)} (end with / for a directory)", tang.paint.with_cursor(s.top.line), [], "Create"))
         .Filter { is_name } => .Some(message(filter_title(is_name), tang.paint.with_cursor(s.top.line), [], "Filter"))
         _ => .None
     }
@@ -77,7 +78,7 @@ fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .Ov
 /// here, so that a new one can not be forgotten.
 fn Layer.has_field(l: Layer) -> bool {
     match l.dialog {
-        .Rename { .. } | .MarkKind | .PageNumber { .. } | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Help | .Keys(_) => true
+        .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Help | .Keys(_) => true
         .Nothing | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy(_) | .Git { .. } | .Menu | .Sound | .Spotify | .MiniHelp { .. } => false
     }
 }
@@ -103,7 +104,7 @@ pub fn App.dialog_keys(s: App) -> Option<Dialog> {
         .Sound => ("Audio Player Dialog", s.sound_help())
         .Spotify => ("Spotify Dialog", spotify_help())
         .Pages { .. } => ("PDF Page Selection", page_help())
-        .Rename { .. } | .MarkKind | .PageNumber { .. } | .Filter { .. } => ("Text Dialog", [("↵", "Confirm dialog")])
+        .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } | .Filter { .. } => ("Text Dialog", [("↵", "Confirm dialog")])
         .Jump => ("Find File Dialog", [("⇥", "Go into the directory"), ("↵", "Show the file"), ("⌘ e", "Copy the path")])
         .Transfer { .. } => ("Path Dialog", [("↵", "Move or copy there"), ("⇥", "Switch between the field and the list"), ("⌘ d", "Pick directory from history")])
         .Pick { .. } => ("Picker Dialog", l.pick_keys())

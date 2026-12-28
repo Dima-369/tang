@@ -1,0 +1,58 @@
+namespace tang.app
+
+priv fn send(mut s: App, kind: ui.InputKind) { s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }) }
+priv fn typed(mut s: App, text: str) { send(mut s, .Text { text: text.clone() }) }
+priv fn enter(mut s: App) { send(mut s, .Key { key: .Enter, repeat: false }); send(mut s, .KeyUp { key: .Enter }) }
+
+priv fn start() -> App {
+    let s = App.new("/home", "/home/pics", "")
+    s.w = 1200.0
+    s.h = 800.0
+    s.apps.files.all[s.shown(0)].files.fill([tang.files.Entry { name: "a.txt", kind: .Text }])
+    s.wishes.clear()
+    typed(mut s, "o")
+    s
+}
+
+test "o with a slash makes a directory" {
+    let s = start()
+    assert s.top.dialog is .Create { .. }
+    typed(mut s, "new/")
+    enter(mut s)
+    assert s.top.dialog is .Nothing && s.wishes == [Wish.Create { path: "/home/pics/new", text: .None }]
+}
+
+test "a name which is there stays in the field" {
+    let s = start()
+    typed(mut s, "A.TXT")
+    enter(mut s)
+    assert s.top.dialog is .Create { .. } && s.top.line.text == "A.TXT" && s.wishes.is_empty() && s.notes[0].is_error
+    assert !no_name("a/b", []).is_empty() && !no_name("  ", []).is_empty() && !no_name("..", []).is_empty() && no_name("b/", ["a"]).is_empty()
+}
+
+test "the text of a new file is asked for, and without it the name comes back for a directory" {
+    let s = start()
+    typed(mut s, "b.kt")
+    enter(mut s)
+    assert s.top.dialog is .Nothing && s.apps.editor.pages.len() == 1 && s.apps.editor.pages[0].loads
+    send(mut s, .Key { key: .Escape, repeat: false })
+    assert s.apps.editor.pages.len() == 1 && s.apps.editor.pages[0].asks
+    enter(mut s)
+    assert s.apps.editor.pages.is_empty() && s.top.dialog == Dialog.Create { dir: "/home/pics" } && s.top.line.text == "b.kt/"
+}
+
+namespace tang
+
+test "a new file is written and selected, one which is there is kept and the text stays open" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("tang-new-") { dir =>
+            let s = tang.app.App.new("/home", dir, "")
+            create(mut s, "$dir/a.txt", .Some("one"))
+            assert std.text.from_utf8_lossy(std.sys.Fs.read("$dir/a.txt")?) == "one" && s.apps.files.changed == ["$dir/a.txt"]
+            create(mut s, "$dir/a.txt", .Some("two"))
+            assert std.text.from_utf8_lossy(std.sys.Fs.read("$dir/a.txt")?) == "one" && s.apps.editor.pages.len() == 1
+            create(mut s, "$dir/b", .None)
+            assert is_dir("$dir/b") && s.apps.files.changed.len() == 2
+        }?
+    }
+}

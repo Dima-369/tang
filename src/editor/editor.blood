@@ -65,6 +65,8 @@ pub enum Purpose {
     App { program: tang.app.Program, tag: str }
     /// Only to read.
     Shown
+    /// The text of a file which is not there yet.
+    NewFile { path: str }
     /// Into the panel of the text below it, a file or else the dialog below.
     Panel { path: str }
 }
@@ -551,6 +553,14 @@ pub fn State.open_shown(mut s: State, title: str, note: str, text: str, at: u64)
     s.pages.push(Page { title: title.clone(), note: note.clone(), hint: "closes", vim: move vim, purpose: .Shown })
 }
 
+/// The text of a new file, without `text` it begins with the clipboard.
+pub fn State.open_new(mut s: State, path: str, shown: str, text: Option<str>) {
+    let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text ?? "")))
+    vim.language = language_of(path)
+    vim.has_numbers = true
+    s.pages.push(Page { title: "File content for: $shown", hint: "creates the file", vim: move vim, purpose: .NewFile { path: path.clone() }, loads: text is .None })
+}
+
 /// A line can not come or go, each one is a file.
 pub fn State.open_names(mut s: State, text: str, at: u64) {
     let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
@@ -592,7 +602,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
     if s.pages.is_empty() { return [] }
     let i = s.pages.len() - 1
     if s.pages[i].asks {
-        if ev.kind is .Key { key: .Escape, .. } { s.pages[i].asks = false } else if ev.kind is .Key { key: .Enter, repeat: false } { let _ = try s.pages.pop() }
+        if ev.kind is .Key { key: .Escape, .. } { s.pages[i].asks = false } else if ev.kind is .Key { key: .Enter, repeat: false } { return s.take_page_away() }
         return []
     }
     if ev.kind is .Down { .. } && !tang.app.inside(page_box(i, s.pages[i].purpose, w, h), ev.x, ev.y) {
@@ -623,6 +633,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
                     .Clipboard => { asks.push(.Copy { text }); asks.push(tang.frame.say("Copied")) }
                     .Field => asks.push(.Typed { text, at })
                     .Shown | .Names => {}
+                    .NewFile { path } => asks.push(.Create { path: path.clone(), text })
                     .Panel { path } => {
                         let line = tang.app.Line { text, at }
                         if path.is_empty() { if i > 0 { s.pages[i - 1].vim.put_field(s.faces, line) } } else if s.find(path) is .Some(k) { s.docs[k].vim.put_field(s.faces, line) }
@@ -650,8 +661,15 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
 /// Asks first when a text would be lost.
 priv fn State.leave_page(mut s: State) {
     let i = s.pages.len() - 1
+    if s.pages[i].purpose is .NewFile { .. } { s.pages[i].asks = true; return }
     let is_kept = s.pages[i].purpose is .App { .. } || s.pages[i].purpose is .Clipboard || s.pages[i].purpose is .Names
     if is_kept && s.pages[i].vim.rev != 0 { s.pages[i].asks = true } else { let _ = try s.pages.pop() }
+}
+
+/// Without its text. A new file goes back to its name, it could have been meant as a directory.
+priv fn State.take_page_away(mut s: State) -> Vec<tang.frame.Ask> {
+    let .Ok(page) = try s.pages.pop() else { return [] }
+    if page.purpose is .NewFile { path } { [.NewFile { dir: tang.files.parent(path) ?? "/", typed: "${tang.files.last(path)}/" }] } else { [] }
 }
 
 priv fn State.quit_input(mut s: State, ev: ui.InputEvent) -> Vec<tang.frame.Ask> {

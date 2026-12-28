@@ -230,7 +230,11 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
         if s.pages[i].loads {
             s.pages[i].loads = false
             let text = sh.clipboard_read() ?? ""
+            if s.pages[i].purpose is .NewFile { .. } && text.len() >= 1 << 20 { text = ""; s.asks.push(tang.frame.fail("Clipboard content is too large")) }
+            let (language, has_numbers) = (s.pages[i].vim.language.clone(), s.pages[i].vim.has_numbers)
             s.pages[i].vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text.replace("\r\n", "\n"))))
+            s.pages[i].vim.language = language
+            s.pages[i].vim.has_numbers = has_numbers
             changed = true
         }
         changed = h.care(mut s.pages[i].vim, mut s.faces, sh) || changed

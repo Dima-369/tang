@@ -76,12 +76,16 @@ Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an e
 |---|---|
 | `Enter` / `Esc` | Edit the file in the preview / back to the list |
 | `z` | More for the selected file |
+| `o` | New file, or with `/` at the end a directory |
+| `e` | Size of a file, a directory or all marked ones |
 | `2` | One more pane, up to four |
 | `=` | The browser |
 | `Space K` | Chess |
 | `I` | Jump to a file by its path |
 | `Space T G` / `Space W F` | Find files / lines with all of the words |
 | `R` / `S` | Move / copy to the other pane |
+| `Space T U` / `Space T P` / `Space T R` | Recent directories / those of zoxide / what tang changed last |
+| `Space =` | The directory in a new tab of kitty |
 | `Space C` | Git: commit, push, pull |
 | `Space T O` | What runs in the background |
 | `Space W N` | Light or dark |

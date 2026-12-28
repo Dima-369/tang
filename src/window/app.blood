@@ -39,7 +39,9 @@ pub enum Wish {
     /// Looks for files or texts below a directory.
     Find { job: tang.finder.Job }
     Transfer { sources: Vec<str>, target: str, is_copy: bool, overwrites: bool }
-    /// The picker with the recent paths, only directories to move or copy there.
+    /// A new file with this text, without one a directory.
+    Create { path: str, text: Option<str> }
+    /// The picker with the paths of `use`.
     Recent { use: PickUse }
     /// A directory or a file in its directory.
     Show { path: str }
@@ -155,6 +157,8 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Transfer { is_copy, to_other } => s.ask_transfer(is_copy, to_other)
         .Jump => s.open_jump()
         .Names => s.open_names()
+        .NewFile { dir, typed } => s.open_create(dir, typed)
+        .Create { path, text } => s.wishes.push(.Create { path: path.clone(), text: .Some(text.clone()) })
         .Pages => s.open_pages()
         .Named { text } => s.name_all(text)
         .Flow { plan } => s.start_flow(plan)
@@ -252,7 +256,7 @@ fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         }
         return
     }
-    if s.top.dialog is .Pick { .. } || s.top.dialog is .Jump || s.top.dialog is .Rename { .. } || s.top.dialog is .MarkKind || s.top.dialog is .Filter { .. } || s.top.dialog is .Play || s.top.has_help() {
+    if s.top.dialog is .Pick { .. } || s.top.dialog is .Jump || s.top.dialog is .Rename { .. } || s.top.dialog is .Create { .. } || s.top.dialog is .MarkKind || s.top.dialog is .Filter { .. } || s.top.dialog is .Play || s.top.has_help() {
         match ch {
             "d" if s.top.dialog is .Play => s.forget_play()
             "e" if s.top.dialog is .Jump => { let text = s.top.side.files.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
@@ -300,7 +304,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25 }
+    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26 }
     // The edited text of a pane and each vim dialog are places of their own.
     (dialog + (if s.edits() { 30 } else { 0 }) + s.apps.editor.pages.len() * 60 + s.below.len() * 6_000, s.leader is .Off, s.program(), s.active)
 }

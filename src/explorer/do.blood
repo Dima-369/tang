@@ -96,7 +96,24 @@ fn Files.free_name(f: Files, stem: str, extension: str) -> str {
     }
 }
 
-priv fn State.ask_tool(mut s: State, k: u64, does: InMenu) {
+/// Of all marked paths, else of the selected one. `du` counts what is on the disk, which is close to what the Finder says.
+fn State.ask_size(mut s: State, k: u64) {
+    let f = s.all[k].files
+    let path = f.path()
+    if s.marked.is_empty() && path.is_empty() { s.say("No file selected to get size", true); return }
+    if s.marked.is_empty() && f.kind() != .Directory {
+        if f.entry() is .Some(i) { s.say("${short(s.home, path)}: ${tang.files.human(f.all[i].size)}") }
+        return
+    }
+    let n = s.marked.len()
+    let steps: Vec<str> = ["/usr/bin/du", "-skc"]
+    if n == 0 { steps.push(path.clone()) } else { for m in s.marked { steps.push(m.clone()) } }
+    let title = if n == 0 { short(s.home, path) } else { "Total size of $n marked path${if n == 1 { "" } else { "s" }}" }
+    let what = if n == 0 { "Size of ${f.name()}" } else { "Size of the marked paths" }
+    s.asks.push(.Flow { plan: tang.app.Plan { what, dir: f.dir.clone(), title, after: .Size, steps: [steps] } })
+}
+
+fn State.ask_tool(mut s: State, k: u64, does: InMenu) {
     let f = s.all[k].files
     let (dir, name, path) = (f.dir.clone(), f.name(), f.path())
     let stem = if f.kind() == .Directory { name.clone() } else { tang.files.stem(name) }
@@ -113,6 +130,29 @@ priv fn State.ask_tool(mut s: State, k: u64, does: InMenu) {
             // The names begin with ./, else one with a hyphen is an option.
             let step: Vec<str> = ["zip", "-r", "-q", "./$to"]
             for n in names { step.push("./$n") }
+            plan.steps = [step]
+        }
+        .InZed => {
+            plan.what = "Open $name in Zed"
+            plan.title = "Opened $name in Zed"
+            plan.steps = [["zed", path]]
+        }
+        .SplitVideo => {
+            plan.what = "Length of $name"
+            plan.after = .Split { path: path.clone() }
+            plan.steps = [["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]]
+        }
+        .Merge => {
+            let all: Vec<str> = []
+            for m in s.marked { if (tang.files.parent(m) ?? "") == dir && tang.files.kind_of(tang.files.last(m)) == .Photo { all.push(m.clone()) } }
+            if all.len() < 2 { s.say("Mark at least two pictures here first", true); return }
+            let to = f.free_name("Merged", "pdf")
+            plan.what = "Merge ${all.len()} pictures"
+            plan.title = "Merged ${all.len()} pictures to $to"
+            plan.after = .Select { path: tang.files.join(dir, to) }
+            let step: Vec<str> = ["magick"]
+            for p in all { step.push(p.clone()) }
+            for a in ["-auto-orient", tang.files.join(dir, to)] { step.push(a.clone()) }
             plan.steps = [step]
         }
         .Hash => {

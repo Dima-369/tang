@@ -12,6 +12,8 @@ pub struct State {
     pub remembered: std.Map<str, str> = std.Map.new<str, str>()
     /// The last used paths, the newest first.
     pub recent: Vec<str> = []
+    /// What tang has made, renamed, moved or copied, the newest first.
+    pub changed: Vec<str> = []
     /// The two above have to be saved.
     pub is_dirty: bool = false
     /// The keys which act as long as they are held.
@@ -41,6 +43,9 @@ pub fn State.find(s: State, id: str) -> Option<u64> {
 pub fn State.ask_list(mut s: State, k: u64) { s.asks.push(.List { id: s.all[k].id.clone() }) }
 
 /// Used now, so it is the first one in the history.
+/// So many of them are kept.
+const CHANGED: u64 = 100
+pub fn State.has_changed(mut s: State, path: str) { if tang.store.remember(mut s.changed, path) { s.changed.truncate(CHANGED); s.is_dirty = true } }
 pub fn State.use_path(mut s: State, path: str) { if tang.store.remember(mut s.recent, path) { s.is_dirty = true } }
 
 /// Shows another directory.

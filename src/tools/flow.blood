@@ -20,6 +20,12 @@ pub enum After {
     CopyWord
     /// The output in a dialog.
     Read
+    /// The output of `du -kc` as a size.
+    Size
+    /// The output is the length of this video, now it is cut.
+    Split { path: str }
+    /// The lines of the output are directories to pick one from.
+    PickDirectory
     /// Asks whether this file is still needed.
     Trash { path: str }
 }
@@ -88,6 +94,7 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str) {
         .Nothing => s.say(plan.title)
         .Select { path } => {
             s.say(plan.title)
+            s.apps.files.has_changed(path)
             let i = s.active
             // Someone went on meanwhile.
             if s.apps.files.all[s.shown(i)].files.dir == plan.dir { s.apps.files.all[s.shown(i)].files.want = tang.files.last(path) }
@@ -100,8 +107,43 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str) {
             s.say("${plan.title}: $word")
         }
         .Read => if out.trim().is_empty() { s.say("Nothing found", true) } else { s.apps.editor.open_shown(plan.title, "", out.trim(), 0) }
+        .Size => {
+            let lines = out.trim().split("\n")
+            let kb = std.text.parse_u64(lines[lines.len() - 1].split("\t")[0].trim()) catch { _ => { s.say("du says: $words", true); return } }
+            s.say("${plan.title}: ${tang.files.human(kb * 1024)}")
+        }
+        .Split { path } => {
+            let length = std.num.parse_f64(out.trim()) catch { _ => 0.0 }
+            let starts = segments(length)
+            if starts.len() < 2 { s.say("The video is not longer than one segment", true); return }
+            let kind = match tang.files.extension(path) { "mov" => "mov", "m4v" => "m4v", _ => "mp4" }
+            let from = path.clone()
+            let name = tang.files.last(from)
+            let steps: Vec<Vec<str>> = []
+            for i in 0..starts.len() {
+                let number = "${i + 1}"
+                while number.len() < "${starts.len()}".len() { number = "0$number" }
+                steps.push(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-ss", std.text.fmt_f64_fixed(starts[i], 3), "-t", "7", "-i", from.clone(), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", tang.files.join(plan.dir, "${tang.files.stem(name)}_part$number.$kind")])
+            }
+            s.start_flow(Plan { what: "Split $name into ${steps.len()} segments", title: "Split into ${steps.len()} segments, is the original still needed?", dir: plan.dir.clone(), steps, after: .Trash { path: from } })
+        }
+        .PickDirectory => {
+            let all: Vec<str> = [l.trim().clone() for l in out.split("\n") if !l.trim().is_empty()]
+            // Someone went on meanwhile.
+            if !(s.top.dialog is .Nothing) { return }
+            if all.is_empty() { s.say("No directories found", true) } else { s.open_picker(plan.title, all, .Directory) }
+        }
         .Trash { path } => { s.say(plan.title); if s.top.dialog is .Nothing { s.open(.Trash { paths: [path.clone()] }) } }
     }
+}
+
+/// Where the parts of 7 seconds begin. The last one ends with the video, so it covers a part of the one before.
+fn segments(length: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let at: f64 = 0.0
+    while length - at > 7.0 - 0.05 { out.push(at); at += 7.0 }
+    if length - at > 0.05 { out.push(if out.is_empty() { 0.0 } else { length - 7.0 }) }
+    out
 }
 
 // Space C: commit and push, pull or push in the directory of the files or the project of the agents, like in Kotlin Explorer.

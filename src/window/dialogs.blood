@@ -67,7 +67,7 @@ fn App.confirm_picker(mut s: App) {
         if tang.store.remember(mut s.searches, typed) { s.searches.truncate(SEARCHES); s.is_dirty = true }
     }
     match was {
-        .Open | .File => s.wishes.push(.Show { path })
+        .Open | .Directory | .Changed | .File => s.wishes.push(.Show { path })
         .Text { for_agents } => if for_agents { s.apps.agents.open_file(path, line) } else {
             s.apps.files.use_path(path)
             s.apps.editor.show_line(path, line, words)
@@ -220,7 +220,7 @@ fn App.dialog_letter(mut s: App, ch: str) {
     if s.dialog_extra(ch) { return }
     let copied: Option<(str, str)> = .None
     match s.top.dialog {
-        .Rename { .. } | .MarkKind | .PageNumber { .. } => s.top.line.type_in(ch)
+        .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } => s.top.line.type_in(ch)
         .Pages { .. } => { s.pages_letter(ch); return }
         .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
         .Menu => { s.menu_letter(ch); return }
@@ -283,6 +283,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         if s.top.dialog is .Sound || s.top.dialog is .Spotify { return }
         if s.top.dialog is .Pages { .. } { s.go_to_page(); return }
         if s.top.dialog is .PageNumber { .. } { s.take_page_number(); return }
+        if s.top.dialog is .Create { .. } { s.take_new_name(); return }
         let was = s.uncover()
         match was.dialog {
             .Trash { paths } => s.wishes.push(.Trash { paths })
@@ -316,7 +317,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         s.menu_letter(match key { .Tab => "⇥", .Left => "←", .Right => "→", _ => "" })
         return
     }
-    if s.top.dialog is .Rename { .. } || s.top.dialog is .MarkKind || s.top.dialog is .PageNumber { .. } { s.top.line.key(key, mods) }
+    if s.top.dialog is .Rename { .. } || s.top.dialog is .Create { .. } || s.top.dialog is .MarkKind || s.top.dialog is .PageNumber { .. } { s.top.line.key(key, mods) }
 }
 
 /// The keys of Z.

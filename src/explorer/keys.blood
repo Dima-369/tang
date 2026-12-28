@@ -4,12 +4,12 @@ namespace tang.explorer
 @derive(Copy, Eq)
 enum InFiles {
     Hidden, Search, Up, Down, Up6, Down6, Left, Right, Trash, Open, Copy, Grid, MoveOver, MoveHere, CopyOver, CopyHere, Rename, Paste, MarkAll, UnmarkAll, Mark
-    Jump, Menu, CopyText, ArrowUp, ArrowDown, Back, Wide, Enter, Escape, Page, Fit, Missing
+    Jump, Menu, CopyText, Size, Hash, New, ArrowUp, ArrowDown, Back, Wide, Enter, Escape, Page, Fit, Missing
     /// For the help only: as long as they are held in a picture.
     Held
 }
 
-const FILES: [tang.keys.Key<InFiles>; 39] = [
+const FILES: [tang.keys.Key<InFiles>; 40] = [
     tang.keys.Key { on: ".", text: "Toggle dotfile display", does: .Hidden },
     tang.keys.Key { on: "b", text: "Focus search", does: .Search },
     tang.keys.Key { on: "c", text: "Select above", does: .Up },
@@ -45,16 +45,17 @@ const FILES: [tang.keys.Key<InFiles>; 39] = [
     tang.keys.Key { on: "m v", text: "In a picture: zoom in and out while held", does: .Held },
     tang.keys.Key { on: "c t h n", text: "In a picture: move it while held", does: .Held },
     tang.keys.Key { on: "⌃ m v c t h n", text: "In a PDF: the same, without Ctrl it scrolls", does: .Held },
-    tang.keys.Key { on: "o", text: "", does: .Missing },
+    tang.keys.Key { on: "o", text: "Create new file with content, or with a slash a directory", does: .New },
     tang.keys.Key { on: "i", text: "Open dialog to jump to file", does: .Jump },
     tang.keys.Key { on: "k", text: "", does: .Missing },
-    tang.keys.Key { on: "e", text: "", does: .Missing, also: "a" },
+    tang.keys.Key { on: "e", text: "Calculate file size, also of a directory or all marked paths", does: .Size },
+    tang.keys.Key { on: "a", text: "Copy the SHA-256 hash of the file", does: .Hash },
 ]
 
-@derive(Copy, Eq) enum InMenu { Thumbs, Newest, ByExtension, Reveal, Hash, Trashed, Names, Zip, Volumes, Properties, FirstPage, ToSound, ToPicture, CopyPicture, OpenWith, RotateLeft, RotateRight, Sort }
+@derive(Copy, Eq) enum InMenu { Thumbs, Newest, ByExtension, Reveal, Hash, Trashed, Names, Zip, Volumes, Properties, FirstPage, ToSound, SplitVideo, Merge, InZed, ToPicture, CopyPicture, OpenWith, RotateLeft, RotateRight, Sort }
 
 /// The keys of Z. Which of them are there depends on the selected file.
-const MENU: [tang.keys.Key<InMenu>; 18] = [
+const MENU: [tang.keys.Key<InMenu>; 21] = [
     tang.keys.Key { on: "⇥", text: "Cycle left side file thumbnails: No, List, Grid", does: .Thumbs },
     tang.keys.Key { on: "=", text: "Browse to volumes", does: .Volumes },
     tang.keys.Key { on: "b", text: "Select the last modified file", does: .Newest },
@@ -64,9 +65,12 @@ const MENU: [tang.keys.Key<InMenu>; 18] = [
     tang.keys.Key { on: "m", text: "Browse to the trash", does: .Trashed },
     tang.keys.Key { on: "w", text: "Edit the names of this directory as a text", does: .Names },
     tang.keys.Key { on: "x", text: "Compress as ZIP", does: .Zip },
+    tang.keys.Key { on: "j", text: "Merge the marked pictures to a PDF", does: .Merge },
+    tang.keys.Key { on: "o", text: "Open in Zed", does: .InZed },
     tang.keys.Key { on: "p", text: "Open first PDF page as a picture", does: .FirstPage },
     tang.keys.Key { on: "i", text: "Show PDF properties", does: .Properties },
     tang.keys.Key { on: "z", text: "Convert to MP3", does: .ToSound },
+    tang.keys.Key { on: "k", text: "Split into 7s segments", does: .SplitVideo },
     tang.keys.Key { on: "z", text: "Convert to PNG", does: .ToPicture },
     tang.keys.Key { on: "c", text: "Copy the picture to the clipboard", does: .CopyPicture },
     tang.keys.Key { on: "g", text: "Open in an image editor", does: .OpenWith },
@@ -76,17 +80,18 @@ const MENU: [tang.keys.Key<InMenu>; 18] = [
 ]
 
 priv fn InMenu.group(m: InMenu) -> str {
-    match m { .Sort => "View", .Properties | .FirstPage => "PDF", .ToSound => "Sound", .ToPicture | .CopyPicture | .OpenWith | .RotateLeft | .RotateRight => "Image", _ => "Actions" }
+    match m { .Sort => "View", .Properties | .FirstPage => "PDF", .ToSound => "Sound", .SplitVideo => "Video", .ToPicture | .CopyPicture | .OpenWith | .RotateLeft | .RotateRight => "Image", _ => "Actions" }
 }
 
 /// Whether it can be done with the selected file.
 fn Files.offers(f: Files, does: InMenu) -> bool {
     let has = f.entry() is .Some(_)
     match does {
-        .Reveal | .Zip | .Newest | .Names | .ByExtension => has
+        .Reveal | .InZed | .Merge | .Zip | .Newest | .Names | .ByExtension => has
         .Hash => has && f.kind() != .Directory
         .Properties | .FirstPage => f.is_pdf()
         .ToSound => f.kind() == .Audio || is_video(f.name())
+        .SplitVideo => is_video(f.name())
         .ToPicture | .CopyPicture | .OpenWith | .RotateLeft | .RotateRight => f.kind() == .Photo
         .Thumbs | .Trashed | .Volumes | .Sort => true
     }
@@ -206,6 +211,9 @@ fn State.in_files(mut s: State, k: u64, does: InFiles) {
         }
         .Menu => s.asks.push(.Dialog { dialog: .Menu })
         .Jump => s.asks.push(.Jump)
+        .New => { let dir = s.all[k].files.dir.clone(); s.asks.push(.NewFile { dir, typed: "" }) }
+        .Size => s.ask_size(k)
+        .Hash => if s.all[k].files.offers(.Hash) { s.ask_tool(k, .Hash) } else { s.say("Hash is only available for single files", true) }
         .Page => s.asks.push(.Pages)
         .Fit => { let line = s.all[k].files.line; s.all[k].files.reset_view(); s.all[k].files.line = line }
         .Paste => s.asks.push(.GoToClipboard)

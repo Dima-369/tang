@@ -86,3 +86,43 @@ test "a file is packed, and the new one is selected" {
         }?
     }
 }
+
+test "e says the size of a file at once, that of a directory comes from du" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("tang-size-") { dir =>
+            std.sys.Fs.make_dir_all("$dir/sub")?
+            std.sys.Fs.write("$dir/sub/a.txt", Vec.filled(300_000, 65u8))?
+            let s = tang.app.App.new("/home", dir, "")
+            let k = s.shown(0)
+            s.apps.files.all[k].files.fill([tang.files.Entry { name: "sub", kind: .Directory }, tang.files.Entry { name: "b.txt", kind: .Text, size: 1500 }])
+            s.wishes.clear()
+            key(mut s, "e")
+            assert s.flows.len() == 1
+            settle(mut s)
+            assert !s.notes[0].is_error && s.notes[0].text.contains("sub: 3")
+            s.apps.files.all[k].files.at = 1
+            key(mut s, "e")
+            assert s.flows.is_empty() && s.notes[0].text.contains("b.txt: 2 KB")
+            s.apps.files.marked = ["$dir/sub", "$dir/sub/a.txt"]
+            key(mut s, "e")
+            settle(mut s)
+            assert s.notes[0].text.starts_with("Total size of 2 marked paths: ")
+        }?
+    }
+}
+
+namespace tang.app
+
+test "a video is cut into equal parts, the last one ends with it" {
+    assert segments(21.0) == [0.0, 7.0, 14.0]
+    assert segments(13.999) == [0.0, 7.0]
+    assert segments(16.0) == [0.0, 7.0, 9.0]
+    assert segments(3.0) == [0.0] && segments(0.0).is_empty()
+}
+
+test "the directories of a program can be picked" {
+    let s = App.new("/home", "/tmp", "")
+    s.start_flow(Plan { what: "x", title: "Select zoxide directory", dir: "/", steps: [["zoxide"]], after: .PickDirectory })
+    s.flow_done(.Ran { id: s.flows[0].id, code: 0, out: "/a/b\n/c\n", err: "" })
+    assert s.top.dialog == Dialog.Pick { use: .Directory } && s.top.picker.rows.len() == 2
+}

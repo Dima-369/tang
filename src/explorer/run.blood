@@ -206,15 +206,37 @@ fn show_side(mut s: tang.app.App, depth: u64, path: str) needs { std.sys.Fs } {
 }
 
 fn open_recent(mut s: tang.app.App, use: tang.app.PickUse) needs { std.sys.Fs } {
-    let only_dirs = use is .Target
+    let only_dirs = use is .Target || use is .Directory
     let here = s.apps.files.all[s.shown(s.active)].files.dir.clone()
     let selected = s.apps.files.all[s.shown(s.active)].files.path()
     let items: Vec<str> = []
-    for p in s.apps.files.recent {
+    for p in if use is .Changed { s.apps.files.changed } else { s.apps.files.recent } {
         if (!only_dirs && (p == here || p == selected)) || !(if only_dirs { is_dir(p) } else { is_there(p) }) { continue }
         items.push(p.clone())
     }
-    s.open_picker(if only_dirs { "Select directory" } else { "Open recent path in file explorer" }, items, use)
+    s.open_picker(if use is .Changed { "Open last modified path in file explorer" } else if only_dirs { "Select directory" } else { "Open recent path in file explorer" }, items, use)
+}
+
+/// A directory without `text`. A file which is there stays as it is.
+fn create(mut s: tang.app.App, path: str, text: Option<str>) needs { std.sys.Fs } {
+    let name = tang.files.last(path)
+    let is_file = text is .Some(_)
+    let why = ""
+    if is_there(path) { why = "$name already exists" } else {
+        if text is .Some(t) { std.sys.Fs.write(path, std.bytes.of_str(t)) catch { _ => { why = "Failed to create $name" } } }
+        else { std.sys.Fs.make_dir_all(path) catch { _ => { why = "Failed to create $name" } } }
+    }
+    if !why.is_empty() {
+        s.say(why, true)
+        // The text is not lost.
+        if is_file { s.apps.editor.open_new(path, s.short(path), text.clone()) }
+        return
+    }
+    s.say(if is_file { "File created: $name" } else { "Directory created: $name" })
+    s.apps.files.has_changed(path)
+    let k = s.shown(s.active)
+    if s.apps.files.all[k].files.dir == (tang.files.parent(path) ?? "") { s.apps.files.all[k].files.want = name }
+    list_all(mut s)
 }
 
 /// What moves now, for the history when all is done.
@@ -251,11 +273,11 @@ fn transfer(mut s: tang.app.App, sources: Vec<str>, typed: str, is_copy: bool, o
     for (from, to) in pairs { tang.mac.Mac.transfer(from[0..from.len()], to[0..to.len()], if is_copy { 0 } else { 1 }, moving.made) }
     let what = "${if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }} to ${s.short(target)}"
     s.apps.processes.begin("transfer ${moving.made}", "${if is_copy { "Copy" } else { "Move" }} $what", [], "", true)
-    moving.batches.push(Batch { id: moving.made, moved: if is_copy { [] } else { pairs }, text: "${if is_copy { "Copied" } else { "Moved" }} $what" })
+    moving.batches.push(Batch { id: moving.made, made: [to.clone() for (_, to) in pairs], moved: if is_copy { [] } else { pairs }, text: "${if is_copy { "Copied" } else { "Moved" }} $what" })
 }
 
 /// What someone moves or copies at once.
-struct Batch { id: u64, moved: Vec<(str, str)>, text: str, is_stopped: bool = false }
+struct Batch { id: u64, made: Vec<str>, moved: Vec<(str, str)>, text: str, is_stopped: bool = false }
 struct Moving { made: u64 = 0, batches: Vec<Batch> = [] }
 
 fn Moving.is_on(m: Moving) -> bool { !m.batches.is_empty() }
@@ -283,6 +305,7 @@ fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, tang.m
         let why = if failed == 0 { "" } else if b.is_stopped { "Stopped, $failed not moved or copied" } else { "Failed to move or copy $failed" }
         s.say(if why.is_empty() { b.text } else { why }, !why.is_empty())
         s.apps.processes.end("transfer ${b.id}", if failed == 0 { 0 } else { 1 }, why)
+        for path in b.made { if is_there(path) { s.apps.files.has_changed(path) } }
         for (from, to) in b.moved {
             if is_there(from) || !is_there(to) { continue }
             for i in 0..s.apps.files.recent.len() { s.apps.files.recent[i] = tang.store.moved(s.apps.files.recent[i], from, to) }

@@ -50,7 +50,7 @@ fn is_window_key(key: ui.KeyIn, mods: ui.Mods) -> bool { !(find_key(WINDOW, key,
 
 @derive(Copy, Eq)
 enum AfterSpace {
-    Agents, Chess, Mail, Clipboard, Processes, Git, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, FindFile, FindText, Missing
+    Agents, Chess, Mail, Clipboard, Processes, Git, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, RecentDir, Changed, Zoxide, Kitty, FindFile, FindText, Missing
 }
 
 /// They switch the app.
@@ -63,7 +63,7 @@ const APPS: [tang.keys.Key<AfterSpace>; 6] = [
     tang.keys.Key { on: "␣ t o", text: "Switch to Process List, what runs in the background", does: .Processes },
 ]
 
-const LEADER: [tang.keys.Key<AfterSpace>; 28] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 32] = [
     tang.keys.Key { on: "␣ -", text: "Open audio player dialog", does: .Sound },
     tang.keys.Key { on: "␣ b", text: "Scroll to bottom", does: .Bottom },
     tang.keys.Key { on: "␣ c", text: "Git operations: commit and push, pull or push", does: .Git },
@@ -75,6 +75,10 @@ const LEADER: [tang.keys.Key<AfterSpace>; 28] = [
     tang.keys.Key { on: "␣ t g", text: "Find file recursively, below the directory or home", does: .FindFile },
     tang.keys.Key { on: "␣ t s", text: "Open Desktop (screenshots) in file explorer", does: .Desktop },
     tang.keys.Key { on: "␣ t z", text: "Open Downloads in file explorer", does: .Downloads },
+    tang.keys.Key { on: "␣ =", text: "Open the directory in a new tab of kitty", does: .Kitty },
+    tang.keys.Key { on: "␣ t p", text: "Open zoxide directory in file explorer", does: .Zoxide },
+    tang.keys.Key { on: "␣ t r", text: "Open last modified path, which tang has made or changed", does: .Changed },
+    tang.keys.Key { on: "␣ t u", text: "Open recent directory", does: .RecentDir },
     tang.keys.Key { on: "␣ u", text: "Open recent file explorer file", does: .Recent },
     tang.keys.Key { on: "␣ w f", text: "Find text recursively, below the directory or in the project of the agents", does: .FindText },
     tang.keys.Key { on: "␣ w n", text: "Toggle dark mode, until the next sunrise or sunset", does: .Look },
@@ -131,6 +135,16 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         .FindFile => s.find_file()
         .FindText => s.find_text()
         .Recent => s.wishes.push(.Recent { use: .Open })
+        .RecentDir => s.wishes.push(.Recent { use: .Directory })
+        .Changed => s.wishes.push(.Recent { use: .Changed })
+        .Zoxide => s.start_flow(Plan { what: "Directories of zoxide", title: "Select zoxide directory", dir: s.home.clone(), steps: [["zoxide", "query", "--list"]], after: .PickDirectory })
+        .Kitty => {
+            if !s.has_files(s.active) { s.say("Open in kitty shell is only available in file explorer", true); return }
+            let f = s.apps.files.all[s.shown(s.active)].files
+            let dir = if f.kind() == .Directory { f.path() } else { f.dir.clone() }
+            // The port on which the kitty of Kotlin Explorer listens too.
+            s.start_flow(Plan { what: "Open a tab in kitty", title: "Opened ${s.short(dir)} in kitty", dir: dir.clone(), steps: [["kitten", "@", "--to", "tcp:localhost:50005", "launch", "--type=tab", "--cwd", dir.clone()], ["open", "-a", "kitty"]] })
+        }
         .Missing => s.say("SPC $keys is only in Kotlin Explorer")
     }
 }
