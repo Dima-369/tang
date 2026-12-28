@@ -49,37 +49,134 @@ pub struct Settings {
 
 pub fn path(home: str) -> str { "${bfiles.store.dir(home)}/settings.toml" }
 
-priv fn text(t: Option<toml.Value>, key: str, other: str) -> str { if t is .Some(v) { v.get_str(key) ?? other.clone() } else { other.clone() } }
+/// Reads the tables and remembers the first thing which is wrong. It never says a value, that could be a password.
+struct Reader { doc: toml.Value, table: str = "", known: Vec<str> = [], wrong_key: str = "", wrong: str = "", wrong_table: str = "" }
 
-/// Also without a decimal point.
-priv fn number(t: Option<toml.Value>, key: str, other: f64) -> f64 {
-    let .Some(v) = t else { return other }
-    if v.get_float(key) is .Some(x) { return x }
-    if v.get_int(key) is .Some(n) { n.to_f64() } else { other }
+fn Reader.fault(mut r: Reader, key: str, text: str) {
+    if !r.wrong.is_empty() { return }
+    r.wrong_table = r.table.clone()
+    r.wrong_key = key.clone()
+    r.wrong = text.clone()
 }
 
-/// The error says where the file is wrong.
+/// What is under a key of the table, which is known from now on.
+fn Reader.at(mut r: Reader, key: str) -> Option<toml.Value> {
+    r.known.push(key.clone())
+    let .Some(t) = r.doc.get_table(r.table) else { return .None }
+    t.get(key)
+}
+
+fn Reader.open(mut r: Reader, table: str) {
+    r.table = table.clone()
+    r.known.clear()
+    if r.doc.get(table) is .Some(v) { if !(v is .Table(_)) { r.fault("", "$table must be a table, [$table]") } }
+}
+
+/// All keys of the table were asked for, so any other one is a typing mistake.
+fn Reader.close(mut r: Reader) {
+    let .Some(t) = r.doc.get_table(r.table) else { return }
+    if t is .Table(entries) {
+        for e in entries { if !r.known.contains(e.key) { r.fault(e.key, "${e.key} is unknown, there is ${std.text.join(r.known, ", ")}") } }
+    }
+}
+
+fn Reader.text(mut r: Reader, key: str, other: str) -> str {
+    let .Some(v) = r.at(key) else { return other.clone() }
+    if v is .Str(s) { return s.clone() }
+    r.fault(key, "$key must be a text in quotes")
+    other.clone()
+}
+
+fn Reader.one_of(mut r: Reader, key: str, all: Vec<str>) -> str {
+    let s = r.text(key, all[0])
+    if !all.contains(s) { r.fault(key, "$key must be one of ${std.text.join(all, ", ")}") }
+    s
+}
+
+fn Reader.whole(mut r: Reader, key: str, other: i64, least: i64, most: i64) -> i64 {
+    let .Some(v) = r.at(key) else { return other }
+    if v is .Int(n) { if n >= least && n <= most { return n } }
+    r.fault(key, "$key must be a whole number from $least to $most")
+    other
+}
+
+/// Also without a decimal point.
+fn Reader.number(mut r: Reader, key: str, other: f64, most: f64) -> f64 {
+    let .Some(v) = r.at(key) else { return other }
+    let n: Option<f64> = match v { .Float(x) => .Some(x), .Int(k) => .Some(k.to_f64()), _ => .None }
+    if n is .Some(x) { if x >= -most && x <= most { return x } }
+    r.fault(key, "$key must be a number from -${most.to_i64()} to ${most.to_i64()}")
+    other
+}
+
+fn Reader.texts(mut r: Reader, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(v) = r.at(key) else { return out }
+    if v is .Array(items) {
+        for x in items { if x is .Str(s) { out.push(s.clone()) } }
+        if out.len() == items.len() { return out }
+    }
+    r.fault(key, "$key must be a list of texts, like [\"a\", \"b\"]")
+    []
+}
+
+/// The line of a key, for the message.
+priv fn line_of(source: str, table: str, key: str) -> u64 {
+    let inside = table.is_empty()
+    let n: u64 = 0
+    let head: u64 = 1
+    for l in source.split("\n") {
+        n += 1
+        let line = l.trim()
+        if line.starts_with("[") {
+            inside = line.starts_with("[$table]")
+            if inside { head = n }
+        }
+        if !key.is_empty() && inside && (line.starts_with("$key ") || line.starts_with("$key=") || line.starts_with("\"$key\"")) { return n }
+        if key.is_empty() && line.starts_with(table) { return n }
+    }
+    head
+}
+
+const TABLES: [str; 6] = ["email", "agents", "chess", "look", "editor", "api_keys"]
+
+/// Everything is checked: the types, the ranges, and that each key exists. The error says where the file is wrong.
 pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
-    let doc = toml.parse(source)?
-    let email = doc.get_table("email")
-    let agents = doc.get_table("agents")
-    let look = doc.get_table("look")
-    let projects: Vec<str> = []
-    if agents is .Some(a) {
-        for p in a.get_array("projects") ?? [] {
-            if p is .Str(dir) { projects.push(if dir.starts_with("~/") { "$home${dir[1..dir.len()]}" } else { dir.clone() }) }
+    let r = Reader { doc: toml.parse(source)? }
+    if r.doc is .Table(entries) {
+        let names: Vec<str> = []
+        for e in entries { names.push(e.key.clone()) }
+        let known: Vec<str> = []
+        for t in TABLES { known.push(t.clone()) }
+        for name in names {
+            r.table = name.clone()
+            if !known.contains(name) { r.fault("", "$name is unknown, there is ${std.text.join(known, ", ")}") }
         }
     }
-    let width: i64 = if doc.get_table("editor") is .Some(e) { e.get_int("tab_width") ?? 4 } else { 4 }
-    Settings {
-        email: Email { address: text(email, "address", ""), password: text(email, "password", ""), imap: text(email, "imap", ""), smtp: text(email, "smtp", "") }
-        agents: Agents { projects, command: text(agents, "command", "claude") }
-        engine: text(doc.get_table("chess"), "engine", "/opt/homebrew/bin/stockfish")
-        mode: text(look, "mode", "auto")
-        latitude: number(look, "latitude", 40.4168)
-        longitude: number(look, "longitude", -3.7038)
-        tab_width: std.num.min(std.num.max(width, 1), 16).to_u64()
-    }
+    let s = Settings {}
+    r.open("email")
+    s.email = Email { address: r.text("address", ""), password: r.text("password", ""), imap: r.text("imap", ""), smtp: r.text("smtp", "") }
+    r.close()
+    r.open("agents")
+    for dir in r.texts("projects") { s.agents.projects.push(if dir.starts_with("~/") { "$home${dir[1..dir.len()]}" } else { dir.clone() }) }
+    s.agents.command = r.text("command", "claude")
+    r.close()
+    r.open("chess")
+    s.engine = r.text("engine", "/opt/homebrew/bin/stockfish")
+    r.close()
+    r.open("look")
+    s.mode = r.one_of("mode", ["auto", "light", "dark"])
+    s.latitude = r.number("latitude", 40.4168, 90.0)
+    s.longitude = r.number("longitude", -3.7038, 180.0)
+    r.close()
+    r.open("editor")
+    s.tab_width = r.whole("tab_width", 4, 1, 16).to_u64()
+    r.close()
+    r.open("api_keys")
+    // Their names are free.
+    if r.doc.get_table("api_keys") is .Some(t) { if t is .Table(entries) { for e in entries { let _ = r.text(e.key, "") } } }
+    if !r.wrong.is_empty() { fail toml.Error { line: line_of(source, r.wrong_table, r.wrong_key), col: 1, offset: 0, msg: r.wrong.clone() } }
+    s
 }
 
 /// The value itself, or what the keychain has under its name. Never log the result.

@@ -10,7 +10,7 @@ pub const HELP: str = "help D1D5DC"
 pub const KNIGHT: str = "knight D1D5DC"
 
 @derive(Copy, Eq, Show)
-pub enum Item { Sound, Chess, Help, Moon }
+pub enum Item { Sound, Agents, Chess, Help, Moon }
 
 /// From the right to the left, as wide as their icons. The sound is at the left.
 pub fn place(item: Item, w: f32) -> ui.Rect {
@@ -18,6 +18,7 @@ pub fn place(item: Item, w: f32) -> ui.Rect {
         .Moon => ui.Rect.new(w - 28.0, 0.0, 20.0, H)
         .Help => ui.Rect.new(w - 28.0 - GAP - ICON, 0.0, ICON, H)
         .Chess => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0, 0.0, ICON, H)
+        .Agents => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0 - GAP - 72.0, 0.0, 72.0, H)
         .Sound => ui.Rect.new(8.0, 0.0, std.f32.max(w * 0.6, 1.0), H)
     }
 }
@@ -25,7 +26,7 @@ pub fn place(item: Item, w: f32) -> ui.Rect {
 /// The icons take clicks a bit beside them too.
 pub fn hit(x: f32, y: f32, w: f32) -> Option<Item> {
     if y < 0.0 || y >= H { return .None }
-    for item in [Item.Moon, Item.Help, Item.Chess, Item.Sound] {
+    for item in [Item.Moon, Item.Help, Item.Chess, Item.Agents, Item.Sound] {
         let at = place(item, w)
         if x >= at.x - 8.0 && x < at.x + at.w + 8.0 { return .Some(item) }
     }
@@ -77,8 +78,31 @@ pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.ap
         let text = "${short(name[0..end].clone(), 45)}   ${bfiles.sound.clock(s.sound.at)} / ${bfiles.sound.clock(s.sound.all)}"
         bfiles.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, std.f32.max(s.w * 0.6 - x, 1.0), 18.0), if s.sound.state == .Playing { FUCHSIA } else { bfiles.paint.DIM })
     }
+    draw_agents(mut v, look, s.apps.agents, place(.Agents, s.w))
     let at = place(.Moon, s.w)
     bfiles.paint.write(mut v, look, moon(s.today), ui.Rect.new(at.x, 6.0, at.w + 6.0, 18.0), bfiles.paint.WHITE)
+}
+
+/// A dot with the unread threads and a star with the working ones. The star is gray when all are done.
+fn draw_agents(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.agents.State, at: ui.Rect) {
+    let (unread, works, has_any): (u64, u64, bool) = (0, 0, false)
+    for t in s.threads {
+        if t.unread { unread += 1 }
+        if t.mark == .Works { works += 1 }
+        has_any = has_any || t.mark == .Waits || t.mark == .Works
+    }
+    let x = at.x + at.w
+    if works > 0 || (has_any && unread == 0) {
+        let text = if works > 0 { "✶ $works" } else { "✶" }
+        x -= if works > 0 { 28.0 + (if works > 9 { 8.0f32 } else { 0.0f32 }) } else { 16.0 }
+        bfiles.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, at.x + at.w - x + 4.0, 18.0), if works > 0 { bfiles.paint.AMBER } else { bfiles.paint.DIM })
+        x -= 10.0
+    }
+    if unread > 0 {
+        x -= if unread > 9 { 30.0 } else { 22.0 }
+        bfiles.paint.fill(mut v, look, ui.Rect.new(x, H / 2.0 - 4.5, 9.0, 9.0), bfiles.paint.AMBER, 4.5)
+        bfiles.paint.write(mut v, look, "$unread", ui.Rect.new(x + 13.0, 6.0, 24.0, 18.0), bfiles.paint.AMBER)
+    }
 }
 
 pub fn draw_icons(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: bfiles.paint.Desk) {

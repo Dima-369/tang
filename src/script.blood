@@ -1,7 +1,7 @@
 /// Tests the real app without a window: `bfiles --headless-daemon --script FILE [PATH]`.
 ///
 /// The words of the file are pressed one after the other: `esc ret tab spc`, `cmd:x`, `down:x` and `up:x` hold a key,
-/// `wait` and `ms:N` sleep, `click:X,Y`, `press:X,Y`, `move:X,Y`, `release:X,Y` and `wheel:X,Y,DY` are the mouse,
+/// `keys:cmd+shift+t`, `keys:ctrl+t`, `keys:f3` and `keys:cmd+opt+right` are all others, `wait` and `ms:N` sleep, `click:X,Y`, `press:X,Y`, `move:X,Y`, `release:X,Y` and `wheel:X,Y,DY` are the mouse,
 /// `shot:FILE.png` saves what is seen. All others are typed. It quits after the last word.
 namespace bfiles.script
 
@@ -43,6 +43,30 @@ priv fn numbers(text: str) -> Vec<f32> {
 
 priv fn key(k: ui.KeyIn) -> Step { .Keys { events: [.Key { key: k, repeat: false }, .KeyUp { key: k }], mods: ui.Mods {} } }
 
+/// "cmd+shift+t"
+priv fn combo(text: str) -> Step {
+    let mods = ui.Mods {}
+    let k: ui.KeyIn = .Escape
+    for part in text.split("+") {
+        match part {
+            "cmd" => mods.cmd = true
+            "shift" => mods.shift = true
+            "opt" => mods.opt = true
+            "ctrl" => mods.ctrl = true
+            "esc" => k = .Escape
+            "ret" => k = .Enter
+            "back" => k = .Backspace
+            "left" => k = .Left
+            "right" => k = .Right
+            "up" => k = .Up
+            "down" => k = .Down
+            "f3" => k = .F { n: 3 }
+            _ => if !part.is_empty() { k = .Char { ch: part.byte(0).to_u32() } }
+        }
+    }
+    .Keys { events: [.Key { key: k, repeat: false }, .KeyUp { key: k }], mods }
+}
+
 pub fn Script.next(mut s: Script, now: u64) -> Step {
     if !s.is_on() || now < s.due { return .Nothing }
     s.due = now + NEXT_NS
@@ -63,6 +87,7 @@ pub fn Script.next(mut s: Script, now: u64) -> Step {
         "tab" => key(.Tab)
         "spc" => key(.Space)
         "cmd" => .Keys { events: [.Key { key: .Char { ch }, repeat: false }, .KeyUp { key: .Char { ch } }], mods: ui.Mods { cmd: true } }
+        "keys" => combo(rest)
         "down" => .Keys { events: [.Text { text: rest }], mods: ui.Mods {} }
         "up" => .Keys { events: [.KeyUp { key: .Char { ch } }], mods: ui.Mods {} }
         "click" => .Mouse { inputs: [.Move { x, y }, .Down { x, y }, .Up { x, y }] }

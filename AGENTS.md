@@ -47,3 +47,5 @@ I/O is in `serve` of `src/main.blood`: keep there only one call to a function in
 - Text is measured in `main.blood` with `sh.measure_text`, not while drawing. Mono text needs only one width.
 - At most 256 pictures are on the GPU, 200 of them are thumbnails.
 - Movements glide: `x += (to - x) * (1 - exp(-18 * min(dt, 0.02)))`.
+- Settings: every key is read through `Reader` in `src/settings.blood`. A wrong type, a value out of range or an unknown key is an error with its line, then the last good settings stay. A message never holds a value, it could be a password.
+- Each app is drawn in its own group (`group$i` in `paint.draw`), its paints would be lost behind the icons of the bar otherwise.
