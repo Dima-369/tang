@@ -146,20 +146,11 @@ fn App.side_wheel(mut s: App, x: f32, y: f32, dy: f32) {
 
 // The small boxes.
 
-/// How many rows the box of this dialog has, and what its button says.
-fn App.box_parts(s: App) -> (u64, bool, str) {
-    match s.top.dialog {
-        .Trash { paths } => (if paths.len() > 1 { std.num.min(paths.len(), 12) } else { 0 }, true, "Trash")
-        .Overwrite { names, .. } => (std.num.min(names.len(), 12), true, "Overwrite")
-        .Copy { choices } => (choices.len(), false, "")
-        .Menu => (tang.explorer.menu_rows().len(), false, "")
-        .Restart => (0, true, "Build and restart")
-        .Failed { lines } => (lines.len(), false, "")
-        .Rename { .. } => (0, true, "Rename")
-        .Filter { .. } => (0, true, "Filter")
-        .SpotifyHelp => (spotify_help().len(), false, "")
-        _ => (0, false, "")
-    }
+/// What fits into one row.
+pub fn start_of(text: str) -> str {
+    let end = std.text.find(text, "\n") catch { _ => text.len() }
+    let to = std.text.floor_char_boundary(text, std.num.min(end, 80))
+    if to < text.len() { "${text[0..to]}…" } else { text.clone() }
 }
 
 /// The box of the open dialog, whatever it is.
@@ -169,21 +160,19 @@ pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.top.dialog is .Play { return s.play_place().box }
     if s.top.has_help() { return s.help_box() }
     if s.top.has_side() { return s.side_areas(s.top).box }
-    let (rows, has_sub, button) = s.box_parts()
     // The messages of the compiler are long.
-    let w = std.f32.min(if s.top.dialog is .Failed { .. } { 1300.0 } else { 620.0 }, s.w - 40.0)
-    let h = 88.0 + rows.to_f32() * 24.0 + (if has_sub { 24.0 } else { 0.0 }) + (if button.is_empty() { 0.0 } else { 14.0 })
+    let w = std.f32.min(if s.top.dialog is .Failed { .. } { 1300.0 } else { 560.0 }, s.w - 40.0)
+    let h = if s.message_box() is .Some(b) { b.h() } else { 0.0 }
     ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.5, 10.0), w, h)
 }
 
 /// Cancel and the blue button.
 pub fn App.buttons(s: App) -> Option<(ui.Rect, ui.Rect, str)> {
-    let (_, _, text) = s.box_parts()
+    let .Some(parts) = s.message_box() else { return .None }
+    let text = parts.button
     if text.is_empty() { return .None }
-    let b = s.dialog_box()
-    let w = 30.0 + text.len().to_f32() * 8.0
-    let y = b.y + b.h - 48.0
-    .Some((ui.Rect.new(b.x + b.w - w - 104.0, y, 76.0, 34.0), ui.Rect.new(b.x + b.w - w - 16.0, y, w, 34.0), text))
+    let (no, yes) = tang.pick_view.buttons(s.dialog_box(), text)
+    .Some((no, yes, text))
 }
 
 /// The mouse in a dialog. Beside it, the dialog is closed like with Escape.
@@ -192,6 +181,7 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
         if s.top.has_path() { s.close() } else { s.dialog_key(.Escape, ui.Mods {}) }
         return
     }
+    if inside(help_place(s.dialog_box()), x, y) { if s.dialog_keys() is .Some(help) { s.open(move help); return } }
     if s.top.has_side() {
         s.side_down(x, y, clicks)
         return
@@ -200,12 +190,13 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
         if inside(no, x, y) { s.dialog_key(.Escape, ui.Mods {}) } else if inside(yes, x, y) { s.dialog_key(.Enter, ui.Mods {}) }
         return
     }
-    if s.top.dialog is .Copy { .. } || s.top.dialog is .Menu {
-        let row = (y - s.dialog_box().y - 46.0) / 24.0
-        if row < 0.0 { return }
-        let key = ""
-        if s.top.dialog is .Copy { choices } { if row.to_u64() < choices.len() { key = choices[row.to_u64()].key.clone() } } else if row.to_u64() < tang.explorer.MENU.len() { key = tang.explorer.MENU[row.to_u64()].on.clone() }
-        if !key.is_empty() { s.dialog_letter(key) }
+    if s.top.dialog is .Copy { .. } || s.top.dialog is .Menu || s.top.dialog is .Git { .. } || s.top.dialog is .OpenWith { .. } {
+        let .Some(b) = s.message_box() else { return }
+        let row = (y - s.dialog_box().y - b.top()) / KEY_ROW
+        if row < 0.0 || row.to_u64() >= b.rows.len() { return }
+        let key = b.rows[row.to_u64()].0.clone()
+        if key.is_empty() { return }
+        if s.top.dialog is .Menu { s.menu_letter(key) } else { s.dialog_letter(key) }
         return
     }
     if s.top.dialog is .Play {
@@ -224,11 +215,17 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
 }
 
 fn App.dialog_letter(mut s: App, ch: str) {
+    if s.dialog_extra(ch) { return }
     let copied: Option<(str, str)> = .None
     match s.top.dialog {
-        .Rename { .. } => s.top.line.type_in(ch)
+        .Rename { .. } | .MarkKind => s.top.line.type_in(ch)
         .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
-        .Menu => { if tang.keys.find(tang.explorer.MENU, ch) is .Some(does) { s.in_menu(does) }; return }
+        .Menu => { s.menu_letter(ch); return }
+        .OpenWith { path } => {
+            let from = path.clone()
+            for (key, name) in EDITORS { if key == ch { s.close(); s.start_flow(Plan { what: "Open in $name", dir: tang.files.parent(from) ?? "/", steps: [["open", "-a", name.clone(), from.clone()]], title: "Opened in $name" }) } }
+            return
+        }
         .Help | .Keys(_) => { s.top.line.type_in(ch); s.top.scroll_to = 0.0 }
         .Transfer { .. } => { s.top.line.type_in(ch); s.target_changed() }
         .Pick { .. } => { s.top.line.type_in(ch); s.query_changed() }
@@ -238,6 +235,7 @@ fn App.dialog_letter(mut s: App, ch: str) {
             if ch.len() > 1 && (ch.starts_with("/") || ch.starts_with("~/")) { s.top.line = Line.of(ch) } else { s.top.line.type_in(ch) }
             s.target_changed()
         }
+        .Git { dir, .. } => { let (d, key) = (dir.clone(), ch.clone()); s.git_key(d, key); return }
         .Sound => { let key = ch.clone(); s.sound_key(key); return }
         .Spotify => { let key = ch.clone(); s.spotify_key(key); return }
         .Play => { s.top.line.type_in(ch); let query = s.top.line.text.clone(); s.top.picker.search(query) }
@@ -246,7 +244,8 @@ fn App.dialog_letter(mut s: App, ch: str) {
     if copied is .Some((label, value)) {
         s.close()
         if label == "Contents" { s.wishes.push(.CopyContents { path: s.apps.files.all[s.shown(s.active)].files.path() }) } else {
-            s.say("Copied $value")
+            // A whole output is too long for a notification.
+            s.say(if value.len() > 200 || value.contains("\n") { "Copied $label" } else { "Copied $value" })
             s.wishes.push(.Copy { text: value })
         }
     }
@@ -283,6 +282,13 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         match was.dialog {
             .Trash { paths } => s.wishes.push(.Trash { paths })
             .Restart => s.wishes.push(.Restart)
+            .Changes { dir, renames, trashes } => {
+                s.apps.editor.drop_page()
+                s.close()
+                s.wishes.push(.Names { dir, renames, trashes })
+            }
+            .MarkKind => { let k = s.shown(s.active); s.apps.files.mark_kind(k, was.line.text); s.do_files() }
+            .Kill { key, .. } => s.wishes.push(.Kill { key })
             .Rename { from } => {
                 let to = was.line.text.trim().clone()
                 if to.is_empty() || to.contains("/") { s.say("This is no name", true) } else if to != tang.files.last(from) {
@@ -301,17 +307,23 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         s.spotify_key("␣")
         return
     }
-    if key is .Tab && s.top.dialog is .Menu {
-        s.in_menu(tang.explorer.InMenu.Thumbs)
+    if s.top.dialog is .Menu {
+        s.menu_letter(match key { .Tab => "⇥", .Left => "←", .Right => "→", _ => "" })
         return
     }
-    if s.top.dialog is .Rename { .. } { s.top.line.key(key, mods) }
+    if s.top.dialog is .Rename { .. } || s.top.dialog is .MarkKind { s.top.line.key(key, mods) }
 }
 
 /// The keys of Z.
 fn App.in_menu(mut s: App, does: tang.explorer.InMenu) {
     let k = s.shown(s.active)
     let closes = s.apps.files.in_menu(k, does)
-    s.do_files()
+    // First, what is opened now stays.
     if closes { s.close() }
+    s.do_files()
+}
+
+fn App.menu_letter(mut s: App, key: str) {
+    let k = s.shown(s.active)
+    if s.apps.files.all[k].files.menu_key(key) is .Some(does) { s.in_menu(does) }
 }

@@ -1,0 +1,82 @@
+namespace tang.names_tests
+
+priv fn at(dir: str, names: Vec<str>) -> tang.app.App {
+    let s = tang.app.App.new("/home", dir, "")
+    s.w = 1400.0; s.h = 900.0
+    s.apps.files.all[s.shown(0)].files.fill([tang.files.Entry { name: n.clone(), kind: .Text } for n in names])
+    s.wishes.clear()
+    s
+}
+priv fn send(mut s: tang.app.App, kind: ui.InputKind) { s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }) }
+priv fn text(mut s: tang.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
+priv fn key(mut s: tang.app.App, k: ui.KeyIn) { send(mut s, .Key { key: k, repeat: false }) }
+priv fn write(mut s: tang.app.App, t: str) { let i = s.apps.editor.pages.len() - 1; s.apps.editor.pages[i].vim.set_text(std.bytes.of_str(t)) }
+
+test "z w has the names as a text, the preview follows the cursor and enter asks before anything happens" {
+    let s = at("/home/a", ["one", "three", "two"])
+    text(mut s, "t")
+    text(mut s, "z")
+    text(mut s, "w")
+    assert s.top.dialog is .Names { .. } && s.page_on_top() && s.apps.editor.pages.len() == 1
+    assert s.top.side.files.name() == "three"
+    text(mut s, "t")
+    assert s.top.side.files.name() == "two"
+    key(mut s, .Enter)
+    assert s.top.dialog is .Names { .. } && s.notes[0].text == "No changes to apply"
+    write(mut s, "one\nfour\n")
+    key(mut s, .Enter)
+    assert s.top.dialog == tang.app.Dialog.Changes { dir: "/home/a", renames: [("three", "four")], trashes: ["two"] }
+    // Back to the text, it is still there.
+    key(mut s, .Escape)
+    assert s.top.dialog is .Names { .. } && s.page_on_top()
+    key(mut s, .Enter)
+    key(mut s, .Enter)
+    assert s.top.dialog is .Nothing && s.apps.editor.pages.is_empty()
+    assert s.wishes[s.wishes.len() - 1] == tang.app.Wish.Names { dir: "/home/a", renames: [("three", "four")], trashes: ["two"] }
+}
+
+test "in the names no line can go, and escape asks when something is changed" {
+    let s = at("/home/a", ["one", "three", "two"])
+    text(mut s, "z")
+    text(mut s, "w")
+    let i: u64 = 0
+    s.apps.editor.pages[i].vim.delete_all()
+    assert s.apps.editor.pages[i].vim.text.text(0, 9) == "\n\n"
+    key(mut s, .Escape)
+    assert s.top.dialog is .Names { .. } && s.apps.editor.pages[i].asks
+    key(mut s, .Enter)
+    assert s.top.dialog is .Nothing && s.apps.editor.pages.is_empty() && s.wishes.is_empty()
+    // Without a change it closes at once.
+    text(mut s, "z")
+    text(mut s, "w")
+    key(mut s, .Escape)
+    assert s.top.dialog is .Nothing && s.apps.editor.pages.is_empty()
+}
+
+test "on the disk two names are swapped, and nothing is written over another file" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("tang-names-") { dir =>
+            for n in ["a", "b", "c", "d"] { std.sys.Fs.write("$dir/$n", std.bytes.of_str(n))? }
+            assert tang.rename_steps(dir, tang.names.steps([("a", "b"), ("b", "a"), ("c", "C")], "1")).is_empty()
+            assert std.sys.Fs.read("$dir/a")? == std.bytes.of_str("b") && std.sys.Fs.read("$dir/b")? == std.bytes.of_str("a")
+            // d is there and not one of them. a gets its name back, although b could move.
+            assert tang.rename_steps(dir, tang.names.steps([("a", "d")], "2")) == ["a"]
+            assert std.sys.Fs.read("$dir/d")? == std.bytes.of_str("d") && std.sys.Fs.read("$dir/a")? == std.bytes.of_str("b")
+            let names = std.sys.Fs.list(dir)?
+            assert names.len() == 4
+        }?
+    }
+}
+
+test "the menu has only what the file can do" {
+    let s = at("/home/a", ["one.txt"])
+    let k = s.shown(0)
+    assert s.apps.files.all[k].files.menu_key("w") is .Some(_) && s.apps.files.all[k].files.menu_key("z") is .None
+    s.apps.files.all[k].files.fill([tang.files.Entry { name: "a.jpg", kind: .Photo }])
+    assert s.apps.files.all[k].files.menu_key("z") is .Some(_)
+    text(mut s, "z")
+    text(mut s, "e")
+    for t in [".", "j", "p", "g"] { text(mut s, t) }
+    key(mut s, .Enter)
+    assert s.apps.files.marked == ["/home/a/a.jpg"]
+}

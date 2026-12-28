@@ -1,0 +1,83 @@
+/// Draws the Process List like in Kotlin Explorer.
+namespace tang.processes
+
+const DOTS: u64 = 8
+
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, _has_keys: bool, id: str) {
+    let at = places(area)
+    tang.paint.write(mut v, look, if s.follows { "Process List (Following output)" } else { "Process List" }, ui.Rect.new(area.x, area.y + 12.0, area.w, 28.0), tang.paint.INK, ui.Font { size_pt: 20.0, face: ui.FACE_SEMIBOLD, align: .Center })
+    if s.rows.is_empty() {
+        tang.paint.write(mut v, look, "Nothing was started yet", ui.Rect.new(area.x, at.list.y + 40.0, area.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+        return
+    }
+    let (tops, whole) = s.tops()
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.list.x - 9.0, at.list.y, 6.0, at.list.h), whole, s.scroll))
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.output.x + at.output.w - 9.0, at.output.y + 4.0, 6.0, at.output.h - 8.0), s.output_h(), s.y))
+    if s.in_output { tang.paint.frame(mut v, look, at.output, tang.paint.BLUE, 2.0) }
+    tang.paint.cut(mut v, "${id}list", at.list) { mut v =>
+        for i in 0..s.rows.len() {
+            let y = tops[i] - s.scroll
+            if y > at.list.h { break }
+            if y + s.rows[i].h() >= 0.0 { draw_row(mut v, look, s, s.rows[i], ui.Rect.new(0.0, y, at.list.w, s.rows[i].h())) }
+        }
+    }
+    let inside = ui.Rect.new(at.output.x + 2.0, at.output.y + 2.0, at.output.w - 13.0, at.output.h - 4.0)
+    tang.paint.cut(mut v, "${id}output", inside) { mut v => draw_output(mut v, look, s, inside) }
+}
+
+fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r: Row, at: ui.Rect) {
+    let is_picked = r.id == s.picked
+    if is_picked { tang.paint.fill(mut v, look, at, if s.in_output { tang.paint.UNFOCUSED } else { tang.paint.SELECTED }, 4.0) }
+    let ink = if s.in_output && !is_picked { tang.paint.WEAK } else { tang.paint.INK }
+    let middle = at.y + at.h / 2.0
+    if r.code is .Some(code) {
+        if code == 0 { tang.paint.write(mut v, look, "✓", ui.Rect.new(at.x + 12.0, middle - 12.0, 32.0, 24.0), tang.paint.GREEN, ui.Font { size_pt: 18.0, face: ui.FACE_BOLD, align: .Center }) } else {
+            let text = if r.is_thread { "!" } else { "$code" }
+            let w = std.f32.max(v.measure_text(text, tang.paint.NAME) + 12.0, 22.0)
+            tang.paint.fill(mut v, look, ui.Rect.new(at.x + 28.0 - w / 2.0, middle - 11.0, w, 22.0), tang.paint.RED, 11.0)
+            tang.paint.write(mut v, look, text, ui.Rect.new(at.x + 28.0 - w / 2.0, middle - 9.0, w, 18.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
+        }
+    } else {
+        for i in 0..DOTS {
+            let turn = i.to_f32() / DOTS.to_f32() * 6.2831853
+            // The one which was drawn last is the brightest.
+            let age = (s.now / 80_000_000 + DOTS - i) % DOTS
+            let color = tang.paint.mix(look.of(ink), look.of(if is_picked { tang.paint.SELECTED } else { tang.paint.BG }), age.to_f32() / DOTS.to_f32())
+            tang.paint.fill_exact(mut v, ui.Rect.new(at.x + 26.0 + std.f32.sin(turn) * 8.0, middle - 2.0 - std.f32.cos(turn) * 8.0, 4.0, 4.0), color, 2.0)
+        }
+    }
+    for k in 0..r.lines.len() { line(mut v, look, r.lines[k], at.x + ICON_W, at.y + 12.0 + k.to_f32() * LINE, at.w - ICON_W - TIME_W + 16.0, ink) }
+    tang.paint.write(mut v, look, r.time(s.now), ui.Rect.new(at.x + at.w - TIME_W + 12.0, middle - 9.0, TIME_W - 24.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Right })
+}
+
+/// In the font which the lines were wrapped with.
+fn line(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, x: f32, y: f32, w: f32, color: u32) {
+    if !text.is_empty() { tang.paint.write(mut v, look, text, ui.Rect.new(x, y, w, LINE), color, ui.Font { size_pt: tang.editor.SMALL, face: tang.editor.host.TEXT_SLOT, explicit_face: true }) }
+}
+
+fn draw_output(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: ui.Rect) {
+    let y = EDGE - 2.0 - s.y
+    for p in s.parts {
+        let (label, color, ink) = match p.kind {
+            .Cwd => ("CWD", 0xFF8904u32, tang.paint.INK)
+            .Out => ("STDOUT", tang.paint.GREEN, tang.paint.INK)
+            .Err => ("STDERR", 0xFF6467u32, 0xFF6467u32)
+            .Thread => ("THREAD", 0x51A2FFu32, tang.paint.INK)
+        }
+        let font = ui.Font { size_pt: 11.0, face: ui.FACE_BOLD }
+        let w = v.measure_text(label, font) + 16.0
+        tang.paint.fill(mut v, look, ui.Rect.new(EDGE, y, w, 19.0), color, 4.0)
+        tang.paint.write(mut v, look, label, ui.Rect.new(EDGE + 8.0, y + 2.0, w, 15.0), if look.is_light { tang.look.ON } else { 0x000000 }, font)
+        y += CHIP_H
+        let h = p.lines.len().to_f32() * LINE
+        tang.paint.fill(mut v, look, ui.Rect.new(EDGE, y, 3.0, h), color, 2.0)
+        // Only what is seen of a long output.
+        let first = std.f32.max(-y / LINE, 0.0).to_u64()
+        for k in first..p.lines.len() {
+            let top = y + k.to_f32() * LINE
+            if top > at.h { break }
+            line(mut v, look, p.lines[k], EDGE + 13.0, top, at.w - EDGE - 13.0, ink)
+        }
+        y += h + PART_GAP
+    }
+}

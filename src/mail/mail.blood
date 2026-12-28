@@ -386,10 +386,11 @@ pub fn State.hear(mut s: State, move x: tang.mail.post.News) -> Vec<tang.frame.A
         .Sent { why } => {
             s.letter.is_sending = false
             s.letter.why = why.clone()
-            if !why.is_empty() { return [tang.frame.fail("Not sent. $why")] }
+            let ended = tang.frame.Ask.Ended { key: "mail", error: why.clone() }
+            if !why.is_empty() { return [ended, tang.frame.fail("Not sent. $why")] }
             s.letter = Letter {}
             if s.dialog is .Write { s.dialog = .Nothing }
-            return [tang.frame.say("Email sent")]
+            return [ended, tang.frame.say("Email sent")]
         }
         .Saved { path, count } => {
             if count == 0 { return [tang.frame.say("No attachments found to download or save.")] }

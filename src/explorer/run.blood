@@ -79,6 +79,63 @@ fn rename(mut s: tang.app.App, from: str, to: str) needs { std.sys.Fs } {
     list_all(mut s)
 }
 
+/// How many of them are still there.
+fn trash_all(mut s: tang.app.App, paths: Vec<str>) -> u64 needs { tang.mac.Mac } {
+    let failed: u64 = 0
+    for p in paths { if tang.mac.Mac.trash(p[0..p.len()]) == 0 { failed += 1 } }
+    let left: Vec<str> = []
+    for m in s.apps.files.marked { if !paths.contains(m) { left.push(m.clone()) } }
+    s.apps.files.marked = left
+    failed
+}
+
+/// The trash comes first, so that its names are free.
+fn rename_all(mut s: tang.app.App, dir: str, renames: Vec<(str, str)>, trashes: Vec<str>) needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac } {
+    let failed = trash_all(mut s, [tang.files.join(dir, n) for n in trashes])
+    let missed = rename_steps(dir, tang.names.steps(renames, "${std.sys.Clock.now()}"))
+    if missed.is_empty() {
+        let marked: Vec<str> = []
+        for m in s.apps.files.marked {
+            let to = m.clone()
+            for (a, b) in renames { if tang.files.join(dir, a) == m { to = tang.files.join(dir, b) } }
+            marked.push(to)
+        }
+        s.apps.files.marked = marked
+    }
+    let i = s.active
+    let was = s.apps.files.all[s.shown(i)].files.name()
+    for (a, b) in renames { if a == was { s.apps.files.all[s.shown(i)].files.want = b.clone() } }
+    list_all(mut s)
+    if failed > 0 { s.say("Failed to trash $failed", true) }
+    if !missed.is_empty() { s.say("Could not rename ${std.text.join(missed, ", ")}", true) }
+    if failed == 0 && missed.is_empty() {
+        let n = renames.len() + trashes.len()
+        s.say(if n == 1 { "Changed 1 file" } else { "Changed $n files" })
+    }
+}
+
+/// Never over a file which is there. What fails after its first step gets its old name again. Returns the names which are
+/// as before.
+fn rename_steps(dir: str, steps: Vec<(str, str)>) -> Vec<str> needs { std.sys.Fs } {
+    let missed: Vec<str> = []
+    // The names in between with the old ones.
+    let between: Vec<(str, str)> = []
+    for (from, to) in steps {
+        let old = from.clone()
+        for (b, o) in between { if b == from { old = o.clone() } }
+        let (a, z) = (tang.files.join(dir, from), tang.files.join(dir, to))
+        let is_free = !(std.sys.Fs.exists(z) catch { _ => true })
+        if is_free && (try std.sys.Fs.rename(a, z)) is .Ok(_) { if to.starts_with(".tang-") { between.push((to.clone(), from.clone())) }; continue }
+        // It has failed before its second step already.
+        if !missed.contains(old) && (old == from || (std.sys.Fs.exists(a) catch { _ => false })) { missed.push(old.clone()) }
+        if old != from {
+            let back = tang.files.join(dir, old)
+            if !(std.sys.Fs.exists(back) catch { _ => true }) { let _ = try std.sys.Fs.rename(a, back) }
+        }
+    }
+    missed
+}
+
 fn go_to(mut s: tang.app.App, typed: str) needs { std.sys.Fs } {
     let t = typed.trim()
     let path = if t == "~" { s.home.clone() } else if t.starts_with("~/") { "${s.home}${t[1..t.len()]}" } else { t.clone() }
@@ -190,35 +247,52 @@ fn transfer(mut s: tang.app.App, sources: Vec<str>, typed: str, is_copy: bool, o
         return
     }
     s.close_all()
-    for (from, to) in pairs {
-        tang.mac.Mac.transfer(from[0..from.len()], to[0..to.len()], if is_copy { 0 } else { 1 })
-        if !is_copy { moving.pairs.push((from.clone(), to.clone())) }
-    }
-    moving.text = "${if is_copy { "Copied" } else { "Moved" }} ${if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }} to ${s.short(target)}"
-    moving.is_on = true
+    moving.made += 1
+    for (from, to) in pairs { tang.mac.Mac.transfer(from[0..from.len()], to[0..to.len()], if is_copy { 0 } else { 1 }, moving.made) }
+    let what = "${if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }} to ${s.short(target)}"
+    s.apps.processes.begin("transfer ${moving.made}", "${if is_copy { "Copy" } else { "Move" }} $what", [], "", true)
+    moving.batches.push(Batch { id: moving.made, moved: if is_copy { [] } else { pairs }, text: "${if is_copy { "Copied" } else { "Moved" }} $what" })
 }
 
-struct Moving { is_on: bool = false, pairs: Vec<(str, str)> = [], text: str = "" }
+/// What someone moves or copies at once.
+struct Batch { id: u64, moved: Vec<(str, str)>, text: str, is_stopped: bool = false }
+struct Moving { made: u64 = 0, batches: Vec<Batch> = [] }
 
-fn Moving.rest(m: Moving) -> u64 { if m.is_on { tang.app.SOON } else { tang.app.LONG } }
+fn Moving.is_on(m: Moving) -> bool { !m.batches.is_empty() }
+fn Moving.rest(m: Moving) -> u64 { if m.is_on() { tang.app.SOON } else { tang.app.LONG } }
 
-/// True when all is moved and copied.
-fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, tang.mac.Mac } {
-    if !m.is_on { return false }
-    let done: u64 = 0
-    let failed: u64 = 0
-    if tang.mac.Mac.transfer_left(mut done, mut failed) > 0 { return false }
-    m.is_on = false
-    if failed > 0 { s.say("Failed to move or copy $failed", true) } else { s.say(m.text) }
-    for (from, to) in m.pairs {
-        if is_there(from) || !is_there(to) { continue }
-        for i in 0..s.apps.files.recent.len() { s.apps.files.recent[i] = tang.store.moved(s.apps.files.recent[i], from, to) }
-        let marked: Vec<str> = []
-        for p in s.apps.files.marked { if p != from { marked.push(p.clone()) } }
-        s.apps.files.marked = marked
-        s.is_dirty = true
+/// Only this batch, `key` is its one in the process list. False when it is none.
+fn Moving.stop(mut m: Moving, key: str) -> bool needs { tang.mac.Mac } {
+    for i in 0..m.batches.len() {
+        if key != "transfer ${m.batches[i].id}" { continue }
+        m.batches[i].is_stopped = true
+        tang.mac.Mac.transfer_stop(m.batches[i].id)
+        return true
     }
-    m.pairs = []
+    false
+}
+
+/// True when something is moved or copied to the end.
+fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, tang.mac.Mac } {
+    let any = false
+    let i: u64 = 0
+    while i < m.batches.len() {
+        let failed: u64 = 0
+        if tang.mac.Mac.transfer_left(m.batches[i].id, mut failed) > 0 { i += 1; continue }
+        let b = m.batches[i]
+        let why = if failed == 0 { "" } else if b.is_stopped { "Stopped, $failed not moved or copied" } else { "Failed to move or copy $failed" }
+        s.say(if why.is_empty() { b.text } else { why }, !why.is_empty())
+        s.apps.processes.end("transfer ${b.id}", if failed == 0 { 0 } else { 1 }, why)
+        for (from, to) in b.moved {
+            if is_there(from) || !is_there(to) { continue }
+            for i in 0..s.apps.files.recent.len() { s.apps.files.recent[i] = tang.store.moved(s.apps.files.recent[i], from, to) }
+            s.apps.files.marked = [p.clone() for p in s.apps.files.marked if p != from]
+            s.is_dirty = true
+        }
+        let _ = m.batches.try_remove(i)
+        any = true
+    }
+    if !any { return false }
     // What was unmarked by copying stays marked, like in Kotlin Explorer.
     list_all(mut s)
     for i in 0..s.panes.len() { s.apps.files.all[s.shown(i)].files.lines_of = "" }

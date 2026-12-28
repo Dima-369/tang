@@ -29,6 +29,12 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tan
             draw_foot(mut v, look, at.box, [("⌘ d", "Pick directory from history")])
             // With several files only a directory is a target, so only it is shown.
             draw_path(mut v, look, d, l, l.side_selected, !(sources.len() > 1 && l.side.files.kind() != .Directory))
+        } else if l.dialog is .Names { dir, .. } {
+            write(mut v, look, d.app.short(dir), ui.Rect.new(at.field.x, at.field.y, at.field.w, 21.0), WHITE, TITLE)
+            write(mut v, look, "Enter to confirm. Empty a line to delete the file.", ui.Rect.new(at.field.x, at.field.y + 25.0, at.field.w, 18.0), DIM)
+            write(mut v, look, l.problem, ui.Rect.new(at.list.x, at.box.y + at.box.h - 30.0, at.list.w, 18.0), 0xFF6467)
+            draw_preview(mut v, look, d, l.side, at.preview, false)
+            draw_inside(mut v, look, d, l.side, "side", at.preview)
         } else {
             draw_field(mut v, look, at.field, l.title, l.line, l.pick_count(), has_keys)
             draw_foot(mut v, look, at.box, l.pick_keys())
@@ -116,68 +122,40 @@ fn draw_help(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
     }
 }
 
-/// A box over everything, `rows` are key and text.
-fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App, title: str, sub: str, rows: Vec<(str, str)>, foot: str) {
+/// A box over everything.
+fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App, b: tang.app.Box) {
     let at = s.dialog_box()
-    let w = at.w
+    let w = at.w - 28.0
     over_all(mut v, look, at) { mut v =>
-        let x = at.x + 20.0
-        let y = at.y + 16.0
-        write(mut v, look, title, ui.Rect.new(x, y, w - 40.0, 21.0), WHITE, ui.Font { size_pt: 16.0 })
-        y += 30.0
-        if !sub.is_empty() {
-            write(mut v, look, sub, ui.Rect.new(x, y, w - 40.0, 18.0), INK)
-            y += 24.0
-        }
-        for (key, text) in rows {
-            if s.top.dialog is .Failed { .. } { write(mut v, look, text, ui.Rect.new(x, y, w - 40.0, 18.0), INK) } else {
-                write(mut v, look, key, ui.Rect.new(x, y, 92.0, 18.0), AMBER, ui.Font { size_pt: 13.0, face: MONO })
-                write(mut v, look, text, ui.Rect.new(x + 98.0, y, w - 138.0, 18.0), INK)
-            }
-            y += 24.0
+        let x = at.x + 14.0
+        write(mut v, look, b.title, ui.Rect.new(x, at.y + 9.0, w, 21.0), WHITE, TITLE)
+        if !b.sub.is_empty() { write(mut v, look, b.sub, ui.Rect.new(x, at.y + 34.0, w, 18.0), INK) }
+        for k in 0..b.lines.len() { write(mut v, look, b.lines[k], ui.Rect.new(x, at.y + 36.0 + k.to_f32() * tang.app.LINES_ROW, w, 18.0), DIM) }
+        let rows = b.rows[0..b.shown()].to_vec()
+        if b.row_h() == tang.app.KEY_ROW { draw_keys(mut v, look, x, at.y + b.top(), w, rows) } else {
+            // Nothing is left out silently.
+            if b.rows.len() > rows.len() { let last = rows.len() - 1; rows[last] = ("", "and ${b.rows.len() - last} more") }
+            for k in 0..rows.len() { write(mut v, look, rows[k].1, ui.Rect.new(x, at.y + b.top() + k.to_f32() * b.row_h(), w, 18.0), INK) }
         }
         if s.buttons() is .Some((no, yes, text)) {
             draw_button(mut v, look, no, "Cancel", false)
             draw_button(mut v, look, yes, text, true)
-        } else { write(mut v, look, foot, ui.Rect.new(x, y + 6.0, w - 40.0, 16.0), DIM, ui.Font { size_pt: 11.5 }) }
+        }
     }
 }
 
 fn draw_button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, text: str, is_blue: bool) {
     if is_blue { fill(mut v, look, at, BLUE, 5.0) }
-    write(mut v, look, text, ui.Rect.new(at.x, at.y + 7.0, at.w, 20.0), if is_blue { tang.look.ON } else { DIM }, ui.Font { size_pt: 14.0, align: .Center })
+    write(mut v, look, text, ui.Rect.new(at.x, at.y + 4.0, at.w, 20.0), if is_blue { tang.look.ON } else { DIM }, ui.Font { size_pt: 14.0, align: .Center })
 }
 
 fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
-    match s.top.dialog {
-        .Nothing | .Sound | .Spotify | .Play | .Transfer { .. } | .Pick { .. } | .Jump => {}
-        .Overwrite { names, is_copy, .. } => {
-            let rows: Vec<(str, str)> = []
-            for k in 0..std.num.min(names.len(), 12) { rows.push(("•", names[k].clone())) }
-            draw_box(mut v, look, s, "Confirm overriding ${if is_copy { "copy" } else { "move" }}", "The following ${if names.len() == 1 { "file already exists" } else { "${names.len()} files already exist" }} and will go to the trash:", rows, "")
-        }
-        .Trash { paths } => {
-            let rows: Vec<(str, str)> = []
-            if paths.len() > 1 { for k in 0..std.num.min(paths.len(), 12) { rows.push(("", tang.files.last(paths[k]))) } }
-            draw_box(mut v, look, s, "Trash?", if paths.len() == 1 { s.short(paths[0]) } else { "${paths.len()} marked paths" }, rows, "enter confirms, esc dismisses")
-        }
-        .Copy { choices } => {
-            let rows: Vec<(str, str)> = []
-            for c in choices { rows.push((c.key.clone(), if c.value.is_empty() { c.label.clone() } else { "${c.label}:  ${c.value}" })) }
-            draw_box(mut v, look, s, "Copy", "", rows, "esc dismisses")
-        }
-        .Menu => {
-            draw_box(mut v, look, s, "Files", "", tang.explorer.menu_rows(), "esc dismisses")
-        }
-        .SpotifyHelp => draw_box(mut v, look, s, "Spotify", "", tang.app.spotify_help(), "esc dismisses")
-        .Restart => draw_box(mut v, look, s, "Restart the app?", "The code is compiled first, with an error the app stays open. The agents run on.", [], "")
-        .Failed { lines } => {
-            let rows: Vec<(str, str)> = []
-            for l in lines { rows.push(("", l.clone())) }
-            draw_box(mut v, look, s, "Not restarted, the code does not compile", "", rows, "esc dismisses")
-        }
-        .Rename { .. } => draw_box(mut v, look, s, "Rename", with_cursor(s.top.line), [], "enter renames, esc dismisses")
-        .Filter { is_name } => draw_box(mut v, look, s, tang.app.filter_title(is_name), with_cursor(s.top.line), [], "")
-        .Help | .Keys(_) => draw_help(mut v, look, s)
-    }
+    if s.top.has_help() { draw_help(mut v, look, s) } else if s.message_box() is .Some(b) { draw_box(mut v, look, s, b) }
+}
+
+/// The question mark of all dialogs which have keys, in the corner of their box.
+fn draw_help_sign(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect) {
+    let at = tang.app.help_place(box)
+    let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(look, BG), radius: 9.0, border_w: 1.5, border_color: rgb(look, DIM) })
+    write(mut v, look, "?", ui.Rect.new(at.x, at.y + 1.0, at.w, 16.0), DIM, ui.Font { size_pt: 12.0, face: ui.FACE_BOLD, align: .Center })
 }

@@ -68,8 +68,104 @@ fn State.in_menu(mut s: State, k: u64, does: InMenu) -> bool {
         }
         .Reveal => { let path = s.all[k].files.path(); if !path.is_empty() { s.asks.push(.Reveal { path }) } }
         .Trashed => { let dir = "${s.home}/.Trash"; s.go(k, dir, "") }
+        .Volumes => s.go(k, "/Volumes", "")
+        .Names => s.asks.push(.Names)
+        .ByExtension => s.asks.push(.Dialog { dialog: .MarkKind })
+        .OpenWith => { let path = s.all[k].files.path(); s.asks.push(.Dialog { dialog: .OpenWith { path } }) }
+        .RotateLeft | .RotateRight => {
+            let (dir, name) = (s.all[k].files.dir.clone(), s.all[k].files.name())
+            let path = tang.files.join(dir, name)
+            s.asks.push(.Flow { plan: tang.app.Plan { what: "Rotate $name", dir, title: "Rotated $name", after: .Select { path: path.clone() }
+                steps: [["magick", path.clone(), "-auto-orient", "-rotate", if does == .RotateLeft { "-90" } else { "90" }, path]] } })
+            return false
+        }
+        _ => s.ask_tool(k, does)
     }
     true
+}
+
+/// A name which no file of this directory has: "a.zip", "a 2.zip".
+fn Files.free_name(f: Files, stem: str, extension: str) -> str {
+    let n: u64 = 1
+    loop {
+        let name = if n == 1 { "$stem.$extension" } else { "$stem $n.$extension" }
+        let is_there = false
+        for e in f.all { is_there = is_there || std.text.eq_fold(e.name, name) }
+        if !is_there { return name }
+        n += 1
+    }
+}
+
+priv fn State.ask_tool(mut s: State, k: u64, does: InMenu) {
+    let f = s.all[k].files
+    let (dir, name, path) = (f.dir.clone(), f.name(), f.path())
+    let stem = if f.kind() == .Directory { name.clone() } else { tang.files.stem(name) }
+    let plan = tang.app.Plan { what: "", dir: dir.clone(), steps: [], title: "" }
+    match does {
+        .Zip => {
+            let names: Vec<str> = []
+            for m in s.marked { if (tang.files.parent(m) ?? "") == dir { names.push(tang.files.last(m)) } }
+            if names.is_empty() { names.push(name.clone()) }
+            let to = f.free_name(if names.len() == 1 { if names[0] == name { stem } else { tang.files.stem(names[0]) } } else { "Archive" }, "zip")
+            plan.what = "Compress to $to"
+            plan.title = "Compressed to $to"
+            plan.after = .Select { path: tang.files.join(dir, to) }
+            // The names begin with ./, else one with a hyphen is an option.
+            let step: Vec<str> = ["zip", "-r", "-q", "./$to"]
+            for n in names { step.push("./$n") }
+            plan.steps = [step]
+        }
+        .Hash => {
+            plan.what = "Hash of $name"
+            plan.title = "SHA-256 copied"
+            plan.after = .CopyWord
+            plan.steps = [["shasum", "-a", "256", path]]
+        }
+        .Properties => {
+            plan.what = "Properties of $name"
+            plan.title = "PDF Properties: $name"
+            plan.after = .Read
+            plan.steps = [["pdf-meta-extractor", path]]
+        }
+        .ToSound => {
+            let to = f.free_name(stem, "mp3")
+            plan.what = "Convert $name to MP3"
+            plan.title = "Converted to $to"
+            plan.after = .Select { path: tang.files.join(dir, to) }
+            plan.steps = [["ffmpeg", "-nostdin", "-hide_banner", "-n", "-i", path, "-vn", "-acodec", "libmp3lame", "-q:a", "0", tang.files.join(dir, to)]]
+        }
+        .ToPicture => {
+            let to = f.free_name(stem, "png")
+            plan.what = "Convert $name to PNG"
+            plan.title = "Converted to $to"
+            plan.after = .Select { path: tang.files.join(dir, to) }
+            plan.steps = [["magick", path, tang.files.join(dir, to)]]
+        }
+        .CopyPicture => {
+            let kind = if tang.files.extension(name) == "png" { "«class PNGf»" } else { "JPEG picture" }
+            plan.what = "Copy $name"
+            plan.title = "Copied the picture"
+            plan.after = .Trash { path: path.clone() }
+            plan.steps = [["osascript", "-e", "on run argv", "-e", "set the clipboard to (read (POSIX file (item 1 of argv)) as $kind)", "-e", "end run", path]]
+        }
+        _ => return
+    }
+    s.asks.push(.Flow { plan })
+}
+
+/// All files with this ending, also when others are marked already.
+fn State.mark_kind(mut s: State, k: u64, typed: str) {
+    let want = std.text.ascii_lower_str(typed.trim().clone())
+    while want.starts_with(".") { want = want[1..want.len()].clone() }
+    let n: u64 = 0
+    for i in s.all[k].files.shown.clone() {
+        let name = s.all[k].files.all[i].name.clone()
+        if want.is_empty() || tang.files.extension(name) != want { continue }
+        n += 1
+        let path = tang.files.join(s.all[k].files.dir, name)
+        if !s.marked.contains(path) { s.marked.push(path) }
+    }
+    if n == 0 { s.say("No files found with extension: $want", true) } else { s.say(if n == 1 { "Marked 1 file with extension: $want" } else { "Marked $n files with extension: $want" }) }
 }
 
 fn State.mark(mut s: State, k: u64) {

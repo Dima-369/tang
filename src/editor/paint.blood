@@ -343,17 +343,12 @@ priv fn draw_menu(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang.
 /// The rows of a question, the first one is the title.
 priv fn draw_ask(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, key: str, at: ui.Rect, title: str, rows: Vec<(str, str)>) {
     tang.paint.cut(mut v, key, at) { mut v =>
-        let h = 52.0 + rows.len().to_f32() * 24.0
+        let h = 52.0 + rows.len().to_f32() * tang.app.KEY_ROW
         let box = ui.Rect.new(12.0, std.f32.max((at.h - h) / 2.0, 0.0), at.w - 24.0, h)
         tang.paint.fill(mut v, look, box, tang.paint.BG, 8.0)
         tang.paint.frame(mut v, look, box, tang.paint.RIM, 1.0)
         tang.paint.write(mut v, look, title, ui.Rect.new(box.x + 16.0, box.y + 12.0, box.w - 32.0, 20.0), 0xFFFFFF, ui.Font { size_pt: 15.0 })
-        for k in 0..rows.len() {
-            let (name, text) = rows[k]
-            let y = box.y + 42.0 + k.to_f32() * 24.0
-            tang.paint.write(mut v, look, name, ui.Rect.new(box.x + 16.0, y, 56.0, 18.0), tang.paint.AMBER, ui.Font { size_pt: 13.0, face: tang.paint.MONO })
-            tang.paint.write(mut v, look, text, ui.Rect.new(box.x + 76.0, y, box.w - 92.0, 18.0), tang.paint.INK)
-        }
+        tang.paint.draw_keys(mut v, look, box.x + 16.0, box.y + 42.0, box.w - 32.0, rows)
     }
 }
 
@@ -363,7 +358,7 @@ priv fn draw_diff(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, d: tang.e
         for k in 0..std.num.min((at.h / 17.0).to_u64(), d.lines.len() - d.scroll) {
             let l = d.lines[d.scroll + k]
             let ink = if l.starts_with("+") { tang.paint.GREEN } else if l.starts_with("-") { 0xFF6467 } else if l.starts_with("@@") { SKY } else { tang.paint.INK }
-            tang.paint.write(mut v, DARK, l.replace("\t", "    "), ui.Rect.new(12.0, 32.0 + k.to_f32() * 17.0, at.w - 24.0, 17.0), ink, ui.Font { size_pt: 12.0, face: tang.paint.MONO })
+            tang.paint.write(mut v, DARK, l.replace("\t", "    "), ui.Rect.new(12.0, 32.0 + k.to_f32() * 17.0, at.w - 24.0, 17.0), ink, ui.Font { size_pt: 13.0 })
         }
     }
 }
@@ -386,15 +381,15 @@ pub fn draw_doc(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.edit
         let name = d.name()
         match d.question {
             .Nothing => {}
-            .Save => draw_ask(mut v, look, "ask", text, "Save changes to $name?", [("Enter", "Save and close"), ("ESC", "Go on")])
-            .Discard => draw_ask(mut v, look, "ask", text, "Discard the changes?", [("Enter", "Discard them and close"), ("ESC", "Go on")])
-            .Disk => if d.side == .Gone { draw_ask(mut v, look, "ask", text, "$name was deleted on disk", [("k", "Keep yours, Space S creates the file again"), ("ESC", "Decide later")]) } else {
+            .Save => draw_ask(mut v, look, "ask", text, "Save changes to $name?", [("↵", "Save and close"), ("⎋", "Go on")])
+            .Discard => draw_ask(mut v, look, "ask", text, "Discard the changes?", [("↵", "Discard them and close"), ("⎋", "Go on")])
+            .Disk => if d.side == .Gone { draw_ask(mut v, look, "ask", text, "$name was deleted on disk", [("k", "Keep yours, Space S creates the file again"), ("⎋", "Decide later")]) } else {
                 draw_ask(mut v, look, "ask", text, "$name changed on disk   +${d.added} −${d.removed}", [
                     ("d", "Show the differences")
                     ("m", "Merge both, conflicts are marked")
                     ("o", "Take the version of the disk, undo brings yours back")
                     ("k", "Keep yours, Space S writes over the other")
-                    ("ESC", "Decide later")
+                    ("⎋", "Decide later")
                 ])
             }
             .Diff => draw_diff(mut v, "ask", text, d)
@@ -415,24 +410,36 @@ pub fn draw_pane(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.edi
     }
 }
 
+priv fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.editor.State, w: f32, h: f32) {
+    let p = s.pages[0]
+    let box = tang.editor.page_box(0, p.purpose, w, h)
+    draw_vim(mut v, "vim-names", p.vim, s.faces, box, s.pages.len() == 1 && !p.asks && !s.quits)
+    if p.asks { draw_ask(mut v, look, "ask-names", box, "Discard the changes?", [("↵", "Discard them and close"), ("⎋", "Go on")]) }
+}
+
 /// The dialogs above everything.
 pub fn draw_pages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.editor.State, w: f32, h: f32, id: str) {
     if s.pages.is_empty() && !s.quits { return }
+    // The names are in their dialog, which has made the rest dark already.
+    let has_names = s.pages.len() > 0 && s.pages[0].purpose is .Names
+    if has_names { tang.paint.above(mut v, "names$id") { mut v => draw_names(mut v, look, s, w, h) } }
+    if has_names && s.pages.len() == 1 && !s.quits { return }
     tang.paint.shaded(mut v, look, "pages$id") { mut v =>
         for i in 0..s.pages.len() {
             let p = s.pages[i]
+            if p.purpose is .Names { continue }
             let box = tang.editor.page_box(i, p.purpose, w, h)
             let is_top = i + 1 == s.pages.len()
             tang.paint.cut(mut v, "page$i", box) { mut v =>
                 let all = ui.Rect.new(0.0, 0.0, box.w, box.h)
-                let text = tang.editor.page_text(all)
+                let text = tang.editor.page_text(all, p.purpose)
                 tang.paint.fill(mut v, look, all, tang.paint.BG, 8.0)
                 tang.paint.frame(mut v, look, all, tang.paint.RIM, 1.0)
-                tang.paint.write(mut v, look, p.title, ui.Rect.new(16.0, 12.0, box.w - 32.0, 22.0), 0xFFFFFF, ui.Font { size_pt: 16.0 })
+                tang.paint.write(mut v, look, p.title, ui.Rect.new(16.0, 12.0, box.w - 32.0, 22.0), 0xFFFFFF, tang.paint.TITLE)
                 tang.paint.write(mut v, look, p.note, ui.Rect.new(box.w * 0.5, 14.0, box.w * 0.5 - 16.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 13.0, align: .Right })
                 tang.paint.write(mut v, look, if p.vim.mode == .Insert && !p.vim.is_one_line { "F3  normal mode, there Enter ${p.hint}    ESC  ${if p.vim.was_normal { "normal mode" } else { "closes" }}" } else { "Enter  ${p.hint}    ESC  closes" }, ui.Rect.new(16.0, box.h - 29.0, box.w - 32.0, 18.0), tang.paint.DIM)
                 draw_vim(mut v, "vim", p.vim, s.faces, text, is_top && !p.asks && !s.quits)
-                if p.asks { draw_ask(mut v, look, "ask", text, "Discard the text?", [("Enter", "Discard it and close"), ("ESC", "Go on")]) }
+                if p.asks { draw_ask(mut v, look, "ask", text, "Discard the text?", [("↵", "Discard it and close"), ("⎋", "Go on")]) }
             }
         }
         if s.quits {
@@ -440,7 +447,7 @@ pub fn draw_pages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ed
             for name in s.unsaved() { if rows.len() < 12 { rows.push(("•", name.clone())) } }
             rows.push(("s", "Save all and quit"))
             rows.push(("q", "Quit without them"))
-            rows.push(("ESC", "Stay"))
+            rows.push(("⎋", "Stay"))
             draw_ask(mut v, look, "quit", ui.Rect.new(w * 0.2, 0.0, w * 0.6, h), "There are unsaved edits", rows)
         }
     }

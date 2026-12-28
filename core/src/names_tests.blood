@@ -1,0 +1,22 @@
+namespace tang.names.tests
+
+test "changed lines are renames, empty ones go to the trash" {
+    let names: Vec<str> = ["a.txt", "b.txt", " c", "d"]
+    assert tang.names.problem(names, "a.txt\n\n c\n e ") == ""
+    assert tang.names.changes(names, "a.txt\n\n c\n e ") == tang.names.Changes { renames: [("d", "e")], trashes: ["b.txt"] }
+    assert tang.names.changes(names, "a.txt\nb.txt\n c\nd").len() == 0
+}
+
+test "names which can not be are found before anything happens" {
+    let names: Vec<str> = ["a", "b"]
+    assert tang.names.problem(names, "b\nb") == "Duplicate filenames: b"
+    assert tang.names.problem(names, "a\nx/y") == "Invalid characters in filename: x/y"
+    assert tang.names.problem(names, "a\n..") == "Invalid characters in filename: .."
+    assert !tang.names.problem(names, "a").is_empty() && !tang.names.problem(names, "a\nb\nc").is_empty()
+}
+
+test "a swap, a chain and another case go over a name in between" {
+    assert tang.names.steps([("a", "b"), ("b", "a")], "1") == [("a", ".tang-1-0"), ("b", ".tang-1-1"), (".tang-1-0", "b"), (".tang-1-1", "a")]
+    assert tang.names.steps([("a", "A"), ("x", "y")], "1") == [("a", ".tang-1-0"), (".tang-1-0", "A"), ("x", "y")]
+    assert tang.names.steps([("a", "b"), ("b", "c")], "1") == [("a", ".tang-1-0"), (".tang-1-0", "b"), ("b", "c")]
+}

@@ -59,6 +59,7 @@ fn App.saved(mut s: App, path: str) {
 fn App.field(s: App) -> Option<(str, Line)> {
     match s.top.dialog {
         .Rename { .. } => .Some(("Rename", s.top.line.clone()))
+        .MarkKind => .Some(("Mark files by extension", s.top.line.clone()))
         .Transfer { .. } => .Some(("Path", s.top.line.clone()))
         .Pick { .. } => .Some((s.top.title.clone(), s.top.line.clone()))
         .Filter { is_name } => .Some((filter_title(is_name), s.top.line.clone()))
@@ -93,6 +94,7 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
         if ev.kind is .KeyUp { .. } { return false }
         let asks = s.apps.editor.page_input(ev, s.w, s.h)
         s.do_asks(asks)
+        if s.top.dialog is .Names { .. } { if s.page_on_top() { s.follow_names() } else { s.close() } }
         return true
     }
     if ev.kind is .Key { key: .F { n: 3 }, .. } && s.leader is .Off && s.field() is .Some((title, line)) {

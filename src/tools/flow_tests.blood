@@ -1,0 +1,88 @@
+namespace tang.tools.tests
+
+priv fn sh(dir: str, args: Vec<str>) needs { std.sys.Process } { let _ = tang.tools.work(.Run { id: 0, dir: dir.clone(), args: { let all: Vec<str> = ["git"]; all.append_move(args.clone()); all } }) }
+
+/// Does what the app asks of git until nothing is left.
+priv fn settle(mut s: tang.app.App) needs { std.sys.Process } {
+    loop {
+        let now = std.mem.replace(mut s.wishes, [])
+        if now.is_empty() { return }
+        for w in now { if w is .Tool { job } { s.flow_done(tang.tools.work(job)) } }
+    }
+}
+
+/// Pressed and let go, else the same key again is only a held one.
+priv fn key(mut s: tang.app.App, text: str) {
+    s.input(ui.InputEvent { kind: .KeyUp { key: .Char { ch: text.byte(0).to_u32() } }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+    s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+}
+
+/// Only with a repository on the disk as the server.
+test "space c commits all, pushes it and pulls" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("tang-git-") { dir =>
+            for d in ["server", "a"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+            sh("$dir/server", ["init", "-q", "--bare", "-b", "main"])
+            sh("$dir/a", ["init", "-q", "-b", "main"])
+            for (k, v) in [("user.name", "T"), ("user.email", "t@example.org"), ("commit.gpgsign", "false"), ("push.autoSetupRemote", "true"), ("core.hooksPath", "/dev/null")] { sh("$dir/a", ["config", k.clone(), v.clone()]) }
+            sh("$dir/a", ["remote", "add", "origin", "$dir/server"])
+            std.sys.Fs.write("$dir/a/x.txt", std.bytes.of_str("one"))?
+            let s = tang.app.App.new("/home", "$dir/a", "")
+            s.wishes.clear()
+            s.ask_git()
+            settle(mut s)
+            assert s.top.dialog == tang.app.Dialog.Git { dir: "$dir/a", status: ["?? x.txt"] }
+            key(mut s, "c")
+            settle(mut s)
+            assert s.flows.is_empty() && s.task is .None && s.apps.processes.rows.len() == 3
+            for r in s.apps.processes.rows { assert r.code == .Some(0) }
+            if tang.tools.work(.Run { id: 1, dir: "$dir/server", args: ["git", "log", "--format=%s"] }) is .Ran { out, .. } { assert out.trim() == "Update from tang" } else { assert false }
+            // Nothing is left, so the commit fails and nothing is pushed.
+            s.ask_git()
+            settle(mut s)
+            assert s.top.dialog == tang.app.Dialog.Git { dir: "$dir/a", status: ["clean"] }
+            key(mut s, "c")
+            settle(mut s)
+            assert s.notes[0].is_error && s.apps.processes.rows[0].args[0] == "commit"
+            s.ask_git()
+            settle(mut s)
+            key(mut s, "l")
+            settle(mut s)
+            assert s.apps.processes.rows[0].args == ["pull"] && s.apps.processes.rows[0].code == .Some(0)
+        }?
+    }
+}
+
+test "outside of a repository there is only an error" {
+    let s = tang.app.App.new("/home", "/tmp", "")
+    s.flow_done(.Status { dir: "/tmp", lines: [], error: "fatal: not a git repository" })
+    assert s.top.dialog is .Nothing && s.notes[0].is_error
+}
+
+test "a file is packed, and the new one is selected" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("tang-tools-") { dir =>
+            std.sys.Fs.write("$dir/a.txt", std.bytes.of_str("one"))?
+            let s = tang.app.App.new("/home", dir, "")
+            s.apps.files.all[s.shown(0)].files.fill([tang.files.Entry { name: "a.txt", kind: .Text }])
+            s.wishes.clear()
+            key(mut s, "z")
+            key(mut s, "x")
+            assert s.top.dialog is .Nothing && s.flows.len() == 1
+            settle(mut s)
+            assert s.flows.is_empty() && s.apps.files.all[s.shown(0)].files.want == "a.zip"
+            assert std.sys.Fs.read("$dir/a.zip")?.len() > 20
+            // The next one gets another name.
+            s.apps.files.all[s.shown(0)].files.fill([tang.files.Entry { name: "a.txt", kind: .Text }, tang.files.Entry { name: "a.zip" }])
+            s.apps.files.all[s.shown(0)].files.at = 0
+            key(mut s, "z")
+            key(mut s, "x")
+            settle(mut s)
+            assert s.apps.files.all[s.shown(0)].files.want == "a 2.zip"
+            key(mut s, "z")
+            key(mut s, "h")
+            for w in std.mem.replace(mut s.wishes, []) { if w is .Tool { job } { s.flow_done(tang.tools.work(job)) } }
+            assert s.wishes == [tang.app.Wish.Copy { text: "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed" }]
+        }?
+    }
+}

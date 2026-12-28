@@ -125,7 +125,6 @@ pub struct State {
     pub wishes: Vec<Wish> = []
     pub asks: Vec<tang.frame.Ask> = []
     pub metrics: Option<ui.terminal.CellMetrics> = .None
-    pub cell_w: f32 = 8.4
     pub now: u64 = 0
     /// On the wall, so that ids of another day are others.
     pub stamp: u64 = 0
@@ -661,6 +660,7 @@ pub fn State.take(mut s: State, done: tang.agents.work.Done) -> bool {
             }
         }
         .Reverted { dir, error } => {
+            s.asks.push(.Ended { key: "revert $dir", error: error.clone() })
             s.asks.push(if error.is_empty() { tang.frame.say("The change is taken back") } else { tang.frame.fail(error) })
             s.look_again(dir)
         }
@@ -945,4 +945,4 @@ pub fn State.rest(s: State) -> u64 {
 }
 
 /// Paints have to come before all children. `id` is unique for the pane.
-pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) { draw_all(mut v, look, s, area, has_keys, id) }
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, area: ui.Rect, has_keys: bool, id: str) { draw_all(mut v, look, s, code, area, has_keys, id) }

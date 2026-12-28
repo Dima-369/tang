@@ -50,21 +50,23 @@ fn is_window_key(key: ui.KeyIn, mods: ui.Mods) -> bool { !(find_key(WINDOW, key,
 
 @derive(Copy, Eq)
 enum AfterSpace {
-    Agents, Chess, Mail, Clipboard, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, FindFile, FindText, Missing
+    Agents, Chess, Mail, Clipboard, Processes, Git, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, FindFile, FindText, Missing
 }
 
 /// They switch the app.
-const APPS: [tang.keys.Key<AfterSpace>; 5] = [
+const APPS: [tang.keys.Key<AfterSpace>; 6] = [
     tang.keys.Key { on: "␣ a", text: "Switch to Agents App, terminals of projects with their uncommitted changes", does: .Agents },
     tang.keys.Key { on: "␣ k", text: "Switch to Chess App", does: .Chess },
     tang.keys.Key { on: "␣ t e", text: "Switch to Email App", does: .Mail },
     tang.keys.Key { on: "␣ t l", text: "Switch to Browser App", does: .Browser },
     tang.keys.Key { on: "␣ t n", text: "Edit the clipboard in a vim dialog", does: .Clipboard },
+    tang.keys.Key { on: "␣ t o", text: "Switch to Process List, what runs in the background", does: .Processes },
 ]
 
-const LEADER: [tang.keys.Key<AfterSpace>; 29] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 28] = [
     tang.keys.Key { on: "␣ -", text: "Open audio player dialog", does: .Sound },
     tang.keys.Key { on: "␣ b", text: "Scroll to bottom", does: .Bottom },
+    tang.keys.Key { on: "␣ c", text: "Git operations: commit and push, pull or push", does: .Git },
     tang.keys.Key { on: "␣ d", text: "Scroll to top", does: .Top },
     tang.keys.Key { on: "␣ e", text: "Close current app and switch to previous", does: .Last },
     tang.keys.Key { on: "␣ h r", text: "Restart this app with the new code, compiled first", does: .Restart },
@@ -81,7 +83,6 @@ const LEADER: [tang.keys.Key<AfterSpace>; 29] = [
     tang.keys.Key { on: "␣ y", text: "", does: .Missing },
     tang.keys.Key { on: "␣ p", text: "", does: .Missing },
     tang.keys.Key { on: "␣ f", text: "", does: .Missing },
-    tang.keys.Key { on: "␣ c", text: "", does: .Missing },
     tang.keys.Key { on: "␣ r", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t c", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t k", text: "", does: .Missing },
@@ -91,7 +92,6 @@ const LEADER: [tang.keys.Key<AfterSpace>; 29] = [
     tang.keys.Key { on: "␣ t v", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t .", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t w", text: "", does: .Missing },
-    tang.keys.Key { on: "␣ t o", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t m", text: "", does: .Missing },
 ]
 
@@ -113,6 +113,8 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         .Agents => s.switch_to(.Agents)
         .Chess => s.switch_to(.Chess)
         .Mail => if s.program() == .Mail { s.apps.mail.to_new() } else { s.switch_to(.Mail) }
+        .Git => s.ask_git()
+        .Processes => s.switch_to(.Processes)
         .Clipboard => s.apps.editor.open_copy("")
         .Restart => if s.is_building { s.say("The restart is already being built", true) } else if s.root.is_empty() { s.say("Start it with dekit in its repository to restart it here", true) } else { s.open(.Restart) }
         .Settings => { let path = tang.settings.path(s.home); s.do_ask(.Edit { path }) }

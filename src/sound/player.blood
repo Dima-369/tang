@@ -31,6 +31,40 @@ pub fn App.forget_track(mut s: App) {
 }
 
 /// The keys of Space -, as in Kotlin Explorer.
+/// The keys in three columns.
+pub fn App.sound_keys(s: App) -> Vec<Vec<(str, str)>> {
+    let p = s.sound
+    [
+        [
+            ("␣", if p.state == .Playing { "Pause" } else { "Play" })
+            ("o", "Pick track in its directory")
+            ("r", "Play random track at random time")
+            ("x", "Stop playback")
+            ("q", "Stop playback and close")
+            ("z", "Show the directory of the track")
+        ]
+        [
+            ("a", if p.is_random { "Disable random track playing" } else { "Play random tracks non-stop" })
+            ("v", if p.is_quiet { "Change to normal volume" } else { "Change to quiet volume" })
+            ("l", if p.loops { "Disable track looping" } else { "Enable track looping" })
+        ]
+        [
+            ("-", "Seek to random time")
+            ("0", "Seek to start")
+            ("9", "Seek to end")
+            ("n", "Seek forward")
+            ("h", "Seek backward")
+            ("c", "Seek forward more")
+            ("t", "Seek backward more")
+        ]
+    ]
+}
+fn App.sound_help(s: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for column in s.sound_keys() { out.append_move(column.clone()) }
+    out
+}
+
 fn App.sound_key(mut s: App, key: str) {
     let has_track = !s.sound.path.is_empty()
     match key {
@@ -77,7 +111,7 @@ pub fn App.sound_box(s: App) -> (ui.Rect, ui.Rect) {
         let by = std.f32.min((w - 40.0) / s.sound.cover_w, s.h / 2.5 / s.sound.cover_h)
         (s.sound.cover_w * by, s.sound.cover_h * by)
     } else { (150.0f32, 150.0f32) }
-    let h = 208.0 + (if s.sound.path.is_empty() { 0.0 } else { 122.0 + pic_h + (if s.sound.cover_w > 0.0 { 0.0 } else { 62.0 }) })
+    let h = 221.0 + (if s.sound.path.is_empty() { 0.0 } else { 122.0 + pic_h + (if s.sound.cover_w > 0.0 { 0.0 } else { 62.0 }) })
     let box = ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.0, 6.0), w, h)
     (box, ui.Rect.new(box.x + (w - pic_w) / 2.0, box.y + (if s.sound.cover_w > 0.0 { 96.0 } else { 118.0 }), pic_w, pic_h))
 }

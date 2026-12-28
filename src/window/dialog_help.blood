@@ -1,0 +1,134 @@
+/// What is in a small box, the keys of each dialog and how its text is copied, like in Kotlin Explorer: `?` or a click on the
+/// question mark in the corner opens the keys, `j` copies a message.
+namespace tang.app
+
+/// The height of a row with a key.
+pub const KEY_ROW: f32 = 25.0
+const LIST_ROW: f32 = 21.0
+pub const LINES_ROW: f32 = 19.0
+/// More rows of a list are not shown.
+const LISTED: u64 = 12
+
+/// The apps for a picture and their keys.
+const EDITORS: [(str, str); 3] = [("a", "Affinity"), ("p", "Pixelmator Pro"), ("g", "GIMP")]
+
+pub struct Box {
+    pub title: str
+    pub sub: str = ""
+    /// Between the title and the rows.
+    pub lines: Vec<str> = []
+    /// A key and its text, or only a text in a list.
+    pub rows: Vec<(str, str)> = []
+    pub button: str = ""
+}
+
+fn git_rows() -> Vec<(str, str)> { [("c", "Commit and push"), ("l", "Pull"), ("p", "Push")] }
+
+fn message(title: str, sub: str, lines: Vec<str>, button: str) -> Box { Box { title: title.clone(), sub: sub.clone(), rows: [("", l.clone()) for l in lines], button: button.clone() } }
+
+/// The small box of the open dialog. None when it has another form.
+pub fn App.message_box(s: App) -> Option<Box> {
+    match s.top.dialog {
+        .Trash { paths } => .Some(if paths.len() == 1 { message("Trash?", s.short(paths[0]), [], "Trash") } else { message("Trash?", "${paths.len()} marked paths", [tang.files.last(p) for p in paths], "Trash") })
+        .Overwrite { names, is_copy, .. } => .Some(message("Confirm overriding ${if is_copy { "copy" } else { "move" }}", "The following ${if names.len() == 1 { "file already exists" } else { "${names.len()} files already exist" }} and will go to the trash:", names, "Overwrite"))
+        .Restart => .Some(message("Restart the app?", "The code is compiled first, with an error the app stays open. The agents run on.", [], "Build and restart"))
+        .Kill { name, is_thread, .. } => .Some(message(if is_thread { "Kill thread?" } else { "Kill process?" }, start_of(name), [], "Kill"))
+        .Failed { lines } => .Some(message("Not restarted, the code does not compile", "", lines, ""))
+        .Copy { choices } => .Some(Box { title: "Copy", rows: [(c.key.clone(), if c.value.is_empty() { c.label.clone() } else { "${c.label}:  ${start_of(c.value)}" }) for c in choices] })
+        .Git { dir, status } => .Some(Box { title: "git: ${s.short(dir)}", lines: status.clone(), rows: git_rows() })
+        .Menu => { let f = s.apps.files.all[s.shown(s.active)].files; .Some(Box { title: if f.path().is_empty() { s.short(f.dir) } else { s.short(f.path()) }, rows: f.menu_rows() }) }
+        .OpenWith { .. } => .Some(Box { title: "Open in image editor", rows: [(k.clone(), n.clone()) for (k, n) in EDITORS] })
+        .MarkKind => .Some(message("Mark files by extension", tang.paint.with_cursor(s.top.line), [], "Mark"))
+        .Changes { renames, trashes, .. } => {
+            let lines: Vec<str> = ["Trash:  \"$n\"" for n in trashes]
+            for (a, b) in renames { lines.push("Rename:  \"$a\"  →  \"$b\"") }
+            .Some(message(if lines.len() == 1 { "Confirm 1 file change" } else { "Confirm ${lines.len()} file changes" }, "The following changes will be applied:", lines, "Apply"))
+        }
+        .MiniHelp { title, rows } => .Some(Box { title: title.clone(), rows: rows.clone() })
+        .Rename { .. } => .Some(message("Rename", tang.paint.with_cursor(s.top.line), [], "Rename"))
+        .Filter { is_name } => .Some(message(filter_title(is_name), tang.paint.with_cursor(s.top.line), [], "Filter"))
+        _ => .None
+    }
+}
+
+/// A list has none, but the rows of a menu can have titles between them.
+pub fn Box.has_keys(b: Box) -> bool { for (key, _) in b.rows { if !key.is_empty() { return true } }; false }
+pub fn Box.row_h(b: Box) -> f32 { if b.has_keys() { KEY_ROW } else { LIST_ROW } }
+/// The rows which are seen, all of those with a key.
+pub fn Box.shown(b: Box) -> u64 { if b.row_h() == KEY_ROW { b.rows.len() } else { std.num.min(b.rows.len(), LISTED) } }
+/// Where the rows begin below the top of the box.
+pub fn Box.top(b: Box) -> f32 { (if b.sub.is_empty() { 37.0 } else { 58.0 }) + (if b.lines.is_empty() { 0.0 } else { b.lines.len().to_f32() * LINES_ROW + 10.0 }) }
+pub fn Box.h(b: Box) -> f32 { b.top() + b.shown().to_f32() * b.row_h() + (if b.button.is_empty() { 12.0 } else { 40.0 }) }
+
+/// All of it as a text, also what is not shown.
+fn Box.text(b: Box) -> str {
+    let out: Vec<str> = [b.title.clone()]
+    if !b.sub.is_empty() { out.push(b.sub.clone()) }
+    if b.rows.is_empty() { return std.text.join(out, "\n\n") }
+    out.push(std.text.join([text.clone() for (_, text) in b.rows], "\n"))
+    std.text.join(out, "\n\n")
+}
+
+/// It only says or asks something, so letters are free for `j`.
+fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .Overwrite { .. } || l.dialog is .Restart || l.dialog is .Changes { .. } || l.dialog is .Kill { .. } || l.dialog is .Failed { .. } }
+
+/// What is typed goes into a field, so `?` and `j` are letters there and only the mouse opens the keys. Each dialog is named
+/// here, so that a new one can not be forgotten.
+fn Layer.has_field(l: Layer) -> bool {
+    match l.dialog {
+        .Rename { .. } | .MarkKind | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Help | .Keys(_) => true
+        .Nothing | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Kill { .. } | .Failed { .. } | .Copy(_) | .Git { .. } | .Menu | .Sound | .Spotify | .MiniHelp { .. } => false
+    }
+}
+
+pub fn message_keys(is_question: bool) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("j", "Copy title and text")]
+    if is_question { out.push(("↵", "Confirm dialog")) }
+    out.push(("⎋", "Dismiss dialog"))
+    out
+}
+
+/// The keys of the open dialog. None when it is a help itself.
+pub fn App.dialog_keys(s: App) -> Option<Dialog> {
+    let l = s.top
+    let (title, rows): (str, Vec<(str, str)>) = match l.dialog {
+        .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .Kill { .. } => ("Confirmation Dialog", message_keys(true))
+        .Failed { .. } => ("Message Dialog", message_keys(false))
+        .Copy { choices } => ("Copy Dialog", [(c.key.clone(), c.label.clone()) for c in choices])
+        .Git { .. } => ("Git operations", git_rows())
+        .Menu => ("File Explorer Transient", s.apps.files.all[s.shown(s.active)].files.menu_rows())
+        .OpenWith { .. } => ("Open in image editor", [(k.clone(), n.clone()) for (k, n) in EDITORS])
+        .Names { .. } => ("Names of a directory", [("↵", "Ask for the changes and apply them"), ("?", "All keys of the text")])
+        .Sound => ("Audio Player Dialog", s.sound_help())
+        .Spotify => ("Spotify Dialog", spotify_help())
+        .Rename { .. } | .MarkKind | .Filter { .. } => ("Text Dialog", [("↵", "Confirm dialog")])
+        .Jump => ("Find File Dialog", [("⇥", "Go into the directory"), ("↵", "Show the file"), ("⌘ e", "Copy the path")])
+        .Transfer { .. } => ("Path Dialog", [("↵", "Move or copy there"), ("⇥", "Switch between the field and the list"), ("⌘ d", "Pick directory from history")])
+        .Pick { .. } => ("Picker Dialog", l.pick_keys())
+        .Play => ("Spotify Search", [("↵", "Play the selected one or search"), ("⌘ ↵", "Accept with query"), ("⌘ d", "Remove from history")])
+        .Nothing | .Help | .Keys(_) | .MiniHelp { .. } => return .None
+    }
+    let all = rows.clone()
+    if l.has_side() && !(l.dialog is .Names { .. }) {
+        for (key, text) in [("↑", "Select above"), ("↓", "Select below"), ("⌃ c", "Scroll the preview up"), ("⌃ t", "Scroll the preview down"), ("⌃ v", "Scroll the preview up more"), ("⌃ m", "Scroll the preview down more")] {
+            // Some have another meaning in a search.
+            if ![k.clone() for (k, _) in all].contains(key) { all.push((key.clone(), text.clone())) }
+        }
+    }
+    if l.has_field() && !(l.dialog is .Names { .. }) { all.push(("⌘ v", "Paste into the field")); all.push(("F3", "Open vim text input dialog on the field")) }
+    if ![k.clone() for (k, _) in all].contains("⎋") { all.push(("⎋", "Dismiss dialog")) }
+    .Some(.MiniHelp { title: title.clone(), rows: all })
+}
+
+/// The question mark in the corner of a box.
+pub fn help_place(box: ui.Rect) -> ui.Rect { ui.Rect.new(box.x + box.w - 23.0, box.y + box.h - 23.0, 18.0, 18.0) }
+
+/// True when the key was for the help or for copying.
+fn App.dialog_extra(mut s: App, ch: str) -> bool {
+    if s.top.has_field() { return false }
+    if ch == "?" { if s.dialog_keys() is .Some(help) { s.open(move help); return true } }
+    if ch == "j" && s.top.is_message() {
+        if s.message_box() is .Some(b) { s.wishes.push(.Copy { text: b.text() }); s.say("Copied"); return true }
+    }
+    false
+}

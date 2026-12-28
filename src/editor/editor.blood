@@ -2,6 +2,8 @@
 /// of the file explorer, `docs` has it only once. One with edits stays in `docs` until it is saved or thrown away.
 namespace tang.editor
 
+pub const SMALL: f32 = 14.0
+
 const LOOK_NS: u64 = 1_000_000_000
 const COLORS_NS: u64 = 300_000_000
 const NEVER: u64 = 0xFFFF_FFFF_FFFF_FFFF
@@ -58,6 +60,8 @@ pub enum Purpose {
     Clipboard
     /// Into the field with the cursor, see `tang.app.App.typed`.
     Field
+    /// The names of a directory, in the dialog of `src/window/names.blood`.
+    Names
     App { program: tang.app.Program, tag: str }
     /// Only to read.
     Shown
@@ -85,6 +89,8 @@ pub struct State {
     pub in_guide: bool = false
     pub pages: Vec<Page> = []
     pub faces: tang.editor.vim.Faces
+    /// For code and outputs in the other apps, at `SMALL`.
+    pub small: tang.editor.face.Face
     /// Asks what to do with the edits before the program ends.
     pub quits: bool = false
     leaves: bool = false
@@ -103,7 +109,7 @@ pub struct State {
 }
 
 pub fn State.new(_home: str) -> State {
-    State { faces: tang.editor.vim.Faces { text: tang.editor.face.Face.fixed(0, 8.0), mono: tang.editor.face.Face.fixed(tang.paint.MONO, 9.6) } }
+    State { small: tang.editor.face.Face.fixed(0, 7.0), faces: tang.editor.vim.Faces { text: tang.editor.face.Face.fixed(0, 8.0), mono: tang.editor.face.Face.fixed(tang.paint.MONO, 9.6) } }
 }
 
 /// How many spaces a tab is wide. True when that is new.
@@ -459,8 +465,8 @@ priv fn State.loaded(mut s: State, path: str, move file: tang.editor.disk.Loaded
         if from is .Some((top, hidden)) {
             s.docs[i].vim.set_area(s.faces, s.docs[i].box)
             s.docs[i].vim.cursor = std.num.min(at, s.docs[i].vim.text.len())
-            // A preview which nobody has scrolled goes on where the cursor was.
-            if (top == 0 && hidden == 0.0 && at > 0 && !s.docs[i].vim.sees_from_top(s.faces)) || s.docs[i].box.h < 60.0 { s.docs[i].vim.show(s.faces, at) } else { s.docs[i].vim.look_from(s.faces, top, hidden) }
+            // The text stays where the preview had it, nothing jumps.
+            if s.docs[i].box.h < 60.0 { s.docs[i].vim.show(s.faces, at) } else { s.docs[i].vim.look_from(s.faces, top, hidden) }
         } else { s.docs[i].vim.show(s.faces, at) }
     }
     s.docs[i].takes_disk = false
@@ -533,14 +539,41 @@ pub fn State.open_shown(mut s: State, title: str, note: str, text: str, at: u64)
     s.pages.push(Page { title: title.clone(), note: note.clone(), hint: "closes", vim: move vim, purpose: .Shown })
 }
 
+/// A line can not come or go, each one is a file.
+pub fn State.open_names(mut s: State, text: str, at: u64) {
+    let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
+    vim.types_enter = false
+    vim.keeps_lines = true
+    vim.cursor = at
+    s.pages.push(Page { title: "The names of a directory", hint: "asks for the changes", vim: move vim, purpose: .Names })
+}
+
+/// Of the page on top, and the line of its cursor.
+pub fn State.names_text(s: State) -> Option<(str, u64)> {
+    if s.pages.is_empty() { return .None }
+    let p = s.pages[s.pages.len() - 1]
+    if !(p.purpose is .Names) { return .None }
+    .Some((p.vim.text.text(0, p.vim.text.len()), p.vim.text.text(0, p.vim.cursor).split("\n").len() - 1))
+}
+
+pub fn State.drop_page(mut s: State) { let _ = try s.pages.pop() }
+
+/// Where they are written: the left half of a dialog with a preview.
+pub fn names_box(w: f32, h: f32) -> ui.Rect {
+    let wide = std.f32.max(w - 60.0, 100.0)
+    ui.Rect.new(42.0, 30.0 + 60.0, (wide - 36.0) / 2.0, std.f32.max(std.f32.max(h - 60.0, 100.0) - 60.0 - 40.0, 1.0))
+}
+
 /// Each one is smaller than the one below.
 pub fn page_box(i: u64, purpose: Purpose, w: f32, h: f32) -> ui.Rect {
+    if purpose is .Names { return names_box(w, h) }
     let wide = std.f32.min(std.f32.max(w * 0.6, 800.0), w - 24.0) * (1.0 - 0.04 * i.to_f32())
     let high = if purpose is .Field || purpose is .Panel { .. } { 170.0 } else { h * 0.7 * (1.0 - 0.04 * i.to_f32()) }
     ui.Rect.new((w - wide) / 2.0, (h - high) / 2.0, wide, high)
 }
 
-pub fn page_text(box: ui.Rect) -> ui.Rect { ui.Rect.new(box.x + 12.0, box.y + 44.0, box.w - 24.0, std.f32.max(box.h - 84.0, 1.0)) }
+/// The names have the whole box, what is around them belongs to their dialog.
+pub fn page_text(box: ui.Rect, purpose: Purpose) -> ui.Rect { if purpose is .Names { box } else { ui.Rect.new(box.x + 12.0, box.y + 44.0, box.w - 24.0, std.f32.max(box.h - 84.0, 1.0)) } }
 
 pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<tang.frame.Ask> {
     if s.quits { return s.quit_input(ev) }
@@ -550,10 +583,15 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
         if ev.kind is .Key { key: .Escape, .. } { s.pages[i].asks = false } else if ev.kind is .Key { key: .Enter, repeat: false } { let _ = try s.pages.pop() }
         return []
     }
-    if ev.kind is .Down { .. } && !tang.app.inside(page_box(i, s.pages[i].purpose, w, h), ev.x, ev.y) { s.leave_page(); return [] }
+    if ev.kind is .Down { .. } && !tang.app.inside(page_box(i, s.pages[i].purpose, w, h), ev.x, ev.y) {
+        // The preview beside the names is a part of their dialog.
+        let all = ui.Rect.new(30.0, 30.0, w - 60.0, h - 60.0)
+        if !(s.pages[i].purpose is .Names) || !tang.app.inside(all, ev.x, ev.y) { s.leave_page() } else if tang.app.inside(tang.app.help_place(all), ev.x, ev.y) { return [.TextHelp] }
+        return []
+    }
     // The Enter which opened it is still held.
     if ev.kind is .Key { key: .Enter, repeat: true } && s.pages[i].vim.mode == .Normal { return [] }
-    s.pages[i].vim.set_area(s.faces, page_text(page_box(i, s.pages[i].purpose, w, h)))
+    s.pages[i].vim.set_area(s.faces, page_text(page_box(i, s.pages[i].purpose, w, h), s.pages[i].purpose))
     s.pages[i].vim.input(s.faces, ev)
     let asks: Vec<tang.frame.Ask> = []
     let left: Vec<tang.editor.vim.Want> = []
@@ -567,11 +605,12 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
             .Enter => {
                 let text = s.pages[i].vim.text.text(0, s.pages[i].vim.text.len())
                 let at = s.pages[i].vim.cursor
+                if s.pages[i].purpose is .Names { asks.push(.Named { text }); return asks }
                 let .Ok(page) = try s.pages.pop() else { return asks }
                 match page.purpose {
                     .Clipboard => { asks.push(.Copy { text }); asks.push(tang.frame.say("Copied")) }
                     .Field => asks.push(.Typed { text, at })
-                    .Shown => {}
+                    .Shown | .Names => {}
                     .Panel { path } => {
                         let line = tang.app.Line { text, at }
                         if path.is_empty() { if i > 0 { s.pages[i - 1].vim.put_field(s.faces, line) } } else if s.find(path) is .Some(k) { s.docs[k].vim.put_field(s.faces, line) }
@@ -599,7 +638,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
 /// Asks first when a text would be lost.
 priv fn State.leave_page(mut s: State) {
     let i = s.pages.len() - 1
-    let is_kept = s.pages[i].purpose is .App { .. } || s.pages[i].purpose is .Clipboard
+    let is_kept = s.pages[i].purpose is .App { .. } || s.pages[i].purpose is .Clipboard || s.pages[i].purpose is .Names
     if is_kept && s.pages[i].vim.rev != 0 { s.pages[i].asks = true } else { let _ = try s.pages.pop() }
 }
 
@@ -653,7 +692,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
         }
     }
     for i in 0..s.pages.len() {
-        s.pages[i].vim.set_area(s.faces, page_text(page_box(i, s.pages[i].purpose, w, h)))
+        s.pages[i].vim.set_area(s.faces, page_text(page_box(i, s.pages[i].purpose, w, h), s.pages[i].purpose))
         any = s.pages[i].vim.tick(s.faces, dt) || any
     }
     if now - s.looked_at > LOOK_NS {

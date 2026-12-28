@@ -96,6 +96,8 @@ pub struct Vim {
     pub has_colors: bool = false
     /// Newlines become spaces, and Enter is not typed.
     pub is_one_line: bool = false
+    /// Lines can be changed and emptied, but none can come or go.
+    pub keeps_lines: bool = false
     /// What a search in the files has found here.
     pub marks: Vec<Hit> = []
     /// Enter while typing is a newline.
@@ -281,6 +283,18 @@ pub fn Vim.set_colors(mut v: Vim, move spans: Vec<Span>, known: u64) {
 fn Vim.change(mut v: Vim, from: u64, to: u64, text: [u8]) {
     if v.is_fixed { return }
     if from == to && text.len == 0 { return }
+    if v.keeps_lines {
+        // The ends of the lines stay, also when several of them are deleted at once.
+        let kept: Vec<u8> = []
+        for i in 0..text.len { if text[i] != '\n' { kept.push(text[i]) } }
+        for c in v.text.slice(from, to) { if c == '\n' { kept.push('\n') } }
+        if !(from == to && kept.is_empty()) { v.put_change(from, to, kept) }
+        return
+    }
+    v.put_change(from, to, text)
+}
+
+priv fn Vim.put_change(mut v: Vim, from: u64, to: u64, text: [u8]) {
     let change = Change { at: from, removed: v.text.slice(from, to), added: text.len }
     v.put(from, to, text)
     if v.undo.len() > 0 { let i = v.undo.len() - 1; v.undo[i].changes.push(move change) }
@@ -461,12 +475,6 @@ pub fn Vim.look_from(mut v: Vim, faces: Faces, top: u64, hidden: f32) {
     let (rows, first) = v.seen(faces)
     let is_cut = first < 0.0 && rows.len() > 1
     v.cursor = if is_cut { rows[1].from } else { rows[0].from }
-}
-
-/// Whether it would be there with the start of the text at the top.
-pub fn Vim.sees_from_top(v: Vim, faces: Faces) -> bool {
-    let n = tang.editor.rows.near(v.text, v.face(faces), v.w(), 0, 0, (v.area.h / ROW).to_u64())
-    v.cursor < n.rows[n.rows.len() - 1].from
 }
 
 /// The row of the cursor is on the screen, as a whole.
@@ -759,7 +767,7 @@ fn Vim.type_in(mut v: Vim, text: str) {
 }
 
 priv fn Vim.new_line(mut v: Vim) {
-    if v.is_one_line { v.say("Newlines are disallowed", true) } else { v.type_in("\n") }
+    if v.is_one_line || v.keeps_lines { v.say("Newlines are disallowed", true) } else { v.type_in("\n") }
 }
 
 priv fn Vim.key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
@@ -795,7 +803,7 @@ priv fn Vim.insert_key(mut v: Vim, faces: Faces, key: ui.KeyIn) {
         .F { n: 3 } => v.to_normal()
         .Enter => if v.types_enter && !v.is_one_line { v.new_line() } else { v.wants.push(.Enter) }
         .Space => v.type_in(" ")
-        .Tab => v.type_in("\t")
+        .Tab => if !v.keeps_lines { v.type_in("\t") }
         .Backspace => v.delete_left()
         .Delete => v.delete_right()
         .Left => v.go(tang.editor.words.left_of(v.text, v.cursor))
@@ -912,6 +920,7 @@ priv fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
         .LastChange => v.go_to_change(false)
         .NextChange => v.go_to_change(true)
         .Translate => v.open_translate()
+        .Wide => v.wants.push(.Window { key: "⇥" })
         .NextPane => v.wants.push(.Window { key: "w" })
         .OtherPane => v.wants.push(.Window { key: "W" })
         .Spotify => v.wants.push(.Window { key: "-" })

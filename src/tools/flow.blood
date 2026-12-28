@@ -1,0 +1,131 @@
+/// Programs which are started for the user, one after the other: they are in the process list, say when they are done, and
+/// then the app goes on with their result. The state is here and pure, `src/tools/run.blood` runs them.
+namespace tang.app
+
+const MESSAGE: str = "Update from tang"
+/// So many lines of the status are shown.
+const STATUS_LINES: u64 = 10
+
+/// What happens when all went well.
+@derive(Eq)
+pub enum After {
+    Nothing
+    /// The changes of the project are other ones.
+    Look
+    /// This file is new or changed, so it is selected.
+    Select { path: str }
+    /// The first word of the output goes to the clipboard.
+    CopyWord
+    /// The output in a dialog.
+    Read
+    /// Asks whether this file is still needed.
+    Trash { path: str }
+}
+
+/// Each step is a program with its arguments. The next one only runs when the one before it went well.
+@derive(Eq)
+pub struct Plan { pub what: str, pub dir: str, pub steps: Vec<Vec<str>>, pub title: str, pub after: After = .Nothing }
+
+pub struct Flow { pub id: u64, plan: Plan, at: u64 = 0 }
+
+fn Flow.key(f: Flow) -> str { "tool ${f.id} ${f.at}" }
+
+pub fn App.start_flow(mut s: App, plan: Plan) {
+    for f in s.flows { if f.plan.what == plan.what { s.say("${plan.what} is still running", true); return } }
+    s.asked += 1
+    s.flows.push(Flow { id: s.asked, plan: plan.clone() })
+    s.flow_step(s.flows.len() - 1)
+}
+
+fn App.flow_step(mut s: App, i: u64) {
+    let f = s.flows[i]
+    let (all, dir, key, id) = (f.plan.steps[f.at].clone(), f.plan.dir.clone(), f.key(), f.id)
+    s.apps.processes.begin(key, all[0], all[1..all.len()].to_vec(), dir)
+    s.flow_task()
+    s.wishes.push(.Tool { job: .Run { id, dir, args: all } })
+}
+
+/// The box at the bottom shows the newest one, but the build comes first.
+fn App.flow_task(mut s: App) {
+    if s.is_building { return }
+    if s.flows.is_empty() { s.task = .None; return }
+    let f = s.flows[s.flows.len() - 1]
+    s.task = .Some(Task { title: "${f.plan.what}...", lines: [s.short(f.plan.dir)], since: s.now })
+}
+
+/// The answer of a program.
+pub fn App.flow_done(mut s: App, done: tang.tools.Done) {
+    match done {
+        .Status { dir, lines, error } => s.show_git(dir, lines, error)
+        .Ran { id, code, out, err } => {
+            let i: u64 = 0
+            while i < s.flows.len() && s.flows[i].id != id { i += 1 }
+            if i == s.flows.len() { return }
+            let key = s.flows[i].key()
+            s.apps.processes.says(key, out)
+            s.apps.processes.end(key, code, err)
+            if code == 0 && s.flows[i].at + 1 < s.flows[i].plan.steps.len() {
+                s.flows[i].at += 1
+                s.flow_step(i)
+                return
+            }
+            let plan = s.flows[i].plan.clone()
+            let _ = s.flows.try_remove(i)
+            s.flow_task()
+            let words = "${out.trim()}\n${err.trim()}".trim().clone()
+            if code == 0 { s.go_on(plan, out, words) } else { s.say(if words.is_empty() { "${plan.what} failed" } else { words }, true) }
+            // Also after a push which failed, the commit before it is there.
+            if plan.after == .Look { s.apps.agents.look_again(plan.dir) }
+        }
+    }
+}
+
+priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str) {
+    match plan.after {
+        .Look => s.say("${plan.title}${if words.is_empty() { "" } else { ": $words" }}")
+        .Nothing => s.say(plan.title)
+        .Select { path } => {
+            s.say(plan.title)
+            let i = s.active
+            // Someone went on meanwhile.
+            if s.apps.files.all[s.shown(i)].files.dir == plan.dir { s.apps.files.all[s.shown(i)].files.want = tang.files.last(path) }
+            s.wishes.push(.ListAll)
+        }
+        .CopyWord => {
+            let word = out.trim().split(" ")[0].clone()
+            s.wishes.push(.Copy { text: word.clone() })
+            s.say("${plan.title}: $word")
+        }
+        .Read => if out.trim().is_empty() { s.say("Nothing found", true) } else { s.apps.editor.open_shown(plan.title, "", out.trim(), 0) }
+        .Trash { path } => { s.say(plan.title); if s.top.dialog is .Nothing { s.open(.Trash { paths: [path.clone()] }) } }
+    }
+}
+
+// Space C: commit and push, pull or push in the directory of the files or the project of the agents, like in Kotlin Explorer.
+
+fn App.ask_git(mut s: App) {
+    let dir = match s.program() { .Files => s.apps.files.all[s.shown(s.active)].files.dir.clone(), .Agents => s.apps.agents.dir(), _ => "" }
+    if dir.is_empty() { s.say("Git operations are in the File Explorer and the Agents App", true) } else { s.wishes.push(.Tool { job: .Status { dir } }) }
+}
+
+priv fn App.show_git(mut s: App, dir: str, lines: Vec<str>, error: str) {
+    if !error.is_empty() { s.say("Not a git repository: ${s.short(dir)}", true); return }
+    // Someone went on meanwhile.
+    if !(s.top.dialog is .Nothing) { return }
+    let shown = lines[0..std.num.min(lines.len(), STATUS_LINES)].to_vec()
+    if lines.is_empty() { shown.push("clean") }
+    if lines.len() > STATUS_LINES { shown.push("and ${lines.len() - STATUS_LINES} more") }
+    s.open(.Git { dir: dir.clone(), status: shown })
+}
+
+fn App.git_key(mut s: App, dir: str, key: str) {
+    let (title, steps): (str, Vec<Vec<str>>) = match key {
+        "c" => ("Pushed all changes for ${s.short(dir)}", [["git", "add", "-A"], ["git", "commit", "-m", MESSAGE], ["git", "push"]])
+        "l" => ("Pull complete", [["git", "pull"]])
+        "p" => ("Push complete", [["git", "push"]])
+        _ => return
+    }
+    s.close()
+    // Two of them at once would wait for the lock of the other one.
+    s.start_flow(Plan { what: "Git in ${s.short(dir)}", dir: dir.clone(), steps, title: title.clone(), after: .Look })
+}

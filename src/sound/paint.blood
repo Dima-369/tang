@@ -10,15 +10,6 @@ fn cover_size(p: tang.shelf.Picture, area: ui.Rect) -> ui.Size {
 
 pub fn cover_key(path: str) -> str { "cover\n$path" }
 
-fn draw_keys(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, w: f32, rows: Vec<(str, str)>) {
-    for k in 0..rows.len() {
-        let (key, text) = rows[k]
-        let at = y + k.to_f32() * 24.0
-        write(mut v, look, key, ui.Rect.new(x, at, 18.0, 18.0), AMBER, ui.Font { size_pt: 13.0, face: MONO })
-        write(mut v, look, text, ui.Rect.new(x + 20.0, at, w - 24.0, 18.0), INK)
-    }
-}
-
 /// The player of Space -.
 fn draw_sound(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
     let s = d.app
@@ -40,30 +31,9 @@ fn draw_sound(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
             }
             write(mut v, look, tang.sound.fish(s.short(p.path)), ui.Rect.new(at.x + 20.0, y, at.w - 40.0, 22.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
         }
-        let top = at.y + at.h - 186.0
         let w = (at.w - 40.0) / 3.0
-        draw_keys(mut v, look, at.x + 20.0, top, w, [
-            ("␣", if p.state == .Playing { "Pause" } else { "Play" })
-            ("o", "Pick track in its directory")
-            ("r", "Play random track at random time")
-            ("x", "Stop playback")
-            ("q", "Stop playback and close")
-            ("z", "Show the directory of the track")
-        ])
-        draw_keys(mut v, look, at.x + 20.0 + w, top, w, [
-            ("a", if p.is_random { "Disable random track playing" } else { "Play random tracks non-stop" })
-            ("v", if p.is_quiet { "Change to normal volume" } else { "Change to quiet volume" })
-            ("l", if p.loops { "Disable track looping" } else { "Enable track looping" })
-        ])
-        draw_keys(mut v, look, at.x + 20.0 + w * 2.0, top, w, [
-            ("-", "Seek to random time")
-            ("0", "Seek to start")
-            ("9", "Seek to end")
-            ("n", "Seek forward")
-            ("h", "Seek backward")
-            ("c", "Seek forward more")
-            ("t", "Seek backward more")
-        ])
+        let columns = s.sound_keys()
+        for i in 0..columns.len() { draw_keys(mut v, look, at.x + 20.0 + w * i.to_f32(), at.y + at.h - 199.0, w - 10.0, columns[i]) }
         if !p.path.is_empty() {
             let all = ui.Rect.new(0.0, 0.0, s.w, s.h)
             if p.cover_w > 0.0 {
@@ -101,7 +71,7 @@ fn draw_spotify(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
             }
             write(mut v, look, text, ui.Rect.new(line.x, at.y + 28.0, line.w, 24.0), WHITE, ui.Font { size_pt: 17.0, align: .Center })
         }
-        for (key, text, row) in s.spotify_rows() { draw_keys(mut v, look, row.x, row.y + 3.0, row.w, [(key.clone(), text.clone())]) }
+        for (key, text, row) in s.spotify_rows() { draw_keys(mut v, look, row.x, row.y + 4.0, row.w, [(key.clone(), text.clone())]) }
         let all = ui.Rect.new(0.0, 0.0, s.w, s.h)
         if s.spotify.track() is .Some(t) {
             let path = s.spotify.cover(t.art)

@@ -61,12 +61,26 @@ fn App.ask_hunt(mut s: App) {
     }
     s.top.hunt.is_busy = true
     let (id, dir, shows, is_exact, is_home) = (s.top.hunt.id, s.top.hunt.dir.clone(), s.top.hunt.shows, s.top.hunt.is_exact, s.top.hunt.dir == s.home)
-    s.wishes.push(.Find { job: if is_text { .Text { id, dir, words, is_exact, shows, is_home } } else { .Files { id, dir, shows, is_home } } })
+    s.find(if is_text { .Text { id, dir, words, is_exact, shows, is_home } } else { .Files { id, dir, shows, is_home } })
+}
+
+/// Also for the process list. One which still waits is never started.
+fn App.find(mut s: App, move job: tang.finder.Job) {
+    let (id, dir) = match job { .Files { id, dir, .. } => (id, dir.clone()), .Text { id, dir, .. } => (id, dir.clone()) }
+    s.apps.processes.drop("search ")
+    s.apps.processes.begin("search $id", "rg", tang.finder.args_of(job), dir)
+    s.wishes.push(.Find { job: move job })
 }
 
 /// What ripgrep has found, also for a search below another dialog.
 pub fn App.found(mut s: App, move done: tang.finder.Done) {
     let asked = match done { .Files { id, .. } => id, .Text { id, .. } => id }
+    let (code, text, why) = match done {
+        .Files { paths, code, error, .. } => (code, tang.app.first_of(paths), error.clone())
+        .Text { hits, code, error, .. } => (code, tang.app.first_of(["${h.path}:${h.line}: ${h.text}" for h in hits[0..std.num.min(hits.len(), SHOWN + 1)]], hits.len()), error.clone())
+    }
+    s.apps.processes.says("search $asked", text)
+    s.apps.processes.end("search $asked", code, why)
     if s.top.hunt.id != asked && !s.below.is_empty() && s.below[s.below.len() - 1].hunt.id == asked {
         let over = s.uncover()
         s.found(move done)
@@ -74,7 +88,7 @@ pub fn App.found(mut s: App, move done: tang.finder.Done) {
         return
     }
     match move done {
-        .Files { id, paths, error } => {
+        .Files { id, paths, error, .. } => {
             if id != s.top.hunt.id || !(s.top.dialog is .Pick { .. }) { return }
             s.top.hunt.is_busy = false
             if !error.is_empty() { s.say(error, true) }
@@ -94,7 +108,7 @@ pub fn App.found(mut s: App, move done: tang.finder.Done) {
                 s.search_files()
             }
         }
-        .Text { id, hits, error } => {
+        .Text { id, hits, error, .. } => {
             if id != s.top.hunt.id || !s.top.finds_text() { return }
             s.top.hunt.is_busy = false
             if !error.is_empty() { s.say(error, true) }
@@ -123,7 +137,7 @@ fn App.look_everywhere(mut s: App) {
     s.top.hunt.is_busy = true
     s.asked += 1
     s.top.hunt.id = s.asked
-    s.wishes.push(.Find { job: .Files { id: s.top.hunt.id, dir: s.top.hunt.dir.clone(), shows: tang.finder.Shows { hidden: true, ignored: true }, is_home: false } })
+    s.find(.Files { id: s.top.hunt.id, dir: s.top.hunt.dir.clone(), shows: tang.finder.Shows { hidden: true, ignored: true }, is_home: false })
 }
 
 /// The normal files first, and only without a match among them the others.
@@ -250,4 +264,13 @@ pub fn Layer.pick_note(l: Layer) -> str {
     if l.hunt.shows_spare && !l.picker.shown.is_empty() { return "No match, these are hidden or ignored" }
     if !l.hunt.only.is_empty() { return if l.finds_text() { "Only files with ${l.hunt.only}" } else { "Only .${l.hunt.only}" } }
     if l.hunt.is_exact && l.finds_text() { "Exact text" } else { "" }
+}
+
+/// So many lines of an answer are kept for the process list.
+const SHOWN: u64 = 300
+
+fn first_of(lines: Vec<str>, all: u64 = 0) -> str {
+    let n = std.num.max(all, lines.len())
+    let out = std.text.join(lines[0..std.num.min(lines.len(), SHOWN)].to_vec(), "\n")
+    if n > SHOWN { "$out\nand ${n - SHOWN} more" } else { out }
 }

@@ -1,0 +1,74 @@
+/// Runs the programs of `src/tools/flow.blood` on threads.
+namespace tang.tools
+
+/// A video can take long, git waits for a server.
+const MOST_NS: u64 = 3_600_000_000_000
+const GIT_NS: u64 = 300_000_000_000
+/// So that git does not wait for a video.
+const THREADS: u64 = 3
+
+/// The first one of `args` is the program.
+@derive(Eq)
+pub enum Job { Status { dir: str }, Run { id: u64, dir: str, args: Vec<str> } }
+
+pub enum Done {
+    Status { dir: str, lines: Vec<str>, error: str }
+    Ran { id: u64, code: i32, out: str, err: str }
+}
+
+pub linear struct Runner { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done> }
+
+pub fn Runner.start() -> Runner needs { std.sys.Threads, std.sys.Process } {
+    let done = std.sync.Channel.unbounded<Done>()
+    let lane = tang.worker.Lane.new<Job>()
+    for _ in 0..THREADS { lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e => worker(e.jobs, e.done); e.close() })) }
+    Runner { lane: move lane, done: move done }
+}
+
+pub fn Runner.stop(move r: Runner) {
+    let Runner { lane, done } = move r
+    lane.stop()
+    std.sync.Channel.release(move done)
+}
+
+/// Without waiting for what still runs, the end of the app ends the threads.
+pub fn Runner.leave(move r: Runner, code: u8) needs { std.sys.Process } {
+    std.sys.Process.exit(code)
+    // Never here, but the type wants it.
+    r.stop()
+}
+
+pub fn Runner.ask(r: Runner, job: Job) { r.lane.ask(job.clone()) }
+pub fn Runner.take(r: Runner) -> Option<Done> {
+    let got = r.done.try_recv()
+    if move got is .Ok(x) { .Some(move x) } else { .None }
+}
+
+priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { std.sys.Process } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        if out.send(work(job)) is .Err(_) { return }
+    }
+}
+
+/// `work` is also for the tests.
+pub fn work(job: Job) -> Done needs { std.sys.Process } {
+    match job {
+        .Status { dir } => {
+            let (code, out, err) = run(dir, ["git", "--no-optional-locks", "-c", "core.quotePath=false", "status", "--short"])
+            .Status { dir: dir.clone(), lines: [l.clone() for l in out.split("\n") if !l.trim().is_empty()], error: if code == 0 { "" } else if err.trim().is_empty() { "git status failed" } else { err.trim().clone() } }
+        }
+        .Run { id, dir, args } => { let (code, out, err) = run(dir, args); .Ran { id, code, out, err } }
+    }
+}
+
+/// It never asks for a password, nobody would see the question.
+priv fn run(dir: str, args: Vec<str>) -> (i32, str, str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/env")
+    for a in ["GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true"] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = if args[0] == "git" { GIT_NS } else { MOST_NS }
+    let out = std.sys.Process.run_status(cmd) catch { _ => return (-1, "", "${args[0]} does not start") }
+    (if out.status is .Code { code } { code.to_i32() } else { -1 }, out.stdout, out.stderr)
+}

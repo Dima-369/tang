@@ -18,13 +18,26 @@ pub enum Dialog {
     Keys { first: str }
     Sound
     Spotify
-    SpotifyHelp
+    /// The keys of the dialog below it.
+    MiniHelp { title: str, rows: Vec<(str, str)> }
     /// What was played on Spotify, or a new search.
     Play
     Transfer { sources: Vec<str>, is_copy: bool }
     /// These `names` are there already.
     Overwrite { sources: Vec<str>, target: str, is_copy: bool, names: Vec<str> }
     Restart
+    /// What is changed in this repository, and what to do with it.
+    Git { dir: str, status: Vec<str> }
+    /// The names of a directory as a text, which is a page of the editor above the list.
+    Names { dir: str, names: Vec<str> }
+    /// What that text would do.
+    Changes { dir: str, renames: Vec<(str, str)>, trashes: Vec<str> }
+    /// Marks the files with the extension in the field.
+    MarkKind
+    /// An app for this picture.
+    OpenWith { path: str }
+    /// Ends what runs, `key` is its one in the process list.
+    Kill { key: str, name: str, is_thread: bool }
     /// The new code does not compile.
     Failed { lines: Vec<str> }
     Pick { use: PickUse }
@@ -80,6 +93,8 @@ pub struct Layer {
     pub picker: tang.pick.List = tang.pick.List {}
     spare: tang.pick.List = tang.pick.List {}
     pub title: str = ""
+    /// Why the names can not be like this.
+    pub problem: str = ""
     /// So many vim dialogs are below it.
     pub pages: u64 = 0
     /// The help is about the text input, not the app.
@@ -134,7 +149,7 @@ pub struct Side { pub box: ui.Rect, pub field: ui.Rect, pub list: ui.Rect, pub p
 
 /// The dialogs with a path in the field and its directory below.
 fn Layer.has_path(l: Layer) -> bool { l.dialog is .Transfer { .. } || l.dialog is .Jump }
-pub fn Layer.has_side(l: Layer) -> bool { l.has_path() || l.dialog is .Pick { .. } }
+pub fn Layer.has_side(l: Layer) -> bool { l.has_path() || l.dialog is .Pick { .. } || l.dialog is .Names { .. } }
 
 pub fn Layer.has_help(l: Layer) -> bool { l.dialog is .Help || l.dialog is .Keys(_) }
 
@@ -144,6 +159,7 @@ pub fn App.side_areas(s: App, l: Layer) -> Side {
     let end = box.y + box.h - 40.0
     let x = box.x + 12.0
     let right = x + half + 12.0
+    if l.dialog is .Names { .. } { return Side { box, field: ui.Rect.new(x, box.y + 9.0, half, 48.0), list: tang.editor.names_box(s.w, s.h), preview: ui.Rect.new(right, box.y + 12.0, half, end - box.y - 12.0) } }
     if l.dialog is .Pick { .. } {
         let top = box.y + 76.0
         return Side { box, field: ui.Rect.new(x, box.y + 12.0, half, 48.0), list: ui.Rect.new(x, top, half, end - top), preview: ui.Rect.new(right, box.y + 12.0, half, end - box.y - 12.0) }

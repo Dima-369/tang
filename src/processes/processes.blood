@@ -1,0 +1,349 @@
+/// The Process List of Kotlin Explorer: the programs which were started and the work on threads, with what they said.
+/// Pure. Who starts something calls `begin` and `end`, or sends the `Ask`s `Began` and `Ended`.
+namespace tang.processes
+
+/// The oldest ones go.
+const MOST: u64 = 200
+/// The end of a longer output is shown.
+const MOST_TEXT: u64 = 100_000
+const MANY: i64 = 6
+
+const TITLE_H: f32 = 50.0
+const EDGE: f32 = 12.0
+const GAP: f32 = 8.0
+/// Of a line of the output and of a command.
+const LINE: f32 = 18.0
+/// The icon and the time of a row.
+const ICON_W: f32 = 56.0
+const TIME_W: f32 = 104.0
+const COMMAND_LINES: u64 = 4
+const CHIP_H: f32 = 26.0
+const PART_GAP: f32 = 16.0
+
+pub struct Row {
+    pub id: u64
+    /// The name for `end`, only the newest one with it runs.
+    pub key: str
+    /// The program, or the name of the work on a thread.
+    pub command: str
+    pub args: Vec<str> = []
+    pub cwd: str = ""
+    pub is_thread: bool = false
+    pub since: u64
+    pub until: u64 = 0
+    /// None while it runs.
+    pub code: Option<i32> = .None
+    pub out: str = ""
+    pub err: str = ""
+    /// The command as it is wrapped now.
+    lines: Vec<str> = []
+}
+
+pub fn Row.runs(r: Row) -> bool { r.code is .None }
+
+/// Like in Kotlin Explorer: "1h 2m 3s".
+pub fn Row.time(r: Row, now: u64) -> str {
+    let all = (if r.runs() { now } else { r.until }).saturating_sub(r.since) / 1_000_000_000
+    let (h, m, s) = (all / 3600, all % 3600 / 60, all % 60)
+    if h > 0 { "${h}h ${m}m ${s}s" } else if m > 0 { "${m}m ${s}s" } else { "${s}s" }
+}
+
+priv fn quoted(word: str) -> str {
+    for c in word.chars() { if !(std.text.is_alphanumeric(std.text.Char.check(c) ?? ' ') || "/._-+=:,@%".contains(tang.app.letter_of(.Char { ch: c }))) { return "'${word.replace("'", "'\\''")}'" } }
+    if word.is_empty() { "''" } else { word.clone() }
+}
+
+/// To paste it into a shell.
+pub fn Row.full(r: Row) -> str {
+    if r.is_thread { return r.command.clone() }
+    let all: Vec<str> = [quoted(r.command)]
+    for a in r.args { all.push(quoted(a)) }
+    std.text.join(all, " ")
+}
+
+@derive(Copy, Eq) pub enum Kind { Cwd, Out, Err, Thread }
+/// A part of the right side with its wrapped lines.
+pub struct Part { pub kind: Kind, pub lines: Vec<str> }
+
+pub struct State {
+    /// The newest one first.
+    pub rows: Vec<Row> = []
+    made: u64 = 0
+    /// The ID of the selected one, so that it stays selected when others come.
+    pub picked: u64 = 0
+    /// The end of the output stays in sight.
+    pub follows: bool = true
+    /// The output has the keys.
+    pub in_output: bool = false
+    pub now: u64 = 0
+    /// How far both sides are scrolled, and where they glide to.
+    pub scroll: f32 = 0.0
+    goal: f32 = 0.0
+    pub y: f32 = 0.0
+    y_goal: f32 = 0.0
+    held: str = ""
+    speed: f32 = 0.0
+    /// The parts of the selected one, made for this row, length and width.
+    pub parts: Vec<Part> = []
+    made_for: (u64, u64, f32)
+    /// The width of a letter it was wrapped with.
+    made_with: f32 = 0.0
+    /// The width of the list and of a letter which the commands were wrapped with.
+    rows_for: (f32, f32)
+    turned: u64 = 0
+}
+
+pub fn State.new() -> State { State { made_for: (0, 0, 0.0), rows_for: (0.0, 0.0) } }
+
+// What happens.
+
+pub fn State.begin(mut s: State, key: str, command: str, args: Vec<str>, cwd: str, is_thread: bool = false) {
+    s.made += 1
+    s.rows.insert(0, Row { id: s.made, key: key.clone(), command: command.clone(), args: args.clone(), cwd: cwd.clone(), is_thread, since: s.now }) catch { _ => return }
+    s.rows.truncate(MOST)
+    if s.picked == 0 || s.at() is .None { s.picked = s.made }
+}
+
+priv fn State.running(s: State, key: str) -> Option<u64> {
+    for i in 0..s.rows.len() { if s.rows[i].key == key && s.rows[i].runs() { return .Some(i) } }
+    .None
+}
+
+pub fn State.end(mut s: State, key: str, code: i32, err: str = "") {
+    let .Some(i) = s.running(key) else { return }
+    s.rows[i].code = .Some(code)
+    s.rows[i].until = s.now
+    s.rows[i].err = err.trim().clone()
+}
+
+/// All what it has said until now.
+pub fn State.says(mut s: State, key: str, text: str) {
+    let .Some(i) = s.running(key) else { return }
+    let from = text.len().saturating_sub(MOST_TEXT)
+    while from < text.len() && !std.text.is_char_boundary(text, from) { from += 1 }
+    s.rows[i].out = text[from..text.len()].trim().clone()
+}
+
+/// It was never started, because a newer one took its place.
+pub fn State.drop(mut s: State, start: str) {
+    let i: u64 = 0
+    while i < s.rows.len() { if s.rows[i].runs() && s.rows[i].key.starts_with(start) { let _ = s.rows.try_remove(i) } else { i += 1 } }
+}
+
+// The state.
+
+pub fn State.at(s: State) -> Option<u64> {
+    for i in 0..s.rows.len() { if s.rows[i].id == s.picked { return .Some(i) } }
+    .None
+}
+
+pub struct Places { pub list: ui.Rect, pub output: ui.Rect }
+
+pub fn places(area: ui.Rect) -> Places {
+    let half = std.f32.max((area.w - EDGE * 3.0) / 2.0, 1.0)
+    let h = std.f32.max(area.h - TITLE_H - EDGE, 1.0)
+    Places { list: ui.Rect.new(area.x + EDGE, area.y + TITLE_H, half, h), output: ui.Rect.new(area.x + EDGE * 2.0 + half, area.y + TITLE_H, half, h) }
+}
+
+pub fn Row.h(r: Row) -> f32 { std.num.max(r.lines.len(), 1).to_f32() * LINE + 24.0 }
+
+/// The place of each row in the list, and the height of all.
+pub fn State.tops(s: State) -> (Vec<f32>, f32) {
+    let out: Vec<f32> = []
+    let y: f32 = 0.0
+    for r in s.rows { out.push(y); y += r.h() + GAP }
+    (out, std.f32.max(y - GAP, 0.0))
+}
+
+pub fn State.output_h(s: State) -> f32 {
+    let h = EDGE * 2.0
+    for p in s.parts { h += CHIP_H + p.lines.len().to_f32() * LINE + PART_GAP }
+    if s.parts.is_empty() { h } else { h - PART_GAP }
+}
+
+/// The lines of a text at this width.
+fn wrapped(text: str, face: tang.editor.face.Face, w: f32) -> Vec<str> {
+    let b = tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text).view_of())
+    let n = tang.editor.rows.near(b, face, w, 0, 0, b.len() + 1)
+    [b.text(r.from, r.to) for r in n.rows]
+}
+
+/// White space is one space, so that a line of a long text is not lost.
+fn in_one_line(text: str) -> str {
+    let words: Vec<str> = []
+    for w in text.replace("\n", " ").replace("\t", " ").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    std.text.join(words, " ")
+}
+
+/// Wraps what is new. True when something was.
+fn State.fit(mut s: State, face: tang.editor.face.Face, area: ui.Rect) -> bool {
+    let at = places(area)
+    let any = false
+    if s.rows_for != (at.list.w, face.space()) { s.rows_for = (at.list.w, face.space()); for i in 0..s.rows.len() { s.rows[i].lines.clear() } }
+    for i in 0..s.rows.len() {
+        if !s.rows[i].lines.is_empty() { continue }
+        let r = s.rows[i]
+        let text = in_one_line(if r.is_thread { "[Thread] ${r.command}" } else { "${r.command} ${std.text.join(r.args, " ")}" })
+        let lines = wrapped(text, face, at.list.w - ICON_W - TIME_W)
+        if lines.len() > COMMAND_LINES {
+            lines.truncate(COMMAND_LINES)
+            lines[COMMAND_LINES - 1] = "${lines[COMMAND_LINES - 1].trim()}…"
+        }
+        s.rows[i].lines = lines
+        any = true
+    }
+    let wanted: (u64, u64, f32) = (0, 0, 0.0)
+    if s.at() is .Some(i) { let r = s.rows[i]; wanted = (r.id, r.out.len() * 2 + r.err.len() * 2 + (if r.runs() { 0 } else { 1 }), at.output.w) }
+    if wanted == s.made_for && s.made_with == face.space() { return any }
+    let is_other = wanted.0 != s.made_for.0
+    s.made_for = wanted
+    s.made_with = face.space()
+    s.parts.clear()
+    if s.at() is .Some(i) {
+        let r = s.rows[i]
+        let all: Vec<(Kind, str)> = if r.is_thread { [(Kind.Thread, "Name: ${r.command}")] } else { [(Kind.Cwd, r.cwd.clone()), (Kind.Out, r.out.clone())] }
+        all.push((Kind.Err, r.err.clone()))
+        for (kind, text) in all { if !text.is_empty() { s.parts.push(Part { kind, lines: wrapped(text, face, at.output.w - 46.0) }) } }
+    }
+    let most = std.f32.max(s.output_h() - at.output.h, 0.0)
+    if s.follows { s.y_goal = most } else if is_other { s.y_goal = 0.0 }
+    if is_other { s.y = s.y_goal; s.speed = 0.0 }
+    true
+}
+
+fn State.pick(mut s: State, i: i64, area: ui.Rect) {
+    if s.rows.is_empty() { return }
+    let k = std.num.max(std.num.min(i, s.rows.len().to_i64() - 1), 0).to_u64()
+    s.picked = s.rows[k].id
+    let (tops, whole) = s.tops()
+    let h = places(area).list.h
+    s.goal = std.f32.max(std.f32.min(tops[k] - h / 2.0 + s.rows[k].h() / 2.0, whole - h), 0.0)
+}
+
+/// Moves on by `dt` seconds. True when something has to be drawn.
+pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, face: tang.editor.face.Face) -> bool {
+    s.now = now
+    let any = s.fit(face, area)
+    let at = places(area)
+    let most = std.f32.max(s.output_h() - at.output.h, 0.0)
+    let steps = dt / 0.016
+    if !s.held.is_empty() {
+        let fast: f32 = if s.held == "t" || s.held == "c" { 27.0 } else { 80.0 }
+        let by: f32 = if s.held == "t" || s.held == "m" { 6.0 } else { -6.0 }
+        s.speed = std.f32.max(std.f32.min(s.speed + by * steps, fast), -fast)
+    } else if s.speed != 0.0 {
+        s.speed *= std.f32.exp(-0.2877 * steps)
+        if s.speed.abs() < 0.3 { s.speed = 0.0 }
+    }
+    if s.speed != 0.0 { s.y += s.speed * steps; s.y_goal = s.y }
+    s.y_goal = std.f32.max(std.f32.min(s.y_goal, most), 0.0)
+    let (_, whole) = s.tops()
+    s.goal = std.f32.max(std.f32.min(s.goal, whole - at.list.h), 0.0)
+    let before = (s.y, s.scroll)
+    s.y = if s.speed != 0.0 { s.y_goal } else { tang.pick.glide(s.y, s.y_goal, dt) }
+    s.scroll = tang.pick.glide(s.scroll, s.goal, dt)
+    // The dots turn and the seconds count.
+    let turns = false
+    for r in s.rows { turns = turns || r.runs() }
+    let step = now / 80_000_000
+    let has_turned = turns && step != s.turned
+    s.turned = step
+    any || has_turned || s.speed != 0.0 || before != (s.y, s.scroll)
+}
+
+pub fn State.rest(s: State) -> u64 {
+    if s.speed != 0.0 || !s.held.is_empty() || s.y != s.y_goal || s.scroll != s.goal { return 8 }
+    for r in s.rows { if r.runs() { return 80 } }
+    tang.app.LONG
+}
+
+// The input.
+
+@derive(Copy, Eq)
+enum Does { Follow, Output, Leave, Copy, Up, Down, More, Less, Kill, Top, Bottom }
+
+const KEYS: [tang.keys.Key<Does>; 11] = [
+    tang.keys.Key { on: "f", text: "Toggle follow mode", does: .Follow },
+    tang.keys.Key { on: "↵", text: "Select output text", does: .Output },
+    tang.keys.Key { on: "esc", text: "Deselect output text", does: .Leave },
+    tang.keys.Key { on: "j", text: "Copy from process", does: .Copy },
+    tang.keys.Key { on: "c", text: "Go one process up or scroll up", does: .Up },
+    tang.keys.Key { on: "t", text: "Go one process down or scroll down", does: .Down },
+    tang.keys.Key { on: "m", text: "Go 6 processes down or scroll down more", does: .More },
+    tang.keys.Key { on: "v", text: "Go 6 processes up or scroll up more", does: .Less },
+    tang.keys.Key { on: "d", text: "Kill selected process/thread", does: .Kill },
+    tang.keys.Key { on: "↖", text: "", does: .Top },
+    tang.keys.Key { on: "↘", text: "", does: .Bottom },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Process List", KEYS)] }
+
+/// What `j` offers, with the letter for each.
+pub fn Row.choices(r: Row) -> Vec<tang.app.Choice> {
+    let all: Vec<(str, str, str)> = [("f", "Full", r.full()), ("c", "Command", r.command.clone()), ("a", "Arguments", std.text.join(r.args, " "))]
+    if r.code is .Some(code) { all.push(("x", "Exit Code", "$code")) }
+    all.push(("o", "Stdout", r.out.clone()))
+    all.push(("e", "Stderr", r.err.clone()))
+    if !r.out.is_empty() && !r.err.is_empty() { all.push(("b", "Stdout + Stderr", "${r.out}\n${r.err}")) }
+    [tang.app.Choice { key: key.clone(), label: label.clone(), value: value.clone() } for (key, label, value) in all if !value.is_empty()]
+}
+
+fn State.run(mut s: State, does: Does, ch: str, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let at = s.at()
+    let i = (at ?? 0).to_i64()
+    match does {
+        .Follow => { s.follows = !s.follows; if s.follows { s.y_goal = 1.0e9 } }
+        .Output => s.in_output = !(at is .None)
+        .Leave => { s.in_output = false; s.held = "" }
+        .Copy => if at is .Some(k) {
+            if s.rows[k].is_thread { return [.Copy { text: s.rows[k].command.clone() }, tang.frame.say("Copied ${s.rows[k].command}")] }
+            return [.Dialog { dialog: .Copy { choices: s.rows[k].choices() } }]
+        }
+        .Up | .Down | .More | .Less => if s.in_output { s.held = ch.clone() } else {
+            s.pick(i + (match does { .Up => -1i64, .Down => 1, .More => MANY, _ => -MANY }), area)
+        }
+        .Kill => if at is .Some(k) {
+            let r = s.rows[k]
+            if !r.runs() { return [tang.frame.fail(if r.is_thread { "Thread is not running" } else { "Process is not running" })] }
+            return [.Dialog { dialog: .Kill { key: r.key.clone(), name: r.command.clone(), is_thread: r.is_thread } }]
+        }
+        .Top => if s.in_output { s.y_goal = 0.0; s.speed = 0.0 } else { s.pick(0, area) }
+        .Bottom => if s.in_output { s.follows = true; s.y_goal = 1.0e9; s.speed = 0.0 } else { s.pick(s.rows.len().to_i64() - 1, area) }
+    }
+    []
+}
+
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let at = places(area)
+    match ev.kind {
+        .Text { text } => {
+            let out: Vec<tang.frame.Ask> = []
+            for c in text.chars() {
+                let ch = tang.app.letter_of(.Char { ch: c })
+                if tang.keys.find(KEYS, ch) is .Some(does) { out.append_move(s.run(does, ch, area)) }
+            }
+            return out
+        }
+        .Key { key, .. } => {
+            // Space D and Space B come as these.
+            let does: Option<Does> = match key { .Enter => .Some(.Output), .Escape => .Some(.Leave), .Home => .Some(.Top), .End => .Some(.Bottom), .Up => .Some(.Up), .Down => .Some(.Down), _ => .None }
+            if does is .Some(x) {
+                if s.in_output && (x == .Up || x == .Down) { s.y_goal += if x == .Up { -LINE * 3.0 } else { LINE * 3.0 }; return [] }
+                return s.run(x, "", area)
+            }
+        }
+        .KeyUp { key } => if std.text.lower(tang.app.letter_of(key)) == s.held { s.held = "" }
+        .Blur => s.held = ""
+        .Wheel { dy, .. } => if tang.app.inside(at.list, ev.x, ev.y) { s.goal += dy; s.scroll = s.goal } else { s.y_goal += dy; s.y = s.y_goal; s.speed = 0.0 }
+        .Down { .. } => {
+            if tang.app.inside(at.output, ev.x, ev.y) { s.in_output = !s.parts.is_empty(); return [] }
+            if !tang.app.inside(at.list, ev.x, ev.y) { return [] }
+            s.in_output = false
+            let y = ev.y - at.list.y + s.scroll
+            let (tops, _) = s.tops()
+            for i in 0..s.rows.len() { if y >= tops[i] && y < tops[i] + s.rows[i].h() { s.picked = s.rows[i].id } }
+        }
+        _ => {}
+    }
+    []
+}

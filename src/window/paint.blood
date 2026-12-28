@@ -128,6 +128,12 @@ fn over_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, bo
     }
 }
 
+/// Above a dialog which is open, without making it darker.
+fn above(mut v: ui.View<tang.app.Msg>, key: str, body: (mut ui.View<tang.app.Msg>) -> ()) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack(key, ui.Box { h: .Fill, style: over }, body)
+}
+
 /// Darkens what is below. Blood draws letters by the brightness of the box around them: were the shade that box, all
 /// texts of a light dialog would be drawn for a dark ground, which makes them thin. So it is an own box behind them.
 fn shaded(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, key: str, body: (mut ui.View<tang.app.Msg>) -> ()) {
@@ -148,11 +154,40 @@ fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, l
     fill(mut v, look, ui.Rect.new(at.x, at.y + 44.0, at.w, 2.0), if has_keys { blue } else { RIM })
 }
 
-/// A key like on the keyboard. Returns where the next thing begins.
+/// Of a dialog.
+const TITLE: ui.Font = ui.Font { size_pt: 16.0, face: ui.FACE_BOLD }
+const FOOT_FONT: ui.Font = ui.Font { size_pt: 13.0, face: TEXT }
+const KEY_FONT: ui.Font = ui.Font { size_pt: 14.0, face: TEXT, align: .Center }
+
+/// A key like on the keyboard, wider for a word. Returns where the next thing begins.
 fn draw_key(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, key: str) -> f32 {
-    fill(mut v, look, ui.Rect.new(x, y, 20.0, 20.0), 0xE5E7EB, 5.0)
-    write(mut v, look, key, ui.Rect.new(x, y + 1.0, 20.0, 18.0), 0x000000, ui.Font { size_pt: 14.0, align: .Center })
-    x + 24.0
+    let w = key_w(mut v, key)
+    // The shadow below it.
+    fill_exact(mut v, ui.Rect.new(x, y + 1.0, w, 20.0), if look.is_light { 0xCBCED4 } else { 0x8D9096 }, 5.0)
+    fill(mut v, look, ui.Rect.new(x, y, w, 20.0), 0xE5E7EB, 5.0)
+    write(mut v, look, key, ui.Rect.new(x, y + 1.0, w, 18.0), 0x000000, KEY_FONT)
+    x + w + 4.0
+}
+fn key_w(mut v: ui.View<tang.app.Msg>, key: str) -> f32 { std.f32.max(v.measure_text(key, KEY_FONT) + 9.0, 20.0) }
+/// Of keys after each other, like "⌘ e".
+fn keys_w(mut v: ui.View<tang.app.Msg>, keys: str) -> f32 {
+    let w: f32 = 0.0
+    for k in keys.split(" ") { if !k.is_empty() { w += key_w(mut v, k) + 4.0 } }
+    w
+}
+
+/// Rows of keys with their texts, which all begin below each other.
+fn draw_keys(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, w: f32, rows: Vec<(str, str)>) {
+    let left: f32 = 24.0
+    for (key, _) in rows { left = std.f32.max(left, keys_w(mut v, key)) }
+    for k in 0..rows.len() {
+        let top = y + k.to_f32() * tang.app.KEY_ROW
+        // The title of a group.
+        if rows[k].0.is_empty() { write(mut v, look, rows[k].1, ui.Rect.new(x, top + 2.0, w, 17.0), DIM, ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD }); continue }
+        let at = x
+        for one in rows[k].0.split(" ") { if !one.is_empty() { at = draw_key(mut v, look, at, top, one) } }
+        write(mut v, look, rows[k].1, ui.Rect.new(x + left + 6.0, top + 1.0, w - left - 6.0, 18.0), INK, NAME)
+    }
 }
 
 /// The keys which jump to a place, `x` and `y` are the corner of the text there and `h` its line.
@@ -208,13 +243,14 @@ fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.
 /// The keys at the bottom right of a dialog. The widths are guessed, so they go from left to right.
 fn draw_foot(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, keys: Vec<(str, str)>) {
     let w: f32 = 0.0
-    for (key, text) in keys { w += key.split(" ").len().to_f32() * 24.0 + text.len().to_f32() * 7.4 + 16.0 }
-    let x = box.x + box.w - w - 4.0
+    for (key, text) in keys { w += keys_w(mut v, key) + v.measure_text(text, FOOT_FONT) + 18.0 }
+    // The question mark is right of them.
+    let x = box.x + box.w - w - 22.0
     let y = box.y + box.h - 31.0
     for (key, text) in keys {
         for k in key.split(" ") { x = draw_key(mut v, look, x, y, k) }
-        let room = text.len().to_f32() * 7.4 + 16.0
-        write(mut v, look, text, ui.Rect.new(x, y + 1.0, room, 18.0), INK)
+        let room = v.measure_text(text, FOOT_FONT) + 18.0
+        write(mut v, look, text, ui.Rect.new(x + 2.0, y + 1.0, room, 18.0), INK, FOOT_FONT)
         x += room
     }
 }
@@ -296,15 +332,19 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             }
         }
         let is_page_below = !s.page_on_top()
-        if is_page_below { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
+        // A page in a dialog is drawn after it.
+        let is_inside = s.top.dialog is .Names { .. } || (s.sees_below() && s.below[s.below.len() - 1].dialog is .Names { .. })
+        if is_page_below && !is_inside { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
         if s.top.dialog is .Sound { draw_sound(mut v, look, d) } else if s.sees_spotify() {
             // What was opened from it is above it.
             cut(mut v, "spotify", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_spotify(mut v, look, d) }
             if s.top.dialog is .Play { cut(mut v, "play", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_play(mut v, look, d) } } else { draw_dialog(mut v, look, s) }
         } else if s.top.has_side() { draw_side(mut v, look, d, s.top, true) } else {
             if s.sees_below() { cut(mut v, "below", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_side(mut v, look, d, s.below[s.below.len() - 1], false) } }
+            if is_page_below && is_inside { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
             draw_dialog(mut v, look, s)
         }
+        if s.dialog_keys() is .Some(_) { above(mut v, "help-sign") { mut v => draw_help_sign(mut v, look, s.dialog_box()) } }
         if !is_page_below { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "") }
         draw_pill(mut v, look, s)
     }

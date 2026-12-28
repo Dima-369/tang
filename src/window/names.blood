@@ -1,0 +1,52 @@
+/// Z W: the names of a directory as a text, like in Kotlin Explorer. The text is a page of the editor on the left half of
+/// the dialog, the preview on the right follows its cursor.
+namespace tang.app
+
+fn App.open_names(mut s: App) {
+    let k = s.shown(s.active)
+    let f = s.apps.files.all[k].files
+    let (dir, selected, sort) = (f.dir.clone(), f.name(), f.sort)
+    let all: Vec<tang.files.Entry> = f.all.clone()
+    if all.is_empty() { s.say("The directory is empty", true); return }
+    // In the order of the list, also those which its search hides.
+    let names: Vec<str> = [e.name.clone() for e in all]
+    let at: u64 = 0
+    let is_past = false
+    for n in names {
+        if n.contains("\n") { s.say("A name has a line break: $n", true); return }
+        if n == selected { is_past = true }
+        if !is_past { at += n.len() + 1 }
+    }
+    if !is_past { at = 0 }
+    s.open(.Names { dir: dir.clone(), names: names.clone() })
+    s.top.side.files.sort = sort
+    s.top.side.files.show(dir, move all)
+    s.apps.editor.open_names(std.text.join(names, "\n"), at)
+    s.follow_names()
+}
+
+/// After each key in the text.
+fn App.follow_names(mut s: App) {
+    let .Names { names, .. } = s.top.dialog else { return }
+    let .Some((text, line)) = s.apps.editor.names_text() else { return }
+    let last = names.len() - 1
+    s.top.problem = tang.names.problem(names, text)
+    s.top.side.files.pick(std.num.min(line, last))
+}
+
+/// Enter in the text.
+fn App.name_all(mut s: App, text: str) {
+    let .Names { dir, names } = s.top.dialog else { return }
+    let why = tang.names.problem(names, text)
+    if !why.is_empty() { s.say(why, true); return }
+    let to = dir.clone()
+    let c = tang.names.changes(names, text)
+    if c.len() == 0 { s.say("No changes to apply", true) } else { s.open(.Changes { dir: to, renames: c.renames.clone(), trashes: c.trashes.clone() }) }
+}
+
+/// Tab in the text of the preview, like in the list.
+fn App.in_files_pane(s: App) -> bool { s.program() == .Files && s.top.dialog is .Nothing && s.apps.editor.pages.is_empty() }
+fn App.switch_wide(mut s: App) {
+    let k = s.shown(s.active)
+    s.apps.files.all[k].files.is_wide = !s.apps.files.all[k].files.is_wide
+}

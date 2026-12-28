@@ -8,7 +8,7 @@ fn Vim.delete_all(mut v: Vim) {
 }
 
 fn Vim.delete_left(mut v: Vim) {
-    if v.cursor == 0 || (v.is_one_line && v.text.byte(v.cursor - 1) == '\n') { return }
+    if v.cursor == 0 || ((v.is_one_line || v.keeps_lines) && v.text.byte(v.cursor - 1) == '\n') { return }
     let from = tang.editor.words.left_of(v.text, v.cursor)
     v.begin()
     v.change(from, v.cursor, [])
@@ -16,7 +16,7 @@ fn Vim.delete_left(mut v: Vim) {
 }
 
 fn Vim.delete_right(mut v: Vim) {
-    if v.cursor >= v.text.len() || (v.is_one_line && v.text.byte(v.cursor) == '\n') { return }
+    if v.cursor >= v.text.len() || ((v.is_one_line || v.keeps_lines) && v.text.byte(v.cursor) == '\n') { return }
     v.begin()
     v.change(v.cursor, tang.editor.words.right_of(v.text, v.cursor), [])
     v.goal = .None
@@ -34,7 +34,7 @@ fn Vim.delete_line(mut v: Vim) {
     let from = v.text.line_begin(v.cursor)
     let to = v.text.line_end(v.cursor)
     v.begin()
-    if v.is_one_line || (from == 0 && to == v.text.len()) {
+    if v.is_one_line || v.keeps_lines || (from == 0 && to == v.text.len()) {
         v.change(from, to, [])
         v.go(from)
     } else if to < v.text.len() {
@@ -60,7 +60,7 @@ fn Vim.cut(mut v: Vim) {
 pub fn Vim.paste(mut v: Vim, faces: Faces, text: str) {
     let (rev, cursor, mode) = (v.rev, v.cursor, v.mode)
     let t = text.replace("\r\n", "\n").replace("\r", "\n")
-    if v.is_one_line {
+    if v.is_one_line || v.keeps_lines {
         while t.contains("\n\n") { t = t.replace("\n\n", "\n") }
         t = t.replace("\n", " ")
     }
@@ -74,7 +74,7 @@ pub fn Vim.paste(mut v: Vim, faces: Faces, text: str) {
 }
 
 fn Vim.open_line(mut v: Vim, above: bool) {
-    if v.is_one_line { v.say("Newlines are disallowed", true); return }
+    if v.is_one_line || v.keeps_lines { v.say("Newlines are disallowed", true); return }
     let at = if above { v.text.line_begin(v.cursor) } else { v.text.line_end(v.cursor) }
     v.begin()
     v.change(at, at, b"\n")
@@ -82,7 +82,7 @@ fn Vim.open_line(mut v: Vim, above: bool) {
 }
 
 fn Vim.duplicate(mut v: Vim) {
-    if v.is_one_line { v.say("Newlines are disallowed", true); return }
+    if v.is_one_line || v.keeps_lines { v.say("Newlines are disallowed", true); return }
     v.end_selection()
     let from = v.text.line_begin(v.cursor)
     let end = v.text.line_end(v.cursor)
@@ -96,7 +96,7 @@ fn Vim.duplicate(mut v: Vim) {
 /// The line goes to the end of the one before, with one space between.
 fn Vim.join_line(mut v: Vim) {
     let from = v.text.line_begin(v.cursor)
-    if from == 0 || v.is_one_line { return }
+    if from == 0 || v.is_one_line || v.keeps_lines { return }
     v.end_selection()
     let to = from
     while v.text.byte(to) == ' ' || v.text.byte(to) == '\t' { to += 1 }
@@ -110,6 +110,7 @@ fn Vim.join_line(mut v: Vim) {
 }
 
 fn Vim.shift_lines(mut v: Vim, down: bool) {
+    if v.keeps_lines { v.say("The lines stay in their order", true); return }
     let a = std.num.min(v.cursor, if v.is_visual() { v.anchor } else { v.cursor })
     let z = std.num.max(v.cursor, if v.is_visual() { v.anchor } else { v.cursor })
     let from = v.text.line_begin(a)

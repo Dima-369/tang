@@ -36,19 +36,28 @@ pub enum Ask {
     Play { path: str }
     /// The text in the preview gets the keys.
     EditPreview { path: str }
+    /// The names of the directory as a text.
+    Names
+    /// That text, it stays open.
+    Named { text: str }
+    /// Runs programs.
+    Flow { plan: tang.app.Plan }
     /// Moves or copies what is marked, `to_other` to the other pane.
     Transfer { is_copy: bool, to_other: bool }
     Jump
     Dialog { dialog: tang.app.Dialog }
+    /// Work on a thread, for the process list. It ends with the same `key`.
+    Began { key: str, name: str }
+    Ended { key: str, error: str }
 }
 
 pub fn say(text: str) -> Ask { .Say { text: text.clone(), is_error: false } }
 pub fn fail(text: str) -> Ask { .Say { text: text.clone(), is_error: true } }
 
-pub struct Apps { pub files: tang.explorer.State, pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State }
+pub struct Apps { pub files: tang.explorer.State, pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State, pub processes: tang.processes.State }
 
 pub fn Apps.new(home: str) -> Apps {
-    Apps { files: tang.explorer.State.new(home), chess: tang.chess.State.new(home), mail: tang.mail.State.new(home), agents: tang.agents.State.new(home), editor: tang.editor.State.new(home) }
+    Apps { files: tang.explorer.State.new(home), chess: tang.chess.State.new(home), mail: tang.mail.State.new(home), agents: tang.agents.State.new(home), editor: tang.editor.State.new(home), processes: tang.processes.State.new() }
 }
 
 pub fn Apps.takes_text(a: Apps, p: tang.app.Program) -> bool {
@@ -63,12 +72,32 @@ pub fn Apps.leader(mut a: Apps, p: tang.app.Program, keys: str) -> Option<Vec<As
     if p == .Agents && a.agents.leader(keys) { .Some(std.mem.replace(mut a.agents.asks, [])) } else { .None }
 }
 
+/// The question which is open in the app: its text and its box.
+priv fn Apps.question(a: Apps, p: tang.app.Program, area: ui.Rect) -> Option<(str, ui.Rect)> {
+    match p {
+        .Mail => if a.mail.dialog is .Confirm { title, sub, .. } { .Some(("$title\n\n${std.text.join(sub, "\n")}", tang.pick_view.confirm_box(area, sub.len()))) } else { .None }
+        .Agents => if a.agents.dialog is .Confirm { title, text, .. } { .Some(("$title\n\n$text", tang.pick_view.confirm_box(area, 1))) } else { .None }
+        _ => .None
+    }
+}
+
 pub fn Apps.input(mut a: Apps, p: tang.app.Program, ev: ui.InputEvent, area: ui.Rect) -> Vec<Ask> {
+    // The same in all questions.
+    if a.question(p, area) is .Some((words, box)) {
+        let help: Ask = .Dialog { dialog: .MiniHelp { title: "Confirmation Dialog", rows: tang.app.message_keys(true) } }
+        match ev.kind {
+            .Text { text } if text == "?" => return [help]
+            .Text { text } if text == "j" => return [.Copy { text: words.trim().clone() }, say("Copied")]
+            .Down { .. } if tang.app.inside(tang.app.help_place(box), ev.x, ev.y) => return [help]
+            _ => {}
+        }
+    }
     match p {
         .Chess => a.chess.input(ev, area)
         .Mail => a.mail.input(ev, area)
         .Agents => a.agents.input(ev, area)
         .Editor => a.editor.input(ev, area)
+        .Processes => a.processes.input(ev, area)
         _ => []
     }
 }
@@ -85,29 +114,31 @@ pub fn Apps.tick(mut a: Apps, p: tang.app.Program, now: u64, dt: f32, area: ui.R
         .Mail => a.mail.tick(now, dt, area)
         .Agents => a.agents.tick(now, dt, area)
         .Editor => a.editor.tick(now, dt, area)
+        .Processes => a.processes.tick(now, dt, area, a.editor.small)
         _ => false
     }
 }
 
 pub fn Apps.rest(a: Apps, p: tang.app.Program) -> u64 {
-    match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), .Files => a.files.rest(), .Terminal => tang.app.LONG }
+    match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), .Files => a.files.rest(), .Processes => a.processes.rest(), .Terminal => tang.app.LONG }
 }
 
 /// For the help. The files are of the window.
 pub fn keys(p: tang.app.Program) -> Vec<tang.keys.Group> {
-    match p { .Chess => tang.chess.keys(), .Mail => tang.mail.keys(), .Agents => tang.agents.keys(), .Editor => tang.editor.vim.keys(), .Files => tang.explorer.keys(), .Terminal => [tang.keys.Group { title: "Terminal" }] }
+    match p { .Chess => tang.chess.keys(), .Mail => tang.mail.keys(), .Agents => tang.agents.keys(), .Editor => tang.editor.vim.keys(), .Files => tang.explorer.keys(), .Processes => tang.processes.keys(), .Terminal => [tang.keys.Group { title: "Terminal" }] }
 }
 
 pub fn title(p: tang.app.Program) -> str {
-    match p { .Files => "File Explorer", .Terminal => "Terminal", .Chess => "Chess App", .Mail => "Email App", .Agents => "Agents App", .Editor => "Text Editor" }
+    match p { .Files => "File Explorer", .Terminal => "Terminal", .Chess => "Chess App", .Mail => "Email App", .Agents => "Agents App", .Editor => "Text Editor", .Processes => "Process List" }
 }
 
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, a: Apps, p: tang.app.Program, area: ui.Rect, has_keys: bool, id: str) {
     match p {
         .Chess => tang.chess.draw(mut v, look, a.chess, area, has_keys, id)
         .Mail => tang.mail.draw(mut v, look, a.mail, area, has_keys, id)
-        .Agents => tang.agents.draw(mut v, look, a.agents, area, has_keys, id)
+        .Agents => tang.agents.draw(mut v, look, a.agents, a.editor.small, area, has_keys, id)
         .Editor => tang.editor.draw(mut v, look, a.editor, area, has_keys, id)
+        .Processes => tang.processes.draw(mut v, look, a.processes, area, has_keys, id)
         _ => {}
     }
 }

@@ -14,12 +14,13 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 - After each change: `just lint` (`blood check` and `blood lint`) and `just test`, then `just build`. `silent_catch` is allowed in `blood-lint.json`:
   a file which is missing is often no failure. Say it where the user would miss something.
 - What has to survive a restart belongs in `src/window/session.blood`, except agents and chess, which keep their own files. Never restart the app of the user.
+- The app of the user is compiled from `~/Developer/tang` at any time (Space H R), so unfinished work belongs into a `git worktree`.
 - Try it in the real app without a window, see `src/system/script.blood`. Use another home, so the history of the user stays:
   `HOME=/some/test/home ./tang --headless-daemon --script FILE DIR`, then look at the pictures.
 
 ## Folders
 
-Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`. `window` has the panes, the dialogs, the keys of all apps and
+Each app has a folder in `src`: `explorer`, `editor`, `mail`, `agents`, `chess`, `sound`, `spotify`, `processes`. `tools` runs programs for the user. `window` has the panes, the dialogs, the keys of all apps and
 `frame`, `pictures` what is decoded and kept on the GPU, `settings` the file of the user, `system` all else from macOS (threads, shell, menu bar, saving).
 `core/src` has the same folders for what needs neither a window nor C. A file is named without its folder: `tang.mail.post` is `src/mail/post.blood`,
 its tests are beside it.
@@ -35,6 +36,10 @@ its tests are beside it.
 - There are several file explorers, each an `Explorer` with an ID in `apps.files.all`. A pane or a tab of the agents (Cmd O) only shows one.
   Get it with `s.apps.files.all[s.shown(i)]`. Ask `has_files(i)` whether a pane shows files, `in_file_list()` whether they have the keys and `files_rect(i)`
   where they are, never `program == .Files`.
+- Each dialog has a question mark (`?` opens its keys) and `j` copies its text, both from `dialog_help.blood`. A small box is only its `message_box`.
+  In a dialog with a field letters are typed: a new one has to be named in `has_field`, which has no default on purpose.
+- A program for the user (git, zip, ffmpeg) is a `Plan` for `App.start_flow` (`src/tools/flow.blood`): it is in the process list, and `After` says what comes next.
+- The names of a directory as a text (`z w`): `core/src/names.blood` has what the text means and in which order it is renamed, `window/names.blood` the dialog.
 - Notifications are a list (`notes.blood`), `s.say(text, is_error)` adds one, the same text again only stays longer.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
 - Slow work is behind a `tang.worker.Lane` (`src/system/worker.blood`): a queue with its threads. Never start a thread in another way.
@@ -84,7 +89,9 @@ place which decides how long the window sleeps. The parts of the window: `pictur
 - Blood draws letters thicker or thinner by the brightness of the nearest box with a `bg`. So a dialog is in `shaded`, and what is dark in the
   light mode is in `cut_on` with its color. Else its texts are too thin.
 - `cut` clips and has its own 0, 0. Keys of children are unique in the window.
-- No gradients and no curves: draw them natively as a picture (`fx_drawing`, `fx_svg` in `native/`). Icons are Lucide shapes in `src/pictures/icons.blood`.
+- No gradients and no curves: draw them natively as a picture (`fx_drawing`, `fx_svg` in `native/`). Icons are Lucide shapes in `src/pictures/icons.blood`, the logos of the languages are in `logos.blood` (Simple Icons).
+- All texts are proportional, also code, keys, paths and numbers. Only terminals are mono.
+- What belongs to a dialog but is drawn by itself needs `tang.paint.above`, else it is behind the dialog.
 - `ui.Font { size_pt, face, align }` with `ui.FACE_MONO`, `FACE_BOLD`, `FACE_SEMIBOLD`. Names are 14 pt, texts 13, code 11.5.
 - Text is measured in `main.blood` with `sh.measure_text`, not while drawing. Mono text needs only one width.
 - At most 256 pictures are on the GPU, 200 of them are thumbnails.

@@ -24,7 +24,6 @@ fn App.spotify_key(mut s: App, key: str) {
         "x" => s.spotify.exclude(now)
         "u" => s.spotify.undo(now)
         "l" => s.spotify.ask_lyrics(now)
-        "?" => s.open(.SpotifyHelp)
         _ => if s.spotify.track() is .Some(t) {
             // Without a track they would start Spotify.
             match key {
@@ -79,12 +78,12 @@ fn App.spotify_head(s: App) -> f32 {
 
 pub fn App.spotify_box(s: App) -> ui.Rect {
     let w = std.f32.min(if s.w >= 1100.0 { s.w / 2.0 } else { s.w * 0.9 }, s.w - 20.0)
-    let h = s.spotify_head() + s.spotify_keys().0.len().to_f32() * 24.0 + 16.0
+    let h = s.spotify_head() + s.spotify_keys().0.len().to_f32() * KEY_ROW + 16.0
     ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.0, 6.0), w, h)
 }
 
 /// Smaller in a low window.
-fn App.cover_side(s: App) -> f32 { std.f32.max(std.f32.min(COVER, s.h - 390.0), 0.0) }
+fn App.cover_side(s: App) -> f32 { std.f32.max(std.f32.min(COVER, s.h - 399.0), 0.0) }
 
 /// Without a height when there is none.
 pub fn App.spotify_cover(s: App) -> ui.Rect {
@@ -100,7 +99,7 @@ pub fn App.spotify_rows(s: App) -> Vec<(str, str, ui.Rect)> {
     let out: Vec<(str, str, ui.Rect)> = []
     let (left, right) = s.spotify_keys()
     for (rows, x) in [(left, box.x + 20.0), (right, box.x + 20.0 + half)] {
-        for i in 0..rows.len() { out.push((rows[i].0.clone(), rows[i].1.clone(), ui.Rect.new(x, box.y + s.spotify_head() + i.to_f32() * 24.0, half, 24.0))) }
+        for i in 0..rows.len() { out.push((rows[i].0.clone(), rows[i].1.clone(), ui.Rect.new(x, box.y + s.spotify_head() + i.to_f32() * KEY_ROW, half, KEY_ROW))) }
     }
     out
 }

@@ -23,6 +23,8 @@ the left half of the screen and back. Below the panes is a line with the sound w
 It is light by day and dark from sunset to sunrise in Madrid (`[look]` in the settings), `Space W N` switches until the sun does.
 
 `I` jumps to a file by its path, `Space T G` finds files below the directory and `Space W F` lines with all of the words, both with ripgrep (`brew install ripgrep`). There `⌘ E` leaves one extension, `⌘ F` the files with a name, `⌘ T` jumps to a file with matches and `⌃ C` has the last searches.
+
+`Z` has more for the selected file: `W` shows all names of the directory as a text, which renames the files and moves the ones with an empty line to the trash. `X` makes a ZIP, `H` copies the hash, and pictures, sounds and PDFs have keys of their own. `Space C` commits and pushes, pulls or pushes, `Space T O` lists all what runs or ran in the background. In each dialog `?` shows its keys and `J` copies its text.
 `R` and `S` move and copy to the directory of the other pane, `Space U` has the last used paths. Replaced files go to the trash.
 Settings are in `~/.config/tang/settings.toml` (`Space H S`, with all settings explained beside it), never in this repository. It can be a link, like into private dotfiles. The history is beside it.
 
@@ -48,7 +50,7 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
   JPEG, PNG, WebP, GIF and BMP are decoded by Blood, everything else (HEIC, PDF, video, Office) by macOS over `native/mac.m`.
 - A picture is read as large as it is on the screen. Zooming in reads it twice, four times ... as large, up to all its pixels.
 - `src/sound/sound.blood` and `native/sound.m`: macOS reads and plays the sounds, on a queue of its own.
-- `src/pictures/icons.blood` has the icons of the files, from [Lucide](https://lucide.dev) (`LICENSE-lucide`).
+- `src/pictures/icons.blood` has the icons of the files, from [Lucide](https://lucide.dev) (`LICENSE-lucide`), `logos.blood` the logos of the languages from [Simple Icons](https://simpleicons.org) (CC0).
 - `src/pictures/shelf.blood` keeps the textures and releases the ones not used for longest.
 - The Chess App (Space k) plays with Maia, `brew install lc0`, and Stockfish judges, `brew install stockfish`. The networks of Maia are
   `maia-1100.pb.gz` to `maia-1900.pb.gz` in `~/.config/tang/chess/`, else in the cache of Kotlin Explorer. Without them Stockfish plays.
@@ -62,7 +64,7 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
 
 ## Missing
 
-Finding files (I), new files (O), playing video, scrolling PDFs,
+New files (O), playing video,
 color profiles for the pictures which Blood decodes, and all other apps of Kotlin Explorer.
 
 ## License

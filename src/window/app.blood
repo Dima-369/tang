@@ -2,7 +2,7 @@
 /// asked for in `wishes`, which `main.blood` fulfils.
 namespace tang.app
 
-@derive(Copy, Eq, Show) pub enum Program { Files, Terminal, Chess, Mail, Agents, Editor }
+@derive(Copy, Eq, Show) pub enum Program { Files, Terminal, Chess, Mail, Agents, Editor, Processes }
 
 @derive(Eq)
 pub enum Wish {
@@ -46,6 +46,14 @@ pub enum Wish {
     Show { path: str }
     /// Builds the new code and starts it.
     Restart
+    /// Runs a program.
+    Tool { job: tang.tools.Job }
+    /// All directories which are seen.
+    ListAll
+    /// The new names in a directory, and what goes to the trash.
+    Names { dir: str, renames: Vec<(str, str)>, trashes: Vec<str> }
+    /// Ends the work with this key in the process list.
+    Kill { key: str }
     Quit
 }
 
@@ -94,7 +102,11 @@ pub struct App {
     /// The repository when `tools/run.sh` started this, only then it can start itself again.
     pub root: str = ""
     pub is_building: bool = false
+    /// Someone has killed the build, so it is no error.
+    pub stops_build: bool = false
     pub task: Option<Task> = .None
+    /// The programs which run for the user.
+    pub flows: Vec<Flow> = []
     /// The key which opened or closed something. Until it is released it does nothing more, so it never reaches
     /// what is below a closed dialog.
     spent: Option<ui.KeyIn> = .None
@@ -133,7 +145,7 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Help => s.open_help()
         .TextHelp => { s.open_help(); s.top.of_text = true }
         // Beside the settings is their explanation, not another pane.
-        .Window { key } => if key == "w" && s.program() == .Editor && s.apps.editor.has_guide() && s.apps.editor.pages.is_empty() { s.apps.editor.in_guide = !s.apps.editor.in_guide } else if key == "W" { s.next_pane() } else if tang.keys.find(WINDOW, key) is .Some(does) { s.in_window(does) }
+        .Window { key } => if key == "⇥" { if s.in_files_pane() { s.switch_wide() } } else if key == "w" && s.program() == .Editor && s.apps.editor.has_guide() && s.apps.editor.pages.is_empty() { s.apps.editor.in_guide = !s.apps.editor.in_guide } else if key == "W" { s.next_pane() } else if tang.keys.find(WINDOW, key) is .Some(does) { s.in_window(does) }
         .Quit => s.wishes.push(.Quit)
         // These come from the files.
         .List { id } => s.wishes.push(.List { id: id.clone() })
@@ -143,6 +155,11 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .EditPreview { path } => s.edit_preview(path)
         .Transfer { is_copy, to_other } => s.ask_transfer(is_copy, to_other)
         .Jump => s.open_jump()
+        .Names => s.open_names()
+        .Named { text } => s.name_all(text)
+        .Flow { plan } => s.start_flow(plan)
+        .Began { key, name } => s.apps.processes.begin(key, name, [], "", true)
+        .Ended { key, error } => s.apps.processes.end(key, if error.is_empty() { 0 } else { 1 }, error)
         .Dialog { dialog } => {
             s.open(dialog.clone())
             if dialog is .Rename { from } { s.top.line = Line.of(tang.files.last(from)) }
@@ -162,6 +179,7 @@ pub fn App.is_moving(s: App) -> bool { !s.apps.files.held.is_empty() }
 /// Moves on by `dt` seconds. True when something has to be drawn.
 pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     s.now = now
+    s.apps.processes.now = now
     let k = s.shown(s.active)
     let any = s.apps.files.hold_on(k, now, dt)
     any = s.settle_notes() || any
@@ -233,7 +251,7 @@ fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         }
         return
     }
-    if s.top.dialog is .Pick { .. } || s.top.dialog is .Jump || s.top.dialog is .Rename { .. } || s.top.dialog is .Filter { .. } || s.top.dialog is .Play || s.top.has_help() {
+    if s.top.dialog is .Pick { .. } || s.top.dialog is .Jump || s.top.dialog is .Rename { .. } || s.top.dialog is .MarkKind || s.top.dialog is .Filter { .. } || s.top.dialog is .Play || s.top.has_help() {
         match ch {
             "d" if s.top.dialog is .Play => s.forget_play()
             "e" if s.top.dialog is .Jump => { let text = s.top.side.files.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
@@ -281,9 +299,9 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .SpotifyHelp => 16, .Play => 17 }
+    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23 }
     // The edited text of a pane and each vim dialog are places of their own.
-    (dialog + (if s.edits() { 20 } else { 0 }) + s.apps.editor.pages.len() * 40 + s.below.len() * 4_000, s.leader is .Off, s.program(), s.active)
+    (dialog + (if s.edits() { 30 } else { 0 }) + s.apps.editor.pages.len() * 60 + s.below.len() * 6_000, s.leader is .Off, s.program(), s.active)
 }
 
 /// The release names the key without Shift, so for a sign like the question mark any release has to do.

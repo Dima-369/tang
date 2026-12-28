@@ -82,6 +82,9 @@ priv fn spotify_moved(s: tang.app.App, mut second: u64) -> bool {
 
 // The dialogs.
 
+/// The build in the process list.
+const BUILD: str = "build"
+
 /// True when the new program is there and this one can end.
 priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs, tang.mac.Mac } {
     if !s.is_building { return false }
@@ -89,14 +92,20 @@ priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs
     if code == -1 {
         let data = std.sys.Fs.read(tang.rebuild.log(s.home)) catch { _ => [] }
         let since = if s.task is .Some(t) { t.since } else { s.now }
-        s.task = .Some(tang.app.Task { title: "Building tang", lines: tang.app.last_lines(std.text.from_utf8_lossy(data)), since })
+        let text = std.text.from_utf8_lossy(data)
+        s.apps.processes.says(BUILD, text)
+        s.task = .Some(tang.app.Task { title: "Building tang", lines: tang.app.last_lines(text), since })
         return false
     }
     s.is_building = false
     s.task = .None
+    let data = std.sys.Fs.read(tang.rebuild.log(s.home)) catch { _ => [] }
+    let text = std.text.from_utf8_lossy(data)
+    s.apps.processes.says(BUILD, text)
+    s.apps.processes.end(BUILD, code)
+    if s.stops_build { s.stops_build = false; return false }
     if code != 0 {
-        let data = std.sys.Fs.read(tang.rebuild.log(s.home)) catch { _ => [] }
-        s.open(.Failed { lines: tang.rebuild.errors_of(std.text.from_utf8_lossy(data)) })
+        s.open(.Failed { lines: tang.rebuild.errors_of(text) })
         return false
     }
     let why = tang.rebuild.holds(s, is_moving)
@@ -104,7 +113,7 @@ priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs
     why.is_empty()
 }
 
-priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, pty.PtySys, std.os.Libc } {
+priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder, tools: tang.tools.Runner) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, pty.PtySys, std.os.Libc } {
     if d.app.wishes.is_empty() { return true }
     while d.app.wishes.len() > 0 {
         let now: Vec<tang.app.Wish> = std.mem.replace(mut d.app.wishes, [])
@@ -114,11 +123,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .SwitchLook => d.mode.choose(!d.app.look.is_light)
                 .Place { is_half } => tang.mac.Mac.place_window(if is_half { 1 } else { 0 })
                 .Trash { paths } => {
-                    let failed: u64 = 0
-                    for p in paths { if tang.mac.Mac.trash(p[0..p.len()]) == 0 { failed += 1 } }
-                    let left: Vec<str> = []
-                    for m in d.app.apps.files.marked { if !paths.contains(m) { left.push(m.clone()) } }
-                    d.app.apps.files.marked = left
+                    let failed = trash_all(mut d.app, paths)
                     let i = d.app.active
                     d.app.apps.files.all[d.app.shown(i)].files.in_preview = false
                     list_all(mut d.app)
@@ -136,7 +141,10 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .GoToClipboard => go_to(mut d.app, sh.clipboard_read() ?? "")
                 .Browser => {
                     let path = "${d.app.home}/$BROWSER"
-                    if tang.mac.Mac.launch(path[0..path.len()]) == 0 { d.app.say("Can not start $path", true) }
+                    let ok = tang.mac.Mac.launch(path[0..path.len()]) != 0
+                    d.app.apps.processes.begin("browser", path, [], "")
+                    d.app.apps.processes.end("browser", if ok { 0 } else { 1 })
+                    if !ok { d.app.say("Can not start $path", true) }
                 }
                 .Terminal { dir } => shell.start(mut d, dir, sh)
                 .PasteToTerminal => shell.paste(mut d, sh.clipboard_read() ?? "")
@@ -158,10 +166,18 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 }
                 .Show { path } => go_to(mut d.app, path)
                 .Restart => {
-                    let why = tang.rebuild.holds(d.app, moving.is_on)
+                    let why = tang.rebuild.holds(d.app, moving.is_on())
                     let log = tang.rebuild.log(d.app.home)
-                    if !why.is_empty() { d.app.say(why, true) } else if tang.mac.Mac.build(d.app.root[0..d.app.root.len()], log[0..log.len()]) == 1 { d.app.is_building = true } else { d.app.say("tools/build.sh does not start", true) }
+                    if !why.is_empty() { d.app.say(why, true) } else if tang.mac.Mac.build(d.app.root[0..d.app.root.len()], log[0..log.len()]) == 1 { d.app.is_building = true; let root = d.app.root.clone(); d.app.apps.processes.begin(BUILD, "tools/build.sh", [], root) } else { d.app.say("tools/build.sh does not start", true) }
                 }
+                .Tool { job } => tools.ask(job)
+                .ListAll => list_all(mut d.app)
+                .Names { dir, renames, trashes } => rename_all(mut d.app, dir, renames, trashes)
+                .Kill { key } => if key == BUILD {
+                    d.app.stops_build = true
+                    tang.mac.Mac.build_stop()
+                    d.app.say("Killed process")
+                } else if !moving.stop(key) { d.app.say("This ends by itself, it can not be killed", true) }
                 .Quit => if d.app.apps.editor.may_quit() { return false }
             }
         }
@@ -229,6 +245,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let editor = tang.editor.host.Host.start()
     let moving = Moving {}
     let finder = tang.finder.Finder.start()
+    let tools = tang.tools.Runner.start()
     let folders = tang.folders.Folders.start(sh)
     let spotify = tang.spotify.run.Runner.start(mut d.app, sh, start.is_test)
     let tray = tang.tray.Tray {}
@@ -275,7 +292,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if start.times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
         was_moving = moves
         before = now
-        if !fulfil(mut d, mut shell, sh, mut moving, finder) { break }
+        if !fulfil(mut d, mut shell, sh, mut moving, finder, tools) { break }
         // Before the tick, so that the list goes to its place with the right heights.
         let changed = fit_all(mut d.app, sh) || resized
         changed = d.app.tick(now, dt) || changed
@@ -283,11 +300,14 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         changed = hear(mut d) || changed
         changed = spotify.serve(mut d.app) || spotify_moved(d.app, mut second) || changed
         while finder.take() is .Some(done) { d.app.found(move done); changed = true }
+        while tools.take() is .Some(done) { d.app.flow_done(done); changed = true }
+        // The light in its box moves.
+        changed = changed || !d.app.flows.is_empty()
         changed = finish(mut d.app, mut moving) || changed
         if tang.mac.Mac.asked_to_end() != 0 { break }
         if d.app.is_building {
             changed = true
-            if rebuilt(mut d.app, moving.is_on) { code = tang.rebuild.AGAIN; break }
+            if rebuilt(mut d.app, moving.is_on()) { code = tang.rebuild.AGAIN; break }
         }
         if live.serve(d.app.home, now) is .Some(error) { d.app.say(error, true) }
         let settings = live.now
@@ -319,7 +339,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, tang.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
         let wait = if lively > 0 || w.wants_frame() { tang.app.FRAME } else { d.app.rest() }
-        for ms in [busy.rest(), pdfs.rest(), moving.rest(), folders.rest(), editor.rest(), spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
+        for ms in [busy.rest(), pdfs.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, folders.rest(), editor.rest(), spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
         rested = wait > tang.app.SOON
         if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {
@@ -347,6 +367,8 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     links.stop()
     makers.stop()
     pdfs.stop()
+    // What still runs goes on without the app, like a push.
+    if d.app.flows.is_empty() { tools.stop() } else { tools.leave(code) }
     code
 }
 

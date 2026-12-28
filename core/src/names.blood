@@ -1,0 +1,59 @@
+/// The names of a directory as a text with one name in each line, like in Kotlin Explorer: a changed line is a new name,
+/// an empty line goes to the trash.
+namespace tang.names
+
+@derive(Eq, Show)
+pub struct Changes { pub renames: Vec<(str, str)>, pub trashes: Vec<str> }
+
+pub fn Changes.len(c: Changes) -> u64 { c.renames.len() + c.trashes.len() }
+
+/// Spaces around a name are cut, but only when the line was changed.
+priv fn wanted(old: str, line: str) -> str { if line == old { line.clone() } else { line.trim().clone() } }
+
+priv fn lines_of(text: str) -> Vec<str> { [l.clone() for l in text.split("\n")] }
+
+/// Why this can not be done, empty when it can.
+pub fn problem(names: Vec<str>, text: str) -> str {
+    let lines = lines_of(text)
+    if lines.len() != std.num.max(names.len(), 1) { return "There have to be as many lines as before" }
+    let seen: std.Map<str, bool> = std.Map.new<str, bool>()
+    for i in 0..names.len() {
+        let name = wanted(names[i], lines[i])
+        if name.is_empty() { continue }
+        if seen.contains(name) { return "Duplicate filenames: $name" }
+        if name != names[i] && (name.contains("/") || name.contains("\0") || name == "." || name == "..") { return "Invalid characters in filename: $name" }
+        if name.len() > 255 { return "The name is too long: $name" }
+        seen.insert(name, true)
+    }
+    ""
+}
+
+/// Only for a text without a `problem`.
+pub fn changes(names: Vec<str>, text: str) -> Changes {
+    let out = Changes { renames: [], trashes: [] }
+    let lines = lines_of(text)
+    for i in 0..std.num.min(names.len(), lines.len()) {
+        let name = wanted(names[i], lines[i])
+        if name.is_empty() { out.trashes.push(names[i].clone()) } else if name != names[i] { out.renames.push((names[i].clone(), name)) }
+    }
+    out
+}
+
+/// What to rename after each other. Names which are still used by another one of them first get a name in between, so that
+/// two can be swapped, and so that only the case can be changed.
+pub fn steps(renames: Vec<(str, str)>, salt: str) -> Vec<(str, str)> {
+    let old: std.Map<str, bool> = std.Map.new<str, bool>()
+    for (from, _) in renames { old.insert(std.text.lower(from), true) }
+    let first: Vec<(str, str)> = []
+    let second: Vec<(str, str)> = []
+    for i in 0..renames.len() {
+        let (from, to) = (renames[i].0.clone(), renames[i].1.clone())
+        if old.contains(std.text.lower(to)) {
+            let between = ".tang-$salt-$i"
+            first.push((from, between.clone()))
+            second.push((between, to))
+        } else { second.push((from, to)) }
+    }
+    first.append_move(second)
+    first
+}

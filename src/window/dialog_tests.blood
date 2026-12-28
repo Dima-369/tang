@@ -75,7 +75,7 @@ test "the search of the help knows words, one key and the leader key" {
     assert one.right.len() == 3
     s.top.line = tang.app.Line.of(" t")
     let leader = s.help()
-    assert leader.right.len() == 1 && leader.left.len() == 9
+    assert leader.right.len() == 1 && leader.left.len() == 10
     assert leader.unbound.contains("b") && !leader.unbound.contains("z")
 }
 
@@ -107,9 +107,9 @@ test "space t g finds files below the directory, the last used ones first" {
     text(mut s, "tg")
     assert asked(s) == .Files { id: 1, dir: "/home/a", shows: tang.finder.Shows {}, is_home: false }
     // An old answer changes nothing.
-    s.found(.Files { id: 0, paths: ["old"], error: "" })
+    s.found(.Files { id: 0, paths: ["old"], code: 0, error: "" })
     assert s.top.picker.rows.is_empty() && s.top.hunt.is_busy
-    s.found(.Files { id: 1, paths: ["b.txt", "src/a.txt", "src/z.txt"], error: "" })
+    s.found(.Files { id: 1, paths: ["b.txt", "src/a.txt", "src/z.txt"], code: 0, error: "" })
     assert [r.text.clone() for r in s.top.picker.rows] == ["src/z.txt", "b.txt", "src/a.txt"]
     text(mut s, "a.txt")
     assert s.top.picked_path() == "/home/a/src/a.txt"
@@ -122,10 +122,10 @@ test "without a match also the ignored files are searched, once" {
     let s = app()
     key(mut s, .Space)
     text(mut s, "tg")
-    s.found(.Files { id: 1, paths: ["b.txt"], error: "" })
+    s.found(.Files { id: 1, paths: ["b.txt"], code: 0, error: "" })
     text(mut s, "q")
     assert asked(s) == .Files { id: 2, dir: "/home/a", shows: tang.finder.Shows { hidden: true, ignored: true }, is_home: false }
-    s.found(.Files { id: 2, paths: ["b.txt", ".q"], error: "" })
+    s.found(.Files { id: 2, paths: ["b.txt", ".q"], code: 0, error: "" })
     assert s.top.picked_path() == "/home/a/.q" && s.top.hunt.shows_spare
     // They go as soon as another file matches.
     key(mut s, .Backspace)
@@ -145,7 +145,7 @@ test "space w f asks for lines with all words and opens the editor at the line" 
     key(mut s, .Space)
     text(mut s, "Fo")
     assert asked(s) == .Text { id: s.top.hunt.id, dir: "/home/a", words: ["ap", "fo"], is_exact: false, shows: tang.finder.Shows {}, is_home: false }
-    s.found(.Text { id: s.top.hunt.id, hits: [tang.pick.Hit { path: "x/b.txt", line: 7, text: "ap fo" }, tang.pick.Hit { path: "x/b.txt", line: 9, text: "fo ap" }], error: "" })
+    s.found(.Text { id: s.top.hunt.id, hits: [tang.pick.Hit { path: "x/b.txt", line: 7, text: "ap fo" }, tang.pick.Hit { path: "x/b.txt", line: 9, text: "fo ap" }], code: 0, error: "" })
     assert s.top.pick_count() == "2 in 1" && s.top.side_line == 7
     key(mut s, .Down)
     assert s.top.side_line == 9 && s.top.picked_path() == "/home/a/x/b.txt"
@@ -179,11 +179,11 @@ test "ripgrep finds files and lines, hidden ones only when asked" {
         std.test.with_temp_dir("tang-find-") { dir =>
             std.sys.Fs.write("$dir/a.txt", std.bytes.of_str("one\nAn Apple, a pear\nonly apple\n"))?
             std.sys.Fs.write("$dir/.b", std.bytes.of_str("apple pear"))?
-            if tang.finder.files(dir, tang.finder.Shows {}, false) is .Ok(all) { assert all == ["a.txt"] } else { assert false }
-            if tang.finder.files(dir, tang.finder.Shows { hidden: true, ignored: true }, false) is .Ok(all) { assert all == [".b", "a.txt"] } else { assert false }
-            if tang.finder.text(dir, ["pear", "apple"], false, tang.finder.Shows {}, false) is .Ok(all) { assert all == [tang.pick.Hit { path: "a.txt", line: 2, text: "An Apple, a pear" }] } else { assert false }
+            if tang.finder.search(.Files { id: 1, dir: dir.clone(), shows: tang.finder.Shows {}, is_home: false }) is .Files { paths: all, .. } { assert all == ["a.txt"] } else { assert false }
+            if tang.finder.search(.Files { id: 1, dir: dir.clone(), shows: tang.finder.Shows { hidden: true, ignored: true }, is_home: false }) is .Files { paths: all, .. } { assert all == [".b", "a.txt"] } else { assert false }
+            if tang.finder.search(.Text { id: 1, dir: dir.clone(), words: ["pear", "apple"], is_exact: false, shows: tang.finder.Shows {}, is_home: false }) is .Text { hits: all, .. } { assert all == [tang.pick.Hit { path: "a.txt", line: 2, text: "An Apple, a pear" }] } else { assert false }
             // A word which looks like an option is only a word.
-            if tang.finder.text(dir, ["--files"], false, tang.finder.Shows {}, false) is .Ok(all) { assert all.is_empty() } else { assert false }
+            if tang.finder.search(.Text { id: 1, dir: dir.clone(), words: ["--files"], is_exact: false, shows: tang.finder.Shows {}, is_home: false }) is .Text { hits: all, .. } { assert all.is_empty() } else { assert false }
         }?
     }
 }
@@ -194,7 +194,7 @@ test "cmd e leaves only one extension, escape takes the filter away" {
     let s = app()
     key(mut s, .Space)
     text(mut s, "tg")
-    s.found(.Files { id: 1, paths: ["a.kt", "b.md", "kt.txt"], error: "" })
+    s.found(.Files { id: 1, paths: ["a.kt", "b.md", "kt.txt"], code: 0, error: "" })
     command(mut s, 'e')
     assert s.top.dialog is .Filter { .. } && s.sees_below()
     text(mut s, ".kt")
@@ -223,7 +223,7 @@ test "the search in texts: filter by file, jump to a file, exact text and the la
     assert s.top.line.text == "older"
     command(mut s, 't', ui.Mods { ctrl: true })
     assert s.top.line.text == "newest"
-    s.found(.Text { id: s.top.hunt.id, hits: [hit("a.kt", 1), hit("a.kt", 2), hit("b.md", 5)], error: "" })
+    s.found(.Text { id: s.top.hunt.id, hits: [hit("a.kt", 1), hit("a.kt", 2), hit("b.md", 5)], code: 0, error: "" })
     command(mut s, 't')
     assert s.top.title == "Select file" && s.top.picker.rows[0].detail == "2 matches"
     text(mut s, "md")
@@ -235,7 +235,7 @@ test "the search in texts: filter by file, jump to a file, exact text and the la
     assert s.top.pick_count() == "2 in 1" && s.top.picked_path() == "/home/a/a.kt"
     command(mut s, 'm')
     if asked(s) is .Text { words, is_exact, .. } { assert is_exact && words == ["newest"] } else { assert false }
-    s.found(.Text { id: s.top.hunt.id, hits: [hit("a.kt", 1)], error: "" })
+    s.found(.Text { id: s.top.hunt.id, hits: [hit("a.kt", 1)], code: 0, error: "" })
     s.searches = ["other"]
     key(mut s, .Enter)
     assert s.searches == ["newest", "other"]
@@ -266,9 +266,42 @@ test "an answer finds its search below another dialog" {
     text(mut s, "newest")
     let id = s.top.hunt.id
     command(mut s, 'f')
-    s.found(.Text { id, hits: [hit("a.kt", 1)], error: "" })
+    s.found(.Text { id, hits: [hit("a.kt", 1)], code: 0, error: "" })
     assert s.top.dialog is .Filter { .. } && s.below[0].hits == 1 && !s.below[0].hunt.is_busy
     // An old answer is for nobody.
-    s.found(.Text { id: id - 1, hits: [], error: "" })
+    s.found(.Text { id: id - 1, hits: [], code: 0, error: "" })
     assert s.below[0].hits == 1
+}
+
+test "a question mark opens the keys of a dialog and j copies a message, in a field both are letters" {
+    let s = app()
+    for d in [tang.app.Dialog.Trash { paths: ["/a/x", "/a/y"] }, .Failed { lines: ["one", "two"] }, .Restart, .Kill { key: "build", name: "make", is_thread: false }] {
+        s.open(d.clone())
+        s.wishes.clear()
+        text(mut s, "j")
+        assert s.wishes.len() == 1 && s.wishes[0] is .Copy(_) && !(s.top.dialog is .Nothing)
+        text(mut s, "?")
+        assert s.top.dialog is .MiniHelp { .. } && s.below.len() == 1
+        s.close_all()
+    }
+    s.open(.Failed { lines: ["one", "two"] })
+    text(mut s, "j")
+    assert s.wishes[s.wishes.len() - 1] == tang.app.Wish.Copy { text: "Not restarted, the code does not compile\n\none\ntwo" }
+    s.close_all()
+    s.wishes.clear()
+    for d in [tang.app.Dialog.Rename { from: "/a/x" }, .Filter { is_name: true }, .Transfer { sources: ["/a/x"], is_copy: true }, .Jump, .Play, .Help, .Pick { use: .Open }] {
+        s.open(d.clone())
+        s.top.line = tang.app.Line.of("")
+        text(mut s, "j?")
+        assert s.top.line.text == "j?" && s.top.dialog == d
+        for w in s.wishes { assert !(w is .Copy(_)) }
+        // The mouse opens them there too.
+        if s.dialog_keys() is .Some(_) {
+            let at = tang.app.help_place(s.dialog_box())
+            s.dialog_down(at.x + 5.0, at.y + 5.0, 1)
+            assert s.top.dialog is .MiniHelp { .. }
+        }
+        s.close_all()
+        s.wishes.clear()
+    }
 }

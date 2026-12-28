@@ -185,7 +185,16 @@ static dispatch_queue_t transfers(void) {
     dispatch_once(&once, ^{ queue = dispatch_queue_create("tang.transfer", DISPATCH_QUEUE_SERIAL); });
     return queue;
 }
-static _Atomic uint64_t transfer_left, transfer_done, transfer_failed;
+// One batch is what someone copied or moved at once. A place is free again when nothing of it is left.
+enum { BATCHES = 64 };
+typedef struct { _Atomic uint64_t left, failed; _Atomic int stop; } Batch;
+static Batch batches[BATCHES];
+
+// Asked while the bytes of a file are copied.
+static int may_go_on(int what, int stage, copyfile_state_t state, const char *from, const char *to, void *batch) {
+    (void)what; (void)stage; (void)state; (void)from; (void)to;
+    return ((Batch *)batch)->stop ? COPYFILE_QUIT : COPYFILE_CONTINUE;
+}
 
 static BOOL is_directory(NSString *path) {
     struct stat st;
@@ -203,9 +212,9 @@ static BOOL to_trash(NSString *path) {
     return [NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:path] resultingItemURL:nil error:nil];
 }
 
-static BOOL transfer_one(NSString *from, NSString *to, BOOL is_move) {
+static BOOL transfer_one(NSString *from, NSString *to, BOOL is_move, Batch *batch) {
     NSFileManager *files = NSFileManager.defaultManager;
-    if (!is_there(from)) return NO;
+    if (batch->stop || !is_there(from)) return NO;
     // Only another case of the name.
     if (is_same_file(from, to)) return is_move && ![from isEqualToString:to] && rename(from.fileSystemRepresentation, to.fileSystemRepresentation) == 0;
     if (is_directory(from) && [to hasPrefix:[from stringByAppendingString:@"/"]]) return NO;
@@ -214,7 +223,7 @@ static BOOL transfer_one(NSString *from, NSString *to, BOOL is_move) {
         if (is_directory(from) && is_directory(to)) {
             BOOL all = YES;
             for (NSString *name in [files contentsOfDirectoryAtPath:from error:nil])
-                all = transfer_one([from stringByAppendingPathComponent:name], [to stringByAppendingPathComponent:name], is_move) && all;
+                all = transfer_one([from stringByAppendingPathComponent:name], [to stringByAppendingPathComponent:name], is_move, batch) && all;
             // Empty now. rmdir never takes away what could not be moved.
             if (is_move && all) rmdir(from.fileSystemRepresentation);
             return all;
@@ -224,29 +233,39 @@ static BOOL transfer_one(NSString *from, NSString *to, BOOL is_move) {
     if (is_move && rename(from.fileSystemRepresentation, to.fileSystemRepresentation) == 0) return YES;
     if (is_move && errno != EXDEV) return NO;
     // On APFS a clone, which takes no time and no space.
-    if (copyfile(from.fileSystemRepresentation, to.fileSystemRepresentation, NULL, COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW | COPYFILE_CLONE) != 0) return NO;
+    copyfile_state_t state = copyfile_state_alloc();
+    copyfile_state_set(state, COPYFILE_STATE_STATUS_CB, (const void *)may_go_on);
+    copyfile_state_set(state, COPYFILE_STATE_STATUS_CTX, batch);
+    int failed = copyfile(from.fileSystemRepresentation, to.fileSystemRepresentation, state, COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW | COPYFILE_CLONE);
+    BOOL was_stopped = failed && errno == ECANCELED;
+    copyfile_state_free(state);
+    // Nothing was at `to` before, so the half of a copy there is ours.
+    if (was_stopped) [files removeItemAtPath:to error:nil];
+    if (failed) return NO;
     return !is_move || [files removeItemAtPath:from error:nil];
 }
 
-void fx_transfer(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len, int32_t is_move) {
+void fx_transfer(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len, int32_t is_move, uint64_t number) {
+    Batch *batch = &batches[number % BATCHES];
+    if (!batch->left) { batch->failed = 0; batch->stop = 0; }
     NSString *a = [[NSString alloc] initWithBytes:from length:from_len encoding:NSUTF8StringEncoding];
     NSString *b = [[NSString alloc] initWithBytes:to length:to_len encoding:NSUTF8StringEncoding];
-    transfer_left++;
+    batch->left++;
     dispatch_async(transfers(), ^{
         @autoreleasepool {
-            if (a && b && transfer_one(a, b, is_move != 0)) transfer_done++;
-            else transfer_failed++;
+            if (!a || !b || !transfer_one(a, b, is_move != 0, batch)) batch->failed++;
         }
-        transfer_left--;
+        batch->left--;
     });
 }
 
-uint64_t fx_transfer_left(uint64_t *done, uint64_t *failed) {
-    uint64_t left = transfer_left;
-    *done = left ? transfer_done : atomic_exchange(&transfer_done, 0);
-    *failed = left ? transfer_failed : atomic_exchange(&transfer_failed, 0);
+uint64_t fx_transfer_left(uint64_t number, uint64_t *failed) {
+    uint64_t left = batches[number % BATCHES].left;
+    *failed = batches[number % BATCHES].failed;
     return left;
 }
+
+void fx_transfer_stop(uint64_t number) { batches[number % BATCHES].stop = 1; }
 
 int32_t fx_write_private(const uint8_t *path, uint64_t len, const uint8_t *data, uint64_t data_len) {
     @autoreleasepool {
@@ -363,6 +382,14 @@ int32_t fx_build_end(void) {
     int32_t code = builder.terminationStatus;
     builder = nil;
     return code;
+}
+
+// NSTask gives it a group of its own, so the compiler which it has started ends too.
+void fx_build_stop(void) {
+    if (!builder.isRunning) return;
+    pid_t pid = builder.processIdentifier;
+    if (getpgid(pid) == pid) killpg(pid, SIGTERM);
+    else [builder terminate];
 }
 
 static volatile sig_atomic_t was_asked;

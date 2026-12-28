@@ -49,18 +49,66 @@ const FILES: [tang.keys.Key<InFiles>; 37] = [
     tang.keys.Key { on: "e", text: "", does: .Missing, also: "a" },
 ]
 
-@derive(Copy, Eq) enum InMenu { Sort, Thumbs, Newest, Reveal, Trashed }
+@derive(Copy, Eq) enum InMenu { Thumbs, Newest, ByExtension, Reveal, Hash, Trashed, Names, Zip, Volumes, Properties, ToSound, ToPicture, CopyPicture, OpenWith, RotateLeft, RotateRight, Sort }
 
-/// The keys of Z.
-const MENU: [tang.keys.Key<InMenu>; 5] = [
-    tang.keys.Key { on: "s", text: "Cycle sort: Name, Size, Last Modified", does: .Sort },
+/// The keys of Z. Which of them are there depends on the selected file.
+const MENU: [tang.keys.Key<InMenu>; 17] = [
     tang.keys.Key { on: "⇥", text: "Cycle left side file thumbnails: No, List, Grid", does: .Thumbs },
+    tang.keys.Key { on: "=", text: "Browse to volumes", does: .Volumes },
     tang.keys.Key { on: "b", text: "Select the last modified file", does: .Newest },
+    tang.keys.Key { on: "e", text: "Mark files by extension", does: .ByExtension },
     tang.keys.Key { on: "f", text: "Reveal in Finder", does: .Reveal },
+    tang.keys.Key { on: "h", text: "Copy the SHA-256 hash", does: .Hash },
     tang.keys.Key { on: "m", text: "Browse to the trash", does: .Trashed },
+    tang.keys.Key { on: "w", text: "Edit the names of this directory as a text", does: .Names },
+    tang.keys.Key { on: "x", text: "Compress as ZIP", does: .Zip },
+    tang.keys.Key { on: "i", text: "Show PDF properties", does: .Properties },
+    tang.keys.Key { on: "z", text: "Convert to MP3", does: .ToSound },
+    tang.keys.Key { on: "z", text: "Convert to PNG", does: .ToPicture },
+    tang.keys.Key { on: "c", text: "Copy the picture to the clipboard", does: .CopyPicture },
+    tang.keys.Key { on: "g", text: "Open in an image editor", does: .OpenWith },
+    tang.keys.Key { on: "←", text: "Rotate left", does: .RotateLeft },
+    tang.keys.Key { on: "→", text: "Rotate right", does: .RotateRight },
+    tang.keys.Key { on: "s", text: "Cycle sort: Name, Size, Last Modified", does: .Sort },
 ]
 
-pub fn menu_rows() -> Vec<(str, str)> { tang.keys.group("", MENU).rows }
+priv fn InMenu.group(m: InMenu) -> str {
+    match m { .Sort => "View", .Properties => "PDF", .ToSound => "Sound", .ToPicture | .CopyPicture | .OpenWith | .RotateLeft | .RotateRight => "Image", _ => "Actions" }
+}
+
+/// Whether it can be done with the selected file.
+fn Files.offers(f: Files, does: InMenu) -> bool {
+    let has = f.entry() is .Some(_)
+    match does {
+        .Reveal | .Zip | .Newest | .Names | .ByExtension => has
+        .Hash => has && f.kind() != .Directory
+        .Properties => f.is_pdf()
+        .ToSound => f.kind() == .Audio || is_video(f.name())
+        .ToPicture | .CopyPicture | .OpenWith | .RotateLeft | .RotateRight => f.kind() == .Photo
+        .Thumbs | .Trashed | .Volumes | .Sort => true
+    }
+}
+
+fn is_video(name: str) -> bool { match tang.files.extension(name) { "mp4" | "mov" | "m4v" | "mkv" | "webm" | "avi" => true, _ => false } }
+
+/// What the key does for the selected file.
+fn Files.menu_key(f: Files, on: str) -> Option<InMenu> {
+    for k in MENU { if k.on == on && f.offers(k.does) { return .Some(k.does) } }
+    .None
+}
+
+/// In groups, a row without a key is their title.
+pub fn Files.menu_rows(f: Files) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let group = ""
+    for k in MENU {
+        if !f.offers(k.does) { continue }
+        if k.does.group() != group { group = k.does.group(); out.push(("", group.clone())) }
+        out.push((k.on.clone(), k.text.clone()))
+    }
+    out
+}
+
 pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("File Explorer", FILES), tang.keys.group("File Explorer Transient", MENU)] }
 
 /// These act as long as they are held while the preview has the keys.

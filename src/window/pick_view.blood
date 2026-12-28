@@ -11,7 +11,7 @@ pub fn place(area: ui.Rect) -> Place {
     let w = std.f32.min(area.w - 24.0, 760.0)
     let h = std.f32.min(area.h - 24.0, 620.0)
     let box = ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + std.f32.max((area.h - h) / 3.0, 12.0), w, h)
-    Place { box, field: ui.Rect.new(box.x + 16.0, box.y + 12.0, w - 32.0, 46.0), list: ui.Rect.new(box.x + 8.0, box.y + 68.0, w - 24.0, std.f32.max(h - 68.0 - FOOT, 0.0)) }
+    Place { box, field: ui.Rect.new(box.x + 14.0, box.y + 9.0, w - 28.0, 46.0), list: ui.Rect.new(box.x + 8.0, box.y + 62.0, w - 24.0, std.f32.max(h - 62.0 - FOOT, 0.0)) }
 }
 
 /// What the mouse did in a dialog.
@@ -48,19 +48,17 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, title: str, line
 const LINES: u64 = 12
 
 pub fn confirm_box(area: ui.Rect, lines: u64) -> ui.Rect {
-    let w = std.f32.min(area.w - 24.0, 620.0)
+    let w = std.f32.min(area.w - 24.0, 560.0)
     let shown = std.num.min(lines, LINES) + (if lines > LINES { 1 } else { 0 })
-    let h = 108.0 + shown.to_f32() * 22.0
+    let h = 78.0 + shown.to_f32() * 21.0
     ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + std.f32.max((area.h - h) / 3.0, 0.0), w, h)
 }
 
-priv fn button_w(text: str) -> f32 { 30.0 + text.len().to_f32() * 8.0 }
-
-/// Cancel and the blue button.
-priv fn buttons(b: ui.Rect, text: str) -> (ui.Rect, ui.Rect) {
-    let w = button_w(text)
-    let y = b.y + b.h - 48.0
-    (ui.Rect.new(b.x + b.w - w - 104.0, y, 76.0, 34.0), ui.Rect.new(b.x + b.w - w - 16.0, y, w, 34.0))
+/// Cancel and the blue button, the question mark is right of them.
+fn buttons(b: ui.Rect, text: str) -> (ui.Rect, ui.Rect) {
+    let w = 24.0 + text.len().to_f32() * 8.0
+    let y = b.y + b.h - 38.0
+    (ui.Rect.new(b.x + b.w - w - 104.0, y, 68.0, 28.0), ui.Rect.new(b.x + b.w - w - 30.0, y, w, 28.0))
 }
 
 pub fn confirm_mouse(ev: ui.InputEvent, area: ui.Rect, lines: u64, button: str) -> Done {
@@ -73,17 +71,18 @@ pub fn confirm_mouse(ev: ui.InputEvent, area: ui.Rect, lines: u64, button: str) 
 pub fn draw_confirm(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, area: ui.Rect, title: str, lines: Vec<str>, button: str) {
     let box = confirm_box(area, lines.len())
     tang.paint.over_all(mut v, look, box) { mut v =>
-        let x = box.x + 20.0
-        let w = box.w - 40.0
-        tang.paint.write(mut v, look, title, ui.Rect.new(x, box.y + 14.0, w, 22.0), tang.paint.WHITE, ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD })
-        let y = box.y + 46.0
+        let x = box.x + 14.0
+        let w = box.w - 28.0
+        tang.paint.write(mut v, look, title, ui.Rect.new(x, box.y + 9.0, w, 21.0), tang.paint.WHITE, tang.paint.TITLE)
+        let y = box.y + 35.0
         for k in 0..std.num.min(lines.len(), LINES) {
             tang.paint.write(mut v, look, lines[k], ui.Rect.new(x, y, w, 20.0), tang.paint.INK, tang.paint.NAME)
-            y += 22.0
+            y += 21.0
         }
         if lines.len() > LINES { tang.paint.write(mut v, look, "and ${lines.len() - LINES} more", ui.Rect.new(x, y, w, 20.0), tang.paint.DIM, tang.paint.NAME) }
         let (no, yes) = buttons(box, button)
         tang.paint.draw_button(mut v, look, no, "Cancel", false)
         tang.paint.draw_button(mut v, look, yes, button, true)
+        tang.paint.draw_help_sign(mut v, look, box)
     }
 }

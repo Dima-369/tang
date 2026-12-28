@@ -31,7 +31,7 @@ pub extern service Syntax {
 pub linear struct Host {
     jobs: tang.worker.Lane<tang.editor.disk.Job>
     done: std.sync.Channel<tang.editor.disk.Done>
-    has_fonts: bool
+    has_fonts: bool, has_small: bool
     /// The texts of the previews which have colors.
     glances: Vec<u64>
     /// A preview still waits for its colors.
@@ -57,7 +57,7 @@ pub fn Host.start() -> Host needs { std.sys.Host, std.sys.Threads, tang.editor.d
     let answers = std.sync.Channel.unbounded<tang.editor.translate.Done>()
     let asks = tang.worker.Lane.new<tang.editor.translate.Job>()
     asks.add(std.sys.Thread.spawn(asks.ends(answers, 0u8), { move e => tang.editor.translate.worker(e.jobs, e.done); e.close() }))
-    Host { asks: move asks, answers: move answers, asked: 0, said: [], key: "", kept: tang.editor.vim.Kept {}, searches: [], emojis: [], jobs: move jobs, done: move done, has_fonts: false, glances: [], waits: false, room: Vec.filled(MAX_SPANS, 0u64) }
+    Host { asks: move asks, answers: move answers, asked: 0, said: [], key: "", kept: tang.editor.vim.Kept {}, searches: [], emojis: [], jobs: move jobs, done: move done, has_fonts: false, has_small: false, glances: [], waits: false, room: Vec.filled(MAX_SPANS, 0u64) }
 }
 
 /// Ends after the last file is written.
@@ -72,10 +72,10 @@ pub fn Host.stop(move h: Host) {
 pub fn Host.rest(h: Host) -> u64 { if h.waits { tang.app.FRAME } else { tang.app.LONG } }
 
 /// The width at the size of the text, of many so that a rounded one does not matter.
-priv fn width(sh: ui.Window, text: str, slot: u8) -> f32 needs { ui.WindowHost } {
+priv fn width(sh: ui.Window, text: str, slot: u8, size: f32 = tang.editor.vim.SIZE) -> f32 needs { ui.WindowHost } {
     let all = ""
     for _ in 0..MEASURED { all.push(text) }
-    sh.measure_text(all, tang.editor.vim.SIZE, slot, "") / MEASURED.to_f32()
+    sh.measure_text(all, size, slot, "") / MEASURED.to_f32()
 }
 
 priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str, weight: u8) -> tang.editor.face.Face needs { ui.WindowHost } {
@@ -86,6 +86,23 @@ priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str, weight: u8) -> tang.e
         let text = ""
         std.text.push_char(mut text, std.text.Char.check(c) ?? ' ')
         face.set(c, width(sh, text, slot))
+    }
+    face
+}
+
+/// All at once, also the letters of other languages and what programs like to print.
+priv fn small_face(mut sh: ui.Window) -> tang.editor.face.Face needs { ui.WindowHost } {
+    let _ = sh.font(TEXT_SLOT, ".AppleSystemUIFont", 1)
+    let _ = sh.font_features(TEXT_SLOT, PLAIN)
+    let face = tang.editor.face.Face.fixed(TEXT_SLOT, width(sh, "n", TEXT_SLOT, tang.editor.SMALL))
+    let all: Vec<u32> = []
+    for c in 32..127u32 { all.push(c) }
+    for c in 0xA0..0x180u32 { all.push(c) }
+    for c: u32 in "–—‘’“”„•…→←↑↓✓✗█─│└├⌘".chars() { all.push(c) }
+    for c in all {
+        let text = ""
+        std.text.push_char(mut text, std.text.Char.check(c) ?? ' ')
+        face.set(c, width(sh, text, TEXT_SLOT, tang.editor.SMALL))
     }
     face
 }
@@ -180,6 +197,9 @@ pub fn Host.serve(mut h: Host, mut app: tang.app.App, key: str, mut sh: ui.Windo
 priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
     let s = std.mem.replace(mut app.apps.editor, tang.editor.State.new(""))
     let changed = false
+    let wants_small = false
+    for p in app.panes { wants_small = wants_small || p.program == .Agents || p.program == .Processes }
+    if wants_small && !h.has_small { h.has_small = true; s.small = small_face(mut sh); changed = true }
     if !(s.docs.is_empty() && s.pages.is_empty()) { h.need_fonts(mut s, mut sh) }
     let waits = false
     let jobs = std.mem.take(mut s.jobs)
@@ -195,10 +215,12 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
         let next = h.done.try_recv()
         if move next is .Ok(done) { s.take(move done); changed = true } else { break }
     }
+    let asked = h.asked
     h.said.clear()
     loop {
         let next = h.answers.try_recv()
         if move next is .Ok(done) {
+            s.asks.push(.Ended { key: "translate ${done.id}", error: done.error.clone() })
             if !done.error.is_empty() { s.asks.push(tang.frame.fail(done.error)) }
             h.said.push(done)
             changed = true
@@ -214,6 +236,7 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
         changed = h.care(mut s.pages[i].vim, mut s.faces, sh) || changed
     }
     for i in 0..s.docs.len() { if !s.docs[i].is_loading { changed = h.care(mut s.docs[i].vim, mut s.faces, sh) || changed } }
+    for id in asked..h.asked { s.asks.push(.Began { key: "translate ${id + 1}", name: "Translate a text with DeepL" }) }
     for id in std.mem.take(mut s.closed) { Syntax.close(id) }
     let asks = std.mem.take(mut s.asks)
     app.apps.editor = move s
