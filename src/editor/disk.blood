@@ -1,5 +1,5 @@
 /// The thread which reads, writes and compares files, so that no key waits for a disk.
-namespace bfiles.editor.disk
+namespace tang.editor.disk
 
 const MAX_BYTES: u64 = 1_000_000_000
 /// Up to here the text of the disk is kept, to merge with it later.
@@ -17,15 +17,15 @@ pub struct Stamp { pub modified: i64 = 0, pub len: u64 = 0, pub inode: u64 = 0 }
 pub enum Job {
     Load { path: str }
     /// Without `known` it overwrites any version.
-    Save { path: str, rev: u64, text: bfiles.editor.buffer.Buffer, is_crlf: bool, known: Option<Stamp> }
+    Save { path: str, rev: u64, text: tang.editor.buffer.Buffer, is_crlf: bool, known: Option<Stamp> }
     Look { path: str }
     /// What the file on the disk has and the text has not.
-    Compare { path: str, text: bfiles.editor.buffer.Buffer }
+    Compare { path: str, text: tang.editor.buffer.Buffer }
     /// `base` is where both come from.
-    Merge { path: str, text: bfiles.editor.buffer.Buffer, base: Vec<u8> }
+    Merge { path: str, text: tang.editor.buffer.Buffer, base: Vec<u8> }
 }
 
-pub struct Loaded { pub text: bfiles.editor.buffer.Buffer, pub base: Vec<u8>, pub stamp: Stamp, pub is_crlf: bool }
+pub struct Loaded { pub text: tang.editor.buffer.Buffer, pub base: Vec<u8>, pub stamp: Stamp, pub is_crlf: bool }
 
 pub enum Done {
     Loaded { path: str, file: Loaded }
@@ -80,12 +80,12 @@ pub fn understand(name: str, move data: Vec<u8>, stamp: Stamp) -> Result<Loaded,
     if is_text is .Err(_) { return .Err("$name is no UTF-8 text") }
     let is_crlf = has_crlf(data)
     let plain = if is_crlf { without_cr(data) } else { data }
-    let text = bfiles.editor.buffer.Buffer.from_bytes(plain)
+    let text = tang.editor.buffer.Buffer.from_bytes(plain)
     .Ok(Loaded { text, base: if plain.len() <= MAX_BASE { plain } else { [] }, stamp, is_crlf })
 }
 
 priv fn load(path: str) -> Result<Loaded, str> needs { std.sys.Fs } {
-    let name = bfiles.files.last(path)
+    let name = tang.files.last(path)
     let .Some(stamp) = stamp_of(path) else { return .Err("There is no $name") }
     if stamp.len > MAX_BYTES { return .Err("$name is too large to edit") }
     let data = std.sys.Fs.read(path) catch { e => return .Err("Can not read $name: ${e.kind.message()}") }
@@ -94,7 +94,7 @@ priv fn load(path: str) -> Result<Loaded, str> needs { std.sys.Fs } {
 
 /// Runs a tool on private copies of texts, `@0` in the arguments is the first one.
 priv fn with_files(temp: str, texts: Vec<Vec<u8>>, program: str, args: [str]) -> std.sys.BytesOutput needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    std.test.with_temp_dir_in(temp, "bfiles-") { dir =>
+    std.test.with_temp_dir_in(temp, "tang-") { dir =>
         let cmd = std.sys.command(program)
         for i in 0..texts.len() { std.sys.Fs.write("$dir/$i", texts[i].clone())? }
         for a in args { std.sys.arg(mut cmd, if a.starts_with("@") { "$dir/${a[1..a.len()]}" } else { a.clone() }) }
@@ -102,7 +102,7 @@ priv fn with_files(temp: str, texts: Vec<Vec<u8>>, program: str, args: [str]) ->
     }?
 }
 
-priv fn compare(temp: str, path: str, text: bfiles.editor.buffer.Buffer) -> Done needs { std.sys.Fs, std.sys.Process } {
+priv fn compare(temp: str, path: str, text: tang.editor.buffer.Buffer) -> Done needs { std.sys.Fs, std.sys.Process } {
     let lines: Vec<str> = []
     let added: u64 = 0
     let removed: u64 = 0
@@ -119,18 +119,18 @@ priv fn compare(temp: str, path: str, text: bfiles.editor.buffer.Buffer) -> Done
     .Compared { path: path.clone(), lines, added, removed }
 }
 
-priv fn merge(temp: str, path: str, text: bfiles.editor.buffer.Buffer, base: Vec<u8>) -> Done needs { std.sys.Fs, std.sys.Process } {
+priv fn merge(temp: str, path: str, text: tang.editor.buffer.Buffer, base: Vec<u8>) -> Done needs { std.sys.Fs, std.sys.Process } {
     let disk = match load(path) { .Ok(d) => d, .Err(why) => return .LoadFailed { path: path.clone(), why } }
     let args = ["merge-file", "-p", "-L", "your edits", "-L", "before", "-L", "on the disk", "@0", "@1", "@2"]
     let .Ok(out) = try with_files(temp, [text.whole(), base.clone(), disk.text.whole()], "/usr/bin/git", args) else { return .LoadFailed { path: path.clone(), why: "git does not start" } }
     // The code is the number of conflicts, from 128 on it is an error.
     let code: u8 = if out.status is .Code { code } { code } else { 255 }
-    if code >= 128 { return .LoadFailed { path: path.clone(), why: "git can not merge ${bfiles.files.last(path)}" } }
-    let file = Loaded { text: bfiles.editor.buffer.Buffer.from_bytes(out.stdout), base: disk.base, stamp: disk.stamp, is_crlf: disk.is_crlf }
+    if code >= 128 { return .LoadFailed { path: path.clone(), why: "git can not merge ${tang.files.last(path)}" } }
+    let file = Loaded { text: tang.editor.buffer.Buffer.from_bytes(out.stdout), base: disk.base, stamp: disk.stamp, is_crlf: disk.is_crlf }
     .Merged { path: path.clone(), file, conflicts: code.to_u64() }
 }
 
-priv fn save(path: str, rev: u64, text: bfiles.editor.buffer.Buffer, is_crlf: bool, known: Option<Stamp>) -> Done needs { std.sys.Fs, Native } {
+priv fn save(path: str, rev: u64, text: tang.editor.buffer.Buffer, is_crlf: bool, known: Option<Stamp>) -> Done needs { std.sys.Fs, Native } {
     let now = stamp_of(path)
     // Someone was faster, so the watcher asks what to do.
     if !(known is .None) && now != known { return .Looked { path: path.clone(), stamp: now } }

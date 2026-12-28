@@ -1,11 +1,11 @@
-# bfiles
+# tang
 
 A prototype of a file explorer in [Blood](https://blood-lang.org) with the keys of Kotlin Explorer,
 for big pictures. macOS only.
 
 ```sh
-blood build --release -o bfiles
-./bfiles ~/Downloads
+blood build --release -o tang
+./tang ~/Downloads
 ```
 
 `?` shows all keys. `--times` prints at the end how long the frames took while a key was held.
@@ -16,7 +16,7 @@ the left half of the screen and back. Above the panes is a line with the sound w
 It is light by day and dark from sunset to sunrise in Madrid (`[look]` in the settings), `Space W N` switches until the sun does.
 
 `R` and `S` move and copy to the directory of the other pane, `Space U` has the last used paths. Replaced files go to the trash.
-Settings are in `~/.config/bfiles/settings.toml` (`Space H S`), never in this repository. It can be a link, like into private dotfiles. The history is beside it.
+Settings are in `~/.config/tang/settings.toml` (`Space H S`), never in this repository. It can be a link, like into private dotfiles. The history is beside it.
 
 Enter plays a sound (MP3, M4A, WAV, FLAC, OGG, Opus), Space - opens the player.
 
@@ -30,7 +30,7 @@ drawing on the GPU: `src/script.blood` has the words of a script.
 
 ```sh
 echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/try
-./bfiles --headless-daemon --script /tmp/try ~/Downloads
+./tang --headless-daemon --script /tmp/try ~/Downloads
 ```
 
 ## How it works
@@ -43,7 +43,7 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
 - `src/icons.blood` has the icons of the files, from [Lucide](https://lucide.dev) (`LICENSE-lucide`).
 - `src/shelf.blood` keeps the textures and releases the ones not used for longest.
 - The Chess App (Space k) plays with Maia, `brew install lc0`, and Stockfish judges, `brew install stockfish`. The networks of Maia are
-  `maia-1100.pb.gz` to `maia-1900.pb.gz` in `~/.config/bfiles/chess/`, else in the cache of Kotlin Explorer. Without them Stockfish plays.
+  `maia-1100.pb.gz` to `maia-1900.pb.gz` in `~/.config/tang/chess/`, else in the cache of Kotlin Explorer. Without them Stockfish plays.
   `src/chess_rules.blood` has the rules, `chess_reasons` the explanations, `chess_engine` speaks UCI, `chess.blood` is the state, and
   `chess_serve` with `native/chess.m` runs both engines, which end a minute after the app was shown last. The pieces are the
   cburnett set and the names of the openings are from Lichess (`LICENSE-cburnett`).

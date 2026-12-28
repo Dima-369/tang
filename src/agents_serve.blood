@@ -1,5 +1,5 @@
 /// The part of the agents app which reaches the system: the terminals, the two threads and what is saved.
-namespace bfiles.agents
+namespace tang.agents
 
 const SAVE_NS: u64 = 2_000_000_000
 
@@ -11,9 +11,9 @@ pub struct Engine {
     socket: str
     tmux: str
     shell: str
-    asks_tmux: std.sync.Channel<bfiles.agents_work.Job>
-    asks_git: std.sync.Channel<bfiles.agents_work.Job>
-    done: std.sync.Channel<bfiles.agents_work.Done>
+    asks_tmux: std.sync.Channel<tang.agents_work.Job>
+    asks_git: std.sync.Channel<tang.agents_work.Job>
+    done: std.sync.Channel<tang.agents_work.Done>
     workers: Vec<std.sys.Thread<u8>>
     links: Vec<Link>
     room: std.bytes.Bytes
@@ -21,12 +21,12 @@ pub struct Engine {
     wanted: str
 }
 
-priv fn start(jobs: std.sync.Channel<bfiles.agents_work.Job>, done: std.sync.Channel<bfiles.agents_work.Done>, socket: str, home: str) -> Option<std.sys.Thread<u8>> needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, bfiles.agents_work.Native } {
+priv fn start(jobs: std.sync.Channel<tang.agents_work.Job>, done: std.sync.Channel<tang.agents_work.Done>, socket: str, home: str) -> Option<std.sys.Thread<u8>> needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, tang.agents_work.Native } {
     let from = jobs.with_receiver { r => r.share() }
     let to = done.sink()
     match std.sys.Thread.spawn((move from, move to, socket.clone(), home.clone()), { move ends =>
         let (r, s, socket, home) = move ends
-        bfiles.agents_work.worker(r, s, socket, home)
+        tang.agents_work.worker(r, s, socket, home)
         std.sync.Receiver.release(move r)
         std.sync.Sink.release(move s)
         0u8
@@ -41,39 +41,39 @@ priv fn start(jobs: std.sync.Channel<bfiles.agents_work.Job>, done: std.sync.Cha
     }
 }
 
-/// `BFILES_TMUX` is another server of tmux, for tests.
-pub fn Engine.open(home: str) -> Engine needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, bfiles.agents_work.Native } {
-    let socket = std.sys.Env.var("BFILES_TMUX") ?? "bfiles"
-    let asks_tmux = std.sync.Channel.unbounded<bfiles.agents_work.Job>()
-    let asks_git = std.sync.Channel.unbounded<bfiles.agents_work.Job>()
-    let done = std.sync.Channel.unbounded<bfiles.agents_work.Done>()
+/// `TANG_TMUX` is another server of tmux, for tests.
+pub fn Engine.open(home: str) -> Engine needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, tang.agents_work.Native } {
+    let socket = std.sys.Env.var("TANG_TMUX") ?? "tang"
+    let asks_tmux = std.sync.Channel.unbounded<tang.agents_work.Job>()
+    let asks_git = std.sync.Channel.unbounded<tang.agents_work.Job>()
+    let done = std.sync.Channel.unbounded<tang.agents_work.Done>()
     let workers: Vec<std.sys.Thread<u8>> = []
     if start(asks_tmux, done, socket, home) is .Some(t) { workers.push(move t) }
     if start(asks_git, done, socket, home) is .Some(t) { workers.push(move t) }
-    Engine { home: home.clone(), socket, tmux: bfiles.agents_work.tmux_path(), shell: std.sys.Env.var("SHELL") ?? "/bin/zsh", asks_tmux: move asks_tmux, asks_git: move asks_git, done: move done, workers: move workers, links: [], room: std.bytes.Bytes.new(), saved_at: 0, wanted: "" }
+    Engine { home: home.clone(), socket, tmux: tang.agents_work.tmux_path(), shell: std.sys.Env.var("SHELL") ?? "/bin/zsh", asks_tmux: move asks_tmux, asks_git: move asks_git, done: move done, workers: move workers, links: [], room: std.bytes.Bytes.new(), saved_at: 0, wanted: "" }
 }
 
-priv fn file(home: str) -> str { "${bfiles.store.dir(home)}/agents" }
-priv fn conf(home: str) -> str { "${bfiles.store.dir(home)}/tmux.conf" }
+priv fn file(home: str) -> str { "${tang.store.dir(home)}/agents" }
+priv fn conf(home: str) -> str { "${tang.store.dir(home)}/tmux.conf" }
 
-priv fn load(mut s: State, mut e: Engine, settings: bfiles.settings.Agents, sh: ui.Window) needs { std.sys.Fs, std.sys.Clock, bfiles.mac.Mac, ui.WindowHost } {
-    let _ = bfiles.store.save(conf(e.home), bfiles.agents_work.TMUX_CONF)
+priv fn load(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui.Window) needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac, ui.WindowHost } {
+    let _ = tang.store.save(conf(e.home), tang.agents_work.TMUX_CONF)
     let base = ui.terminal.CellMetrics.default_mono()
-    let w = sh.measure_text("MMMMMMMMMM", FONT_PT, bfiles.paint.MONO, "") / 10.0
+    let w = sh.measure_text("MMMMMMMMMM", FONT_PT, tang.paint.MONO, "") / 10.0
     let m = ui.terminal.CellMetrics { cell_w: if w > 2.0 { w } else { base.cell_w }, scale_factor: 2.0, ..base }
-    if sh.font_metrics(FONT_PT, bfiles.paint.MONO) is .Some(f) { if f.valid() { m = ui.terminal.CellMetrics { cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..m } } }
+    if sh.font_metrics(FONT_PT, tang.paint.MONO) is .Some(f) { if f.valid() { m = ui.terminal.CellMetrics { cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..m } } }
     s.metrics = .Some(m)
-    s.cell_w = sh.measure_text("MMMMMMMMMM", CODE_PT, bfiles.paint.MONO, "") / 10.0
+    s.cell_w = sh.measure_text("MMMMMMMMMM", CODE_PT, tang.paint.MONO, "") / 10.0
     s.stamp = (std.time.wall_ns() / 1_000_000).to_u64()
-    s.load(bfiles.store.lines(file(e.home)), settings.projects)
+    s.load(tang.store.lines(file(e.home)), settings.projects)
     e.wanted = std.text.join(settings.projects, "\n")
 }
 
-priv fn keep(mut s: State, mut e: Engine, now: u64) needs { std.sys.Fs, bfiles.mac.Mac } {
+priv fn keep(mut s: State, mut e: Engine, now: u64) needs { std.sys.Fs, tang.mac.Mac } {
     if !s.is_dirty { return }
     s.is_dirty = false
     e.saved_at = now
-    let _ = bfiles.store.save(file(e.home), std.text.join(s.saved(), "\n"))
+    let _ = tang.store.save(file(e.home), std.text.join(s.saved(), "\n"))
 }
 
 /// Without them tmux asks the screen for its size, which still has an old one in the first moment.
@@ -86,11 +86,11 @@ priv fn connect(mut s: State, i: u64, mut e: Engine) needs { std.sys.Fs, pty.Pty
     let .Some(size) = s.terms[i].size else { return }
     let id = s.terms[i].id.clone()
     let dir = s.dir()
-    let program: Vec<str> = bfiles.agents_threads.command_of(e.shell, "")
+    let program: Vec<str> = tang.agents_threads.command_of(e.shell, "")
     if s.thread_at(id) is .Some(t) {
         dir = s.threads[t].dir.clone()
         // tmux only takes the program when there is no such session.
-        program = if s.threads[t].is_new { bfiles.agents_threads.command_of(e.shell, s.command) } else { bfiles.agents_threads.paused(e.shell, s.command, s.threads[t]) }
+        program = if s.threads[t].is_new { tang.agents_threads.command_of(e.shell, s.command) } else { tang.agents_threads.paused(e.shell, s.command, s.threads[t]) }
     } else { for d in s.desks { for x in d.tabs { if x.kind is .Term { id: own } { if own == id { dir = d.dir.clone() } } } } }
     if !(std.sys.Fs.exists(dir) catch { _ => false }) {
         s.terms[i].note = "$dir is gone"
@@ -145,7 +145,7 @@ priv fn cut_off(mut e: Engine, k: u64) needs { ui.WindowHost, pty.PtySys, std.os
 }
 
 /// Every round of the main loop. It never waits. True when something has to be drawn.
-pub fn serve(mut s: State, mut e: Engine, settings: bfiles.settings.Agents, sh: ui.Window, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, bfiles.mac.Mac, bfiles.agents_work.Native, ui.WindowHost, pty.PtySys, std.os.Libc } {
+pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui.Window, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac, tang.agents_work.Native, ui.WindowHost, pty.PtySys, std.os.Libc } {
     if !s.is_open { return false }
     let any = false
     s.command = settings.command.clone()
@@ -156,7 +156,7 @@ pub fn serve(mut s: State, mut e: Engine, settings: bfiles.settings.Agents, sh: 
     let flags: Vec<u8> = Vec.filled(256, 0u8)
     let n = {
         let room: [u8] = flags.slice_mut(0, 256)
-        bfiles.agents_work.Native.changed(mut room)
+        tang.agents_work.Native.changed(mut room)
     }
     for i in 0..std.num.min(n, s.projects.len()) { if flags[i] == 1 { s.changed_in(i) } }
 
@@ -176,7 +176,7 @@ pub fn serve(mut s: State, mut e: Engine, settings: bfiles.settings.Agents, sh: 
             .PasteLine => s.paste_line(sh.clipboard_read() ?? "")
             .Watch => {
                 let dirs = std.text.join([p.dir.clone() for p in s.projects], "\n")
-                bfiles.agents_work.Native.watch(dirs[0..dirs.len()])
+                tang.agents_work.Native.watch(dirs[0..dirs.len()])
             }
         }
         any = true
@@ -217,7 +217,7 @@ pub fn serve(mut s: State, mut e: Engine, settings: bfiles.settings.Agents, sh: 
 }
 
 /// The threads run on in tmux.
-pub fn Engine.close(move e: Engine, mut s: State) needs { std.sys.Threads, std.sys.Fs, bfiles.mac.Mac, ui.WindowHost, pty.PtySys, std.os.Libc } {
+pub fn Engine.close(move e: Engine, mut s: State) needs { std.sys.Threads, std.sys.Fs, tang.mac.Mac, ui.WindowHost, pty.PtySys, std.os.Libc } {
     keep(mut s, mut e, 0)
     while !e.links.is_empty() { cut_off(mut e, 0) }
     let Engine { asks_tmux, asks_git, done, workers, links, .. } = move e

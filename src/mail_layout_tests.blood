@@ -1,8 +1,8 @@
-namespace bfiles.mail_layout_tests
+namespace tang.mail_layout_tests
 
 /// Each letter is 10 wide, bold ones 12.
-pub fn tens() -> bfiles.mail_layout.Widths {
-    let w = bfiles.mail_layout.Widths.new()
+pub fn tens() -> tang.mail_layout.Widths {
+    let w = tang.mail_layout.Widths.new()
     for c: u32 in 32..0x180 { for f: u8 in 0..5 { w.put(f, c, if f == 1 { 12.0 } else { 10.0 }) } }
     w.put(0, 0x4E2D, 20.0)
     w
@@ -10,7 +10,7 @@ pub fn tens() -> bfiles.mail_layout.Widths {
 
 priv fn rows(text: str, max: f32) -> Vec<str> {
     let out: Vec<str> = []
-    for (a, b) in bfiles.mail_layout.wrap(text, [bfiles.mail_layout.Span { to: text.len(), font: 0 }], max, tens()) { out.push(text[a..b].clone()) }
+    for (a, b) in tang.mail_layout.wrap(text, [tang.mail_layout.Span { to: text.len(), font: 0 }], max, tens()) { out.push(text[a..b].clone()) }
     out
 }
 
@@ -24,8 +24,8 @@ test "rows break at spaces, and in words which are too long" {
 }
 
 test "a page has the pieces of the links, and finds its rows" {
-    let d = bfiles.mail_html.read("<p>to <a href='https://x.org'>the shop</a> now</p><ul><li>a</ul>")
-    let p = bfiles.mail_layout.page(d, 80.0, tens())
+    let d = tang.mail_html.read("<p>to <a href='https://x.org'>the shop</a> now</p><ul><li>a</ul>")
+    let p = tang.mail_layout.page(d, 80.0, tens())
     assert p.rows.len() == 3
     assert p.rows[0].pieces.len() == 2 && p.rows[0].pieces[1].x == 30.0 && p.rows[0].pieces[1].link == 1
     assert p.rows[1].pieces[0].text == "shop" && p.rows[2].has_dot
@@ -33,6 +33,6 @@ test "a page has the pieces of the links, and finds its rows" {
 }
 
 test "only letters which are not known are measured" {
-    let d = bfiles.mail_html.read("<p>añ<b>Ω</b>Ω</p>")
-    assert bfiles.mail_layout.missing(d, tens()).items_view() == [bfiles.mail_layout.letter(1, 0x3A9), bfiles.mail_layout.letter(0, 0x3A9)]
+    let d = tang.mail_html.read("<p>añ<b>Ω</b>Ω</p>")
+    assert tang.mail_layout.missing(d, tens()).items_view() == [tang.mail_layout.letter(1, 0x3A9), tang.mail_layout.letter(0, 0x3A9)]
 }

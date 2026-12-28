@@ -1,29 +1,29 @@
 /// Files which are edited: where the keys go, saving and what happens when the disk has another version.
-namespace bfiles.editor_file_tests
+namespace tang.editor_file_tests
 
-priv fn app() -> bfiles.app.App {
-    let s = bfiles.app.App.new("/home", "/home/a", "")
+priv fn app() -> tang.app.App {
+    let s = tang.app.App.new("/home", "/home/a", "")
     s.wishes.clear()
-    s.panes[0].files.fill([bfiles.files.Entry { name: "one.txt", kind: .Text }, bfiles.files.Entry { name: "two.txt", kind: .Text }])
+    s.panes[0].files.fill([tang.files.Entry { name: "one.txt", kind: .Text }, tang.files.Entry { name: "two.txt", kind: .Text }])
     s
 }
 
-priv fn send(mut s: bfiles.app.App, kind: ui.InputKind) {
+priv fn send(mut s: tang.app.App, kind: ui.InputKind) {
     s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
 }
-priv fn text(mut s: bfiles.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
-priv fn key(mut s: bfiles.app.App, k: ui.KeyIn) { send(mut s, .Key { key: k, repeat: false }) }
+priv fn text(mut s: tang.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
+priv fn key(mut s: tang.app.App, k: ui.KeyIn) { send(mut s, .Key { key: k, repeat: false }) }
 
-priv fn stamp(n: u64) -> bfiles.editor.disk.Stamp { bfiles.editor.disk.Stamp { modified: 1, len: n, inode: n } }
+priv fn stamp(n: u64) -> tang.editor.disk.Stamp { tang.editor.disk.Stamp { modified: 1, len: n, inode: n } }
 
 /// As if the thread had read it.
-priv fn answer(mut s: bfiles.app.App, path: str, content: str, n: u64) {
+priv fn answer(mut s: tang.app.App, path: str, content: str, n: u64) {
     s.apps.editor.jobs.clear()
-    let file = bfiles.editor.disk.understand("x", std.bytes.of_str(content), stamp(n))
+    let file = tang.editor.disk.understand("x", std.bytes.of_str(content), stamp(n))
     if move file is .Ok(f) { s.apps.editor.take(.Loaded { path: path.clone(), file: f }) } else { assert false }
 }
 
-priv fn content(s: bfiles.app.App, i: u64) -> str { s.apps.editor.docs[i].vim.text.text(0, s.apps.editor.docs[i].vim.text.len()) }
+priv fn content(s: tang.app.App, i: u64) -> str { s.apps.editor.docs[i].vim.text.text(0, s.apps.editor.docs[i].vim.text.len()) }
 
 test "enter edits the text in the preview, there the keys are for it, escape goes back" {
     let s = app()
@@ -118,30 +118,30 @@ test "F3 edits a field in the vim dialog, enter takes it back" {
 }
 
 test "binary files and other encodings are refused, line endings are remembered" {
-    assert bfiles.editor.disk.understand("x", [1u8, 0, 2], stamp(1)) is .Err(_)
-    assert bfiles.editor.disk.understand("x", [0xE4u8, 'a'], stamp(1)) is .Err(_)
-    if bfiles.editor.disk.understand("x", b"a\r\nb\r\n".to_vec(), stamp(1)) is .Ok(f) { assert f.is_crlf && f.text.text(0, 9) == "a\nb\n" } else { assert false }
-    if bfiles.editor.disk.understand("x", b"a\r\nb\n".to_vec(), stamp(1)) is .Ok(f) { assert !f.is_crlf && f.text.len() == 5 } else { assert false }
+    assert tang.editor.disk.understand("x", [1u8, 0, 2], stamp(1)) is .Err(_)
+    assert tang.editor.disk.understand("x", [0xE4u8, 'a'], stamp(1)) is .Err(_)
+    if tang.editor.disk.understand("x", b"a\r\nb\r\n".to_vec(), stamp(1)) is .Ok(f) { assert f.is_crlf && f.text.text(0, 9) == "a\nb\n" } else { assert false }
+    if tang.editor.disk.understand("x", b"a\r\nb\n".to_vec(), stamp(1)) is .Ok(f) { assert !f.is_crlf && f.text.len() == 5 } else { assert false }
 }
 
 test "saving keeps the mode and the line endings, and never writes over another version" {
-    provide { std.sys.Host, bfiles.editor.disk.Native } {
-        std.test.with_temp_dir("bfiles-") { dir =>
+    provide { std.sys.Host, tang.editor.disk.Native } {
+        std.test.with_temp_dir("tang-") { dir =>
             let path = "$dir/a.txt"
             std.sys.Fs.write(path, std.bytes.of_str("a\r\nö\r\n"))?
             std.sys.Process.run_status(std.sys.Command { program: "/bin/chmod", args: ["750", path.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 })?
-            let known = Option<bfiles.editor.disk.Stamp>.None
-            if bfiles.editor.disk.work(.Load { path: path.clone() }, dir) is .Loaded { file, .. } {
+            let known = Option<tang.editor.disk.Stamp>.None
+            if tang.editor.disk.work(.Load { path: path.clone() }, dir) is .Loaded { file, .. } {
                 known = .Some(file.stamp)
                 let text = file.text.clone()
                 text.replace(0, 1, b"new\nline")
-                assert bfiles.editor.disk.work(.Save { path: path.clone(), rev: 1, text, is_crlf: file.is_crlf, known }, dir) is .Saved { .. }
+                assert tang.editor.disk.work(.Save { path: path.clone(), rev: 1, text, is_crlf: file.is_crlf, known }, dir) is .Saved { .. }
             } else { assert false }
             assert std.sys.Fs.read(path)? == std.bytes.of_str("new\r\nline\r\nö\r\n")
             assert std.sys.Fs.stat(path)?.mode & 0o777u16 == 0o750u16
             // Now the disk has another version than `known`.
-            let other = bfiles.editor.buffer.Buffer.from_bytes(b"lost?")
-            assert bfiles.editor.disk.work(.Save { path: path.clone(), rev: 2, text: other, is_crlf: false, known }, dir) is .Looked { .. }
+            let other = tang.editor.buffer.Buffer.from_bytes(b"lost?")
+            assert tang.editor.disk.work(.Save { path: path.clone(), rev: 2, text: other, is_crlf: false, known }, dir) is .Looked { .. }
             assert std.sys.Fs.read(path)?.len() == 15
             assert std.sys.Fs.list(dir)?.len() == 1
         }?

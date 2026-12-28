@@ -1,11 +1,11 @@
 /// Writes a mail and sends it with SMTP over TLS from the start (port 465). STARTTLS is not supported.
-namespace bfiles.mail_smtp
+namespace tang.mail_smtp
 
 pub struct Draft {
-    pub from: bfiles.mail_mime.Address = bfiles.mail_mime.Address {}
-    pub to: Vec<bfiles.mail_mime.Address> = []
-    pub cc: Vec<bfiles.mail_mime.Address> = []
-    pub bcc: Vec<bfiles.mail_mime.Address> = []
+    pub from: tang.mail_mime.Address = tang.mail_mime.Address {}
+    pub to: Vec<tang.mail_mime.Address> = []
+    pub cc: Vec<tang.mail_mime.Address> = []
+    pub bcc: Vec<tang.mail_mime.Address> = []
     pub subject: str = ""
     pub text: str = ""
     pub answers: str = ""
@@ -32,7 +32,7 @@ pub fn word(text: str) -> str {
     while from < clean.len() {
         let to = if from + 45 >= clean.len() { clean.len() } else { std.text.floor_char_boundary(clean, from + 45) }
         if from > 0 { out.push("\r\n ") }
-        out.push("=?utf-8?B?${bfiles.mail_wire.based(std.bytes.of_str(clean[from..to].clone()).view_of())}?=")
+        out.push("=?utf-8?B?${tang.mail_wire.based(std.bytes.of_str(clean[from..to].clone()).view_of())}?=")
         from = to
     }
     out
@@ -46,13 +46,13 @@ pub fn is_address(email: str) -> bool {
     true
 }
 
-priv fn person(a: bfiles.mail_mime.Address) -> str {
+priv fn person(a: tang.mail_mime.Address) -> str {
     let name = one_line(a.name)
     if name.is_empty() || name == a.email { return a.email.clone() }
     if !is_ascii(name) { return "${word(name)} <${a.email}>" }
     "\"${name.replace("\\", "").replace("\"", "'")}\" <${a.email}>"
 }
-priv fn people(all: Vec<bfiles.mail_mime.Address>) -> str {
+priv fn people(all: Vec<tang.mail_mime.Address>) -> str {
     let out = ""
     for a in all {
         if !out.is_empty() { out.push(",\r\n ") }
@@ -94,7 +94,7 @@ pub fn date(seconds: i64) -> str {
     let day = seconds / 86_400
     let rest = (seconds % 86_400).to_u64()
     let d = std.time.civil_from_days(day)
-    "${DAYS[(day % 7).to_u64()]}, ${d.day.to_u64()} ${MONTHS[d.month.to_u64() - 1]} ${d.year} ${bfiles.paint.two(rest / 3_600)}:${bfiles.paint.two(rest / 60 % 60)}:${bfiles.paint.two(rest % 60)} +0000"
+    "${DAYS[(day % 7).to_u64()]}, ${d.day.to_u64()} ${MONTHS[d.month.to_u64() - 1]} ${d.year} ${tang.paint.two(rest / 3_600)}:${tang.paint.two(rest / 60 % 60)}:${tang.paint.two(rest % 60)} +0000"
 }
 
 /// The whole mail. The blind copies are not in it.
@@ -114,50 +114,50 @@ pub fn mail(d: Draft, seconds: i64, id: str) -> str {
 /// A line which is only a dot would end the mail.
 pub fn stuffed(mail: str) -> str { if mail.starts_with(".") { ".${mail.replace("\r\n.", "\r\n..")}" } else { mail.replace("\r\n.", "\r\n..") } }
 
-priv fn answer(mut w: bfiles.mail_wire.Wire, wanted: u8, what: str) -> str needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+priv fn answer(mut w: tang.mail_wire.Wire, wanted: u8, what: str) -> str needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let all = ""
     loop {
         let line = w.line()?
         let text = std.text.from_utf8_lossy(line.view_of())
         all.push("$text\n")
         if line.len() > 3 && line[3] == '-' { continue }
-        if line.is_empty() || line[0] != wanted { fail bfiles.mail_wire.Fail { msg: "$what: $text", is_login: what == "Login" } }
+        if line.is_empty() || line[0] != wanted { fail tang.mail_wire.Fail { msg: "$what: $text", is_login: what == "Login" } }
         return all
     }
 }
-priv fn ask(mut w: bfiles.mail_wire.Wire, command: str, wanted: u8, what: str) -> str needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+priv fn ask(mut w: tang.mail_wire.Wire, command: str, wanted: u8, what: str) -> str needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let line = "$command\r\n"
     w.send(line[0..line.len()])?
     answer(mut w, wanted, what)?
 }
 
 /// Only says yes when the server has taken the mail for all. Nothing is sent when it refuses one of them.
-pub fn send(host: str, port: u32, user: str, password: str, d: Draft, mail: str) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
-    let w = bfiles.mail_wire.open(host, port) catch {
-        e => fail bfiles.mail_wire.Fail { msg: "${e.msg}. Sending works only over TLS from the start (port 465), not with STARTTLS (port 587)", is_lost: true }
+pub fn send(host: str, port: u32, user: str, password: str, d: Draft, mail: str) needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
+    let w = tang.mail_wire.open(host, port) catch {
+        e => fail tang.mail_wire.Fail { msg: "${e.msg}. Sending works only over TLS from the start (port 465), not with STARTTLS (port 587)", is_lost: true }
     }
     let done = try talk(mut w, user, password, d, mail)
     w.close()
-    if done is .Err(e) { fail bfiles.mail_wire.Fail { msg: if password.len() > 3 { e.msg.replace(password, "***") } else { e.msg.clone() }, is_login: e.is_login, is_lost: e.is_lost } }
+    if done is .Err(e) { fail tang.mail_wire.Fail { msg: if password.len() > 3 { e.msg.replace(password, "***") } else { e.msg.clone() }, is_login: e.is_login, is_lost: e.is_lost } }
 }
 
-priv fn talk(mut w: bfiles.mail_wire.Wire, user: str, password: str, d: Draft, mail: str) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+priv fn talk(mut w: tang.mail_wire.Wire, user: str, password: str, d: Draft, mail: str) needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let _ = answer(mut w, '2', "Server")?
     let can = std.text.ascii_upper_str(ask(mut w, "EHLO [127.0.0.1]", '2', "Server")?)
     if can.contains("PLAIN") || !can.contains("LOGIN") {
         let both = "\0$user\0$password"
-        let _ = ask(mut w, "AUTH PLAIN ${bfiles.mail_wire.based(both[0..both.len()])}", '2', "Login")?
+        let _ = ask(mut w, "AUTH PLAIN ${tang.mail_wire.based(both[0..both.len()])}", '2', "Login")?
     } else {
         let _ = ask(mut w, "AUTH LOGIN", '3', "Login")?
-        let _ = ask(mut w, bfiles.mail_wire.based(user[0..user.len()]), '3', "Login")?
-        let _ = ask(mut w, bfiles.mail_wire.based(password[0..password.len()]), '2', "Login")?
+        let _ = ask(mut w, tang.mail_wire.based(user[0..user.len()]), '3', "Login")?
+        let _ = ask(mut w, tang.mail_wire.based(password[0..password.len()]), '2', "Login")?
     }
     let _ = ask(mut w, "MAIL FROM:<${d.from.email}>", '2', "Sender")?
     for list in [d.to.clone(), d.cc.clone(), d.bcc.clone()] { for a in list { let _ = ask(mut w, "RCPT TO:<${a.email}>", '2', a.email)? } }
     let _ = ask(mut w, "DATA", '3', "Mail")?
     let _ = ask(mut w, "${stuffed(mail)}.", '2', "Mail") catch {
         // It is never sent a second time without asking.
-        e => fail bfiles.mail_wire.Fail { msg: if e.is_lost { "The server did not confirm it, it may be sent already" } else { e.msg.clone() }, is_lost: e.is_lost }
+        e => fail tang.mail_wire.Fail { msg: if e.is_lost { "The server did not confirm it, it may be sent already" } else { e.msg.clone() }, is_lost: e.is_lost }
     }
     // The mail is taken, how the server says goodbye does not matter.
     let _ = try ask(mut w, "QUIT", '2', "Server")

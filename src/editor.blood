@@ -1,6 +1,6 @@
 /// The files which are edited, and the vim dialogs over everything. A file is edited in the Text Editor or in the preview
 /// of the file explorer, `docs` has it only once. One with edits stays in `docs` until it is saved or thrown away.
-namespace bfiles.editor
+namespace tang.editor
 
 const LOOK_NS: u64 = 1_000_000_000
 const NEVER: u64 = 0xFFFF_FFFF_FFFF_FFFF
@@ -14,7 +14,7 @@ pub const FOOT: f32 = 26.0
 
 pub struct Doc {
     pub path: str
-    pub vim: bfiles.editor.vim.Vim
+    pub vim: tang.editor.vim.Vim
     pub is_loading: bool = true
     pub question: Question = .Nothing
     pub side: Side = .Same
@@ -24,8 +24,8 @@ pub struct Doc {
     pub lines: Vec<str> = []
     pub scroll: u64 = 0
     /// The version the edits began with. Without one, saving writes over any.
-    stamp: Option<bfiles.editor.disk.Stamp> = .None
-    newest: Option<bfiles.editor.disk.Stamp> = .None
+    stamp: Option<tang.editor.disk.Stamp> = .None
+    newest: Option<tang.editor.disk.Stamp> = .None
     base: Vec<u8> = []
     is_crlf: bool = false
     saved_rev: u64 = 0
@@ -36,21 +36,21 @@ pub struct Doc {
 }
 
 pub fn Doc.is_edited(d: Doc) -> bool { !d.is_loading && d.vim.rev != d.saved_rev }
-pub fn Doc.name(d: Doc) -> str { bfiles.files.last(d.path) }
+pub fn Doc.name(d: Doc) -> str { tang.files.last(d.path) }
 
 /// What a vim dialog does with its text.
 @derive(Eq)
 pub enum Purpose {
     Clipboard
-    /// Into the field with the cursor, see `bfiles.app.App.typed`.
+    /// Into the field with the cursor, see `tang.app.App.typed`.
     Field
-    App { program: bfiles.app.Program, tag: str }
+    App { program: tang.app.Program, tag: str }
 }
 
 pub struct Page {
     pub title: str
     pub hint: str
-    pub vim: bfiles.editor.vim.Vim
+    pub vim: tang.editor.vim.Vim
     pub purpose: Purpose
     /// It still has to be filled with the clipboard.
     pub loads: bool = false
@@ -62,22 +62,22 @@ pub struct State {
     /// The path of the one in the Text Editor.
     pub shown: str = ""
     pub pages: Vec<Page> = []
-    pub faces: bfiles.editor.vim.Faces
+    pub faces: tang.editor.vim.Faces
     /// Asks what to do with the edits before the program ends.
     pub quits: bool = false
     leaves: bool = false
-    /// For `bfiles.editor.host`.
-    pub jobs: Vec<bfiles.editor.disk.Job> = []
+    /// For `tang.editor.host`.
+    pub jobs: Vec<tang.editor.disk.Job> = []
     pub closed: Vec<u64> = []
     /// What came from the thread, for the app.
-    pub asks: Vec<bfiles.frame.Ask> = []
+    pub asks: Vec<tang.frame.Ask> = []
     /// Where the cursor was, by the path.
     places: std.Map<str, u64> = std.Map.new<str, u64>()
     looked_at: u64 = 0
 }
 
 pub fn State.new(_home: str) -> State {
-    State { faces: bfiles.editor.vim.Faces { text: bfiles.editor.face.Face.fixed(0, 8.0), mono: bfiles.editor.face.Face.fixed(bfiles.paint.MONO, 9.6) } }
+    State { faces: tang.editor.vim.Faces { text: tang.editor.face.Face.fixed(0, 8.0), mono: tang.editor.face.Face.fixed(tang.paint.MONO, 9.6) } }
 }
 
 /// How many spaces a tab is wide. True when that is new.
@@ -91,9 +91,9 @@ pub fn State.set_tab(mut s: State, n: f32) -> bool {
 }
 
 pub fn language_of(path: str) -> str {
-    let name = std.text.ascii_lower_str(bfiles.files.last(path))
+    let name = std.text.ascii_lower_str(tang.files.last(path))
     match name { "dockerfile" => return "dockerfile", "justfile" | ".justfile" => return "just", _ => {} }
-    match bfiles.files.extension(name) {
+    match tang.files.extension(name) {
         "kt" | "kts" => "kotlin"
         "blood" => "blood"
         "json" => "json"
@@ -128,7 +128,7 @@ pub fn State.find(s: State, path: str) -> Option<u64> {
 /// Reads the file, or goes on with the edits which are still there.
 pub fn State.open(mut s: State, path: str) {
     if s.find(path) is .Some(_) { return }
-    s.docs.push(Doc { path: path.clone(), vim: bfiles.editor.vim.Vim.of(bfiles.editor.buffer.Buffer.from_bytes([])) })
+    s.docs.push(Doc { path: path.clone(), vim: tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes([])) })
     s.jobs.push(.Load { path: path.clone() })
 }
 
@@ -177,7 +177,7 @@ pub fn pane_area(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 8.0, area.y + 
 // The keys of a file.
 
 /// `area` is where the file is, with its foot.
-pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect) -> Vec<bfiles.frame.Ask> {
+pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
     let .Some(i) = s.find(path) else { return [] }
     if s.docs[i].is_loading {
         if ev.kind is .Key { key: .Escape, .. } { s.close(path) }
@@ -188,8 +188,8 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
     if ev.kind is .Key { key: .Enter, repeat: true } && s.docs[i].vim.mode == .Normal { return [] }
     s.docs[i].vim.set_area(s.faces, text_area(area))
     s.docs[i].vim.input(s.faces, ev)
-    let asks: Vec<bfiles.frame.Ask> = []
-    let left: Vec<bfiles.editor.vim.Want> = []
+    let asks: Vec<tang.frame.Ask> = []
+    let left: Vec<tang.editor.vim.Want> = []
     for w in std.mem.take(mut s.docs[i].vim.wants) {
         match w {
             .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
@@ -197,19 +197,19 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
             .Link { url } => asks.push(.Open { path: url.clone() })
             .Enter => if s.docs[i].is_edited() { s.docs[i].question = .Save } else {
                 s.close(path)
-                asks.push(bfiles.frame.say("No changes made"))
+                asks.push(tang.frame.say("No changes made"))
                 return asks
             }
             .Escape => if s.docs[i].is_edited() { s.docs[i].question = .Discard } else {
                 s.close(path)
                 return asks
             }
-            .Disk => if s.docs[i].side == .Same { asks.push(bfiles.frame.say("${s.docs[i].name()} is the same on disk")) } else { s.docs[i].question = .Disk }
+            .Disk => if s.docs[i].side == .Same { asks.push(tang.frame.say("${s.docs[i].name()} is the same on disk")) } else { s.docs[i].question = .Disk }
             .Leader { first, key } => if first.is_empty() && key == "s" { if s.save(i, false) is .Some(ask) { asks.push(move ask) } } else if first == "t" && key == "n" {
                 let text = s.docs[i].vim.selected_text()
                 s.open_copy(text)
             } else { asks.push(.Leader { first: first.clone(), key: key.clone() }) }
-            .Copy { is_quiet: false, .. } => { asks.push(bfiles.frame.say("Copied")); left.push(w.clone()) }
+            .Copy { is_quiet: false, .. } => { asks.push(tang.frame.say("Copied")); left.push(w.clone()) }
             _ => left.push(w.clone())
         }
     }
@@ -218,21 +218,21 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
 }
 
 /// Writes the file in the thread. What it says before that is returned.
-priv fn State.save(mut s: State, i: u64, closes: bool) -> Option<bfiles.frame.Ask> {
+priv fn State.save(mut s: State, i: u64, closes: bool) -> Option<tang.frame.Ask> {
     if s.docs[i].is_saving { return .None }
     if s.docs[i].side != .Same {
         s.docs[i].question = .Disk
         return .None
     }
     // One which is gone is written again.
-    if !s.docs[i].is_edited() && !(s.docs[i].stamp is .None) { return .Some(bfiles.frame.say("No changes made")) }
+    if !s.docs[i].is_edited() && !(s.docs[i].stamp is .None) { return .Some(tang.frame.say("No changes made")) }
     s.docs[i].is_saving = true
     s.docs[i].closes = closes
     s.jobs.push(.Save { path: s.docs[i].path.clone(), rev: s.docs[i].vim.rev, text: s.docs[i].vim.text.clone(), is_crlf: s.docs[i].is_crlf, known: s.docs[i].stamp })
     .None
 }
 
-priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<bfiles.frame.Ask> {
+priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<tang.frame.Ask> {
     let asked = s.docs[i].question
     let key = match ev.kind {
         .Text { text } => std.text.ascii_lower_str(text)
@@ -258,12 +258,12 @@ priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<bfiles.fram
         }
         (.Discard, "enter") => {
             s.close(path)
-            return [bfiles.frame.say("Discarded the changes")]
+            return [tang.frame.say("Discarded the changes")]
         }
         (.Disk, "d") => if s.docs[i].side == .Changed { s.docs[i].question = .Diff; s.docs[i].scroll = 0 }
         (.Disk, "m") => if s.docs[i].side == .Changed {
             s.docs[i].question = .Nothing
-            if s.docs[i].base.is_empty() { return [bfiles.frame.fail("The version before is not known any more, so it can not be merged")] }
+            if s.docs[i].base.is_empty() { return [tang.frame.fail("The version before is not known any more, so it can not be merged")] }
             s.jobs.push(.Merge { path, text: s.docs[i].vim.text.clone(), base: s.docs[i].base.clone() })
         }
         (.Disk, "o") => if s.docs[i].side == .Changed {
@@ -276,7 +276,7 @@ priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<bfiles.fram
             s.docs[i].stamp = s.docs[i].newest
             s.docs[i].side = .Same
             s.docs[i].saved_rev = NEVER
-            return [bfiles.frame.say("Kept yours, Space S writes it")]
+            return [tang.frame.say("Kept yours, Space S writes it")]
         }
         _ => {}
     }
@@ -285,12 +285,12 @@ priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<bfiles.fram
 
 // What the thread has done.
 
-pub fn State.take(mut s: State, move done: bfiles.editor.disk.Done) {
+pub fn State.take(mut s: State, move done: tang.editor.disk.Done) {
     match move done {
         .Loaded { path, file } => s.loaded(path, move file)
         .LoadFailed { path, why } => {
             if s.find(path) is .Some(i) { if s.docs[i].is_loading { s.close(path) } else { s.docs[i].takes_disk = false } }
-            s.asks.push(bfiles.frame.fail(why))
+            s.asks.push(tang.frame.fail(why))
         }
         .Saved { path, rev, stamp, base } => {
             let .Some(i) = s.find(path) else { return }
@@ -299,14 +299,14 @@ pub fn State.take(mut s: State, move done: bfiles.editor.disk.Done) {
             s.docs[i].stamp = .Some(stamp)
             s.docs[i].base = move base
             s.asks.push(.Saved { path: path.clone() })
-            s.asks.push(bfiles.frame.say("File saved"))
+            s.asks.push(tang.frame.say("File saved"))
             if s.docs[i].closes && !s.docs[i].is_edited() { s.close(path) }
             if s.leaves && s.unsaved().is_empty() { s.asks.push(.Quit) }
         }
         .SaveFailed { path, why } => {
             s.leaves = false
             if s.find(path) is .Some(i) { s.docs[i].is_saving = false }
-            s.asks.push(bfiles.frame.fail("${bfiles.files.last(path)} is not saved: $why"))
+            s.asks.push(tang.frame.fail("${tang.files.last(path)} is not saved: $why"))
         }
         .Looked { path, stamp } => s.looked(path, stamp)
         .Compared { path, lines, added, removed } => {
@@ -323,23 +323,23 @@ pub fn State.take(mut s: State, move done: bfiles.editor.disk.Done) {
             s.docs[i].base = file.base.clone()
             s.docs[i].side = .Same
             s.docs[i].saved_rev = NEVER
-            s.asks.push(if conflicts == 0 { bfiles.frame.say("Merged both") } else { bfiles.frame.fail("Merged both, conflicts which are marked: $conflicts") })
+            s.asks.push(if conflicts == 0 { tang.frame.say("Merged both") } else { tang.frame.fail("Merged both, conflicts which are marked: $conflicts") })
         }
     }
 }
 
-priv fn State.loaded(mut s: State, path: str, move file: bfiles.editor.disk.Loaded) {
+priv fn State.loaded(mut s: State, path: str, move file: tang.editor.disk.Loaded) {
     let .Some(i) = s.find(path) else { return }
     if !s.docs[i].is_loading {
         // Someone typed since it was asked for.
         if s.docs[i].is_edited() && !s.docs[i].takes_disk { return }
         s.docs[i].vim.set_text(file.text.whole())
-        s.asks.push(bfiles.frame.say("Reloaded ${bfiles.files.last(path)}, it was changed on disk"))
+        s.asks.push(tang.frame.say("Reloaded ${tang.files.last(path)}, it was changed on disk"))
     } else {
         s.docs[i].is_loading = false
         let language = language_of(path)
         let is_small = file.text.len() <= MAX_COLORED
-        s.docs[i].vim = bfiles.editor.vim.Vim.of(move file.text)
+        s.docs[i].vim = tang.editor.vim.Vim.of(move file.text)
         s.docs[i].vim.has_numbers = true
         if is_small { s.docs[i].vim.language = language }
         s.docs[i].vim.show(s.faces, s.places.get(path) ?? 0)
@@ -353,7 +353,7 @@ priv fn State.loaded(mut s: State, path: str, move file: bfiles.editor.disk.Load
     s.docs[i].is_crlf = file.is_crlf
 }
 
-priv fn State.looked(mut s: State, path: str, stamp: Option<bfiles.editor.disk.Stamp>) {
+priv fn State.looked(mut s: State, path: str, stamp: Option<tang.editor.disk.Stamp>) {
     let .Some(i) = s.find(path) else { return }
     if s.docs[i].is_loading { return }
     let was_saving = s.docs[i].is_saving
@@ -384,21 +384,21 @@ pub fn State.open_copy(mut s: State, selected: str) {
     let is_new = selected.is_empty()
     let title = if !is_new { "Selection" } else if s.pages.is_empty() { "Edit Clipboard" } else { "Clipboard" }
     let hint = if s.pages.is_empty() { "copies the text and closes" } else { "copies the text and closes, the dialog below stays as it is" }
-    s.pages.push(Page { title, hint, vim: bfiles.editor.vim.Vim.of(bfiles.editor.buffer.Buffer.from_bytes(std.bytes.of_str(selected))), purpose: .Clipboard, loads: is_new })
+    s.pages.push(Page { title, hint, vim: tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(selected))), purpose: .Clipboard, loads: is_new })
 }
 
 /// A field with one line in the normal mode, the cursor is where it was.
 pub fn State.open_field(mut s: State, title: str, text: str, at: u64) {
-    let vim = bfiles.editor.vim.Vim.of(bfiles.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
+    let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
     vim.is_one_line = true
     vim.types_enter = false
     vim.cursor = at
     s.pages.push(Page { title: title.clone(), hint: "takes the text back into the field, sends nothing", vim: move vim, purpose: .Field })
 }
 
-/// For an app: its text comes back with `bfiles.frame.Apps.written`.
-pub fn State.open_text(mut s: State, title: str, text: str, program: bfiles.app.Program, tag: str) {
-    let vim = bfiles.editor.vim.Vim.typing(text)
+/// For an app: its text comes back with `tang.frame.Apps.written`.
+pub fn State.open_text(mut s: State, title: str, text: str, program: tang.app.Program, tag: str) {
+    let vim = tang.editor.vim.Vim.typing(text)
     s.pages.push(Page { title: title.clone(), hint: "takes the text", vim: move vim, purpose: .App { program, tag: tag.clone() } })
 }
 
@@ -411,7 +411,7 @@ pub fn page_box(i: u64, purpose: Purpose, w: f32, h: f32) -> ui.Rect {
 
 pub fn page_text(box: ui.Rect) -> ui.Rect { ui.Rect.new(box.x + 12.0, box.y + 44.0, box.w - 24.0, std.f32.max(box.h - 84.0, 1.0)) }
 
-pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<bfiles.frame.Ask> {
+pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<tang.frame.Ask> {
     if s.quits { return s.quit_input(ev) }
     if s.pages.is_empty() { return [] }
     let i = s.pages.len() - 1
@@ -423,19 +423,19 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
     if ev.kind is .Key { key: .Enter, repeat: true } && s.pages[i].vim.mode == .Normal { return [] }
     s.pages[i].vim.set_area(s.faces, page_text(page_box(i, s.pages[i].purpose, w, h)))
     s.pages[i].vim.input(s.faces, ev)
-    let asks: Vec<bfiles.frame.Ask> = []
-    let left: Vec<bfiles.editor.vim.Want> = []
+    let asks: Vec<tang.frame.Ask> = []
+    let left: Vec<tang.editor.vim.Want> = []
     for want in std.mem.take(mut s.pages[i].vim.wants) {
         match want {
             .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
-            .Help => asks.push(bfiles.frame.say("The keys are in the help of the text editor"))
+            .Help => asks.push(tang.frame.say("The keys are in the help of the text editor"))
             .Link { url } => asks.push(.Open { path: url.clone() })
             .Enter => {
                 let text = s.pages[i].vim.text.text(0, s.pages[i].vim.text.len())
                 let at = s.pages[i].vim.cursor
                 let .Ok(page) = try s.pages.pop() else { return asks }
                 match page.purpose {
-                    .Clipboard => { asks.push(.Copy { text }); asks.push(bfiles.frame.say("Copied")) }
+                    .Clipboard => { asks.push(.Copy { text }); asks.push(tang.frame.say("Copied")) }
                     .Field => asks.push(.Typed { text, at })
                     .App { program, tag } => asks.push(.Written { program, tag: tag.clone(), text })
                 }
@@ -449,9 +449,9 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
                 let text = s.pages[i].vim.selected_text()
                 s.open_copy(text)
                 return asks
-            } else { asks.push(bfiles.frame.fail("␣ $first $key does nothing in a dialog")) }
+            } else { asks.push(tang.frame.fail("␣ $first $key does nothing in a dialog")) }
             .Disk => {}
-            .Copy { is_quiet: false, .. } => { asks.push(bfiles.frame.say("Copied")); left.push(want.clone()) }
+            .Copy { is_quiet: false, .. } => { asks.push(tang.frame.say("Copied")); left.push(want.clone()) }
             _ => left.push(want.clone())
         }
     }
@@ -459,7 +459,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
     asks
 }
 
-priv fn State.quit_input(mut s: State, ev: ui.InputEvent) -> Vec<bfiles.frame.Ask> {
+priv fn State.quit_input(mut s: State, ev: ui.InputEvent) -> Vec<tang.frame.Ask> {
     if ev.kind is .Key { key: .Escape, .. } { s.quits = false }
     if ev.kind is .Text { text } {
         if text == "q" {
@@ -483,8 +483,8 @@ priv fn State.quit_input(mut s: State, ev: ui.InputEvent) -> Vec<bfiles.frame.As
 
 pub fn State.takes_text(s: State) -> bool { s.find(s.shown) is .Some(_) }
 
-/// The keys go to `doc_input`, see `bfiles.app.App.edit_input`.
-pub fn State.input(mut _s: State, _ev: ui.InputEvent, _area: ui.Rect) -> Vec<bfiles.frame.Ask> { [] }
+/// The keys go to `doc_input`, see `tang.app.App.edit_input`.
+pub fn State.input(mut _s: State, _ev: ui.InputEvent, _area: ui.Rect) -> Vec<tang.frame.Ask> { [] }
 
 /// The pane, the others move in `move_on`.
 pub fn State.tick(mut s: State, _now: u64, _dt: f32, area: ui.Rect) -> bool {
@@ -571,4 +571,4 @@ pub const KEYS: [(str, str); 48] = [
 ]
 
 /// Paints have to come before all children. `id` is unique for the pane.
-pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) { bfiles.editor.paint.draw_pane(mut v, look, s, area, has_keys, id) }
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) { tang.editor.paint.draw_pane(mut v, look, s, area, has_keys, id) }

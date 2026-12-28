@@ -1,5 +1,5 @@
 /// The dialogs with a list and a preview: move, copy and the recent paths. And the help.
-namespace bfiles.app
+namespace tang.app
 
 pub const SIDE_ROW: f32 = 28.0
 
@@ -48,7 +48,7 @@ pub fn App.side_areas(s: App) -> Side {
 fn App.ask_transfer(mut s: App, is_copy: bool, smart: bool) {
     let dir = s.panes[s.active].files.dir.clone()
     let sources: Vec<str> = []
-    for p in s.marked { if (bfiles.files.parent(p) ?? "") == dir { sources.push(p.clone()) } }
+    for p in s.marked { if (tang.files.parent(p) ?? "") == dir { sources.push(p.clone()) } }
     if sources.is_empty() && !s.panes[s.active].files.path().is_empty() { sources.push(s.panes[s.active].files.path()) }
     if sources.is_empty() {
         s.say("No file selected or marked to ${if is_copy { "copy" } else { "move" }}", true)
@@ -125,7 +125,7 @@ fn App.transfer_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
             let at_slash = s.line.at > 0 && s.line.text.byte(s.line.at - 1) == '/' && s.line.at == s.line.text.len()
             if (key is .Left && at_slash) || (key is .Backspace && s.line.at == 0) {
                 let dir = s.side.files.dir.clone()
-                if bfiles.files.parent(dir) is .Some(up) { s.set_target(if up == "/" { "/" } else { "$up/" }) }
+                if tang.files.parent(dir) is .Some(up) { s.set_target(if up == "/" { "/" } else { "$up/" }) }
             } else {
                 s.line.key(key, mods)
                 if key is .Backspace { s.target_changed() }
@@ -149,11 +149,11 @@ pub fn App.open_picker(mut s: App, title: str, items: Vec<str>, use: PickUse) {
 }
 
 fn App.search_picker(mut s: App) {
-    let wanted = bfiles.search.terms(s.line.text)
+    let wanted = tang.search.terms(s.line.text)
     let found: Vec<(u64, u64)> = []
     for i in 0..s.picker.items.len() {
         let path = s.picker.items[i].clone()
-        if bfiles.search.cost([bfiles.files.last(path), path.clone()], wanted) is .Some(c) { found.push((c, i)) }
+        if tang.search.cost([tang.files.last(path), path.clone()], wanted) is .Some(c) { found.push((c, i)) }
     }
     if !wanted.is_empty() { found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }) }
     let shown: Vec<u64> = []
@@ -359,9 +359,9 @@ priv fn found(all: [(str, str)], query: str, is_leader: bool) -> Vec<HelpRow> {
             // A space and one or two keys filter the leader keys.
             let low = std.text.lower(query)
             is_leader && (query.len() < 2 || parts[1] == low[1..2]) && (query.len() < 3 || (parts.len() > 2 && parts[2] == low[2..3]))
-        } else if q.is_empty() { true } else if !named(q).is_empty() { parts.contains(named(q)) || bfiles.search.matches(text, q) } else if q.len() == 1 {
+        } else if q.is_empty() { true } else if !named(q).is_empty() { parts.contains(named(q)) || tang.search.matches(text, q) } else if q.len() == 1 {
             if is_leader { parts[1] == q } else { last == q }
-        } else { bfiles.search.matches(text, q) }
+        } else { tang.search.matches(text, q) }
         if fits { out.push(HelpRow { keys: parts, text: text.clone() }) }
     }
     out
@@ -372,7 +372,7 @@ pub struct Help { pub left: Vec<HelpRow>, pub right: Vec<HelpRow>, pub unbound_t
 /// The keys after Space, or after Space and one of N, T, W and H.
 fn App.next_keys(s: App, first: str) -> Vec<HelpRow> {
     let all: Vec<(str, str)> = []
-    for (k, t) in bfiles.frame.keys(s.program()) { if k.starts_with("␣ ") { all.push((k.clone(), t.clone())) } }
+    for (k, t) in tang.frame.keys(s.program()) { if k.starts_with("␣ ") { all.push((k.clone(), t.clone())) } }
     for (k, t) in APP_KEYS { all.push((k.clone(), t.clone())) }
     for (k, t) in LEADER_KEYS { all.push((k.clone(), t.clone())) }
     let q = std.text.lower(s.line.text.trim())
@@ -384,7 +384,7 @@ fn App.next_keys(s: App, first: str) -> Vec<HelpRow> {
             if parts.len() < 2 || parts[0] != first { continue }
             let _ = try parts.remove(0)
         }
-        let fits = if q.is_empty() { true } else if q.len() == 1 { parts.contains(q) } else if q.len() == 2 && first.is_empty() { parts.len() > 1 && parts[0] == q[0..1] && parts[1] == q[1..2] } else { bfiles.search.matches(t, q) }
+        let fits = if q.is_empty() { true } else if q.len() == 1 { parts.contains(q) } else if q.len() == 2 && first.is_empty() { parts.len() > 1 && parts[0] == q[0..1] && parts[1] == q[1..2] } else { tang.search.matches(t, q) }
         if fits { out.push(HelpRow { keys: parts, text: t.clone() }) }
     }
     out.sort_by(|a, b| std.text.join(a.keys, " ").cmp(std.text.join(b.keys, " ")))
@@ -401,8 +401,8 @@ pub fn App.help(s: App) -> Help {
     for r in found(APP_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
     left.push(HelpRow { keys: [], text: "Leader" })
     for r in found(LEADER_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    let right: Vec<HelpRow> = [HelpRow { keys: [], text: bfiles.frame.title(program) }]
-    let own = bfiles.frame.keys(program)
+    let right: Vec<HelpRow> = [HelpRow { keys: [], text: tang.frame.title(program) }]
+    let own = tang.frame.keys(program)
     if program == .Files { for (k, t) in FILE_KEYS { own.push((k.clone(), t.clone())) } }
     for r in found(own.view_of(), q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
     if program == .Files {
@@ -440,7 +440,7 @@ pub fn App.help_box(s: App) -> ui.Rect {
         let start = if first.is_empty() { "␣ " } else { "␣ $first " }
         for (k, _) in APP_KEYS { if k.starts_with(start) { n += 1 } }
         for (k, _) in LEADER_KEYS { if k.starts_with(start) { n += 1 } }
-        for (k, _) in bfiles.frame.keys(s.program()) { if k.starts_with(start) { n += 1 } }
+        for (k, _) in tang.frame.keys(s.program()) { if k.starts_with(start) { n += 1 } }
         let h = std.f32.min(84.0 + n.to_f32() * 28.0 + 12.0, s.h - 60.0)
         return ui.Rect.new(s.w / 4.0, (s.h - h) / 2.0, s.w / 2.0, h)
     }

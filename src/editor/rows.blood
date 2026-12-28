@@ -1,6 +1,6 @@
 /// The rows on the screen: the lines of a text wrapped at the width. Only what is near a place is wrapped, so nothing
 /// depends on the size of the text. A very long line is wrapped in pieces, each begins a row.
-namespace bfiles.editor.rows
+namespace tang.editor.rows
 
 const PIECE: u64 = 8_192
 
@@ -17,13 +17,13 @@ pub struct Row {
 priv struct Piece { from: u64, to: u64, begins_line: bool, ends_line: bool }
 
 /// Not in the middle of a letter.
-priv fn at_letter(b: bfiles.editor.buffer.Buffer, at: u64) -> u64 {
+priv fn at_letter(b: tang.editor.buffer.Buffer, at: u64) -> u64 {
     let i = at
     while i < b.len() && (b.byte(i) & 0xC0) == 0x80 { i += 1 }
     i
 }
 
-priv fn piece_at(b: bfiles.editor.buffer.Buffer, at: u64) -> Piece {
+priv fn piece_at(b: tang.editor.buffer.Buffer, at: u64) -> Piece {
     let start = b.line_begin(at)
     let end = b.line_end(at)
     if end - start <= PIECE { return Piece { from: start, to: end, begins_line: true, ends_line: true } }
@@ -39,7 +39,7 @@ priv fn piece_at(b: bfiles.editor.buffer.Buffer, at: u64) -> Piece {
     Piece { from, to, begins_line: k == 0, ends_line: to == end }
 }
 
-priv fn wrap(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, w: f32, p: Piece) -> Vec<Row> {
+priv fn wrap(b: tang.editor.buffer.Buffer, face: tang.editor.face.Face, w: f32, p: Piece) -> Vec<Row> {
     let out: Vec<Row> = []
     let data = b.slice(p.from, p.to)
     let start: u64 = 0
@@ -49,7 +49,7 @@ priv fn wrap(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, w: f
     let word_x: f32 = 0.0
     let i: u64 = 0
     while i < data.len() {
-        let g = bfiles.editor.face.glyph_at(data, i)
+        let g = tang.editor.face.glyph_at(data, i)
         let own = face.width(g, x)
         let is_space = g.code == ' ' || g.code == '\t'
         // A space may hang over the edge.
@@ -76,7 +76,7 @@ priv fn wrap(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, w: f
 pub struct Near { pub rows: Vec<Row>, pub at: u64 }
 
 /// The row of `offset` with up to `above` before it and `below` behind it.
-pub fn near(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, w: f32, offset: u64, above: u64, below: u64) -> Near {
+pub fn near(b: tang.editor.buffer.Buffer, face: tang.editor.face.Face, w: f32, offset: u64, above: u64, below: u64) -> Near {
     let rows = wrap(b, face, w, piece_at(b, offset))
     let at: u64 = 0
     for i in 0..rows.len() { if rows[i].from <= offset { at = i } }
@@ -112,26 +112,26 @@ pub fn near(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, w: f3
 }
 
 /// Where the cursor can be the furthest to the right: not where the next row begins.
-pub fn last_place(b: bfiles.editor.buffer.Buffer, r: Row) -> u64 {
+pub fn last_place(b: tang.editor.buffer.Buffer, r: Row) -> u64 {
     if r.ends_line || r.to == r.from { return r.to }
     let data = b.slice(r.from, r.to)
     let i: u64 = 0
     let last: u64 = 0
     while i < data.len() {
         last = i
-        i += bfiles.editor.face.glyph_at(data, i).len
+        i += tang.editor.face.glyph_at(data, i).len
     }
     let end = data.len()
     while end > 0 && (data[end - 1] == ' ' || data[end - 1] == '\t') { end -= 1 }
     r.from + (if end < data.len() { end } else { last })
 }
 
-pub fn x_of(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, r: Row, offset: u64) -> f32 {
+pub fn x_of(b: tang.editor.buffer.Buffer, face: tang.editor.face.Face, r: Row, offset: u64) -> f32 {
     let data = b.slice(r.from, std.num.min(offset, r.to))
     face.x_of(data, data.len())
 }
 
 /// The place in the row which is nearest to `x`.
-pub fn place_at(b: bfiles.editor.buffer.Buffer, face: bfiles.editor.face.Face, r: Row, x: f32) -> u64 {
+pub fn place_at(b: tang.editor.buffer.Buffer, face: tang.editor.face.Face, r: Row, x: f32) -> u64 {
     std.num.min(r.from + face.byte_at(b.slice(r.from, r.to), x), last_place(b, r))
 }

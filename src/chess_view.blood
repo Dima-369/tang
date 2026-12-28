@@ -1,6 +1,6 @@
 /// Draws the Chess App. All paints of a group come before its children, so the pictures between the text are collected
 /// first and shown at the end.
-namespace bfiles.chess
+namespace tang.chess
 
 const LIGHT: u32 = 0xF0D9B5
 const DARK: u32 = 0xB58863
@@ -60,28 +60,28 @@ pub fn alpha_over(color: u32, alpha: f32, ground: u32) -> f32 {
 }
 
 /// On the window.
-priv fn wash(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, at: ui.Rect, color: u32, alpha: f32, radius: f32) { tint(mut v, at, look.of(color), alpha_over(look.of(color), alpha, look.of(bfiles.paint.BG)), radius) }
+priv fn wash(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, alpha: f32, radius: f32) { tint(mut v, at, look.of(color), alpha_over(look.of(color), alpha, look.of(tang.paint.BG)), radius) }
 
 /// On the board, between its two colors.
 const WOOD: u32 = 0xD3B18C
 
-fn tint(mut v: ui.View<bfiles.app.Msg>, at: ui.Rect, color: u32, alpha: f32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, alpha), radius }) }
+fn tint(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, alpha: f32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, alpha), radius }) }
 
-priv fn ring(mut v: ui.View<bfiles.app.Msg>, middle_x: f32, middle_y: f32, radius: f32, w: f32, color: u32, alpha: f32) {
+priv fn ring(mut v: ui.View<tang.app.Msg>, middle_x: f32, middle_y: f32, radius: f32, w: f32, color: u32, alpha: f32) {
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(middle_x - radius, middle_y - radius, radius * 2.0, radius * 2.0), fill: ui.Color.clear(), radius, border_w: w, border_color: ui.Color.from_rgb(color, alpha_over(color, alpha, WOOD)) })
 }
 
-priv fn image(mut v: ui.View<bfiles.app.Msg>, key: str, at: ui.Rect, id: ui.ImageId) {
+priv fn image(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, id: ui.ImageId) {
     if id == ui.ImageId.none() || at.w <= 0.0 { return }
     v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v => v.image("i", ui.Size { w: at.w, h: at.h }, id) }
 }
 
-priv fn show(mut v: ui.View<bfiles.app.Msg>, pics: Vec<Pic>) { for i in 0..pics.len() { image(mut v, "p$i", pics[i].at, pics[i].id) } }
+priv fn show(mut v: ui.View<tang.app.Msg>, pics: Vec<Pic>) { for i in 0..pics.len() { image(mut v, "p$i", pics[i].at, pics[i].id) } }
 
 /// A group of its own, over everything before it.
-priv fn layer(mut v: ui.View<bfiles.app.Msg>, key: str, body: (mut ui.View<bfiles.app.Msg>) -> ()) { v.stack(key, ui.Box { h: .Fill }, body) }
+priv fn layer(mut v: ui.View<tang.app.Msg>, key: str, body: (mut ui.View<tang.app.Msg>) -> ()) { v.stack(key, ui.Box { h: .Fill }, body) }
 
-pub fn color_of(q: bfiles.chess_game.Quality) -> u32 { match q { .Best | .Good => 0x00A63E, .Inaccuracy => 0xD08700, .Mistake => 0xF54900, .Blunder => 0xE7000B } }
+pub fn color_of(q: tang.chess_game.Quality) -> u32 { match q { .Best | .Good => 0x00A63E, .Inaccuracy => 0xD08700, .Mistake => 0xF54900, .Blunder => 0xE7000B } }
 
 // The text with the pieces as pictures.
 
@@ -109,15 +109,15 @@ pub fn runs_of(san: str) -> Vec<str> {
 priv fn Style.font(s: Style) -> ui.Font { if s.is_bold { ui.Font { size_pt: s.size, face: ui.FACE_BOLD } } else { ui.Font { size_pt: s.size } } }
 
 /// Text in one row. Returns where the next thing begins.
-priv fn word(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, text: str, x: f32, y: f32, end: f32, style: Style) -> f32 {
+priv fn word(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, x: f32, y: f32, end: f32, style: Style) -> f32 {
     let font = style.font()
     let w = v.measure_text(text, font)
-    bfiles.paint.write(mut v, look, text, ui.Rect.new(x, y + (22.0 - style.size * 1.3) / 2.0, std.f32.min(w + 2.0, end - x), style.size * 1.3), style.color, font)
+    tang.paint.write(mut v, look, text, ui.Rect.new(x, y + (22.0 - style.size * 1.3) / 2.0, std.f32.min(w + 2.0, end - x), style.size * 1.3), style.color, font)
     x + w
 }
 
 /// A move like Nf3 with the piece of the board instead of its letter. The row is 22 high.
-priv fn san(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, art: Art, mut pics: Vec<Pic>, text: str, is_white: bool, x: f32, y: f32, end: f32, style: Style) -> f32 {
+priv fn san(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, art: Art, mut pics: Vec<Pic>, text: str, is_white: bool, x: f32, y: f32, end: f32, style: Style) -> f32 {
     let at = x
     let edge = style.size * PIECE_EM
     let letter: u64 = 0
@@ -127,9 +127,9 @@ priv fn san(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, art: Art, mu
             letter += run.len()
             continue
         }
-        let kind = match text.byte(letter) { 'K' => bfiles.chess_rules.KING, 'Q' => bfiles.chess_rules.QUEEN, 'R' => bfiles.chess_rules.ROOK, 'B' => bfiles.chess_rules.BISHOP, _ => bfiles.chess_rules.KNIGHT }
+        let kind = match text.byte(letter) { 'K' => tang.chess_rules.KING, 'Q' => tang.chess_rules.QUEEN, 'R' => tang.chess_rules.ROOK, 'B' => tang.chess_rules.BISHOP, _ => tang.chess_rules.KNIGHT }
         letter += 1
-        if at + edge <= end { pics.push(Pic { at: ui.Rect.new(at, y + (22.0 - edge) / 2.0, edge, edge), id: piece_of(art.small, if is_white { kind } else { kind + bfiles.chess_rules.BLACK }) }) }
+        if at + edge <= end { pics.push(Pic { at: ui.Rect.new(at, y + (22.0 - edge) / 2.0, edge, edge), id: piece_of(art.small, if is_white { kind } else { kind + tang.chess_rules.BLACK }) }) }
         at += edge
     }
     at
@@ -137,13 +137,13 @@ priv fn san(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, art: Art, mu
 
 // The board.
 
-priv fn draw_squares(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, board: ui.Rect) {
+priv fn draw_squares(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect) {
     let side = board.w / 8.0
     let n = s.shown.len()
     tint(mut v, board, DARK, 1.0)
     for q in 0..64u8 {
         let at = s.square_box(board, q)
-        if (bfiles.chess_rules.file(q) + bfiles.chess_rules.rank(q)) % 2 == 1 { tint(mut v, at, LIGHT, 1.0) }
+        if (tang.chess_rules.file(q) + tang.chess_rules.rank(q)) % 2 == 1 { tint(mut v, at, LIGHT, 1.0) }
         if n > 0 { let m = s.shown.moves[n - 1]; if q == m.from || q == m.to { tint(mut v, at, 0x9BC700, alpha_over(0x9BC700, 0.41, WOOD)) } }
         if !s.in_analysis && s.selected == .Some(q) { tint(mut v, at, 0x14551E, alpha_over(0x14551E, 0.5, WOOD)) }
         if !s.in_analysis && s.hint == .Piece { if s.best() is .Some(m) { if m.from == q { tint(mut v, at, HINT, alpha_over(HINT, 0.25, WOOD)) } } }
@@ -152,23 +152,23 @@ priv fn draw_squares(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: 
     let font = ui.Font { size_pt: side * 0.17, face: ui.FACE_SEMIBOLD }
     let below: u8 = if s.white_below() { 0 } else { 7 }
     for i in 0..8u8 {
-        let f = bfiles.chess_rules.at(i, below)
+        let f = tang.chess_rules.at(i, below)
         let at = s.square_box(board, f)
         let h = side * 0.23
-        bfiles.paint.write(mut v, look, bfiles.chess_rules.name(f)[0..1], ui.Rect.new(at.x + pad, at.y + side - h - pad / 2.0, side * 0.3, h), if (i + below) % 2 == 0 { LIGHT } else { DARK }, font)
-        let r = bfiles.chess_rules.at(7 - below, i)
+        tang.paint.write(mut v, look, tang.chess_rules.name(f)[0..1], ui.Rect.new(at.x + pad, at.y + side - h - pad / 2.0, side * 0.3, h), if (i + below) % 2 == 0 { LIGHT } else { DARK }, font)
+        let r = tang.chess_rules.at(7 - below, i)
         let to = s.square_box(board, r)
-        bfiles.paint.write(mut v, look, bfiles.chess_rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { LIGHT } else { DARK }, ui.Font { align: .Right, ..font })
+        tang.paint.write(mut v, look, tang.chess_rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { LIGHT } else { DARK }, ui.Font { align: .Right, ..font })
     }
 }
 
-priv fn draw_pieces(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, board: ui.Rect) {
+priv fn draw_pieces(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect) {
     let b = s.shown.board()
     if b.in_check() { image(mut v, "check", s.square_box(board, b.king(b.is_white)), s.art.glow) }
     let held: Option<u8> = if s.dragged() is .Some(d) { .Some(d.from) } else { .None }
     for q in 0..64u8 {
         let p = b.piece(q)
-        if p == bfiles.chess_rules.NOTHING || held == .Some(q) { continue }
+        if p == tang.chess_rules.NOTHING || held == .Some(q) { continue }
         let moves = false
         for g in s.glides { if g.to == q { moves = true } }
         if !moves { image(mut v, "q$q", s.square_box(board, q), piece_of(s.art.big, p)) }
@@ -180,20 +180,20 @@ priv fn draw_pieces(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: S
     }
 }
 
-priv fn draw_marks(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, board: ui.Rect, has_keys: bool) {
+priv fn draw_marks(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect, has_keys: bool) {
     let side = board.w / 8.0
     if s.in_analysis { return }
     for q in s.targets {
         let at = s.square_box(board, q)
         let (x, y) = (at.x + side / 2.0, at.y + side / 2.0)
-        if s.game.board().piece(q) == bfiles.chess_rules.NOTHING { tint(mut v, ui.Rect.new(x - side * 0.16, y - side * 0.16, side * 0.32, side * 0.32), 0x14551E, alpha_over(0x14551E, 0.5, WOOD), side * 0.16) } else { ring(mut v, x, y, side * 0.5, side * 0.08, 0x14551E, 0.5) }
+        if s.game.board().piece(q) == tang.chess_rules.NOTHING { tint(mut v, ui.Rect.new(x - side * 0.16, y - side * 0.16, side * 0.32, side * 0.32), 0x14551E, alpha_over(0x14551E, 0.5, WOOD), side * 0.16) } else { ring(mut v, x, y, side * 0.5, side * 0.08, 0x14551E, 0.5) }
     }
     if s.hint == .Piece { if s.best() is .Some(m) { let at = s.square_box(board, m.from); ring(mut v, at.x + side / 2.0, at.y + side / 2.0, side * 0.5, side * 0.08, HINT, 0.8) } }
     let at = s.square_box(board, s.cursor)
-    let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), border_w: side * 0.06, border_color: ui.Color.from_rgb(if has_keys { 0x3B82F6 } else { bfiles.paint.RIM }, 1.0) })
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), border_w: side * 0.06, border_color: ui.Color.from_rgb(if has_keys { 0x3B82F6 } else { tang.paint.RIM }, 1.0) })
 }
 
-priv fn draw_arrow(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, board: ui.Rect, a: Arrow, id: str) {
+priv fn draw_arrow(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect, a: Arrow, id: str) {
     let side = board.w / 8.0
     let key = arrow_key(a, s.white_below(), 0)
     for d in s.art.arrows {
@@ -206,7 +206,7 @@ priv fn draw_arrow(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: St
 }
 
 /// The hints first, then the pieces they start at, then what the player has drawn.
-priv fn draw_arrows(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, board: ui.Rect) {
+priv fn draw_arrows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect) {
     let side = board.w / 8.0
     let all = s.arrows()
     for i in 0..all.len() { if !all[i].is_drawn { draw_arrow(mut v, look, s, board, all[i], "a$i") } }
@@ -223,38 +223,38 @@ priv fn draw_arrows(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: S
 /// The key of the picture of an arrow, with the pixels of a square when they are known.
 pub fn arrow_key(a: Arrow, white_below: bool, side: u32) -> str { "${a.from} ${a.to} ${a.color} ${a.is_drawn} $white_below ${if side > 0 { "$side" } else { "" }}" }
 
-priv fn draw_bar(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, bar: ui.Rect) {
+priv fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, bar: ui.Rect) {
     tint(mut v, bar, BAR_BLACK, 1.0, 3.0)
     let h = bar.h * s.bar
     let low = s.white_below()
     tint(mut v, ui.Rect.new(bar.x, if low { bar.y + bar.h - h } else { bar.y }, bar.w, h), BAR_WHITE, 1.0, 3.0)
     tint(mut v, ui.Rect.new(bar.x, bar.y + bar.h / 2.0 - 1.0, bar.w, 2.0), NOW, 0.4)
-    let score = if s.in_analysis { if s.ply < s.scores.len() { Option.Some(s.scores[s.ply]) } else { Option<bfiles.chess_game.Score>.None } } else { s.score }
+    let score = if s.in_analysis { if s.ply < s.scores.len() { Option.Some(s.scores[s.ply]) } else { Option<tang.chess_game.Score>.None } } else { s.score }
     let .Some(x) = score else { return }
-    let is_ahead = bfiles.chess_game.chances(x) >= 0.0
-    let text = bfiles.chess_game.score_text(x, is_ahead)
+    let is_ahead = tang.chess_game.chances(x) >= 0.0
+    let text = tang.chess_game.score_text(x, is_ahead)
     let short = if text.starts_with("+") { text[1..text.len()].clone() } else { text }
-    bfiles.paint.write(mut v, look, short, ui.Rect.new(bar.x - 2.0, if is_ahead == low { bar.y + bar.h - 18.0 } else { bar.y + 4.0 }, bar.w + 4.0, 14.0), if is_ahead { BAR_BLACK } else { BAR_WHITE }, ui.Font { size_pt: 10.0, align: .Center })
+    tang.paint.write(mut v, look, short, ui.Rect.new(bar.x - 2.0, if is_ahead == low { bar.y + bar.h - 18.0 } else { bar.y + 4.0 }, bar.w + 4.0, 14.0), if is_ahead { BAR_BLACK } else { BAR_WHITE }, ui.Font { size_pt: 10.0, align: .Center })
 }
 
 // The panel of the game.
 
-priv fn draw_taken(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect, by_white: bool) {
-    let (kinds, ahead) = bfiles.chess_game.material_of(s.game.board(), by_white)
+priv fn draw_taken(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect, by_white: bool) {
+    let (kinds, ahead) = tang.chess_game.material_of(s.game.board(), by_white)
     let n = kinds.len().to_f32()
     let plus: f32 = if ahead > 0 { 28.0 } else { 0.0 }
     // In the narrow row they lie over each other when there are many.
     let step = std.f32.min(20.0, (at.w - plus - 20.0) / std.f32.max(n - 1.0, 1.0))
     let x = at.x
     for k in kinds {
-        pics.push(Pic { at: ui.Rect.new(x, at.y, 20.0, 20.0), id: piece_of(s.art.small, if by_white { k + bfiles.chess_rules.BLACK } else { k }) })
+        pics.push(Pic { at: ui.Rect.new(x, at.y, 20.0, 20.0), id: piece_of(s.art.small, if by_white { k + tang.chess_rules.BLACK } else { k }) })
         x += step
     }
-    if ahead > 0 { bfiles.paint.write(mut v, look, "+$ahead", ui.Rect.new(if n > 0.0 { x - step + 24.0 } else { x }, at.y + 2.0, 40.0, 17.0), bfiles.paint.DIM) }
+    if ahead > 0 { tang.paint.write(mut v, look, "+$ahead", ui.Rect.new(if n > 0.0 { x - step + 24.0 } else { x }, at.y + 2.0, 40.0, 17.0), tang.paint.DIM) }
 }
 
-priv fn draw_status(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
-    let grey = Style { size: 14.0, color: bfiles.paint.DIM }
+priv fn draw_status(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
+    let grey = Style { size: 14.0, color: tang.paint.DIM }
     let end = at.x + at.w
     if s.wants_threat && s.threat is .None { let _ = word(mut v, look, "Looking for the threat...", at.x, at.y, end, grey); return }
     if s.threat is .Some(t) {
@@ -273,44 +273,44 @@ priv fn draw_status(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: S
     let _ = word(mut v, look, s.status(), at.x, at.y, end, grey)
 }
 
-priv fn draw_opening(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
+priv fn draw_opening(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
     if at.h <= 0.0 { return }
     let end = at.x + at.w
     let name = if !s.opening.is_empty() { s.opening.clone() } else if s.game.len() == 0 { "Starting position" } else { "No named opening" }
-    let _ = word(mut v, look, name, at.x, at.y, end, Style { size: 14.0, color: bfiles.paint.INK })
+    let _ = word(mut v, look, name, at.x, at.y, end, Style { size: 14.0, color: tang.paint.INK })
     if !s.is_practice || s.is_over() || !s.engine.error.is_empty() { return }
-    let grey = Style { size: 14.0, color: bfiles.paint.DIM }
+    let grey = Style { size: 14.0, color: tang.paint.DIM }
     let white = s.game.board().is_white
     let x = word(mut v, look, "Best ", at.x, at.y + 23.0, end, grey)
     if s.best() is .Some(m) {
-        let after = san(mut v, look, s.art, mut pics, s.game.board().san(m), white, x, at.y + 23.0, end, Style { size: 14.0, color: bfiles.paint.INK, is_bold: true })
-        if s.score is .Some(e) { let _ = word(mut v, look, "  ${bfiles.chess_game.score_text(e, true)}", after, at.y + 23.0, end, grey) }
+        let after = san(mut v, look, s.art, mut pics, s.game.board().san(m), white, x, at.y + 23.0, end, Style { size: 14.0, color: tang.paint.INK, is_bold: true })
+        if s.score is .Some(e) { let _ = word(mut v, look, "  ${tang.chess_game.score_text(e, true)}", after, at.y + 23.0, end, grey) }
     } else { let _ = word(mut v, look, "Stockfish is thinking...", x, at.y + 23.0, end, grey) }
     if s.book.is_empty() { let _ = word(mut v, look, "Out of the book", at.x, at.y + 46.0, end, grey); return }
     let b = word(mut v, look, "Book  ", at.x, at.y + 46.0, end, grey)
     for m in s.book {
         if b > end - 50.0 { break }
-        b = san(mut v, look, s.art, mut pics, m, white, b, at.y + 46.0, end, Style { size: 14.0, color: bfiles.paint.INK }) + 8.0
+        b = san(mut v, look, s.art, mut pics, m, white, b, at.y + 46.0, end, Style { size: 14.0, color: tang.paint.INK }) + 8.0
     }
 }
 
-priv fn draw_buttons(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
+priv fn draw_buttons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
     for i in 0..ACTIONS.len() {
         let box = s.action_box(at, i)
         let can = s.can(i)
         let x = box.x + (box.w - 40.0) / 2.0
-        wash(mut v, look, ui.Rect.new(x, box.y, 40.0, 40.0), bfiles.paint.INK, if can { 0.1 } else { 0.03 }, 20.0)
-        if !at.is_narrow { bfiles.paint.write(mut v, look, ACTIONS[i].1, ui.Rect.new(box.x, box.y + 43.0, box.w, 14.0), if can { bfiles.paint.DIM } else { bfiles.paint.RIM }, ui.Font { size_pt: 10.0, align: .Center }) }
+        wash(mut v, look, ui.Rect.new(x, box.y, 40.0, 40.0), tang.paint.INK, if can { 0.1 } else { 0.03 }, 20.0)
+        if !at.is_narrow { tang.paint.write(mut v, look, ACTIONS[i].1, ui.Rect.new(box.x, box.y + 43.0, box.w, 14.0), if can { tang.paint.DIM } else { tang.paint.RIM }, ui.Font { size_pt: 10.0, align: .Center }) }
         if can { pics.push(Pic { at: ui.Rect.new(x + 10.0, box.y + 10.0, 20.0, 20.0), id: s.art.icon(ACTIONS[i].0) }) }
     }
 }
 
-priv fn badge(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, mut pics: Vec<Pic>, q: bfiles.chess_game.Quality, x: f32, y: f32) {
+priv fn badge(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, q: tang.chess_game.Quality, x: f32, y: f32) {
     tint(mut v, ui.Rect.new(x, y, 26.0, 26.0), color_of(q), 1.0, 13.0)
-    if q.is_bad() { bfiles.paint.write(mut v, look, q.symbol(), ui.Rect.new(x, y + 5.0, 26.0, 17.0), bfiles.look.ON, ui.Font { size_pt: 13.0, face: ui.FACE_BOLD, align: .Center }) } else { pics.push(Pic { at: ui.Rect.new(x + 5.0, y + 5.0, 16.0, 16.0), id: s.art.icon(if q == .Best { "star" } else { "check" }) }) }
+    if q.is_bad() { tang.paint.write(mut v, look, q.symbol(), ui.Rect.new(x, y + 5.0, 26.0, 17.0), tang.look.ON, ui.Font { size_pt: 13.0, face: ui.FACE_BOLD, align: .Center }) } else { pics.push(Pic { at: ui.Rect.new(x + 5.0, y + 5.0, 16.0, 16.0), id: s.art.icon(if q == .Best { "star" } else { "check" }) }) }
 }
 
-priv fn draw_feedback(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
+priv fn draw_feedback(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
     let .Some(f) = s.feedback else { return }
     let color = color_of(f.quality)
     let end = at.x + at.w - 10.0
@@ -319,12 +319,12 @@ priv fn draw_feedback(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s:
     let top = if f.better.is_empty() { at.y + 21.0 } else { at.y + 10.0 }
     let _ = word(mut v, look, f.quality.label(), at.x + 50.0, top, end, Style { size: 16.0, color, is_bold: true })
     if f.better.is_empty() { return }
-    let x = word(mut v, look, if f.quality == .Good { "Also possible was " } else { "Better was " }, at.x + 50.0, top + 23.0, end, Style { size: 14.0, color: bfiles.paint.DIM })
-    let _ = san(mut v, look, s.art, mut pics, f.better, f.is_white, x, top + 23.0, end, Style { size: 14.0, color: if s.shows_better { BETTER_TEXT } else { bfiles.paint.INK }, is_bold: s.shows_better })
+    let x = word(mut v, look, if f.quality == .Good { "Also possible was " } else { "Better was " }, at.x + 50.0, top + 23.0, end, Style { size: 14.0, color: tang.paint.DIM })
+    let _ = san(mut v, look, s.art, mut pics, f.better, f.is_white, x, top + 23.0, end, Style { size: 14.0, color: if s.shows_better { BETTER_TEXT } else { tang.paint.INK }, is_bold: s.shows_better })
 }
 
 /// The moves of the game or the analysis. Inside, 0, 0 is the corner of the list.
-priv fn draw_moves(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, list: ui.Rect) {
+priv fn draw_moves(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, list: ui.Rect) {
     let pics: Vec<Pic> = []
     let at = Places { list: ui.Rect.new(0.0, 0.0, list.w, list.h), ..s.places(ui.Rect.new(0.0, 0.0, 10.0, 10.0)) }
     let n = s.game.len()
@@ -334,8 +334,8 @@ priv fn draw_moves(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: St
         if box.y + ROW < 0.0 || box.y > list.h { continue }
         let k = i + s.offset_of()
         let is_white = k % 2 == 0
-        if is_white || i == 0 { let _ = word(mut v, look, "${first + k / 2}.", 12.0, box.y + 2.0, 12.0 + NUMBER_W, Style { size: 14.0, color: bfiles.paint.DIM }) }
-        let color = bfiles.paint.INK
+        if is_white || i == 0 { let _ = word(mut v, look, "${first + k / 2}.", 12.0, box.y + 2.0, 12.0 + NUMBER_W, Style { size: 14.0, color: tang.paint.DIM }) }
+        let color = tang.paint.INK
         let symbol = ""
         if s.in_analysis {
             if s.ply == i + 1 { wash(mut v, look, box, 0x2B7FFF, 0.18, 4.0) }
@@ -348,42 +348,42 @@ priv fn draw_moves(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: St
         if !symbol.is_empty() { let _ = word(mut v, look, symbol, after, box.y + 2.0, box.x + box.w + 20.0, Style { size: 16.0, color, is_bold: true }) }
     }
     let all = ((n + s.offset_of() + 1) / 2).to_f32() * ROW + 24.0
-    if all > list.h { tint(mut v, ui.Rect.new(list.w - 8.0, 6.0 + s.list_y / all * (list.h - 12.0), 4.0, list.h / all * (list.h - 12.0)), bfiles.paint.RIM, 1.0, 2.0) }
+    if all > list.h { tint(mut v, ui.Rect.new(list.w - 8.0, 6.0 + s.list_y / all * (list.h - 12.0), 4.0, list.h / all * (list.h - 12.0)), tang.paint.RIM, 1.0, 2.0) }
     show(mut v, pics)
 }
 
-priv fn draw_head(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
+priv fn draw_head(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
     let edge: f32 = if at.is_narrow { 22.0 } else { 30.0 }
     pics.push(Pic { at: ui.Rect.new(at.head.x, at.head.y + (at.head.h - edge) / 2.0, edge, edge), id: s.art.icon(if s.is_practice { "book-open" } else { "cpu" }) })
-    let _ = word(mut v, look, if s.is_practice { "Practice" } else { s.name() }, at.head.x + edge + 10.0, at.head.y + (at.head.h - 22.0) / 2.0, at.head.x + at.head.w, Style { size: if at.is_narrow { 16.0 } else { 18.0 }, color: bfiles.paint.INK, is_bold: true })
+    let _ = word(mut v, look, if s.is_practice { "Practice" } else { s.name() }, at.head.x + edge + 10.0, at.head.y + (at.head.h - 22.0) / 2.0, at.head.x + at.head.w, Style { size: if at.is_narrow { 16.0 } else { 18.0 }, color: tang.paint.INK, is_bold: true })
 }
 
 // The panel of the analysis.
 
-priv fn draw_table(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, at: ui.Rect) {
-    wash(mut v, look, at, bfiles.paint.INK, 0.04, 10.0)
+priv fn draw_table(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: ui.Rect) {
+    wash(mut v, look, at, tang.paint.INK, 0.04, 10.0)
     let left = at.x + at.w - 12.0 - 46.0 * 5.0
     let heads = ["Acc.", "?!", "?", "??", "ACPL"]
-    for i in 0..5u64 { bfiles.paint.write(mut v, look, heads[i], ui.Rect.new(left + i.to_f32() * 46.0, at.y + 9.0, 46.0, 16.0), bfiles.paint.DIM, ui.Font { size_pt: 12.0 }) }
+    for i in 0..5u64 { tang.paint.write(mut v, look, heads[i], ui.Rect.new(left + i.to_f32() * 46.0, at.y + 9.0, 46.0, 16.0), tang.paint.DIM, ui.Font { size_pt: 12.0 }) }
     for white in [true, false] {
         let y = at.y + (if white { 29.0f32 } else { 53.0f32 })
-        let sum = bfiles.chess_game.summary_of(s.plies.view_of(), white)
+        let sum = tang.chess_game.summary_of(s.plies.view_of(), white)
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x + 12.0, y + 5.0, 10.0, 10.0), fill: ui.Color.from_rgb(if white { 0xFFFFFF } else { 0x000000 }, 1.0), radius: 5.0, border_w: 1.0, border_color: ui.Color.from_rgb(0x888888, 0.6) })
-        bfiles.paint.write(mut v, look, if s.is_practice { if white { "White" } else { "Black" } } else if white == s.is_white { "You" } else { s.name() }, ui.Rect.new(at.x + 30.0, y, left - at.x - 34.0, 19.0), bfiles.paint.INK, bfiles.paint.NAME)
-        let cells = [(if sum.accuracy is .Some(a) { "$a%" } else { "–" }, bfiles.paint.INK), ("${sum.inaccuracies}", 0xD08700u32), ("${sum.mistakes}", 0xF54900u32), ("${sum.blunders}", 0xE7000Bu32), ("${sum.loss}", bfiles.paint.INK)]
-        for i in 0..5u64 { bfiles.paint.write(mut v, look, cells[i].0, ui.Rect.new(left + i.to_f32() * 46.0, y, 46.0, 19.0), cells[i].1, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }) }
+        tang.paint.write(mut v, look, if s.is_practice { if white { "White" } else { "Black" } } else if white == s.is_white { "You" } else { s.name() }, ui.Rect.new(at.x + 30.0, y, left - at.x - 34.0, 19.0), tang.paint.INK, tang.paint.NAME)
+        let cells = [(if sum.accuracy is .Some(a) { "$a%" } else { "–" }, tang.paint.INK), ("${sum.inaccuracies}", 0xD08700u32), ("${sum.mistakes}", 0xF54900u32), ("${sum.blunders}", 0xE7000Bu32), ("${sum.loss}", tang.paint.INK)]
+        for i in 0..5u64 { tang.paint.write(mut v, look, cells[i].0, ui.Rect.new(left + i.to_f32() * 46.0, y, 46.0, 19.0), cells[i].1, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }) }
     }
 }
 
 priv fn capital(text: str) -> str { if text.is_empty() { "" } else { "${std.text.upper(text[0..1])}${text[1..text.len()]}" } }
 
 /// Like the comment of Lichess: the move, why, what was best, and the line which B or G plays on the board.
-priv fn draw_comment(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
+priv fn draw_comment(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
     let box = at.feedback
     if s.ply == 0 { return }
     let .Some(c) = s.comment else {
-        wash(mut v, look, box, bfiles.paint.INK, 0.04, 10.0)
-        let _ = word(mut v, look, "Stockfish has not reached this move yet (${s.scores.len()} / ${s.game.len() + 1})", box.x + 14.0, box.y + 10.0, box.x + box.w - 10.0, Style { size: 14.0, color: bfiles.paint.DIM })
+        wash(mut v, look, box, tang.paint.INK, 0.04, 10.0)
+        let _ = word(mut v, look, "Stockfish has not reached this move yet (${s.scores.len()} / ${s.game.len() + 1})", box.x + 14.0, box.y + 10.0, box.x + box.w - 10.0, Style { size: 14.0, color: tang.paint.DIM })
         return
     }
     if s.ply > s.plies.len() { return }
@@ -392,11 +392,11 @@ priv fn draw_comment(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: 
     let white = s.plies[s.ply - 1].is_white
     let x = box.x + 50.0
     let end = box.x + box.w - 10.0
-    let grey = Style { size: 14.0, color: bfiles.paint.DIM }
+    let grey = Style { size: 14.0, color: tang.paint.DIM }
     wash(mut v, look, box, color, 0.14, 10.0)
     badge(mut v, look, s, mut pics, q, box.x + 14.0, box.y + 8.0)
     let y = box.y + 8.0
-    let after = san(mut v, look, s.art, mut pics, s.game.names[s.ply - 1], white, x, y, end, Style { size: 16.0, color: bfiles.paint.INK, is_bold: true })
+    let after = san(mut v, look, s.art, mut pics, s.game.names[s.ply - 1], white, x, y, end, Style { size: 16.0, color: tang.paint.INK, is_bold: true })
     let _ = word(mut v, look, "  ${q.label()}", after, y, end, Style { size: 15.0, color, is_bold: true })
     y += 24.0
     // Against a good move it is no reason: the position was lost before.
@@ -432,12 +432,12 @@ priv fn draw_comment(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: 
     }
 }
 
-priv fn draw_analysis(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
+priv fn draw_analysis(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: Places) {
     let y = at.head.y + 1.0
     pics.push(Pic { at: ui.Rect.new(at.head.x, at.head.y + 2.0, 20.0, 20.0), id: s.art.icon("arrow-left") })
-    let x = word(mut v, look, "Analysis", at.head.x + 28.0, y, at.head.x + at.head.w, Style { size: 18.0, color: bfiles.paint.INK, is_bold: true })
-    let _ = word(mut v, look, if !s.engine.error.is_empty() { s.engine.error.clone() } else if s.scores.len() <= s.game.len() { "Stockfish ${s.scores.len()} / ${s.game.len() + 1}" } else { "Stockfish" }, x + 8.0, y, at.head.x + at.head.w, Style { size: 13.0, color: bfiles.paint.DIM })
-    if at.status.h > 0.0 { let _ = word(mut v, look, s.end_text(), at.status.x, at.status.y - 2.0, at.status.x + at.status.w, Style { size: 14.0, color: bfiles.paint.INK, is_bold: true }) }
+    let x = word(mut v, look, "Analysis", at.head.x + 28.0, y, at.head.x + at.head.w, Style { size: 18.0, color: tang.paint.INK, is_bold: true })
+    let _ = word(mut v, look, if !s.engine.error.is_empty() { s.engine.error.clone() } else if s.scores.len() <= s.game.len() { "Stockfish ${s.scores.len()} / ${s.game.len() + 1}" } else { "Stockfish" }, x + 8.0, y, at.head.x + at.head.w, Style { size: 13.0, color: tang.paint.DIM })
+    if at.status.h > 0.0 { let _ = word(mut v, look, s.end_text(), at.status.x, at.status.y - 2.0, at.status.x + at.status.w, Style { size: 14.0, color: tang.paint.INK, is_bold: true }) }
     tint(mut v, at.graph, 0x5A5652, 1.0, 8.0)
     draw_table(mut v, look, s, at.table)
     draw_comment(mut v, look, s, mut pics, at)
@@ -445,7 +445,7 @@ priv fn draw_analysis(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s:
 
 // Over everything.
 
-priv fn draw_banner(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, board: ui.Rect) {
+priv fn draw_banner(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect) {
     let .Some(b) = s.banner else { return }
     let age = s.now.saturating_sub(b.since)
     let t = std.f32.min(age.to_f32() / SLIDE_NS.to_f32(), 1.0)
@@ -460,61 +460,61 @@ priv fn draw_banner(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: S
         let w = std.f32.min(v.measure_text(b.text, font) + 84.0, board.w)
         let at = ui.Rect.new(board.x + (board.w - w) / 2.0, board.y + board.w * 0.06 - 54.0 * (1.0 - part), w, 54.0)
         tint(mut v, at, color, 1.0, 16.0)
-        bfiles.paint.write(mut v, look, b.text, ui.Rect.new(at.x + 60.0, at.y + 14.0, w - 70.0, 27.0), bfiles.look.ON, font)
+        tang.paint.write(mut v, look, b.text, ui.Rect.new(at.x + 60.0, at.y + 14.0, w - 70.0, 27.0), tang.look.ON, font)
         image(mut v, "icon", ui.Rect.new(at.x + 22.0, at.y + 14.0, 26.0, 26.0), s.art.icon(icon))
     }
 }
 
-priv fn draw_picks(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, list: ui.Rect) {
+priv fn draw_picks(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, list: ui.Rect) {
     let pics: Vec<Pic> = []
     let all = s.found()
     for k in 0..all.len() {
         let y = k.to_f32() * PICK_H - s.picked_y
         if y + PICK_H < 0.0 || y > list.h { continue }
         let p = s.saved[all[k]]
-        if k == s.picked { bfiles.paint.fill(mut v, look, ui.Rect.new(0.0, y, list.w, PICK_H), bfiles.paint.SELECTED, 6.0) }
+        if k == s.picked { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, list.w, PICK_H), tang.paint.SELECTED, 6.0) }
         let small = ui.Rect.new(8.0, y + 6.0, THUMB, THUMB)
         tint(mut v, small, DARK, 1.0)
         let side = THUMB / 8.0
         let b = p.board
         for q in 0..64u8 {
-            let (f, r) = (bfiles.chess_rules.file(q), bfiles.chess_rules.rank(q))
+            let (f, r) = (tang.chess_rules.file(q), tang.chess_rules.rank(q))
             let (column, row) = if p.is_white { (f, 7 - r) } else { (7 - f, r) }
             let at = ui.Rect.new(small.x + column.to_f32() * side, small.y + row.to_f32() * side, side, side)
             if (f + r) % 2 == 1 { tint(mut v, at, LIGHT, 1.0) }
-            if b.piece(q) != bfiles.chess_rules.NOTHING { pics.push(Pic { at, id: piece_of(s.art.big, b.piece(q)) }) }
+            if b.piece(q) != tang.chess_rules.NOTHING { pics.push(Pic { at, id: piece_of(s.art.big, b.piece(q)) }) }
         }
-        bfiles.paint.write(mut v, look, p.note, ui.Rect.new(96.0, y + 20.0, list.w - 104.0, 20.0), bfiles.paint.WHITE, bfiles.paint.NAME)
-        let when = bfiles.paint.time(p.id.to_i64() * 1_000_000, s.offset)
-        bfiles.paint.write(mut v, look, "Move ${b.number} · you as ${if p.is_white { "White" } else { "Black" }} · $when", ui.Rect.new(96.0, y + 43.0, list.w - 104.0, 18.0), bfiles.paint.DIM)
+        tang.paint.write(mut v, look, p.note, ui.Rect.new(96.0, y + 20.0, list.w - 104.0, 20.0), tang.paint.WHITE, tang.paint.NAME)
+        let when = tang.paint.time(p.id.to_i64() * 1_000_000, s.offset)
+        tang.paint.write(mut v, look, "Move ${b.number} · you as ${if p.is_white { "White" } else { "Black" }} · $when", ui.Rect.new(96.0, y + 43.0, list.w - 104.0, 18.0), tang.paint.DIM)
     }
     show(mut v, pics)
 }
 
-priv fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, area: ui.Rect, id: str) {
+priv fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, id: str) {
     if s.dialog is .Nothing { return }
     let box = s.dialog_box(area)
     let (title, sub) = s.dialog_title()
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     v.stack("chess-dialog$id", ui.Box { h: .Fill, style: over }) { mut v =>
         tint(mut v, area, 0x000000, 0.5)
-        bfiles.paint.fill(mut v, look, box, bfiles.paint.BG, 8.0)
-        bfiles.paint.frame(mut v, look, box, bfiles.paint.RIM, 1.0)
+        tang.paint.fill(mut v, look, box, tang.paint.BG, 8.0)
+        tang.paint.frame(mut v, look, box, tang.paint.RIM, 1.0)
         let x = box.x + 20.0
-        bfiles.paint.write(mut v, look, title, ui.Rect.new(x, box.y + 14.0, box.w - 40.0, 21.0), bfiles.paint.WHITE, ui.Font { size_pt: 16.0 })
+        tang.paint.write(mut v, look, title, ui.Rect.new(x, box.y + 14.0, box.w - 40.0, 21.0), tang.paint.WHITE, ui.Font { size_pt: 16.0 })
         if s.dialog is .Save {
-            bfiles.paint.draw_field(mut v, look, ui.Rect.new(x, box.y + 50.0, box.w - 40.0, 46.0), sub, s.line, "", true)
-            bfiles.paint.draw_foot(mut v, look, box, [("↵", "Save"), ("⎋", "Dismiss")])
+            tang.paint.draw_field(mut v, look, ui.Rect.new(x, box.y + 50.0, box.w - 40.0, 46.0), sub, s.line, "", true)
+            tang.paint.draw_foot(mut v, look, box, [("↵", "Save"), ("⎋", "Dismiss")])
             return
         }
         if s.dialog is .Load {
-            bfiles.paint.draw_field(mut v, look, ui.Rect.new(x, box.y + 46.0, box.w - 40.0, 46.0), "Search", s.line, "${s.found().len()} / ${s.saved.len()}", true)
-            bfiles.paint.draw_foot(mut v, look, box, [("↵", "Play on"), ("⌘ D", "Delete"), ("⎋", "Dismiss")])
+            tang.paint.draw_field(mut v, look, ui.Rect.new(x, box.y + 46.0, box.w - 40.0, 46.0), "Search", s.line, "${s.found().len()} / ${s.saved.len()}", true)
+            tang.paint.draw_foot(mut v, look, box, [("↵", "Play on"), ("⌘ D", "Delete"), ("⎋", "Dismiss")])
             let list = picks_box(box)
-            bfiles.paint.cut(mut v, "picks", list) { mut v => draw_picks(mut v, look, s, list) }
+            tang.paint.cut(mut v, "picks", list) { mut v => draw_picks(mut v, look, s, list) }
             return
         }
-        if !sub.is_empty() { bfiles.paint.write(mut v, look, sub, ui.Rect.new(x, box.y + 42.0, box.w - 40.0, 18.0), bfiles.paint.INK) }
+        if !sub.is_empty() { tang.paint.write(mut v, look, sub, ui.Rect.new(x, box.y + 42.0, box.w - 40.0, 18.0), tang.paint.INK) }
         let rows = s.choices()
         let boxes = s.choice_boxes(box)
         let last = ""
@@ -522,16 +522,16 @@ priv fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: S
             let at = boxes[i]
             if rows[i].group != last {
                 last = rows[i].group.clone()
-                bfiles.paint.write(mut v, look, last, ui.Rect.new(x, at.y - 20.0, box.w - 40.0, 16.0), bfiles.paint.DIM, ui.Font { size_pt: 12.0 })
+                tang.paint.write(mut v, look, last, ui.Rect.new(x, at.y - 20.0, box.w - 40.0, 16.0), tang.paint.DIM, ui.Font { size_pt: 12.0 })
             }
-            let after = bfiles.paint.draw_key(mut v, look, x, at.y + 4.0, rows[i].key)
-            bfiles.paint.write(mut v, look, rows[i].text, ui.Rect.new(after + 6.0, at.y + 5.0, at.w - 50.0, 18.0), bfiles.paint.INK)
+            let after = tang.paint.draw_key(mut v, look, x, at.y + 4.0, rows[i].key)
+            tang.paint.write(mut v, look, rows[i].text, ui.Rect.new(after + 6.0, at.y + 5.0, at.w - 50.0, 18.0), tang.paint.INK)
         }
     }
 }
 
 /// Paints have to come before all children. `id` is unique for the pane.
-pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) {
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) {
     let at = s.places(area)
     layer(mut v, "$id squares") { mut v => draw_squares(mut v, look, s, at.board); draw_bar(mut v, look, s, at.bar) }
     layer(mut v, "$id pieces") { mut v => draw_pieces(mut v, look, s, at.board) }
@@ -548,7 +548,7 @@ pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, ar
             draw_status(mut v, look, s, mut pics, at.status)
             draw_feedback(mut v, look, s, mut pics, at.feedback)
         }
-        wash(mut v, look, at.list, bfiles.paint.INK, 0.04, 10.0)
+        wash(mut v, look, at.list, tang.paint.INK, 0.04, 10.0)
         show(mut v, pics)
         if !s.in_analysis {
             let faint = v.style(ui.Style { opacity: 0.35 })
@@ -564,7 +564,7 @@ pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, ar
     if s.in_analysis {
         layer(mut v, "$id now") { mut v => tint(mut v, ui.Rect.new(at.graph.x + at.graph.w * s.ply.to_f32() / std.num.max(s.game.len(), 1).to_f32() - 1.0, at.graph.y, 2.0, at.graph.h), NOW, 1.0) }
     }
-    if at.list.h > 0.0 { bfiles.paint.cut(mut v, "$id moves", at.list) { mut v => draw_moves(mut v, look, s, at.list) } }
+    if at.list.h > 0.0 { tang.paint.cut(mut v, "$id moves", at.list) { mut v => draw_moves(mut v, look, s, at.list) } }
     if s.dragged() is .Some(d) {
         let side = at.board.w / 8.0 * 1.15
         image(mut v, "$id held", ui.Rect.new(d.x - side / 2.0, d.y - side / 2.0, side, side), piece_of(s.art.big, s.shown.board().piece(d.from)))

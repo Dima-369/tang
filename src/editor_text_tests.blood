@@ -1,7 +1,7 @@
-namespace bfiles.editor_text_tests
+namespace tang.editor_text_tests
 
-priv fn face() -> bfiles.editor.face.Face { bfiles.editor.face.Face.fixed(0, 10.0) }
-priv fn of(text: str) -> bfiles.editor.buffer.Buffer { bfiles.editor.buffer.Buffer.from_bytes(text[0..text.len()]) }
+priv fn face() -> tang.editor.face.Face { tang.editor.face.Face.fixed(0, 10.0) }
+priv fn of(text: str) -> tang.editor.buffer.Buffer { tang.editor.buffer.Buffer.from_bytes(text[0..text.len()]) }
 
 /// A plain text next to the chunks, with the same random edits.
 test "chunks are like one text" {
@@ -39,26 +39,26 @@ test "chunks are like one text" {
 }
 
 test "an empty text has one row" {
-    let n = bfiles.editor.rows.near(of(""), face(), 100.0, 0, 5, 5)
+    let n = tang.editor.rows.near(of(""), face(), 100.0, 0, 5, 5)
     assert n.rows.len() == 1
     assert n.at == 0
 }
 
 test "words go to the next row" {
     let b = of("one two three\n\nx")
-    let n = bfiles.editor.rows.near(b, face(), 80.0, 0, 0, 9)
+    let n = tang.editor.rows.near(b, face(), 80.0, 0, 0, 9)
     let seen: Vec<str> = []
     for r in n.rows { seen.push(b.text(r.from, r.to)) }
     assert seen == ["one two ", "three", "", "x"]
     // The cursor stays before the space which hangs over the edge.
-    assert bfiles.editor.rows.last_place(b, n.rows[0]) == 7
-    assert bfiles.editor.rows.place_at(b, face(), n.rows[0], 900.0) == 7
-    assert bfiles.editor.rows.place_at(b, face(), n.rows[1], 900.0) == 13
+    assert tang.editor.rows.last_place(b, n.rows[0]) == 7
+    assert tang.editor.rows.place_at(b, face(), n.rows[0], 900.0) == 7
+    assert tang.editor.rows.place_at(b, face(), n.rows[1], 900.0) == 13
 }
 
 test "a word longer than the row is cut" {
     let b = of("aaaaaaaaaaaa")
-    let n = bfiles.editor.rows.near(b, face(), 50.0, 11, 9, 0)
+    let n = tang.editor.rows.near(b, face(), 50.0, 11, 9, 0)
     assert n.rows.len() == 3
     assert n.at == 2
     assert n.rows[2].from == 10
@@ -68,11 +68,11 @@ test "rows are the same from above and from below" {
     let text = ""
     for i in 0..300 { text = "${text}line $i with some words of it\n${if i % 7 == 0 { "\n" } else { "" }}" }
     let b = of(text)
-    let down = bfiles.editor.rows.near(b, face(), 120.0, 0, 0, 100_000)
-    let up = bfiles.editor.rows.near(b, face(), 120.0, b.len(), 100_000, 0)
+    let down = tang.editor.rows.near(b, face(), 120.0, 0, 0, 100_000)
+    let up = tang.editor.rows.near(b, face(), 120.0, b.len(), 100_000, 0)
     assert down.rows == up.rows
     let k: u64 = 400
-    let mid = bfiles.editor.rows.near(b, face(), 120.0, down.rows[k].from, 10, 10)
+    let mid = tang.editor.rows.near(b, face(), 120.0, down.rows[k].from, 10, 10)
     assert mid.at == 10
     assert mid.rows == down.rows[k - 10..k + 11].to_vec()
 }
@@ -82,8 +82,8 @@ test "a very long line is wrapped in pieces without a gap" {
     // Two bytes each, so that the pieces would begin in the middle of a letter.
     data.push('a')
     for _ in 0..20_000 { data.push(0xC3); data.push(0xBC) }
-    let b = bfiles.editor.buffer.Buffer.from_bytes(data)
-    let all = bfiles.editor.rows.near(b, face(), 300.0, 0, 0, 100_000).rows
+    let b = tang.editor.buffer.Buffer.from_bytes(data)
+    let all = tang.editor.rows.near(b, face(), 300.0, 0, 0, 100_000).rows
     let at: u64 = 0
     for r in all {
         assert r.from == at
@@ -91,17 +91,17 @@ test "a very long line is wrapped in pieces without a gap" {
         at = r.to
     }
     assert at == b.len()
-    let back = bfiles.editor.rows.near(b, face(), 300.0, b.len(), 100_000, 0).rows
+    let back = tang.editor.rows.near(b, face(), 300.0, b.len(), 100_000, 0).rows
     assert back == all
 }
 
 test "an emoji of several parts is one character" {
     let text = "a👨‍👩‍👧b"
     let d = text[0..text.len()]
-    assert bfiles.editor.face.glyph_at(d, 0).len == 1
-    let g = bfiles.editor.face.glyph_at(d, 1)
+    assert tang.editor.face.glyph_at(d, 0).len == 1
+    let g = tang.editor.face.glyph_at(d, 1)
     assert g.len == text.len() - 2
     assert g.code == 0x1F468
     let accent = "e\u{301}x"
-    assert bfiles.editor.face.glyph_at(accent[0..accent.len()], 0).len == 3
+    assert tang.editor.face.glyph_at(accent[0..accent.len()], 0).len == 3
 }

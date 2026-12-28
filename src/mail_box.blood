@@ -1,7 +1,7 @@
 /// The mails of one folder as they are kept on the disk and shown in the list. Pure.
 ///
 /// The disk has one line for each thing which happened, so a new flag does not write all mails again.
-namespace bfiles.mail_box
+namespace tang.mail_box
 
 pub struct Mail {
     pub folder: str
@@ -15,18 +15,18 @@ pub struct Mail {
     pub size: u64 = 0
     pub files: u64 = 0
     pub subject: str = ""
-    pub from: Vec<bfiles.mail_mime.Address> = []
-    pub to: Vec<bfiles.mail_mime.Address> = []
-    pub cc: Vec<bfiles.mail_mime.Address> = []
-    pub bcc: Vec<bfiles.mail_mime.Address> = []
-    pub reply_to: Vec<bfiles.mail_mime.Address> = []
+    pub from: Vec<tang.mail_mime.Address> = []
+    pub to: Vec<tang.mail_mime.Address> = []
+    pub cc: Vec<tang.mail_mime.Address> = []
+    pub bcc: Vec<tang.mail_mime.Address> = []
+    pub reply_to: Vec<tang.mail_mime.Address> = []
     pub id: str = ""
     pub refs: Vec<str> = []
 }
 
 pub fn key_of(folder: str, uid: u64) -> str { "$uid@$folder" }
 pub fn Mail.key(m: Mail) -> str { key_of(m.folder, m.uid) }
-pub fn Mail.is_seen(m: Mail) -> bool { m.flags & bfiles.mail_imap.SEEN != 0 }
+pub fn Mail.is_seen(m: Mail) -> bool { m.flags & tang.mail_imap.SEEN != 0 }
 pub fn Mail.sender(m: Mail) -> str { if m.from.is_empty() { "" } else { m.from[0].short() } }
 pub fn Mail.title(m: Mail) -> str { if m.subject.trim().is_empty() { "No Subject" } else { m.subject.clone() } }
 
@@ -38,7 +38,7 @@ pub struct Pending { pub deed: Deed, pub uid: u64, pub target: str = "" }
 pub struct Box {
     pub name: str
     /// The mark of the server which changes when all numbers get a new meaning.
-    pub state: bfiles.mail_imap.Box = bfiles.mail_imap.Box {}
+    pub state: tang.mail_imap.Box = tang.mail_imap.Box {}
     /// By their number.
     pub mails: Vec<Mail> = []
     pub pending: Vec<Pending> = []
@@ -54,7 +54,7 @@ priv fn clean(text: str) -> str {
     for c in text.chars() { std.text.push_scalar(mut out, if c < 32 || c == 127 { 32 } else { c }) }
     out
 }
-priv fn people(all: Vec<bfiles.mail_mime.Address>) -> str {
+priv fn people(all: Vec<tang.mail_mime.Address>) -> str {
     let out = ""
     for a in all {
         if !out.is_empty() { out.push("\u{1e}") }
@@ -62,12 +62,12 @@ priv fn people(all: Vec<bfiles.mail_mime.Address>) -> str {
     }
     out
 }
-priv fn unpeople(text: str) -> Vec<bfiles.mail_mime.Address> {
-    let out: Vec<bfiles.mail_mime.Address> = []
+priv fn unpeople(text: str) -> Vec<tang.mail_mime.Address> {
+    let out: Vec<tang.mail_mime.Address> = []
     if text.is_empty() { return out }
     for p in text.split("\u{1e}") {
         let parts = p.split("\u{1f}")
-        if parts.len() == 2 { out.push(bfiles.mail_mime.Address { name: parts[0].clone(), email: parts[1].clone() }) }
+        if parts.len() == 2 { out.push(tang.mail_mime.Address { name: parts[0].clone(), email: parts[1].clone() }) }
     }
     out
 }
@@ -82,7 +82,7 @@ pub fn line_of(m: Mail) -> str {
 }
 pub fn flags_line(uid: u64, flags: u32) -> str { "F\t$uid\t$flags\n" }
 pub fn gone_line(uid: u64) -> str { "D\t$uid\n" }
-pub fn state_line(s: bfiles.mail_imap.Box, at: i64) -> str { "S\t${s.validity}\t${s.next}\t${s.exists}\t${s.modseq}\t$at\n" }
+pub fn state_line(s: tang.mail_imap.Box, at: i64) -> str { "S\t${s.validity}\t${s.next}\t${s.exists}\t${s.modseq}\t$at\n" }
 priv fn deed_name(d: Deed) -> str { match d { .Seen => "seen", .Move => "move", .Trash => "trash" } }
 pub fn pending_line(p: Pending) -> str { "P\t${deed_name(p.deed)}\t${p.uid}\t${clean(p.target)}\n" }
 pub fn done_line(d: Deed, uid: u64) -> str { "Q\t${deed_name(d)}\t$uid\n" }
@@ -116,7 +116,7 @@ pub fn read(name: str, text: str) -> Box {
             "F" => if f.len() == 3 { if (try place.get(unsigned(f[1]))) is .Ok(i) { out.mails[i].flags = (unsigned(f[2]) % 256).to_u32() } }
             "D" => { let _ = gone.insert(unsigned(f[1])) }
             "S" => if f.len() == 6 {
-                out.state = bfiles.mail_imap.Box { validity: unsigned(f[1]), next: unsigned(f[2]), exists: unsigned(f[3]), modseq: unsigned(f[4]) }
+                out.state = tang.mail_imap.Box { validity: unsigned(f[1]), next: unsigned(f[2]), exists: unsigned(f[3]), modseq: unsigned(f[4]) }
                 out.updated = signed(f[5])
             }
             "P" => if f.len() == 4 {
@@ -188,15 +188,15 @@ pub fn safe(name: str) -> str {
 }
 
 /// Reads the headers of a mail. The time on the wall is set by the caller.
-pub fn mail_of(folder: str, g: bfiles.mail_imap.Got) -> Mail needs { bfiles.mail_net.Post } {
-    let (heads, _) = bfiles.mail_mime.headers(g.head.view_of(), 0, g.head.len())
-    let at = bfiles.mail_mime.date(bfiles.mail_mime.header(heads, "Date")) ?? (bfiles.mail_mime.date(g.date) ?? 0)
-    let refs = bfiles.mail_mime.ids(bfiles.mail_mime.header(heads, "References"))
-    if refs.is_empty() { refs = bfiles.mail_mime.ids(bfiles.mail_mime.header(heads, "In-Reply-To")) }
+pub fn mail_of(folder: str, g: tang.mail_imap.Got) -> Mail needs { tang.mail_net.Post } {
+    let (heads, _) = tang.mail_mime.headers(g.head.view_of(), 0, g.head.len())
+    let at = tang.mail_mime.date(tang.mail_mime.header(heads, "Date")) ?? (tang.mail_mime.date(g.date) ?? 0)
+    let refs = tang.mail_mime.ids(tang.mail_mime.header(heads, "References"))
+    if refs.is_empty() { refs = tang.mail_mime.ids(tang.mail_mime.header(heads, "In-Reply-To")) }
     Mail {
-        folder: folder.clone(), uid: g.uid, flags: g.flags ?? 0, at, size: g.size, files: g.files, subject: clean(bfiles.mail_mime.words(bfiles.mail_mime.header(heads, "Subject"))).trim()
-        from: bfiles.mail_mime.addresses(bfiles.mail_mime.header(heads, "From")), to: bfiles.mail_mime.addresses(bfiles.mail_mime.header(heads, "To")), cc: bfiles.mail_mime.addresses(bfiles.mail_mime.header(heads, "Cc"))
-        bcc: bfiles.mail_mime.addresses(bfiles.mail_mime.header(heads, "Bcc")), reply_to: bfiles.mail_mime.addresses(bfiles.mail_mime.header(heads, "Reply-To")), id: bfiles.mail_mime.header(heads, "Message-ID").trim(), refs
+        folder: folder.clone(), uid: g.uid, flags: g.flags ?? 0, at, size: g.size, files: g.files, subject: clean(tang.mail_mime.words(tang.mail_mime.header(heads, "Subject"))).trim()
+        from: tang.mail_mime.addresses(tang.mail_mime.header(heads, "From")), to: tang.mail_mime.addresses(tang.mail_mime.header(heads, "To")), cc: tang.mail_mime.addresses(tang.mail_mime.header(heads, "Cc"))
+        bcc: tang.mail_mime.addresses(tang.mail_mime.header(heads, "Bcc")), reply_to: tang.mail_mime.addresses(tang.mail_mime.header(heads, "Reply-To")), id: tang.mail_mime.header(heads, "Message-ID").trim(), refs
     }
 }
 
@@ -252,7 +252,7 @@ pub fn arranged(boxes: Vec<Box>, which: Vec<u64>, hidden: std.Set<str>) -> Vec<R
 const MONTHS: [str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
 const SHORT_MONTHS: [str; 12] = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."]
 
-pub fn clock(minute: i64) -> str { "${bfiles.paint.two((minute / 60).to_u64())}:${bfiles.paint.two((minute % 60).to_u64())}" }
+pub fn clock(minute: i64) -> str { "${tang.paint.two((minute / 60).to_u64())}:${tang.paint.two((minute % 60).to_u64())}" }
 priv fn civil(day: i64) -> std.time.Date { std.time.civil_from_days(std.num.min(std.num.max(day, -700_000), 2_000_000)) }
 
 /// "14:05", "Gestern", "12. Juli" and "12. Juli 2024".

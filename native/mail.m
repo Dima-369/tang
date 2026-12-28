@@ -93,7 +93,7 @@ uint64_t fx_mail_open(const uint8_t *host, uint64_t len, uint32_t port, uint8_t 
         *why_len = 0;
         NSString *name = text_of(host, len);
         FxWire *wire = [FxWire new];
-        wire->queue = dispatch_queue_create("bfiles.mail", DISPATCH_QUEUE_SERIAL);
+        wire->queue = dispatch_queue_create("tang.mail", DISPATCH_QUEUE_SERIAL);
         dispatch_queue_t queue = wire->queue;
         BOOL is_test = trusted && [name isEqualToString:@"127.0.0.1"];
         nw_parameters_t how = nw_parameters_create_secure_tcp(

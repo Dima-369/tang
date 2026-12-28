@@ -1,6 +1,6 @@
 /// Between the window and the apps beside the files. Each app is a namespace with a `State`, its keys and `draw`,
-/// pure like `bfiles.app`. What needs the system is done in `serve`, in every round of the main loop.
-namespace bfiles.frame
+/// pure like `tang.app`. What needs the system is done in `serve`, in every round of the main loop.
+namespace tang.frame
 
 /// What an app wants from the window.
 @derive(Eq)
@@ -12,11 +12,11 @@ pub enum Ask {
     Open { path: str }
     /// The file in the text editor.
     Edit { path: str }
-    Switch { to: bfiles.app.Program }
+    Switch { to: tang.app.Program }
     /// Writes a text in a vim dialog over everything. `Apps.written` gets it with the same `tag`, unless it is dismissed.
     Write { title: str, text: str, tag: str }
     // These come from the editor.
-    Written { program: bfiles.app.Program, tag: str, text: str }
+    Written { program: tang.app.Program, tag: str, text: str }
     /// The text of the field with the cursor.
     Typed { text: str, at: u64 }
     /// Space with keys which are not for the text.
@@ -29,25 +29,25 @@ pub enum Ask {
 pub fn say(text: str) -> Ask { .Say { text: text.clone(), is_error: false } }
 pub fn fail(text: str) -> Ask { .Say { text: text.clone(), is_error: true } }
 
-pub struct Apps { pub chess: bfiles.chess.State, pub mail: bfiles.mail.State, pub agents: bfiles.agents.State, pub editor: bfiles.editor.State }
+pub struct Apps { pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State }
 
 pub fn Apps.new(home: str) -> Apps {
-    Apps { chess: bfiles.chess.State.new(home), mail: bfiles.mail.State.new(home), agents: bfiles.agents.State.new(home), editor: bfiles.editor.State.new(home) }
+    Apps { chess: tang.chess.State.new(home), mail: tang.mail.State.new(home), agents: tang.agents.State.new(home), editor: tang.editor.State.new(home) }
 }
 
-pub fn Apps.takes_text(a: Apps, p: bfiles.app.Program) -> bool {
+pub fn Apps.takes_text(a: Apps, p: tang.app.Program) -> bool {
     match p { .Chess => a.chess.takes_text(), .Mail => a.mail.takes_text(), .Agents => a.agents.takes_text(), .Editor => a.editor.takes_text(), _ => false }
 }
 
 /// Keys with Cmd and F3 which the window leaves to the app.
-pub fn Apps.takes_key(a: Apps, p: bfiles.app.Program, ev: ui.InputEvent) -> bool { match p { .Agents => a.agents.takes_key(ev), _ => false } }
+pub fn Apps.takes_key(a: Apps, p: tang.app.Program, ev: ui.InputEvent) -> bool { match p { .Agents => a.agents.takes_key(ev), _ => false } }
 
 /// The keys after Space, like "t i". None when the app has nothing for them.
-pub fn Apps.leader(mut a: Apps, p: bfiles.app.Program, keys: str) -> Option<Vec<Ask>> {
+pub fn Apps.leader(mut a: Apps, p: tang.app.Program, keys: str) -> Option<Vec<Ask>> {
     if p == .Agents && a.agents.leader(keys) { .Some(std.mem.replace(mut a.agents.asks, [])) } else { .None }
 }
 
-pub fn Apps.input(mut a: Apps, p: bfiles.app.Program, ev: ui.InputEvent, area: ui.Rect) -> Vec<Ask> {
+pub fn Apps.input(mut a: Apps, p: tang.app.Program, ev: ui.InputEvent, area: ui.Rect) -> Vec<Ask> {
     match p {
         .Chess => a.chess.input(ev, area)
         .Mail => a.mail.input(ev, area)
@@ -58,12 +58,12 @@ pub fn Apps.input(mut a: Apps, p: bfiles.app.Program, ev: ui.InputEvent, area: u
 }
 
 /// The text of `Ask.Write`.
-pub fn Apps.written(mut a: Apps, p: bfiles.app.Program, _tag: str, text: str) -> Vec<Ask> {
+pub fn Apps.written(mut a: Apps, p: tang.app.Program, _tag: str, text: str) -> Vec<Ask> {
     if p == .Mail { a.mail.written(text) }
     []
 }
 
-pub fn Apps.tick(mut a: Apps, p: bfiles.app.Program, now: u64, dt: f32, area: ui.Rect) -> bool {
+pub fn Apps.tick(mut a: Apps, p: tang.app.Program, now: u64, dt: f32, area: ui.Rect) -> bool {
     match p {
         .Chess => a.chess.tick(now, dt, area)
         .Mail => a.mail.tick(now, dt, area)
@@ -73,32 +73,32 @@ pub fn Apps.tick(mut a: Apps, p: bfiles.app.Program, now: u64, dt: f32, area: ui
     }
 }
 
-pub fn Apps.rest(a: Apps, p: bfiles.app.Program) -> u64 {
+pub fn Apps.rest(a: Apps, p: tang.app.Program) -> u64 {
     match p { .Chess => a.chess.rest(), .Mail => a.mail.rest(), .Agents => a.agents.rest(), .Editor => a.editor.rest(), _ => 2_000 }
 }
 
-pub fn keys(p: bfiles.app.Program) -> Vec<(str, str)> {
+pub fn keys(p: tang.app.Program) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     match p {
-        .Chess => for (k, t) in bfiles.chess.KEYS { out.push((k.clone(), t.clone())) }
-        .Mail => for (k, t) in bfiles.mail.KEYS { out.push((k.clone(), t.clone())) }
-        .Agents => for (k, t) in bfiles.agents.KEYS { out.push((k.clone(), t.clone())) }
-        .Editor => for (k, t) in bfiles.editor.KEYS { out.push((k.clone(), t.clone())) }
+        .Chess => for (k, t) in tang.chess.KEYS { out.push((k.clone(), t.clone())) }
+        .Mail => for (k, t) in tang.mail.KEYS { out.push((k.clone(), t.clone())) }
+        .Agents => for (k, t) in tang.agents.KEYS { out.push((k.clone(), t.clone())) }
+        .Editor => for (k, t) in tang.editor.KEYS { out.push((k.clone(), t.clone())) }
         _ => {}
     }
     out
 }
 
-pub fn title(p: bfiles.app.Program) -> str {
+pub fn title(p: tang.app.Program) -> str {
     match p { .Files => "File Explorer", .Terminal => "Terminal", .Chess => "Chess App", .Mail => "Email App", .Agents => "Agents App", .Editor => "Text Editor" }
 }
 
-pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, a: Apps, p: bfiles.app.Program, area: ui.Rect, has_keys: bool, id: str) {
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, a: Apps, p: tang.app.Program, area: ui.Rect, has_keys: bool, id: str) {
     match p {
-        .Chess => bfiles.chess.draw(mut v, look, a.chess, area, has_keys, id)
-        .Mail => bfiles.mail.draw(mut v, look, a.mail, area, has_keys, id)
-        .Agents => bfiles.agents.draw(mut v, look, a.agents, area, has_keys, id)
-        .Editor => bfiles.editor.draw(mut v, look, a.editor, area, has_keys, id)
+        .Chess => tang.chess.draw(mut v, look, a.chess, area, has_keys, id)
+        .Mail => tang.mail.draw(mut v, look, a.mail, area, has_keys, id)
+        .Agents => tang.agents.draw(mut v, look, a.agents, area, has_keys, id)
+        .Editor => tang.editor.draw(mut v, look, a.editor, area, has_keys, id)
         _ => {}
     }
 }

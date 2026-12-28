@@ -1,25 +1,25 @@
 /// Between the mail app and the system: starts its threads when it is opened for the first time, brings jobs to them
 /// and news back, and does what only the window can do.
-namespace bfiles.mail_run
+namespace tang.mail_run
 
 const EVERY: i64 = 120
 
 pub struct Links {
-    net: std.sync.Channel<bfiles.mail_post.Job>
-    disk: std.sync.Channel<bfiles.mail_post.Errand>
-    news: std.sync.Channel<bfiles.mail_post.News>
+    net: std.sync.Channel<tang.mail_post.Job>
+    disk: std.sync.Channel<tang.mail_post.Errand>
+    news: std.sync.Channel<tang.mail_post.News>
     threads: Vec<std.sys.Thread<u8>> = []
     minute: i64 = 0
     text: str = ""
 }
 
-pub fn Links.new() -> Links { Links { net: std.sync.Channel.new<bfiles.mail_post.Job>(256), disk: std.sync.Channel.new<bfiles.mail_post.Errand>(256), news: std.sync.Channel.new<bfiles.mail_post.News>(256) } }
+pub fn Links.new() -> Links { Links { net: std.sync.Channel.new<tang.mail_post.Job>(256), disk: std.sync.Channel.new<tang.mail_post.Errand>(256), news: std.sync.Channel.new<tang.mail_post.News>(256) } }
 
-priv fn start(mut l: Links) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, bfiles.mail_net.Post } {
+priv fn start(mut l: Links) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.mail_net.Post } {
     let jobs = l.net.with_receiver { r => r.share() }
     match std.sys.Thread.spawn((move jobs, move l.news.sink()), { move ends =>
         let (r, s) = move ends
-        bfiles.mail_post.serve_net(r, s)
+        tang.mail_post.serve_net(r, s)
         std.sync.Receiver.release(move r)
         std.sync.Sink.release(move s)
         0u8
@@ -34,7 +34,7 @@ priv fn start(mut l: Links) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, 
     let errands = l.disk.with_receiver { r => r.share() }
     match std.sys.Thread.spawn((move errands, move l.news.sink()), { move ends =>
         let (r, s) = move ends
-        bfiles.mail_post.serve_disk(r, s)
+        tang.mail_post.serve_disk(r, s)
         std.sync.Receiver.release(move r)
         std.sync.Sink.release(move s)
         0u8
@@ -49,12 +49,12 @@ priv fn start(mut l: Links) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, 
 }
 
 /// Nothing waits for a server while the app quits. What was not done yet is done at the next start.
-pub fn Links.finish(move l: Links) needs { bfiles.mail_net.Post } {
+pub fn Links.finish(move l: Links) needs { tang.mail_net.Post } {
     let Links { net, disk, news, threads, .. } = move l
     std.sync.Channel.close(net)
     std.sync.Channel.close(disk)
     std.sync.Channel.close(news)
-    if !threads.is_empty() { bfiles.mail_net.Post.stop() }
+    if !threads.is_empty() { tang.mail_net.Post.stop() }
     for t in move threads { let _ = std.sys.Thread.join(move t) }
     std.sync.Channel.release(move net)
     std.sync.Channel.release(move disk)
@@ -62,8 +62,8 @@ pub fn Links.finish(move l: Links) needs { bfiles.mail_net.Post } {
 }
 
 /// In every round of the main loop, it never waits. True when something has to be drawn, and what the app wants.
-pub fn serve(mut l: Links, mut s: bfiles.mail.State, email: bfiles.settings.Email, mut sh: ui.Window) -> (bool, Vec<bfiles.frame.Ask>) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, ui.WindowHost, bfiles.mail_net.Post, bfiles.mac.Pictures } {
-    let asks: Vec<bfiles.frame.Ask> = []
+pub fn serve(mut l: Links, mut s: tang.mail.State, email: tang.settings.Email, mut sh: ui.Window) -> (bool, Vec<tang.frame.Ask>) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, ui.WindowHost, tang.mail_net.Post, tang.mac.Pictures } {
+    let asks: Vec<tang.frame.Ask> = []
     if !s.is_open { return (false, asks) }
     let changed = false
     let ns = std.time.wall_ns()
@@ -77,12 +77,12 @@ pub fn serve(mut l: Links, mut s: bfiles.mail.State, email: bfiles.settings.Emai
         changed = true
     }
     if s.icons.is_empty() {
-        for k in 0..bfiles.mail_draw.TURN + bfiles.mail_draw.TURNS {
-            let made = bfiles.mac.svg(bfiles.mail_draw.svg(k), 48)
+        for k in 0..tang.mail_draw.TURN + tang.mail_draw.TURNS {
+            let made = tang.mac.svg(tang.mail_draw.svg(k), 48)
             s.icons.push(if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() })
         }
-        for font in [bfiles.mail_layout.PLAIN, bfiles.mail_layout.BOLD, bfiles.mail_layout.TITLE] {
-            for c in 32u32..256 { measure(mut s, sh, bfiles.mail_layout.letter(font, c)) }
+        for font in [tang.mail_layout.PLAIN, tang.mail_layout.BOLD, tang.mail_layout.TITLE] {
+            for c in 32u32..256 { measure(mut s, sh, tang.mail_layout.letter(font, c)) }
         }
         changed = true
     }
@@ -102,7 +102,7 @@ pub fn serve(mut l: Links, mut s: bfiles.mail.State, email: bfiles.settings.Emai
     if s.wants_paste {
         s.wants_paste = false
         let text = sh.clipboard_read() ?? ""
-        if s.takes_text() { asks.append_move(s.type_in(text)) } else if text.trim().starts_with("/") || text.trim().starts_with("~") { asks.push(.Show { path: text.trim() }) } else { asks.push(bfiles.frame.fail("The clipboard has no path which exists")) }
+        if s.takes_text() { asks.append_move(s.type_in(text)) } else if text.trim().starts_with("/") || text.trim().starts_with("~") { asks.push(.Show { path: text.trim() }) } else { asks.push(tang.frame.fail("The clipboard has no path which exists")) }
         changed = true
     }
     if !s.letters.is_empty() {
@@ -114,7 +114,7 @@ pub fn serve(mut l: Links, mut s: bfiles.mail.State, email: bfiles.settings.Emai
     while !s.jobs.is_empty() && l.net.len() < 200 { if move (try s.jobs.remove(0)) is .Ok(j) { let _ = l.net.try_send(move j) } }
     while !s.errands.is_empty() && l.disk.len() < 200 { if move (try s.errands.remove(0)) is .Ok(j) { let _ = l.disk.try_send(move j) } }
     while !s.links.is_empty() { if (try s.links.remove(0)) is .Ok(url) { let _ = l.disk.try_send(.Link { url }) } }
-    let text = bfiles.mail_draw.updated(s)
+    let text = tang.mail_draw.updated(s)
     if text != l.text {
         l.text = text
         changed = true
@@ -122,9 +122,9 @@ pub fn serve(mut l: Links, mut s: bfiles.mail.State, email: bfiles.settings.Emai
     (changed, asks)
 }
 
-priv fn measure(mut s: bfiles.mail.State, sh: ui.Window, x: u64) needs { ui.WindowHost } {
-    let (font, c) = bfiles.mail_layout.font_and_char(x)
-    let f = bfiles.mail_layout.FONTS[font.to_u64()]
+priv fn measure(mut s: tang.mail.State, sh: ui.Window, x: u64) needs { ui.WindowHost } {
+    let (font, c) = tang.mail_layout.font_and_char(x)
+    let f = tang.mail_layout.FONTS[font.to_u64()]
     let one = ""
     std.text.push_scalar(mut one, c)
     // Alone a space may have no width, and most letters are a bit narrower beside others.

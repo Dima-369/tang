@@ -1,6 +1,6 @@
 /// The Chess App of Kotlin Explorer: its state, and what the keys and the mouse do. See `src/frame.blood` for how it is
 /// connected. Pure: `src/chess_serve.blood` talks to Stockfish and the files, `src/chess_view.blood` draws.
-namespace bfiles.chess
+namespace tang.chess
 
 /// The opponent answers at once, a short pause makes its move visible as an answer.
 const PAUSE_NS: u64 = 350_000_000
@@ -19,13 +19,13 @@ const MANY: i64 = 6
 /// A circle when both squares are the same, else an arrow.
 @derive(Copy, Eq) pub struct Drawing { pub from: u8, pub to: u8, pub ink: Ink }
 
-pub struct Feedback { pub quality: bfiles.chess_game.Quality, pub better: str = "", pub better_move: Option<bfiles.chess_rules.Move> = .None, pub is_white: bool }
+pub struct Feedback { pub quality: tang.chess_game.Quality, pub better: str = "", pub better_move: Option<tang.chess_rules.Move> = .None, pub is_white: bool }
 /// `san` is empty when the other side has no move.
-pub struct Threat { pub san: str = "", pub reason: str = "", pub is_white: bool, pub arrow: Option<bfiles.chess_rules.Move> = .None }
+pub struct Threat { pub san: str = "", pub reason: str = "", pub is_white: bool, pub arrow: Option<tang.chess_rules.Move> = .None }
 pub struct Banner { pub text: str, pub outcome: Outcome, pub since: u64 }
 
 /// `id` is when it was saved, in milliseconds since 1970. `board` is only for its picture.
-pub struct Saved { pub id: u64, pub is_white: bool, pub note: str, pub start: str, pub moves: str, pub board: bfiles.chess_rules.Board }
+pub struct Saved { pub id: u64, pub is_white: bool, pub note: str, pub start: str, pub moves: str, pub board: tang.chess_rules.Board }
 
 @derive(Eq)
 pub enum Dialog {
@@ -48,13 +48,13 @@ pub struct Choice { pub key: str, pub text: str, pub group: str = "" }
 
 pub struct State {
     pub home: str
-    pub game: bfiles.chess_game.Game
+    pub game: tang.chess_game.Game
     /// The side of the player, at the bottom unless the board is flipped.
     pub is_white: bool = true
     pub is_flipped: bool = false
     /// Both sides are moved by the player.
     pub is_practice: bool = false
-    /// In `bfiles.chess_engine.MAIA`, and in `LEVELS` for the ones without Maia.
+    /// In `tang.chess_engine.MAIA`, and in `LEVELS` for the ones without Maia.
     pub level: u64 = 0
     /// For each level what is missing for Maia, empty when it can play.
     pub missing: Vec<str> = ["", "", "", "", "", "", "", "", ""]
@@ -73,27 +73,27 @@ pub struct State {
     pub judged: Option<u64> = .None
     pub feedback: Option<Feedback> = .None
     /// The last known one, for the bar.
-    pub score: Option<bfiles.chess_game.Score> = .None
+    pub score: Option<tang.chess_game.Score> = .None
 
     pub in_analysis: bool = false
     pub ply: u64 = 0
     pub preview: Option<Preview> = .None
     /// The analysis has seen this game, so E goes back to the same move.
     knows_analysis: bool = false
-    pub scores: Vec<bfiles.chess_game.Score> = []
-    pub plies: Vec<bfiles.chess_game.Ply> = []
-    pub comment: Option<bfiles.chess_reasons.Comment> = .None
+    pub scores: Vec<tang.chess_game.Score> = []
+    pub plies: Vec<tang.chess_game.Ply> = []
+    pub comment: Option<tang.chess_reasons.Comment> = .None
     /// How wide each move of the line below the comment is.
     pub widths: Vec<f32> = []
 
     /// What is on the board: the game, a move of it or a line.
-    pub shown: bfiles.chess_game.Game
+    pub shown: tang.chess_game.Game
     pub opening: str = ""
     pub book: Vec<str> = []
     pub banner: Option<Banner> = .None
 
     pub dialog: Dialog = .Nothing
-    pub line: bfiles.app.Line = bfiles.app.Line {}
+    pub line: tang.app.Line = tang.app.Line {}
     pub saved: Vec<Saved> = []
     pub picked: u64 = 0
     pub picked_y: f32 = 0.0
@@ -101,16 +101,16 @@ pub struct State {
     picks_free: bool = false
 
     /// By the key of the position.
-    pub evals: std.Map<str, bfiles.chess_game.Eval> = std.Map.new<str, bfiles.chess_game.Eval>()
+    pub evals: std.Map<str, tang.chess_game.Eval> = std.Map.new<str, tang.chess_game.Eval>()
     /// The judge.
-    pub engine: bfiles.chess_engine.Engine = bfiles.chess_engine.Engine.new()
-    pub maia: bfiles.chess_engine.Engine = bfiles.chess_engine.Engine.new()
+    pub engine: tang.chess_engine.Engine = tang.chess_engine.Engine.new()
+    pub maia: tang.chess_engine.Engine = tang.chess_engine.Engine.new()
     /// The move of the engine, until the pause is over.
-    answer: Option<bfiles.chess_rules.Move> = .None
+    answer: Option<tang.chess_rules.Move> = .None
     turn_since: u64 = 0
 
     // For `serve`.
-    pub asks: Vec<bfiles.frame.Ask> = []
+    pub asks: Vec<tang.frame.Ask> = []
     pub to_keep: str = ""
     pub game_changed: bool = false
     pub saved_changed: bool = false
@@ -129,23 +129,23 @@ pub struct State {
     list_free: bool = false
     /// The part of White in the bar.
     pub bar: f32 = 0.5
-    seen: bfiles.chess_rules.Board
+    seen: tang.chess_rules.Board
     seen_flipped: bool = false
     pub glides: Vec<Glide> = []
     /// What was taken stays until the other piece is there.
     pub leaving: Vec<(u8, u8)> = []
     pub part: f32 = 1.0
-    dropped: Option<bfiles.chess_rules.Move> = .None
-    pub art: bfiles.chess.Art = bfiles.chess.Art {}
-    pub look: bfiles.look.Look = bfiles.look.Look {}
+    dropped: Option<tang.chess_rules.Move> = .None
+    pub art: tang.chess.Art = tang.chess.Art {}
+    pub look: tang.look.Look = tang.look.Look {}
 }
 
 /// `moved` is false until it is far enough from its start, so a click is no drag.
 @derive(Copy) pub struct Drag { pub from: u8, pub x: f32, pub y: f32, pub start_x: f32, pub start_y: f32, pub moved: bool = false, pub was_selected: bool = false }
 
 pub fn State.new(home: str) -> State {
-    let b = bfiles.chess_rules.Board.start()
-    State { home: home.clone(), game: bfiles.chess_game.Game.new(), shown: bfiles.chess_game.Game.new(), seen: b }
+    let b = tang.chess_rules.Board.start()
+    State { home: home.clone(), game: tang.chess_game.Game.new(), shown: tang.chess_game.Game.new(), seen: b }
 }
 
 pub fn State.dragged(s: State) -> Option<Drag> { if s.drag is .Some(d) { if d.moved { return .Some(d) } }; .None }
@@ -154,10 +154,10 @@ pub fn State.white_below(s: State) -> bool { s.is_white != s.is_flipped }
 
 /// Why Stockfish plays at this level instead of Maia.
 pub fn State.why_not_maia(s: State, level: u64) -> str { if s.maia.error.is_empty() { s.missing[level].clone() } else { s.maia.error.clone() } }
-pub fn State.opponent(s: State, level: u64) -> str { if s.why_not_maia(level).is_empty() { "Maia ${bfiles.chess_engine.MAIA[level]}" } else { "Stockfish ${bfiles.chess_engine.LEVELS[level]}" } }
+pub fn State.opponent(s: State, level: u64) -> str { if s.why_not_maia(level).is_empty() { "Maia ${tang.chess_engine.MAIA[level]}" } else { "Stockfish ${tang.chess_engine.LEVELS[level]}" } }
 pub fn State.name(s: State) -> str { s.opponent(s.level) }
 
-priv fn State.say(mut s: State, text: str) { s.asks.push(bfiles.frame.say(text)) }
+priv fn State.say(mut s: State, text: str) { s.asks.push(tang.frame.say(text)) }
 
 pub fn State.is_over(s: State) -> bool { s.has_resigned || s.game.end(s.game.len()) is .Some(_) }
 
@@ -166,7 +166,7 @@ pub fn State.end_text(s: State) -> str {
     let .Some(end) = s.game.end(s.game.len()) else { return "" }
     // In the practice the side which has just moved is the player.
     let you_lost = !s.is_practice && s.game.board().is_white == s.is_white
-    bfiles.chess_game.end_text(end, you_lost, s.name())
+    tang.chess_game.end_text(end, you_lost, s.name())
 }
 
 pub fn State.is_my_turn(s: State) -> bool { s.is_practice || s.game.board().is_white == s.is_white }
@@ -179,13 +179,13 @@ pub fn State.status(s: State) -> str {
     if s.is_my_turn() { s.why_not_maia(s.level) } else { "${s.name()} is thinking..." }
 }
 
-priv fn State.eval_at(s: State, g: bfiles.chess_game.Game, ply: u64) -> Option<bfiles.chess_game.Eval> {
-    if g.last_score(ply) is .Some(score) { return .Some(bfiles.chess_game.Eval { score }) }
+priv fn State.eval_at(s: State, g: tang.chess_game.Game, ply: u64) -> Option<tang.chess_game.Eval> {
+    if g.last_score(ply) is .Some(score) { return .Some(tang.chess_game.Eval { score }) }
     s.evals.lookup(g.keys[ply])
 }
 
 /// What Stockfish would play in the position of the game.
-pub fn State.best(s: State) -> Option<bfiles.chess_rules.Move> {
+pub fn State.best(s: State) -> Option<tang.chess_rules.Move> {
     if s.is_over() || !s.is_my_turn() { return .None }
     let e = s.evals.lookup(s.game.keys[s.game.len()])?
     if e.line.is_empty() { .None } else { .Some(e.line[0]) }
@@ -195,7 +195,7 @@ pub fn State.best(s: State) -> Option<bfiles.chess_rules.Move> {
 
 priv fn base_of(kind: LineKind, ply: u64) -> u64 { if kind == .Better { ply.saturating_sub(1) } else { ply } }
 
-pub fn State.line_of(s: State, kind: LineKind) -> Vec<bfiles.chess_rules.Move> {
+pub fn State.line_of(s: State, kind: LineKind) -> Vec<tang.chess_rules.Move> {
     if (kind == .Better && s.ply == 0) || s.ply > s.game.len() { return [] }
     let base = base_of(kind, s.ply)
     // Only what is analyzed already.
@@ -263,24 +263,24 @@ priv fn State.forget(mut s: State) {
     s.list_free = false
     s.turn_since = s.now
     // Perhaps it is installed now.
-    if !s.engine.error.is_empty() { s.engine = bfiles.chess_engine.Engine.new() }
+    if !s.engine.error.is_empty() { s.engine = tang.chess_engine.Engine.new() }
     s.game_changed = true
     s.changed = true
 }
 
-pub fn State.start_game(mut s: State, as_white: bool, move g: bfiles.chess_game.Game) {
+pub fn State.start_game(mut s: State, as_white: bool, move g: tang.chess_game.Game) {
     s.game = move g
     s.is_white = as_white
     s.is_flipped = false
     s.has_resigned = false
     // Perhaps its file is whole now.
-    if !s.maia.error.is_empty() { s.maia = bfiles.chess_engine.Engine.new() }
+    if !s.maia.error.is_empty() { s.maia = tang.chess_engine.Engine.new() }
     s.score = .None
     s.cursor = if s.game.len() > 0 { s.game.moves[s.game.len() - 1].to } else if as_white { 12 } else { 52 }
     s.forget()
 }
 
-priv fn State.make_move(mut s: State, m: bfiles.chess_rules.Move) {
+priv fn State.make_move(mut s: State, m: tang.chess_rules.Move) {
     if !s.game.play(m) { return }
     s.forget()
     s.judged = .Some(s.game.len())
@@ -304,15 +304,15 @@ pub fn State.try_move(mut s: State, from: u8, to: u8) {
         s.selected = .None
         return
     }
-    if bfiles.chess_rules.kind(b.piece(from)) == bfiles.chess_rules.PAWN && (bfiles.chess_rules.rank(to) == 0 || bfiles.chess_rules.rank(to) == 7) {
+    if tang.chess_rules.kind(b.piece(from)) == tang.chess_rules.PAWN && (tang.chess_rules.rank(to) == 0 || tang.chess_rules.rank(to) == 7) {
         s.dialog = .Promote { from, to }
-    } else { s.make_move(bfiles.chess_rules.Move { from, to }) }
+    } else { s.make_move(tang.chess_rules.Move { from, to }) }
 }
 
 pub fn State.is_own(s: State, square: u8) -> bool {
     let p = s.game.board().piece(square)
     let white = if s.is_practice { s.game.board().is_white } else { s.is_white }
-    p != bfiles.chess_rules.NOTHING && bfiles.chess_rules.is_black(p) != white
+    p != tang.chess_rules.NOTHING && tang.chess_rules.is_black(p) != white
 }
 
 /// Enter or a click: selects a piece of the player, or moves the selected one there.
@@ -365,12 +365,12 @@ priv fn State.move_cursor(mut s: State, up: i32, right: i32) {
         if !s.targets.is_empty() {
             let all = s.targets.clone()
             all.push(from)
-            if bfiles.chess_game.next_square(s.cursor, all.view_of(), files, ranks) is .Some(to) { s.cursor = to }
+            if tang.chess_game.next_square(s.cursor, all.view_of(), files, ranks) is .Some(to) { s.cursor = to }
             return
         }
     }
-    let to = bfiles.chess_rules.away(s.cursor, files, ranks)
-    if to != bfiles.chess_rules.OFF { s.cursor = to }
+    let to = tang.chess_rules.away(s.cursor, files, ranks)
+    if to != tang.chess_rules.OFF { s.cursor = to }
 }
 
 /// In the analysis up and down go a row of the list, left and right one move.
@@ -419,8 +419,8 @@ priv fn State.settle_feedback(mut s: State) {
     let .Some(after) = s.eval_at(s.game, ply) else { return }
     let b = s.game.boards[ply - 1]
     let is_best = !before.line.is_empty() && before.line[0] == s.game.moves[ply - 1]
-    let better: Option<bfiles.chess_rules.Move> = if is_best || before.line.is_empty() { .None } else { .Some(before.line[0]) }
-    let quality = bfiles.chess_game.quality_of(before.score, after.score, b.is_white, is_best)
+    let better: Option<tang.chess_rules.Move> = if is_best || before.line.is_empty() { .None } else { .Some(before.line[0]) }
+    let quality = tang.chess_game.quality_of(before.score, after.score, b.is_white, is_best)
     s.feedback = .Some(Feedback { quality, better: if better is .Some(m) { b.san(m) } else { "" }, better_move: better, is_white: b.is_white })
 }
 
@@ -434,51 +434,51 @@ priv fn State.settle_threat(mut s: State) {
     }
     let .Some(e) = s.evals.lookup(passed.key()) else { return }
     if e.line.is_empty() { return }
-    let why = bfiles.chess_reasons.reason(passed, e.line.view_of(), e.score, passed.is_white) ?? ""
+    let why = tang.chess_reasons.reason(passed, e.line.view_of(), e.score, passed.is_white) ?? ""
     s.threat = .Some(Threat { san: passed.san(e.line[0]), reason: why, is_white: passed.is_white, arrow: .Some(e.line[0]) })
 }
 
 priv fn State.settle_analysis(mut s: State) {
-    let evals: Vec<bfiles.chess_game.Eval> = []
+    let evals: Vec<tang.chess_game.Eval> = []
     for i in 0..s.game.len() + 1 {
         let .Some(e) = s.eval_at(s.game, i) else { break }
         s.scores.push(e.score)
         evals.push(e)
     }
     for i in 1..evals.len() {
-        let best: Option<bfiles.chess_rules.Move> = if evals[i - 1].line.is_empty() { .None } else { .Some(evals[i - 1].line[0]) }
-        s.plies.push(bfiles.chess_game.ply_of(s.game.moves[i - 1], s.game.boards[i - 1].is_white, evals[i - 1].score, evals[i].score, best))
+        let best: Option<tang.chess_rules.Move> = if evals[i - 1].line.is_empty() { .None } else { .Some(evals[i - 1].line[0]) }
+        s.plies.push(tang.chess_game.ply_of(s.game.moves[i - 1], s.game.boards[i - 1].is_white, evals[i - 1].score, evals[i].score, best))
     }
-    if s.ply > 0 && s.ply < evals.len() { s.comment = .Some(bfiles.chess_reasons.comment_of(s.game, s.ply, evals[s.ply - 1], evals[s.ply])) }
+    if s.ply > 0 && s.ply < evals.len() { s.comment = .Some(tang.chess_reasons.comment_of(s.game, s.ply, evals[s.ply - 1], evals[s.ply])) }
 }
 
-priv fn position_of(g: bfiles.chess_game.Game, ply: u64) -> str {
+priv fn position_of(g: tang.chess_game.Game, ply: u64) -> str {
     let start = if g.is_standard() { "startpos" } else { "fen ${g.boards[0].fen()}" }
     if ply == 0 { start } else { "$start moves ${g.uci(ply)}" }
 }
 
-priv fn State.judge(s: State, ply: u64) -> Option<bfiles.chess_engine.Search> {
+priv fn State.judge(s: State, ply: u64) -> Option<tang.chess_engine.Search> {
     if s.eval_at(s.game, ply) is .Some(_) { return .None }
-    .Some(bfiles.chess_engine.Search { key: s.game.keys[ply].clone(), position: position_of(s.game, ply), is_white: s.game.boards[ply].is_white })
+    .Some(tang.chess_engine.Search { key: s.game.keys[ply].clone(), position: position_of(s.game, ply), is_white: s.game.boards[ply].is_white })
 }
 
 /// The move of the opponent. Maia finds it while Stockfish judges the move of the player.
-pub fn State.wanted_answer(s: State) -> Option<bfiles.chess_engine.Search> {
+pub fn State.wanted_answer(s: State) -> Option<tang.chess_engine.Search> {
     if s.in_analysis || s.is_my_turn() || s.is_over() || s.answer is .Some(_) { return .None }
     let is_maia = s.why_not_maia(s.level).is_empty()
-    let elo = if is_maia { bfiles.chess_engine.MAIA[s.level] } else { bfiles.chess_engine.LEVELS[s.level] }
-    .Some(bfiles.chess_engine.Search { key: "answer", position: position_of(s.game, s.game.len()), is_white: s.game.board().is_white, elo, is_maia })
+    let elo = if is_maia { tang.chess_engine.MAIA[s.level] } else { tang.chess_engine.LEVELS[s.level] }
+    .Some(tang.chess_engine.Search { key: "answer", position: position_of(s.game, s.game.len()), is_white: s.game.board().is_white, elo, is_maia })
 }
 
 /// What Stockfish has to do next. Without Maia the answer to a move comes first, then the judgement of the move.
-pub fn State.wanted(s: State) -> Option<bfiles.chess_engine.Search> {
+pub fn State.wanted(s: State) -> Option<tang.chess_engine.Search> {
     let last = s.game.len()
     if s.in_analysis { return if s.scores.len() <= last { s.judge(s.scores.len()) } else { .None } }
     let is_over = s.is_over()
     if !s.why_not_maia(s.level).is_empty() { if s.wanted_answer() is .Some(x) { return .Some(x) } }
     if s.wants_threat && s.threat is .None {
         let passed = s.game.board().pass()
-        return .Some(bfiles.chess_engine.Search { key: passed.key(), position: "fen ${passed.fen()}", is_white: passed.is_white })
+        return .Some(tang.chess_engine.Search { key: passed.key(), position: "fen ${passed.fen()}", is_white: passed.is_white })
     }
     if s.judged is .Some(ply) {
         if ply > 0 && ply <= last && s.feedback is .None {
@@ -489,14 +489,14 @@ pub fn State.wanted(s: State) -> Option<bfiles.chess_engine.Search> {
 }
 
 /// The engine has found something.
-pub fn State.take(mut s: State, move f: bfiles.chess_engine.Found) {
+pub fn State.take(mut s: State, move f: tang.chess_engine.Found) {
     if f.search.elo > 0 {
         if !f.eval.line.is_empty() { s.answer = .Some(f.eval.line[0]) }
         return
     }
     // Without a move there is nothing to learn, and it would be asked again and again.
-    s.to_keep.push(bfiles.chess_engine.written(f.search.key, f.eval))
-    s.evals.insert(f.search.key.clone(), bfiles.chess_game.Eval { score: f.eval.score, line: f.eval.line.clone() })
+    s.to_keep.push(tang.chess_engine.written(f.search.key, f.eval))
+    s.evals.insert(f.search.key.clone(), tang.chess_game.Eval { score: f.eval.score, line: f.eval.line.clone() })
     s.settle()
 }
 
@@ -529,7 +529,7 @@ pub fn State.choices(s: State) -> Vec<Choice> {
     match s.dialog {
         .NewGame { level } => {
             for (key, text) in [("w", "White"), ("b", "Black"), ("r", "Random color")] { out.push(Choice { key: key.clone(), text: text.clone(), group: "Color" }) }
-            for i in 0..bfiles.chess_engine.LEVELS.len() { out.push(Choice { key: "${i + 1}", text: "${s.opponent(i)}${if i == level { " ✓" } else { "" }}", group: "Level" }) }
+            for i in 0..tang.chess_engine.LEVELS.len() { out.push(Choice { key: "${i + 1}", text: "${s.opponent(i)}${if i == level { " ✓" } else { "" }}", group: "Level" }) }
             for (key, text) in [("p", "Practice, White at the bottom"), ("k", "Practice, Black at the bottom")] { out.push(Choice { key: key.clone(), text: text.clone(), group: "Both sides yourself" }) }
         }
         .Promote { .. } => for (key, text) in [("q", "Queen"), ("r", "Rook"), ("b", "Bishop"), ("n", "Knight")] { out.push(Choice { key: key.clone(), text: text.clone() }) }
@@ -550,7 +550,7 @@ priv fn State.new_game(mut s: State, as_white: bool, level: u64, practice: bool)
     s.dialog = .Nothing
     s.level = level
     s.is_practice = practice
-    s.start_game(as_white, bfiles.chess_game.Game.new())
+    s.start_game(as_white, tang.chess_game.Game.new())
 }
 
 pub fn State.choose(mut s: State, key: str) {
@@ -568,8 +568,8 @@ pub fn State.choose(mut s: State, key: str) {
             }
         }
         .Promote { from, to } => {
-            let promotion = match key { "q" => bfiles.chess_rules.QUEEN, "r" => bfiles.chess_rules.ROOK, "b" => bfiles.chess_rules.BISHOP, "n" => bfiles.chess_rules.KNIGHT, _ => return }
-            let m = bfiles.chess_rules.Move { from, to, promotion }
+            let promotion = match key { "q" => tang.chess_rules.QUEEN, "r" => tang.chess_rules.ROOK, "b" => tang.chess_rules.BISHOP, "n" => tang.chess_rules.KNIGHT, _ => return }
+            let m = tang.chess_rules.Move { from, to, promotion }
             s.dialog = .Nothing
             s.make_move(m)
         }
@@ -620,17 +620,17 @@ priv fn State.pgn(s: State) -> str {
         if e != .Mate { "1/2-1/2" } else if s.game.board().is_white { "0-1" } else { "1-0" }
     } else { "*" }
     let (white, black) = if s.is_white { (me, other) } else { (other, me) }
-    s.game.pgn(white, black, "${t.date.year}.${bfiles.paint.two(t.date.month.to_u64())}.${bfiles.paint.two(t.date.day.to_u64())}", result)
+    s.game.pgn(white, black, "${t.date.year}.${tang.paint.two(t.date.month.to_u64())}.${tang.paint.two(t.date.day.to_u64())}", result)
 }
 
 /// A FEN is played on from there, a PGN opens in the analysis.
 pub fn State.paste(mut s: State, text: str) {
-    if bfiles.chess_rules.Board.of(text) is .Some(b) {
-        s.start_game(b.is_white, bfiles.chess_game.Game.from(b))
+    if tang.chess_rules.Board.of(text) is .Some(b) {
+        s.start_game(b.is_white, tang.chess_game.Game.from(b))
         s.say("Pasted the position")
         return
     }
-    let made = try bfiles.chess_game.game_of_pgn(text)
+    let made = try tang.chess_game.game_of_pgn(text)
     match move made {
         .Ok(g) => {
             let white = s.is_white
@@ -642,14 +642,14 @@ pub fn State.paste(mut s: State, text: str) {
             }
             s.say("Pasted a game with $n half moves")
         }
-        .Err(e) => s.asks.push(bfiles.frame.fail(if e.at > 0 { "The PGN has a wrong half move ${e.at}" } else { "The clipboard has no FEN and no PGN" }))
+        .Err(e) => s.asks.push(tang.frame.fail(if e.at > 0 { "The PGN has a wrong half move ${e.at}" } else { "The clipboard has no FEN and no PGN" }))
     }
 }
 
 /// The places in `saved` whose note has all words of the query.
 pub fn State.found(s: State) -> Vec<u64> {
     let out: Vec<u64> = []
-    for i in 0..s.saved.len() { if bfiles.search.matches(s.saved[i].note, s.line.text) { out.push(i) } }
+    for i in 0..s.saved.len() { if tang.search.matches(s.saved[i].note, s.line.text) { out.push(i) } }
     out
 }
 
@@ -658,7 +658,7 @@ priv fn State.open_load(mut s: State) {
         s.say("No saved chess positions, S saves one")
         return
     }
-    s.line = bfiles.app.Line {}
+    s.line = tang.app.Line {}
     s.picked = 0
     s.picked_y = 0.0
     s.dialog = .Load
@@ -669,9 +669,9 @@ pub fn State.load_picked(mut s: State) {
     if s.picked >= all.len() { return }
     let p = s.saved[all[s.picked]]
     let white = p.is_white
-    let made = bfiles.chess_game.Game.of(p.start, p.moves)
+    let made = tang.chess_game.Game.of(p.start, p.moves)
     s.dialog = .Nothing
-    if move made is .Some(g) { s.start_game(white, move g) } else { s.asks.push(bfiles.frame.fail("The saved position has a move which is not legal")) }
+    if move made is .Some(g) { s.start_game(white, move g) } else { s.asks.push(tang.frame.fail("The saved position has a move which is not legal")) }
 }
 
 priv fn State.save(mut s: State) {
@@ -766,7 +766,7 @@ priv fn State.letter(mut s: State, ch: str) {
         "n" => s.arrow(0, 1)
         "v" => if s.in_analysis { s.step(-MANY) }
         "m" => if s.in_analysis { s.step(MANY) }
-        "s" => { s.line = bfiles.app.Line {}; s.dialog = .Save }
+        "s" => { s.line = tang.app.Line {}; s.dialog = .Save }
         "l" => s.open_load()
         "e" => s.toggle_analysis()
         "u" => if !s.in_analysis { s.take_back() }
@@ -825,7 +825,7 @@ pub fn State.square_at(s: State, board: ui.Rect, x: f32, y: f32) -> Option<u8> {
     let side = board.w / 8.0
     let column = std.num.min(((x - board.x) / side).to_u64(), 7).to_u8()
     let row = std.num.min(((y - board.y) / side).to_u64(), 7).to_u8()
-    .Some(if s.white_below() { bfiles.chess_rules.at(column, 7 - row) } else { bfiles.chess_rules.at(7 - column, row) })
+    .Some(if s.white_below() { tang.chess_rules.at(column, 7 - row) } else { tang.chess_rules.at(7 - column, row) })
 }
 
 priv fn State.down(mut s: State, x: f32, y: f32, button: ui.Button, mods: ui.Mods, area: ui.Rect) {
@@ -895,7 +895,7 @@ priv fn State.up(mut s: State, x: f32, y: f32, area: ui.Rect) {
         if s.square_at(s.places(area).board, x, y) is .Some(to) {
             if to != d.from {
                 // It is there already, so it does not glide.
-                s.dropped = .Some(bfiles.chess_rules.Move { from: d.from, to })
+                s.dropped = .Some(tang.chess_rules.Move { from: d.from, to })
                 s.try_move(d.from, to)
             }
         }
@@ -920,7 +920,7 @@ priv fn State.wheel(mut s: State, x: f32, y: f32, dy: f32, area: ui.Rect) {
 }
 
 /// `area` is the whole pane.
-pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<bfiles.frame.Ask> {
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
     match ev.kind {
         .Text { text } => for c in text.chars() {
             let ch = ""
@@ -958,16 +958,16 @@ priv fn State.start_glides(mut s: State) {
     s.leaving.clear()
     if is_turned { return }
     let gone: Vec<u8> = []
-    for q in 0..64u8 { if old.piece(q) != bfiles.chess_rules.NOTHING && old.piece(q) != next.piece(q) { gone.push(q) } }
+    for q in 0..64u8 { if old.piece(q) != tang.chess_rules.NOTHING && old.piece(q) != next.piece(q) { gone.push(q) } }
     for q in 0..64u8 {
         let p = next.piece(q)
-        if p == bfiles.chess_rules.NOTHING || old.piece(q) == p { continue }
+        if p == tang.chess_rules.NOTHING || old.piece(q) == p { continue }
         let best: Option<u64> = .None
         let least: i32 = 1_000
         for i in 0..gone.len() {
             if old.piece(gone[i]) != p { continue }
-            let df = bfiles.chess_rules.file(gone[i]).to_i32() - bfiles.chess_rules.file(q).to_i32()
-            let dr = bfiles.chess_rules.rank(gone[i]).to_i32() - bfiles.chess_rules.rank(q).to_i32()
+            let df = tang.chess_rules.file(gone[i]).to_i32() - tang.chess_rules.file(q).to_i32()
+            let dr = tang.chess_rules.rank(gone[i]).to_i32() - tang.chess_rules.rank(q).to_i32()
             if df * df + dr * dr < least { least = df * df + dr * dr; best = .Some(i) }
         }
         let .Some(i) = best else { continue }
@@ -975,7 +975,7 @@ priv fn State.start_glides(mut s: State) {
         let _ = try gone.remove(i)
         if s.dropped is .Some(d) { if d.from == from && d.to == q { continue } }
         s.glides.push(Glide { piece: p, from, to: q })
-        if old.piece(q) != bfiles.chess_rules.NOTHING { s.leaving.push((old.piece(q), q)) }
+        if old.piece(q) != tang.chess_rules.NOTHING { s.leaving.push((old.piece(q), q)) }
     }
     s.dropped = .None
     s.part = if s.glides.is_empty() { 1.0 } else { 0.0 }
@@ -1024,8 +1024,8 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect) -> bool {
         }
         any = true
     }
-    let score = if s.in_analysis { if s.ply < s.scores.len() { Option.Some(s.scores[s.ply]) } else { Option<bfiles.chess_game.Score>.None } } else { s.score }
-    let to: f32 = if score is .Some(x) { ((1.0 + bfiles.chess_game.chances(x)) / 2.0).to_f32() } else { 0.5 }
+    let score = if s.in_analysis { if s.ply < s.scores.len() { Option.Some(s.scores[s.ply]) } else { Option<tang.chess_game.Score>.None } } else { s.score }
+    let to: f32 = if score is .Some(x) { ((1.0 + tang.chess_game.chances(x)) / 2.0).to_f32() } else { 0.5 }
     if s.bar != to {
         s.bar = eased(s.bar, to, dt, 9.0)
         any = true

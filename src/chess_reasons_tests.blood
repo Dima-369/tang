@@ -1,14 +1,14 @@
-namespace bfiles.chess_reasons_tests
+namespace tang.chess_reasons_tests
 
-priv fn game(moves: str) -> bfiles.chess_game.Game { bfiles.chess_game.Game.of("", moves) ?? bfiles.chess_game.Game.new() }
-priv fn line(text: str) -> Vec<bfiles.chess_rules.Move> {
-    let out: Vec<bfiles.chess_rules.Move> = []
-    for w in text.split(" ") { if bfiles.chess_rules.move_of(w) is .Some(m) { out.push(m) } }
+priv fn game(moves: str) -> tang.chess_game.Game { tang.chess_game.Game.of("", moves) ?? tang.chess_game.Game.new() }
+priv fn line(text: str) -> Vec<tang.chess_rules.Move> {
+    let out: Vec<tang.chess_rules.Move> = []
+    for w in text.split(" ") { if tang.chess_rules.move_of(w) is .Some(m) { out.push(m) } }
     out
 }
-priv fn why(b: bfiles.chess_rules.Board, moves: str, cp: i32, white: bool = true) -> str { bfiles.chess_reasons.reason(b, line(moves).view_of(), .Pawns { cp }, white) ?? "" }
-priv fn mate(b: bfiles.chess_rules.Board, moves: str, n: i32, white: bool = true) -> str { bfiles.chess_reasons.reason(b, line(moves).view_of(), .Mate { n }, white) ?? "" }
-priv fn of(fen: str) -> bfiles.chess_rules.Board { bfiles.chess_rules.Board.of(fen) ?? bfiles.chess_rules.Board.start() }
+priv fn why(b: tang.chess_rules.Board, moves: str, cp: i32, white: bool = true) -> str { tang.chess_reasons.reason(b, line(moves).view_of(), .Pawns { cp }, white) ?? "" }
+priv fn mate(b: tang.chess_rules.Board, moves: str, n: i32, white: bool = true) -> str { tang.chess_reasons.reason(b, line(moves).view_of(), .Mate { n }, white) ?? "" }
+priv fn of(fen: str) -> tang.chess_rules.Board { tang.chess_rules.Board.of(fen) ?? tang.chess_rules.Board.start() }
 
 const BEFORE_CASTLING: str = "e2e4 e7e5 g1f3 b8c6 f1b5 g8f6 d2d3 a7a6 b5c6 d7c6 f3e5 f8d6 e5c4 e8g8 c4d6 d8d6"
 
@@ -46,7 +46,7 @@ test "promotions and draws" {
     assert why(stale, "g6h6", 500) == ""
     assert why(of("8/8/4P3/8/8/k7/8/6K1 w - - 0 1"), "e6e7", 800) == "threatens to promote"
     // The black king guards e8.
-    assert !bfiles.chess_reasons.threatens_to_promote(of("3k4/8/4P3/8/8/8/8/6K1 w - - 0 1"), line("e6e7").view_of())
+    assert !tang.chess_reasons.threatens_to_promote(of("3k4/8/4P3/8/8/8/8/6K1 w - - 0 1"), line("e6e7").view_of())
 }
 
 test "castling into Ng4 and Qxh2 allows a threat of mate" {
@@ -77,15 +77,15 @@ test "the lost knight is named, not the one which is traded later" {
 }
 
 test "the rook of a castling is no discovered attack" {
-    for t in bfiles.chess_reasons.tactics_of(of("4k3/8/8/5n2/8/8/8/4K2R w K - 0 1"), line("e1g1")[0]) { assert t.kind != .Discovered }
+    for t in tang.chess_reasons.tactics_of(of("4k3/8/8/5n2/8/8/8/4K2R w K - 0 1"), line("e1g1")[0]) { assert t.kind != .Discovered }
 }
 
 test "the better move stops the answer, unless it only takes the piece which moved" {
     let g = game("$BEFORE_CASTLING e1g1")
-    let before = bfiles.chess_game.Eval { score: .Pawns { cp: 300 }, line: line("b1c3 c8e6") }
-    let c = bfiles.chess_reasons.comment_of(g, g.len(), before, bfiles.chess_game.Eval { score: .Pawns { cp: 67 }, line: line("f6g4 g2g3 f7f5") })
+    let before = tang.chess_game.Eval { score: .Pawns { cp: 300 }, line: line("b1c3 c8e6") }
+    let c = tang.chess_reasons.comment_of(g, g.len(), before, tang.chess_game.Eval { score: .Pawns { cp: 67 }, line: line("f6g4 g2g3 f7f5") })
     assert c.played == "allows a threat of mate" && c.stops == "Ng4" && c.better_line[0] == "Nc3"
     let taken = game("e2e4 e7e5 b1c3 c7c6 c3d5")
-    let d = bfiles.chess_reasons.comment_of(taken, 5, bfiles.chess_game.Eval { score: .Pawns { cp: 0 }, line: line("g1f3 b8d7") }, bfiles.chess_game.Eval { score: .Pawns { cp: -300 }, line: line("c6d5 g1f3") })
+    let d = tang.chess_reasons.comment_of(taken, 5, tang.chess_game.Eval { score: .Pawns { cp: 0 }, line: line("g1f3 b8d7") }, tang.chess_game.Eval { score: .Pawns { cp: -300 }, line: line("c6d5 g1f3") })
     assert d.played == "loses the knight on d5" && d.stops == ""
 }

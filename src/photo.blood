@@ -1,5 +1,5 @@
 /// Decodes pictures on own threads, turned like the camera was held and scaled to the size on the screen.
-namespace bfiles.photo
+namespace tang.photo
 
 /// The most a texture of the GPU can have.
 pub const MAX_EDGE: u32 = 16_384
@@ -28,7 +28,7 @@ pub struct Done {
     pub h: u32 = 0
     pub made: Option<image.Image> = .None
     pub ms: u64 = 0
-    pub facts: Option<bfiles.sound.Facts> = .None
+    pub facts: Option<tang.sound.Facts> = .None
 }
 
 /// The orientation 1 to 8 which the camera wrote into a JPEG.
@@ -178,25 +178,25 @@ priv fn decode(job: Job, mut kept: Kept) -> Done needs { std.sys.Fs } fails { im
     answer
 }
 
-priv fn work(job: Job, mut kept: Kept) -> Done needs { std.sys.Fs, std.sys.Clock, bfiles.mac.Pictures } {
+priv fn work(job: Job, mut kept: Kept) -> Done needs { std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
     let began = std.sys.Clock.now()
     let done = if job.is_own { decode(job, mut kept) catch { _ => Done { key: job.key.clone(), is_thumb: job.is_thumb } } } else { Done { key: job.key.clone(), is_thumb: job.is_thumb } }
     if done.made is .None {
         // Also for a JPEG or PNG which Blood does not understand.
-        let made = bfiles.mac.picture_of(job.path, std.num.min(job.edge, MAX_EDGE))
+        let made = tang.mac.picture_of(job.path, std.num.min(job.edge, MAX_EDGE))
         if move made is .Some(m) {
             done.w = m.w
             done.h = m.h
             done.made = .Some(m.image)
         }
     }
-    if !job.is_thumb && bfiles.files.kind_of(job.path) == .Audio { done.facts = bfiles.sound.read(job.path) }
+    if !job.is_thumb && tang.files.kind_of(job.path) == .Audio { done.facts = tang.sound.read(job.path) }
     done.ms = (std.sys.Clock.now() - began) / 1_000_000
     done
 }
 
 /// Runs until the jobs are closed.
-pub fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { std.sys.Fs, std.sys.Clock, bfiles.mac.Pictures } {
+pub fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
     let kept = Kept {}
     loop {
         let job = jobs.recv() catch { _ => return }

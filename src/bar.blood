@@ -1,11 +1,11 @@
 /// The modeline of Kotlin Explorer, but at the top, right below the menu bar of macOS.
-namespace bfiles.bar
+namespace tang.bar
 
 pub const H: f32 = 30.0
 priv const GAP: f32 = 24.0
 priv const ICON: f32 = 15.0
 priv const FUCHSIA: u32 = 0xED6AFF
-/// The colors are those of `bfiles.paint`.
+/// The colors are those of `tang.paint`.
 pub const HELP: str = "help D1D5DC"
 pub const KNIGHT: str = "knight D1D5DC"
 
@@ -52,7 +52,7 @@ pub fn short(name: str, most: u64) -> str {
 }
 
 /// The icons at the left, each with its size.
-pub fn sound_icons(p: bfiles.sound.Player) -> Vec<(str, f32)> {
+pub fn sound_icons(p: tang.sound.Player) -> Vec<(str, f32)> {
     let plays = p.state == .Playing
     let color = if plays { "ED6AFF" } else { "7D8086" }
     let out: Vec<(str, f32)> = [(if !plays { "circle-pause $color" } else if p.is_quiet { "volume-1 $color" } else { "volume-2 $color" }, 18.0f32)]
@@ -61,30 +61,30 @@ pub fn sound_icons(p: bfiles.sound.Player) -> Vec<(str, f32)> {
     out
 }
 
-pub fn keys(p: bfiles.sound.Player) -> Vec<str> {
+pub fn keys(p: tang.sound.Player) -> Vec<str> {
     let out: Vec<str> = [HELP.clone(), KNIGHT.clone()]
     for (key, _) in sound_icons(p) { out.push(key.clone()) }
     out
 }
 
 /// The part below the icons.
-pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.app.App) {
-    bfiles.paint.fill(mut v, look, ui.Rect.new(0.0, H - 1.0, s.w, 1.0), bfiles.paint.RIM)
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
+    tang.paint.fill(mut v, look, ui.Rect.new(0.0, H - 1.0, s.w, 1.0), tang.paint.RIM)
     let x: f32 = 8.0
     for (_, side) in sound_icons(s.sound) { x += side + 6.0 }
     if !s.sound.path.is_empty() {
-        let name = bfiles.files.last(s.sound.path)
+        let name = tang.files.last(s.sound.path)
         let end = std.text.rfind(name, ".") catch { _ => name.len() }
-        let text = "${short(name[0..end].clone(), 45)}   ${bfiles.sound.clock(s.sound.at)} / ${bfiles.sound.clock(s.sound.all)}"
-        bfiles.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, std.f32.max(s.w * 0.6 - x, 1.0), 18.0), if s.sound.state == .Playing { FUCHSIA } else { bfiles.paint.DIM })
+        let text = "${short(name[0..end].clone(), 45)}   ${tang.sound.clock(s.sound.at)} / ${tang.sound.clock(s.sound.all)}"
+        tang.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, std.f32.max(s.w * 0.6 - x, 1.0), 18.0), if s.sound.state == .Playing { FUCHSIA } else { tang.paint.DIM })
     }
     draw_agents(mut v, look, s.apps.agents, place(.Agents, s.w))
     let at = place(.Moon, s.w)
-    bfiles.paint.write(mut v, look, moon(s.today), ui.Rect.new(at.x, 6.0, at.w + 6.0, 18.0), bfiles.paint.WHITE)
+    tang.paint.write(mut v, look, moon(s.today), ui.Rect.new(at.x, 6.0, at.w + 6.0, 18.0), tang.paint.WHITE)
 }
 
 /// A dot with the unread threads and a star with the working ones. The star is gray when all are done.
-fn draw_agents(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.agents.State, at: ui.Rect) {
+fn draw_agents(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.agents.State, at: ui.Rect) {
     let (unread, works, has_any): (u64, u64, bool) = (0, 0, false)
     for t in s.threads {
         if t.unread { unread += 1 }
@@ -95,25 +95,25 @@ fn draw_agents(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles
     if works > 0 || (has_any && unread == 0) {
         let text = if works > 0 { "✶ $works" } else { "✶" }
         x -= if works > 0 { 28.0 + (if works > 9 { 8.0f32 } else { 0.0f32 }) } else { 16.0 }
-        bfiles.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, at.x + at.w - x + 4.0, 18.0), if works > 0 { bfiles.paint.AMBER } else { bfiles.paint.DIM })
+        tang.paint.write(mut v, look, text, ui.Rect.new(x, 6.0, at.x + at.w - x + 4.0, 18.0), if works > 0 { tang.paint.AMBER } else { tang.paint.DIM })
         x -= 10.0
     }
     if unread > 0 {
         x -= if unread > 9 { 30.0 } else { 22.0 }
-        bfiles.paint.fill(mut v, look, ui.Rect.new(x, H / 2.0 - 4.5, 9.0, 9.0), bfiles.paint.AMBER, 4.5)
-        bfiles.paint.write(mut v, look, "$unread", ui.Rect.new(x + 13.0, 6.0, 24.0, 18.0), bfiles.paint.AMBER)
+        tang.paint.fill(mut v, look, ui.Rect.new(x, H / 2.0 - 4.5, 9.0, 9.0), tang.paint.AMBER, 4.5)
+        tang.paint.write(mut v, look, "$unread", ui.Rect.new(x + 13.0, 6.0, 24.0, 18.0), tang.paint.AMBER)
     }
 }
 
-pub fn draw_icons(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: bfiles.paint.Desk) {
+pub fn draw_icons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: tang.paint.Desk) {
     let clip = ui.Rect.new(0.0, 0.0, d.app.w, H)
     let x: f32 = 8.0
     for (key, side) in sound_icons(d.app.sound) {
-        bfiles.paint.icon(mut v, d, "bar-$key", clip, ui.Rect.new(x, (H - side) / 2.0, side, side), key)
+        tang.paint.icon(mut v, d, "bar-$key", clip, ui.Rect.new(x, (H - side) / 2.0, side, side), key)
         x += side + 6.0
     }
     for item in [Item.Chess, Item.Help] {
         let at = place(item, d.app.w)
-        bfiles.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, (H - ICON) / 2.0, ICON, ICON), if item == .Help { HELP } else { KNIGHT })
+        tang.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, (H - ICON) / 2.0, ICON, ICON), if item == .Help { HELP } else { KNIGHT })
     }
 }

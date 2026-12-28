@@ -1,5 +1,5 @@
 /// Breaks a text into rows. Pure: the widths of the letters are measured once by the window and kept.
-namespace bfiles.mail_layout
+namespace tang.mail_layout
 
 /// The fonts of a mail.
 pub const PLAIN: u8 = 0
@@ -95,7 +95,7 @@ pub struct Row {
     pub y: f32
     pub h: f32
     pub pieces: Vec<Piece> = []
-    pub kind: bfiles.mail_html.Kind = .Text
+    pub kind: tang.mail_html.Kind = .Text
     pub quote: u32 = 0
     /// The first row of an item has the dot.
     pub has_dot: bool = false
@@ -103,18 +103,18 @@ pub struct Row {
 
 pub struct Page { pub rows: Vec<Row> = [], pub h: f32 = 0.0 }
 
-priv fn font_of(kind: bfiles.mail_html.Kind, is_bold: bool) -> u8 {
+priv fn font_of(kind: tang.mail_html.Kind, is_bold: bool) -> u8 {
     match kind { .Heading { level } => if level <= 2 { TITLE } else { SUBTITLE }, .Code => CODE, _ => if is_bold { BOLD } else { PLAIN } }
 }
 pub fn height(font: u8) -> f32 { match font { TITLE => 26.0, SUBTITLE => 24.0, CODE => 17.0, _ => 20.0 } }
 
-pub fn missing(doc: bfiles.mail_html.Doc, w: Widths) -> std.Set<u64> {
+pub fn missing(doc: tang.mail_html.Doc, w: Widths) -> std.Set<u64> {
     let out = std.Set.new<u64>()
     for b in doc.blocks { for r in b.runs { w.missing(font_of(b.kind, r.is_bold), r.text, mut out) } }
     out
 }
 
-pub fn page(doc: bfiles.mail_html.Doc, width: f32, w: Widths) -> Page {
+pub fn page(doc: tang.mail_html.Doc, width: f32, w: Widths) -> Page {
     let out = Page {}
     let y: f32 = 0.0
     for b in doc.blocks {

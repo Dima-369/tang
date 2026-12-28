@@ -1,5 +1,5 @@
-/// Draws the state, with the colors of the dark mode of Kotlin Explorer. `bfiles.look` makes the light ones of them.
-namespace bfiles.paint
+/// Draws the state, with the colors of the dark mode of Kotlin Explorer. `tang.look` makes the light ones of them.
+namespace tang.paint
 
 const BG: u32 = 0x262626
 const DEEP: u32 = 0x171717
@@ -22,17 +22,17 @@ pub const MONO: u8 = ui.FACE_MONO
 
 /// All that is on the screen.
 pub struct Desk {
-    pub app: bfiles.app.App
-    pub photos: bfiles.shelf.Shelf
-    pub thumbs: bfiles.shelf.Shelf
+    pub app: tang.app.App
+    pub photos: tang.shelf.Shelf
+    pub thumbs: tang.shelf.Shelf
     pub term: ui.terminal.PaneState
     /// Seconds between the clock on the wall and UTC.
     pub offset: i64 = 0
     pub art: Art = Art {}
-    /// By the key of `bfiles.icons`.
+    /// By the key of `tang.icons`.
     pub icons: std.Map<str, ui.ImageId> = std.Map.new<str, ui.ImageId>()
-    pub mode: bfiles.look.Mode = bfiles.look.Mode {}
-    pub facts: std.Map<str, bfiles.sound.Facts> = std.Map.new<str, bfiles.sound.Facts>()
+    pub mode: tang.look.Mode = tang.look.Mode {}
+    pub facts: std.Map<str, tang.sound.Facts> = std.Map.new<str, tang.sound.Facts>()
 }
 
 /// The drawings of the player.
@@ -46,10 +46,10 @@ pub struct Art {
 }
 
 /// Changes with the file, so that an edited picture is read again.
-pub fn key_of(f: bfiles.app.Files, i: u64) -> str { "${bfiles.files.join(f.dir, f.all[i].name)}\n${f.all[i].modified}" }
+pub fn key_of(f: tang.app.Files, i: u64) -> str { "${tang.files.join(f.dir, f.all[i].name)}\n${f.all[i].modified}" }
 
 /// Where the picture is, how it is zoomed and moved.
-pub fn placed(box: ui.Rect, w: u32, h: u32, f: bfiles.app.Files) -> ui.Rect {
+pub fn placed(box: ui.Rect, w: u32, h: u32, f: tang.app.Files) -> ui.Rect {
     let by = std.f32.min(box.w / w.to_f32(), box.h / h.to_f32()) * f.zoom
     let to_w = w.to_f32() * by
     let to_h = h.to_f32() * by
@@ -57,7 +57,7 @@ pub fn placed(box: ui.Rect, w: u32, h: u32, f: bfiles.app.Files) -> ui.Rect {
 }
 
 /// How far the picture may be moved, so that a part of it always stays in the box.
-pub fn limits(box: ui.Rect, w: u32, h: u32, f: bfiles.app.Files) -> (f32, f32) {
+pub fn limits(box: ui.Rect, w: u32, h: u32, f: tang.app.Files) -> (f32, f32) {
     let at = placed(box, w, h, f)
     let x = (box.w + at.w) / 2.0 - std.f32.min(80.0, at.w)
     let y = (box.h + at.h) / 2.0 - std.f32.min(80.0, at.h)
@@ -65,19 +65,19 @@ pub fn limits(box: ui.Rect, w: u32, h: u32, f: bfiles.app.Files) -> (f32, f32) {
 }
 
 /// For the mode of now, `c` is the color of the dark one.
-fn rgb(look: bfiles.look.Look, c: u32) -> ui.Color { ui.Color.from_rgb(look.of(c), 1.0) }
+fn rgb(look: tang.look.Look, c: u32) -> ui.Color { ui.Color.from_rgb(look.of(c), 1.0) }
 /// The same in both modes.
-fn fill_exact(mut v: ui.View<bfiles.app.Msg>, at: ui.Rect, color: u32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, 1.0), radius }) }
-fn fill(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, at: ui.Rect, color: u32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(look, color), radius }) }
-fn frame(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, at: ui.Rect, color: u32, w: f32) {
+fn fill_exact(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, 1.0), radius }) }
+fn fill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(look, color), radius }) }
+fn frame(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, w: f32) {
     let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: 6.0, border_w: w, border_color: rgb(look, color) })
 }
-fn write(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, text: str, at: ui.Rect, color: u32, font: ui.Font = ui.Font { size_pt: 13.0 }) {
+fn write(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, at: ui.Rect, color: u32, font: ui.Font = ui.Font { size_pt: 13.0 }) {
     if at.w > 1.0 { let _ = v.paint_text(text, ui.PaintText { at, color: rgb(look, color), font }) }
 }
 
 /// A picture which may reach over the edges of `clip`: it hangs on the right and lower end of boxes which end where it ends.
-fn picture(mut v: ui.View<bfiles.app.Msg>, key: str, clip: ui.Rect, at: ui.Rect, image: ui.ImageId) {
+fn picture(mut v: ui.View<tang.app.Msg>, key: str, clip: ui.Rect, at: ui.Rect, image: ui.ImageId) {
     let right = at.x + at.w - clip.x
     let bottom = at.y + at.h - clip.y
     if right <= 0.0 || bottom <= 0.0 || at.x > clip.x + clip.w || at.y > clip.y + clip.h { return }
@@ -100,13 +100,13 @@ fn time(ns: i64, offset: i64) -> str {
 }
 
 /// The first and the last entry which are seen.
-pub fn in_sight(f: bfiles.app.Files, list: ui.Rect) -> (u64, u64) {
+pub fn in_sight(f: tang.app.Files, list: ui.Rect) -> (u64, u64) {
     let per_row = if f.thumbs == .Grid { f.columns } else { 1 }
     let n = f.shown.len()
     (std.num.min(f.row_at(f.scroll) * per_row, n), std.num.min((f.row_at(f.scroll + list.h) + 1) * per_row, n))
 }
 
-fn cell(f: bfiles.app.Files, list: ui.Rect, k: u64) -> ui.Rect {
+fn cell(f: tang.app.Files, list: ui.Rect, k: u64) -> ui.Rect {
     let columns = if f.thumbs == .Grid { f.columns } else { 1 }
     let w = list.w / columns.to_f32()
     let top = f.top(k / columns)
@@ -114,21 +114,21 @@ fn cell(f: bfiles.app.Files, list: ui.Rect, k: u64) -> ui.Rect {
 }
 
 /// The square of a thumbnail in its row or cell.
-fn square(f: bfiles.app.Files, at: ui.Rect) -> ui.Rect {
-    let side = bfiles.app.THUMB
+fn square(f: tang.app.Files, at: ui.Rect) -> ui.Rect {
+    let side = tang.app.THUMB
     if f.thumbs == .Grid { ui.Rect.new(at.x + (at.w - side) / 2.0, at.y + 4.0, side, side) } else { ui.Rect.new(at.x + 8.0, at.y + 6.0, side, side) }
 }
 
 /// Where the icon and the name begin without a picture.
-fn indent(f: bfiles.app.Files) -> f32 { if f.thumbs == .List && f.has_thumbs { 78.0 } else { 8.0 } }
+fn indent(f: tang.app.Files) -> f32 { if f.thumbs == .List && f.has_thumbs { 78.0 } else { 8.0 } }
 
 /// Where the size or the time begins, and the name without them.
-fn info_left(f: bfiles.app.Files, e: bfiles.files.Entry) -> f32 { if f.thumbs == .List && e.kind.is_read() { 106.0 } else { indent(f) + 28.0 } }
-fn info_width(f: bfiles.app.Files) -> f32 { match f.sort { .Name => 0.0, .Size => 80.0, .Modified => 134.0 } }
-pub fn name_left(f: bfiles.app.Files, e: bfiles.files.Entry) -> f32 { info_left(f, e) + info_width(f) }
+fn info_left(f: tang.app.Files, e: tang.files.Entry) -> f32 { if f.thumbs == .List && e.kind.is_read() { 106.0 } else { indent(f) + 28.0 } }
+fn info_width(f: tang.app.Files) -> f32 { match f.sort { .Name => 0.0, .Size => 80.0, .Modified => 134.0 } }
+pub fn name_left(f: tang.app.Files, e: tang.files.Entry) -> f32 { info_left(f, e) + info_width(f) }
 
 /// Paints which are cut at the edges of `at`. Inside, 0, 0 is its corner.
-fn cut(mut v: ui.View<bfiles.app.Msg>, key: str, at: ui.Rect, body: (mut ui.View<bfiles.app.Msg>) -> ()) {
+fn cut(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, body: (mut ui.View<tang.app.Msg>) -> ()) {
     let style = v.style(ui.Style { clip_children: true })
     v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
         v.stack("clip", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h }, style }) { mut v =>
@@ -137,7 +137,7 @@ fn cut(mut v: ui.View<bfiles.app.Msg>, key: str, at: ui.Rect, body: (mut ui.View
     }
 }
 
-fn draw_bar(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, bar: Option<bfiles.app.Bar>) {
+fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, bar: Option<tang.app.Bar>) {
     if bar is .Some(b) {
         fill(mut v, look, b.track, 0x2E2E2E, 3.0)
         fill(mut v, look, b.thumb, 0x6B6B6B, 3.0)
@@ -145,7 +145,7 @@ fn draw_bar(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, bar: Option<
 }
 
 /// The rows of a pane, or with `is_inner` of the directory in its preview.
-fn draw_list(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk, f: bfiles.app.Files, list: ui.Rect, has_keys: bool, is_inner: bool) {
+fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.app.Files, list: ui.Rect, has_keys: bool, is_inner: bool) {
     let (first, last) = in_sight(f, list)
     if f.shown.is_empty() && is_inner {
         fill(mut v, look, ui.Rect.new(0.0, 0.0, list.w, 50.0), MARKED, 6.0)
@@ -154,20 +154,20 @@ fn draw_list(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk, f:
     for k in first..last {
         let e = f.all[f.shown[k]]
         let at = cell(f, list, k)
-        let marked = !is_inner && d.app.is_marked(bfiles.files.join(f.dir, e.name))
+        let marked = !is_inner && d.app.is_marked(tang.files.join(f.dir, e.name))
         if k == f.at { fill(mut v, look, at, if has_keys { SELECTED } else { UNFOCUSED }, 6.0) } else if marked { fill(mut v, look, at, MARKED, 6.0) }
         // Without the keys the other rows are weaker.
         let ink = if k == f.at || !f.in_preview { INK } else { WEAK }
         if f.thumbs != .No && e.kind.has_picture() && d.thumbs.get(key_of(f, f.shown[k])) is .Some(p) {
             let box = square(f, at)
-            if p.is_broken() { write(mut v, look, "${std.text.ascii_upper_str(bfiles.files.extension(e.name))} broken", ui.Rect.new(box.x, box.y + 64.0, box.w, 16.0), AMBER, ui.Font { size_pt: 12.0, align: .Center }) }
+            if p.is_broken() { write(mut v, look, "${std.text.ascii_upper_str(tang.files.extension(e.name))} broken", ui.Rect.new(box.x, box.y + 64.0, box.w, 16.0), AMBER, ui.Font { size_pt: 12.0, align: .Center }) }
         }
         if f.thumbs == .Grid {
-            write(mut v, look, e.name, ui.Rect.new(at.x + 6.0, at.y + bfiles.app.THUMB + 10.0, at.w - 12.0, 17.0), ink, ui.Font { size_pt: 11.5, align: .Center })
+            write(mut v, look, e.name, ui.Rect.new(at.x + 6.0, at.y + tang.app.THUMB + 10.0, at.w - 12.0, 17.0), ink, ui.Font { size_pt: 11.5, align: .Center })
             continue
         }
         let y = at.y + (at.h - 20.0) / 2.0
-        let info = match f.sort { .Name => "", .Size => if e.kind == .Directory { "" } else { bfiles.files.human(e.size) }, .Modified => time(e.modified, d.offset) }
+        let info = match f.sort { .Name => "", .Size => if e.kind == .Directory { "" } else { tang.files.human(e.size) }, .Modified => time(e.modified, d.offset) }
         if f.sort != .Name {
             write(mut v, look, info, ui.Rect.new(at.x + info_left(f, e), y, info_width(f), 20.0), ink, NAME)
         }
@@ -175,18 +175,18 @@ fn draw_list(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk, f:
         let w = at.x + at.w - x - 6.0
         let rows = f.lines_at(f.shown[k])
         if rows == 1 { write(mut v, look, e.name, ui.Rect.new(x, y, w, 20.0), ink, NAME) } else {
-            let first_y = at.y + (at.h - rows.to_f32() * bfiles.app.NAME_LINE) / 2.0
-            for n in 0..rows { write(mut v, look, f.broken[f.shown[k]][n], ui.Rect.new(x, first_y + n.to_f32() * bfiles.app.NAME_LINE, w, 20.0), ink, NAME) }
+            let first_y = at.y + (at.h - rows.to_f32() * tang.app.NAME_LINE) / 2.0
+            for n in 0..rows { write(mut v, look, f.broken[f.shown[k]][n], ui.Rect.new(x, first_y + n.to_f32() * tang.app.NAME_LINE, w, 20.0), ink, NAME) }
         }
     }
 }
 
-fn icon(mut v: ui.View<bfiles.app.Msg>, d: Desk, id: str, clip: ui.Rect, at: ui.Rect, key: str) {
+fn icon(mut v: ui.View<tang.app.Msg>, d: Desk, id: str, clip: ui.Rect, at: ui.Rect, key: str) {
     if d.icons.get_cloned_str(key) is .Some(image) { picture(mut v, id, clip, at, image) }
 }
 
 /// Fills the square, so what is too long is cut.
-fn thumb(mut v: ui.View<bfiles.app.Msg>, id: str, list: ui.Rect, box: ui.Rect, p: bfiles.shelf.Picture) {
+fn thumb(mut v: ui.View<tang.app.Msg>, id: str, list: ui.Rect, box: ui.Rect, p: tang.shelf.Picture) {
     let y = std.f32.max(box.y, list.y)
     let clip = ui.Rect.new(box.x, y, box.w, std.f32.min(box.y + box.h, list.y + list.h) - y)
     if clip.h <= 0.0 { return }
@@ -197,37 +197,37 @@ fn thumb(mut v: ui.View<bfiles.app.Msg>, id: str, list: ui.Rect, box: ui.Rect, p
 }
 
 /// The pictures come after all painted rows.
-fn draw_thumbs(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk, f: bfiles.app.Files, id: str, list: ui.Rect, is_inner: bool) {
+fn draw_thumbs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.app.Files, id: str, list: ui.Rect, is_inner: bool) {
     let (first, last) = in_sight(f, list)
     for k in first..last {
         let e = f.all[f.shown[k]]
         let at = cell(f, list, k)
-        let path = bfiles.files.join(f.dir, e.name)
+        let path = tang.files.join(f.dir, e.name)
         let marked = !is_inner && d.app.is_marked(path)
-        let own = bfiles.icons.key_of(e)
+        let own = tang.icons.key_of(e)
         if f.thumbs == .No || (f.thumbs == .List && !e.kind.is_read()) {
             let wide = e.kind == .Directory || marked
             let side: f32 = if wide { 18.0 } else { 16.0 }
-            icon(mut v, d, "icon$id-$k", list, ui.Rect.new(at.x + indent(f) + (if wide { 0.0 } else { 2.0 }), at.y + (at.h - side) / 2.0, side, side), if marked { bfiles.icons.MARK } else { own })
+            icon(mut v, d, "icon$id-$k", list, ui.Rect.new(at.x + indent(f) + (if wide { 0.0 } else { 2.0 }), at.y + (at.h - side) / 2.0, side, side), if marked { tang.icons.MARK } else { own })
             continue
         }
         let box = square(f, at)
-        let cover = if e.kind.is_read() { d.thumbs.get(key_of(f, f.shown[k])) } else { Option<bfiles.shelf.Picture>.None }
+        let cover = if e.kind.is_read() { d.thumbs.get(key_of(f, f.shown[k])) } else { Option<tang.shelf.Picture>.None }
         let is_made = if cover is .Some(p) { !p.is_broken() } else { false }
         if is_made { if cover is .Some(p) { thumb(mut v, "thumb$id-$k", list, box, p) } } else if e.kind == .Audio {
             picture(mut v, "thumb$id-$k", list, ui.Rect.new(box.x + 13.0, box.y + 13.0, 64.0, 64.0), d.art.small_tile)
         } else { icon(mut v, d, "thumb$id-$k", list, ui.Rect.new(box.x + 27.0, box.y + 24.0, 36.0, 36.0), "big $own") }
-        let corner = bfiles.icons.corner_of(e.name)
+        let corner = tang.icons.corner_of(e.name)
         if is_made && !corner.is_empty() { icon(mut v, d, "corner$id-$k", list, ui.Rect.new(box.x + 62.0, box.y + 62.0, 28.0, 28.0), corner) }
         if e.kind == .Audio {
             let plays = d.app.sound.state == .Playing && d.app.sound.path == path
             picture(mut v, "badge$id-$k", list, ui.Rect.new(box.x + 58.0, box.y + 58.0, 26.0, 26.0), if plays { d.art.pause } else { d.art.play })
         }
-        if marked { icon(mut v, d, "mark$id-$k", list, ui.Rect.new(box.x - 2.0, box.y - 2.0, 26.0, 26.0), bfiles.icons.MARK) }
+        if marked { icon(mut v, d, "mark$id-$k", list, ui.Rect.new(box.x - 2.0, box.y - 2.0, 26.0, 26.0), tang.icons.MARK) }
     }
 }
 
-fn draw_preview(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk, p: bfiles.app.Pane, area: ui.Rect, has_keys: bool) {
+fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.app.Pane, area: ui.Rect, has_keys: bool) {
     let f = p.files
     fill(mut v, look, area, DEEP, 6.0)
     frame(mut v, look, area, if has_keys { BLUE } else { 0x333333 }, if has_keys { 2.0 } else { 1.0 })
@@ -235,7 +235,7 @@ fn draw_preview(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk,
     let entry = f.all[e]
     let top = ui.Rect.new(area.x + 12.0, area.y + 8.0, area.w - 24.0, 17.0)
     write(mut v, look, entry.name, top, WHITE, ui.Font { size_pt: 13.0 })
-    let info = if entry.kind == .Directory { "${p.inner.all.len()} entries" } else { bfiles.files.human(entry.size) }
+    let info = if entry.kind == .Directory { "${p.inner.all.len()} entries" } else { tang.files.human(entry.size) }
     if entry.kind.has_picture() {
         if d.photos.get(key_of(f, e)) is .Some(p) {
             if p.is_broken() { info = "$info   no picture" } else {
@@ -249,48 +249,48 @@ fn draw_preview(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk,
         let .Some(facts) = d.facts.get_cloned_str(key_of(f, e)) else { return }
         let y = area.y + 50.0
         if d.photos.get(key_of(f, e)) is .Some(p) { if !p.is_broken() { y += cover_size(p, area).h + 12.0 } }
-        for (name, value) in bfiles.sound.rows(entry.name, facts) {
+        for (name, value) in tang.sound.rows(entry.name, facts) {
             write(mut v, look, name, ui.Rect.new(top.x, y, 96.0, 17.0), DIM)
             write(mut v, look, value, ui.Rect.new(top.x + 100.0, y, top.w - 100.0, 17.0), INK)
             y += 29.0
         }
         return
     }
-    draw_bar(mut v, look, bfiles.app.text_bar(p, area))
+    draw_bar(mut v, look, tang.app.text_bar(p, area))
 }
 
 /// The lines of a text.
-fn draw_text(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, f: bfiles.app.Files, w: f32, h: f32) {
+fn draw_text(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: tang.app.Files, w: f32, h: f32) {
     let first = f.line.to_u64()
-    let rows = (h / bfiles.app.LINE).to_u64() + 2
+    let rows = (h / tang.app.LINE).to_u64() + 2
     for k in first..std.num.min(first + rows, f.lines.len()) {
-        write(mut v, look, f.lines[k], ui.Rect.new(0.0, (k.to_f32() - f.line) * bfiles.app.LINE, w, bfiles.app.LINE), INK, ui.Font { size_pt: 11.5, face: MONO })
+        write(mut v, look, f.lines[k], ui.Rect.new(0.0, (k.to_f32() - f.line) * tang.app.LINE, w, tang.app.LINE), INK, ui.Font { size_pt: 11.5, face: MONO })
     }
 }
 
-fn draw_files(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk, i: u64) {
+fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64) {
     let all = d.app.pane_rect(i)
     let f = d.app.panes[i].files
     let (list, preview) = d.app.areas(i)
-    let x = all.x + bfiles.app.PAD
+    let x = all.x + tang.app.PAD
     let mark = if d.app.marked.is_empty() { "" } else { "   ${d.app.marked.len()} marked" }
     let sort = match f.sort { .Name => "", .Size => "   by size", .Modified => "   by time" }
     let place = if f.shown.is_empty() { "" } else { "   ${f.at + 1}/${f.shown.len()}" }
     write(mut v, look, "${d.app.short(f.dir)}$place$sort$mark", ui.Rect.new(x, all.y + 10.0, all.x + all.w - x - 12.0, 17.0), if i == d.app.active { WHITE } else { DIM })
     if list.y - all.y > 40.0 {
-        let field = ui.Rect.new(list.x, all.y + 34.0, all.w - bfiles.app.PAD * 2.0, 26.0)
+        let field = ui.Rect.new(list.x, all.y + 34.0, all.w - tang.app.PAD * 2.0, 26.0)
         fill(mut v, look, field, 0x18181B, 5.0)
         if f.is_searching { frame(mut v, look, field, BLUE, 1.5) }
         write(mut v, look, if f.is_searching { with_cursor(f.search) } else { f.search.text.clone() }, ui.Rect.new(field.x + 9.0, field.y + 4.0, field.w - 18.0, 17.0), WHITE)
     }
-    draw_bar(mut v, look, bfiles.app.list_bar(f, list))
+    draw_bar(mut v, look, tang.app.list_bar(f, list))
     draw_preview(mut v, look, d, d.app.panes[i], preview, f.in_preview && i == d.app.active)
 }
 
-fn with_cursor(l: bfiles.app.Line) -> str { "${l.text[0..l.at]}▏${l.text[l.at..l.text.len()]}" }
+fn with_cursor(l: tang.app.Line) -> str { "${l.text[0..l.at]}▏${l.text[l.at..l.text.len()]}" }
 
 /// At most 300 wide, a small cover is not made larger.
-fn cover_size(p: bfiles.shelf.Picture, area: ui.Rect) -> ui.Size {
+fn cover_size(p: tang.shelf.Picture, area: ui.Rect) -> ui.Size {
     if p.is_broken() { return ui.Size { w: 0.0, h: 0.0 } }
     let w = std.f32.max(std.f32.min(std.f32.min(300.0, p.w.to_f32() / 2.0), area.w - 24.0), 1.0)
     ui.Size { w, h: w * p.h.to_f32() / p.w.to_f32() }
@@ -298,7 +298,7 @@ fn cover_size(p: bfiles.shelf.Picture, area: ui.Rect) -> ui.Size {
 
 pub fn cover_key(path: str) -> str { "cover\n$path" }
 
-fn draw_keys(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, x: f32, y: f32, w: f32, rows: Vec<(str, str)>) {
+fn draw_keys(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, w: f32, rows: Vec<(str, str)>) {
     for k in 0..rows.len() {
         let (key, text) = rows[k]
         let at = y + k.to_f32() * 24.0
@@ -308,7 +308,7 @@ fn draw_keys(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, x: f32, y: 
 }
 
 /// The player of Space -.
-fn draw_sound(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk) {
+fn draw_sound(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
     let s = d.app
     let p = s.sound
     let (at, pic) = s.sound_box()
@@ -318,8 +318,8 @@ fn draw_sound(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk) {
         frame(mut v, look, at, RIM, 1.0)
         let y = at.y + 18.0
         if !p.path.is_empty() {
-            write(mut v, look, bfiles.files.stem(bfiles.files.last(p.path)), ui.Rect.new(at.x + 20.0, y, at.w - 40.0, 22.0), WHITE, ui.Font { size_pt: 17.0, align: .Center })
-            write(mut v, look, "${bfiles.sound.clock(p.at)} / ${bfiles.sound.clock(p.all)}", ui.Rect.new(at.x + 20.0, y + 28.0, at.w - 40.0, 22.0), INK, ui.Font { size_pt: 16.0, align: .Center })
+            write(mut v, look, tang.files.stem(tang.files.last(p.path)), ui.Rect.new(at.x + 20.0, y, at.w - 40.0, 22.0), WHITE, ui.Font { size_pt: 17.0, align: .Center })
+            write(mut v, look, "${tang.sound.clock(p.at)} / ${tang.sound.clock(p.all)}", ui.Rect.new(at.x + 20.0, y + 28.0, at.w - 40.0, 22.0), INK, ui.Font { size_pt: 16.0, align: .Center })
             write(mut v, look, if p.all == 0 { "-%" } else { "${p.at * 100 / p.all}%" }, ui.Rect.new(at.x + 20.0, y + 50.0, at.w - 40.0, 22.0), INK, ui.Font { size_pt: 16.0, align: .Center })
             y = pic.y + pic.h + 8.0
             if p.cover_w == 0.0 {
@@ -327,7 +327,7 @@ fn draw_sound(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk) {
                 fill(mut v, look, ui.Rect.new(at.x + (at.w - 300.0) / 2.0, y, 300.0, 6.0), 0x4A4A4A, 3.0)
                 y += 14.0
             }
-            write(mut v, look, bfiles.sound.fish(s.short(p.path)), ui.Rect.new(at.x + 20.0, y, at.w - 40.0, 22.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
+            write(mut v, look, tang.sound.fish(s.short(p.path)), ui.Rect.new(at.x + 20.0, y, at.w - 40.0, 22.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
         }
         let top = at.y + at.h - 186.0
         let w = (at.w - 40.0) / 3.0
@@ -367,26 +367,26 @@ fn draw_sound(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk) {
     }
 }
 
-fn draw_picture(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk, f: bfiles.app.Files, i: str, area: ui.Rect) {
+fn draw_picture(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.app.Files, i: str, area: ui.Rect) {
     let .Some(e) = f.entry() else { return }
     if f.all[e].kind == .Audio {
         if d.photos.get(key_of(f, e)) is .Some(p) {
             let size = cover_size(p, area)
-            if !p.is_broken() { picture(mut v, "cover$i", bfiles.app.picture_box(area), ui.Rect.new(area.x + 12.0, area.y + 50.0, size.w, size.h), p.image) }
+            if !p.is_broken() { picture(mut v, "cover$i", tang.app.picture_box(area), ui.Rect.new(area.x + 12.0, area.y + 50.0, size.w, size.h), p.image) }
         }
         return
     }
     if !f.all[e].kind.has_picture() { return }
     if d.photos.get(key_of(f, e)) is .Some(p) {
-        if !p.is_broken() { picture(mut v, "photo$i", bfiles.app.picture_box(area), placed(bfiles.app.picture_box(area), p.w, p.h, f), p.image) }
+        if !p.is_broken() { picture(mut v, "photo$i", tang.app.picture_box(area), placed(tang.app.picture_box(area), p.w, p.h, f), p.image) }
     }
 }
 
 /// What is in the preview: a text, a directory or a picture.
-fn draw_inside(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk, p: bfiles.app.Pane, i: str, preview: ui.Rect) {
+fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.app.Pane, i: str, preview: ui.Rect) {
     let f = p.files
     if f.entry() is .Some(_) && !f.kind().is_read() {
-        let text = bfiles.app.text_box(preview)
+        let text = tang.app.text_box(preview)
         cut(mut v, "text$i", text) { mut v => if f.kind() == .Directory { draw_list(mut v, look, d, p.inner, ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) } else { draw_text(mut v, look, f, text.w, text.h) } }
         if f.kind() == .Directory { draw_thumbs(mut v, look, d, p.inner, "in$i", text, true) }
     }
@@ -394,7 +394,7 @@ fn draw_inside(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk, 
 }
 
 /// Darkens all behind the dialog and draws its box.
-fn over_all(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, box: ui.Rect, body: (mut ui.View<bfiles.app.Msg>) -> ()) {
+fn over_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, body: (mut ui.View<tang.app.Msg>) -> ()) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
     v.stack("dialog", ui.Box { h: .Fill, style: over }) { mut v =>
         fill(mut v, look, box, BG, 8.0)
@@ -404,7 +404,7 @@ fn over_all(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, box: ui.Rect
 }
 
 /// The field of Kotlin Explorer: a small label, the text and a line below.
-fn draw_field(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, at: ui.Rect, label: str, line: bfiles.app.Line, count: str, has_keys: bool) {
+fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, label: str, line: tang.app.Line, count: str, has_keys: bool) {
     let blue: u32 = 0x51A2FF
     write(mut v, look, label, ui.Rect.new(at.x, at.y, at.w, 17.0), if has_keys { blue } else { DIM }, ui.Font { size_pt: 12.0 })
     write(mut v, look, if has_keys { with_cursor(line) } else { line.text.clone() }, ui.Rect.new(at.x, at.y + 20.0, at.w - 110.0, 20.0), INK, NAME)
@@ -413,14 +413,14 @@ fn draw_field(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, at: ui.Rec
 }
 
 /// A key like on the keyboard. Returns where the next thing begins.
-fn draw_key(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, x: f32, y: f32, key: str) -> f32 {
+fn draw_key(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, key: str) -> f32 {
     fill(mut v, look, ui.Rect.new(x, y, 20.0, 20.0), 0xE5E7EB, 5.0)
     write(mut v, look, key, ui.Rect.new(x, y + 1.0, 20.0, 18.0), 0x000000, ui.Font { size_pt: 14.0, align: .Center })
     x + 24.0
 }
 
 /// The keys at the bottom right of a dialog. The widths are guessed, so they go from left to right.
-fn draw_foot(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, box: ui.Rect, keys: Vec<(str, str)>) {
+fn draw_foot(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, keys: Vec<(str, str)>) {
     let w: f32 = 0.0
     for (key, text) in keys { w += key.split(" ").len().to_f32() * 24.0 + text.len().to_f32() * 7.4 + 16.0 }
     let x = box.x + box.w - w - 4.0
@@ -433,17 +433,17 @@ fn draw_foot(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, box: ui.Rec
     }
 }
 
-fn draw_side(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk) {
+fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
     let s = d.app
     let at = s.side_areas()
     over_all(mut v, look, at.box) { mut v =>
         if s.dialog is .Transfer { sources, is_copy } {
-            let what = if sources.len() == 1 { bfiles.files.last(sources[0]) } else { "${sources.len()} items" }
+            let what = if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }
             let verb = if is_copy { "Copy" } else if sources.len() == 1 { "Rename" } else { "Move" }
             draw_field(mut v, look, at.field, "$verb $what to:", s.line, if s.side.files.shown.is_empty() { "" } else { "${s.side.files.shown.len()}" }, !s.side_selected)
             draw_foot(mut v, look, at.box, [("⌘ d", "Pick directory from history")])
             // Paints have to come before all children.
-            draw_bar(mut v, look, bfiles.app.list_bar(s.side.files, ui.Rect.new(at.list.x + at.list.w + 12.0, at.list.y, 0.0, at.list.h)))
+            draw_bar(mut v, look, tang.app.list_bar(s.side.files, ui.Rect.new(at.list.x + at.list.w + 12.0, at.list.y, 0.0, at.list.h)))
             // With several files only a directory is a target, so only it is shown.
             let shows = s.side.files.entry() is .Some(_) && !(sources.len() > 1 && s.side.files.kind() != .Directory)
             if shows { draw_preview(mut v, look, d, s.side, at.preview, false) }
@@ -454,13 +454,13 @@ fn draw_side(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk) {
             draw_field(mut v, look, at.field, s.picker.title, s.line, "${s.picker.shown.len()}/${s.picker.items.len()}", true)
             draw_foot(mut v, look, at.box, [("↓", "select next file"), ("↑", "select previous file"), ("⌘ e", "copy path")])
             if s.picker.shown.is_empty() { write(mut v, look, "No files found", ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), 0xFF6467, ui.Font { size_pt: 14.0, align: .Center }) }
-            draw_bar(mut v, look, bfiles.app.picker_bar(s))
+            draw_bar(mut v, look, tang.app.picker_bar(s))
             let shows = s.side.files.entry() is .Some(_)
             if shows { draw_preview(mut v, look, d, s.side, at.preview, false) }
             cut(mut v, "side", at.list) { mut v =>
-                let first = (s.picker.scroll / bfiles.app.SIDE_ROW).to_u64()
-                for k in first..std.num.min(first + (at.list.h / bfiles.app.SIDE_ROW).to_u64() + 2, s.picker.shown.len()) {
-                    let row = ui.Rect.new(0.0, k.to_f32() * bfiles.app.SIDE_ROW - s.picker.scroll, at.list.w - 8.0, bfiles.app.SIDE_ROW)
+                let first = (s.picker.scroll / tang.app.SIDE_ROW).to_u64()
+                for k in first..std.num.min(first + (at.list.h / tang.app.SIDE_ROW).to_u64() + 2, s.picker.shown.len()) {
+                    let row = ui.Rect.new(0.0, k.to_f32() * tang.app.SIDE_ROW - s.picker.scroll, at.list.w - 8.0, tang.app.SIDE_ROW)
                     if k == s.picker.at { fill(mut v, look, row, SELECTED) }
                     write(mut v, look, s.short(s.picker.items[s.picker.shown[k]]), ui.Rect.new(12.0, row.y + 4.0, row.w - 20.0, 20.0), INK, NAME)
                 }
@@ -470,7 +470,7 @@ fn draw_side(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, d: Desk) {
     }
 }
 
-fn draw_help_rows(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, x: f32, top: f32, w: f32, rows: Vec<bfiles.app.HelpRow>) -> f32 {
+fn draw_help_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, top: f32, w: f32, rows: Vec<tang.app.HelpRow>) -> f32 {
     let y = top
     for r in rows {
         if r.keys.is_empty() {
@@ -486,7 +486,7 @@ fn draw_help_rows(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, x: f32
     y
 }
 
-fn draw_help(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.app.App) {
+fn draw_help(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     let box = s.help_box()
     let view = s.help_view()
     let h = s.help()
@@ -495,10 +495,10 @@ fn draw_help(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.a
         let wide = box.w * (if is_small { 0.6 } else { 0.5 })
         draw_field(mut v, look, ui.Rect.new(box.x + (box.w - wide) / 2.0, box.y + 12.0, wide, 48.0), if is_small { "Leader" } else { "Query" }, s.line, "", true)
         if !is_small { draw_foot(mut v, look, box, [("↓", "scroll down"), ("↑", "scroll up")]) }
-        let whole = bfiles.app.help_h(h)
+        let whole = tang.app.help_h(h)
         if whole > view.h + 1.0 {
             let part = view.h / whole
-            draw_bar(mut v, look, .Some(bfiles.app.Bar { track: ui.Rect.new(view.x + view.w - 2.0, view.y, 6.0, view.h), thumb: ui.Rect.new(view.x + view.w - 2.0, view.y + s.help_scroll * part, 6.0, view.h * part), most: whole - view.h }))
+            draw_bar(mut v, look, .Some(tang.app.Bar { track: ui.Rect.new(view.x + view.w - 2.0, view.y, 6.0, view.h), thumb: ui.Rect.new(view.x + view.w - 2.0, view.y + s.help_scroll * part, 6.0, view.h * part), most: whole - view.h }))
         }
         cut(mut v, "help", view) { mut v =>
             let half = if is_small { view.w - 12.0 } else { (view.w - 28.0) / 2.0 }
@@ -521,7 +521,7 @@ fn draw_help(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.a
 }
 
 /// A box over everything, `rows` are key and text.
-fn draw_box(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.app.App, title: str, sub: str, rows: Vec<(str, str)>, foot: str) {
+fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App, title: str, sub: str, rows: Vec<(str, str)>, foot: str) {
     let at = s.dialog_box()
     let w = at.w
     over_all(mut v, look, at) { mut v =>
@@ -541,12 +541,12 @@ fn draw_box(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.ap
         if s.buttons() is .Some((no, yes, text)) {
             write(mut v, look, "Cancel", ui.Rect.new(no.x, no.y + 7.0, no.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
             fill(mut v, look, yes, BLUE, 5.0)
-            write(mut v, look, text, ui.Rect.new(yes.x, yes.y + 7.0, yes.w, 20.0), bfiles.look.ON, ui.Font { size_pt: 14.0, align: .Center })
+            write(mut v, look, text, ui.Rect.new(yes.x, yes.y + 7.0, yes.w, 20.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
         } else { write(mut v, look, foot, ui.Rect.new(x, y + 6.0, w - 40.0, 16.0), DIM, ui.Font { size_pt: 11.5 }) }
     }
 }
 
-fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.app.App) {
+fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     match s.dialog {
         .Nothing | .Sound | .Transfer { .. } | .Pick { .. } => {}
         .Overwrite { names, is_copy, .. } => {
@@ -556,7 +556,7 @@ fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles
         }
         .Trash { paths } => {
             let rows: Vec<(str, str)> = []
-            if paths.len() > 1 { for k in 0..std.num.min(paths.len(), 12) { rows.push(("", bfiles.files.last(paths[k]))) } }
+            if paths.len() > 1 { for k in 0..std.num.min(paths.len(), 12) { rows.push(("", tang.files.last(paths[k]))) } }
             draw_box(mut v, look, s, "Trash?", if paths.len() == 1 { s.short(paths[0]) } else { "${paths.len()} marked paths" }, rows, "enter confirms, esc dismisses")
         }
         .Copy { choices } => {
@@ -566,7 +566,7 @@ fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles
         }
         .Menu => {
             let rows: Vec<(str, str)> = []
-            for (key, text) in bfiles.app.MENU { rows.push((key.clone(), text.clone())) }
+            for (key, text) in tang.app.MENU { rows.push((key.clone(), text.clone())) }
             draw_box(mut v, look, s, "Files", "", rows, "esc dismisses")
         }
         .Rename { .. } => draw_box(mut v, look, s, "Rename", with_cursor(s.line), [], "enter renames, esc dismisses")
@@ -574,7 +574,7 @@ fn draw_dialog(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles
     }
 }
 
-fn draw_pill(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.app.App) {
+fn draw_pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     let leader = s.leader_text()
     if leader.is_empty() && s.note.is_empty() { return }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -592,24 +592,24 @@ fn draw_pill(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: bfiles.a
             let w = std.f32.min(460.0, s.w - 24.0)
             let at = ui.Rect.new(s.w - w - 12.0, 12.0, w, 36.0)
             fill(mut v, look, at, if s.is_error { RED } else { BLUE }, 6.0)
-            write(mut v, look, s.note, ui.Rect.new(at.x + 12.0, at.y + 9.0, w - 24.0, 18.0), bfiles.look.ON)
+            write(mut v, look, s.note, ui.Rect.new(at.x + 12.0, at.y + 9.0, w - 24.0, 18.0), tang.look.ON)
         }
     }
 }
 
-pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
+pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
     let s = d.app
     let look = s.look
     let page = v.style(ui.Style { bg: .Some(rgb(look, BG)), clip_children: true })
     v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
-        bfiles.bar.draw(mut v, look, s)
+        tang.bar.draw(mut v, look, s)
         for i in 0..s.panes.len() {
             let at = s.pane_rect(i)
             if at.x > 0.0 { fill(mut v, look, ui.Rect.new(at.x - 0.5, at.y, 1.0, at.h), RIM) }
-            if at.y > bfiles.bar.H { fill(mut v, look, ui.Rect.new(at.x, at.y - 0.5, at.w, 1.0), RIM) }
+            if at.y > tang.bar.H { fill(mut v, look, ui.Rect.new(at.x, at.y - 0.5, at.w, 1.0), RIM) }
             if s.panes[i].program == .Files { draw_files(mut v, look, d, i) } else if s.has_app(i) {
                 let all = s.pane_rect(i)
-                write(mut v, look, bfiles.frame.title(s.panes[i].program), ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
+                write(mut v, look, tang.frame.title(s.panes[i].program), ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
             } else {
                 let all = s.pane_rect(i)
                 let hint = if i == s.active && s.types_in_terminal { "esc leaves it, cmd f goes to the files" } else { "enter types, space for the apps" }
@@ -617,7 +617,7 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
                 if i == s.active { frame(mut v, look, ui.Rect.new(all.x + 4.0, all.y + 32.0, all.w - 8.0, all.h - 36.0), if s.types_in_terminal { BLUE } else { RIM }, if s.types_in_terminal { 2.0 } else { 1.0 }) }
             }
         }
-        bfiles.bar.draw_icons(mut v, look, d)
+        tang.bar.draw_icons(mut v, look, d)
         for i in 0..s.panes.len() {
             if s.panes[i].program == .Files {
                 let (list, preview) = s.areas(i)
@@ -625,10 +625,10 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
                 let has_keys = i == s.active && !f.in_preview
                 cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
                 draw_thumbs(mut v, look, d, f, "$i", list, false)
-                if s.edited(i) is .Some((path, area)) { bfiles.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.panes[i], "$i", preview) }
+                if s.edited(i) is .Some((path, area)) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.panes[i], "$i", preview) }
             } else if s.has_app(i) {
                 // In its own group, else what it paints is lost behind the children before it.
-                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => bfiles.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.dialog is .Nothing, "app$i") }
+                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.dialog is .Nothing, "app$i") }
             } else {
                 let at = term_box(s, i)
                 v.col("term", ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
@@ -637,19 +637,19 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
             }
         }
         if s.dialog is .Sound { draw_sound(mut v, look, d) } else if s.has_side() { draw_side(mut v, look, d) } else { draw_dialog(mut v, look, s) }
-        bfiles.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h)
+        tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h)
         draw_pill(mut v, look, s)
     }
     v.on_input() { move e =>
         match e.kind {
-            .Text { .. } | .Key { .. } | .KeyUp { .. } | .Down { .. } | .Up { .. } | .Cancel | .Wheel { .. } | .Blur => ui.Reply<bfiles.app.Msg>.Send(bfiles.app.Msg.Input { ev: e.clone() })
-            .Move if s.is_dragging() || s.has_app(s.active) => ui.Reply<bfiles.app.Msg>.Send(bfiles.app.Msg.Input { ev: e.clone() })
+            .Text { .. } | .Key { .. } | .KeyUp { .. } | .Down { .. } | .Up { .. } | .Cancel | .Wheel { .. } | .Blur => ui.Reply<tang.app.Msg>.Send(tang.app.Msg.Input { ev: e.clone() })
+            .Move if s.is_dragging() || s.has_app(s.active) => ui.Reply<tang.app.Msg>.Send(tang.app.Msg.Input { ev: e.clone() })
             _ => .Pass
         }
     }
 }
 
-pub fn term_box(s: bfiles.app.App, i: u64) -> ui.Rect {
+pub fn term_box(s: tang.app.App, i: u64) -> ui.Rect {
     let all = s.pane_rect(i)
     ui.Rect.new(all.x + 7.0, all.y + 35.0, all.w - 14.0, std.f32.max(all.h - 42.0, 1.0))
 }

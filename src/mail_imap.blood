@@ -1,5 +1,5 @@
 /// IMAP4rev1 with the additions which most servers have: MOVE, UIDPLUS, CONDSTORE and SPECIAL-USE.
-namespace bfiles.mail_imap
+namespace tang.mail_imap
 
 /// A file with 50 MB is 70 MB in a mail.
 const MAX_LITERAL: u64 = 150_000_000
@@ -76,7 +76,7 @@ pub fn shown_name(wire: str) -> str {
         at = begin
         while at < wire.len() && wire.byte(at) != '-' { at += 1 }
         if at == begin { out.push("&") } else {
-            let data = bfiles.mail_mime.unbased(std.bytes.of_str(wire[begin..at].clone().replace(",", "/")))
+            let data = tang.mail_mime.unbased(std.bytes.of_str(wire[begin..at].clone().replace(",", "/")))
             let high: u32 = 0
             for k in 0..data.len() / 2 {
                 let unit = data[2 * k].to_u32() * 256 + data[2 * k + 1].to_u32()
@@ -110,7 +110,7 @@ pub fn wire_name(shown: str) -> str {
 
 priv fn flush(mut out: str, mut units: Vec<u8>) {
     if units.is_empty() { return }
-    out.push("&${bfiles.mail_wire.based(units.view_of()).replace("=", "").replace("/", ",")}-")
+    out.push("&${tang.mail_wire.based(units.view_of()).replace("=", "").replace("/", ",")}-")
     units.clear()
 }
 
@@ -120,29 +120,29 @@ pub struct Folder { pub name: str, pub flags: str = "" }
 @derive(Copy, Eq, Show)
 pub struct Box { pub validity: u64 = 0, pub next: u64 = 0, pub exists: u64 = 0, pub modseq: u64 = 0 }
 
-pub struct Imap { priv wire: bfiles.mail_wire.Wire, priv count: u64 = 0, priv caps: str = "", pub folder: str = "", pub box: Box = Box {}, pub can_write: bool = false, priv secret: str = "" }
+pub struct Imap { priv wire: tang.mail_wire.Wire, priv count: u64 = 0, priv caps: str = "", pub folder: str = "", pub box: Box = Box {}, pub can_write: bool = false, priv secret: str = "" }
 
 priv fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
 
 pub fn Imap.has(i: Imap, cap: str) -> bool { i.caps.contains(" $cap ") }
 
-pub fn none() -> Imap { Imap { wire: bfiles.mail_wire.none() } }
+pub fn none() -> Imap { Imap { wire: tang.mail_wire.none() } }
 pub fn Imap.is_open(i: Imap) -> bool { i.wire.is_open() }
 
-pub fn login(host: str, port: u32, user: str, password: str) -> Imap needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
-    let i = Imap { wire: bfiles.mail_wire.open(host, port)?, secret: password.clone() }
+pub fn login(host: str, port: u32, user: str, password: str) -> Imap needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
+    let i = Imap { wire: tang.mail_wire.open(host, port)?, secret: password.clone() }
     let made = try i.greet(user, password)
     if made is .Err(e) {
-        let gone = bfiles.mail_wire.Fail { msg: e.msg.clone(), is_login: e.is_login, is_lost: e.is_lost }
+        let gone = tang.mail_wire.Fail { msg: e.msg.clone(), is_login: e.is_login, is_lost: e.is_lost }
         i.wire.close()
         fail gone
     }
     i
 }
 
-priv fn Imap.greet(mut i: Imap, user: str, password: str) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+priv fn Imap.greet(mut i: Imap, user: str, password: str) needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let hello = std.text.from_utf8_lossy(i.wire.line()?)
-    if !hello.starts_with("* OK") { fail bfiles.mail_wire.Fail { msg: "The server says: $hello" } }
+    if !hello.starts_with("* OK") { fail tang.mail_wire.Fail { msg: "The server says: $hello" } }
     let _ = i.run("CAPABILITY")?
     // Letters which are not ASCII, and line ends, can only be sent as a literal.
     let tag = i.next_tag()
@@ -154,29 +154,29 @@ priv fn Imap.greet(mut i: Imap, user: str, password: str) needs { bfiles.mail_ne
         if is_plain { line = "$line ${quoted(w)}" } else {
             i.send("$line {${w.len()}}\r\n")?
             let go = i.wire.line()?
-            if go.is_empty() || go[0] != '+' { fail bfiles.mail_wire.Fail { msg: "The server does not take the login", is_login: true } }
+            if go.is_empty() || go[0] != '+' { fail tang.mail_wire.Fail { msg: "The server does not take the login", is_login: true } }
             line = w.clone()
         }
     }
     i.send("$line\r\n")?
-    let _ = i.answers(tag) catch { e => fail bfiles.mail_wire.Fail { msg: e.msg.clone(), is_login: !e.is_lost, is_lost: e.is_lost } }
+    let _ = i.answers(tag) catch { e => fail tang.mail_wire.Fail { msg: e.msg.clone(), is_login: !e.is_lost, is_lost: e.is_lost } }
     // Some servers say all they can only after the login.
     let _ = i.run("CAPABILITY")?
 }
 
-pub fn Imap.close(mut i: Imap) needs { bfiles.mail_net.Post } {
+pub fn Imap.close(mut i: Imap) needs { tang.mail_net.Post } {
     if !i.is_open() { return }
     let _ = try i.send("Z LOGOUT\r\n")
     i.wire.close()
 }
 /// Without a goodbye, after it was lost.
-pub fn Imap.drop(mut i: Imap) needs { bfiles.mail_net.Post } { i.wire.close() }
+pub fn Imap.drop(mut i: Imap) needs { tang.mail_net.Post } { i.wire.close() }
 
 priv fn Imap.next_tag(mut i: Imap) -> str { i.count += 1; "A${i.count}" }
-priv fn Imap.send(mut i: Imap, text: str) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } { i.wire.send(text[0..text.len()])? }
+priv fn Imap.send(mut i: Imap, text: str) needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } { i.wire.send(text[0..text.len()])? }
 
 /// One answer with its literals.
-priv fn Imap.answer(mut i: Imap) -> Vec<u8> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+priv fn Imap.answer(mut i: Imap) -> Vec<u8> needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let out: Vec<u8> = []
     loop {
         let line = i.wire.line()?
@@ -184,7 +184,7 @@ priv fn Imap.answer(mut i: Imap) -> Vec<u8> needs { bfiles.mail_net.Post } fails
         // `{123}` at the end: so many bytes follow, then the line goes on.
         let n = literal(line.view_of())
         let .Some(size) = n else { return out }
-        if size > MAX_LITERAL { fail bfiles.mail_wire.Fail { msg: "The mail is too large", is_lost: true } }
+        if size > MAX_LITERAL { fail tang.mail_wire.Fail { msg: "The mail is too large", is_lost: true } }
         out.push('\n')
         i.wire.bytes(size, mut out)?
     }
@@ -203,7 +203,7 @@ priv fn literal(line: [u8]) -> Option<u64> {
 }
 
 /// All answers of a command, or what the server says when it refuses.
-priv fn Imap.answers(mut i: Imap, tag: str) -> Vec<Vec<Node>> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+priv fn Imap.answers(mut i: Imap, tag: str) -> Vec<Vec<Node>> needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let out: Vec<Vec<Node>> = []
     loop {
         let raw = i.answer()?
@@ -226,7 +226,7 @@ priv fn Imap.answers(mut i: Imap, tag: str) -> Vec<Vec<Node>> needs { bfiles.mai
         }
         let said = if rest.len() > 3 { rest[3..rest.len()].clone() } else { rest }
         if i.secret.len() > 3 { said = said.replace(i.secret, "***") }
-        fail bfiles.mail_wire.Fail { msg: said }
+        fail tang.mail_wire.Fail { msg: said }
     }
 }
 
@@ -249,15 +249,15 @@ priv fn Imap.learn(mut i: Imap, words: Vec<Node>) {
     } else if words.len() > 1 && std.text.eq_ignore_ascii_case(words[1].str(), "EXISTS") { i.box.exists = number(first) }
 }
 
-priv fn Imap.run(mut i: Imap, command: str) -> Vec<Vec<Node>> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+priv fn Imap.run(mut i: Imap, command: str) -> Vec<Vec<Node>> needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let tag = i.next_tag()
     i.send("$tag $command\r\n")?
     i.answers(tag)?
 }
 
-pub fn Imap.is_alive(mut i: Imap) -> bool needs { bfiles.mail_net.Post } { (try i.run("NOOP")) is .Ok(_) }
+pub fn Imap.is_alive(mut i: Imap) -> bool needs { tang.mail_net.Post } { (try i.run("NOOP")) is .Ok(_) }
 
-pub fn Imap.folders(mut i: Imap) -> Vec<Folder> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+pub fn Imap.folders(mut i: Imap) -> Vec<Folder> needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let out: Vec<Folder> = []
     for a in i.run("LIST \"\" \"*\"")? {
         if a.len() < 4 || !std.text.eq_ignore_ascii_case(a[0].str(), "LIST") { continue }
@@ -271,7 +271,7 @@ pub fn Imap.folders(mut i: Imap) -> Vec<Folder> needs { bfiles.mail_net.Post } f
 }
 
 /// Nothing is sent when it is open already, unless `again`.
-pub fn Imap.select(mut i: Imap, folder: str, writes: bool, again: bool = false) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+pub fn Imap.select(mut i: Imap, folder: str, writes: bool, again: bool = false) needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     if i.folder == folder && (i.can_write || !writes) && !again { return }
     i.folder = ""
     i.box = Box {}
@@ -280,9 +280,9 @@ pub fn Imap.select(mut i: Imap, folder: str, writes: bool, again: bool = false) 
     i.can_write = writes
 }
 
-pub fn Imap.create(mut i: Imap, folder: str) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } { let _ = i.run("CREATE ${quoted(folder)}")? }
+pub fn Imap.create(mut i: Imap, folder: str) needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } { let _ = i.run("CREATE ${quoted(folder)}")? }
 
-pub fn Imap.uids(mut i: Imap) -> Vec<u64> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+pub fn Imap.uids(mut i: Imap) -> Vec<u64> needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let out: Vec<u64> = []
     for a in i.run("UID SEARCH ALL")? {
         if a.is_empty() || !std.text.eq_ignore_ascii_case(a[0].str(), "SEARCH") { continue }
@@ -363,7 +363,7 @@ pub fn ranges(all: Vec<u64>) -> str {
     out
 }
 
-priv fn Imap.fetch(mut i: Imap, uids: str, what: str) -> Vec<Got> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+priv fn Imap.fetch(mut i: Imap, uids: str, what: str) -> Vec<Got> needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let out: Vec<Got> = []
     for a in i.run("UID FETCH $uids $what")? { if got(a) is .Some(g) { out.push(g) } }
     out
@@ -371,45 +371,45 @@ priv fn Imap.fetch(mut i: Imap, uids: str, what: str) -> Vec<Got> needs { bfiles
 
 const FIELDS: str = "DATE FROM TO CC BCC REPLY-TO SUBJECT MESSAGE-ID REFERENCES IN-REPLY-TO"
 
-pub fn Imap.heads(mut i: Imap, uids: Vec<u64>) -> Vec<Got> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+pub fn Imap.heads(mut i: Imap, uids: Vec<u64>) -> Vec<Got> needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     i.fetch(ranges(uids), "(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ($FIELDS)])")?
 }
 
 /// Only what has changed since `modseq` when the server can say it.
-pub fn Imap.flags(mut i: Imap, from: u64, modseq: u64) -> Vec<Got> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+pub fn Imap.flags(mut i: Imap, from: u64, modseq: u64) -> Vec<Got> needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     i.fetch("$from:*", if modseq > 0 { "(UID FLAGS) (CHANGEDSINCE $modseq)" } else { "(UID FLAGS)" })?
 }
 
 /// Reading it does not mark it as read. None when it is gone.
-pub fn Imap.body(mut i: Imap, uid: u64) -> Option<Vec<u8>> needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+pub fn Imap.body(mut i: Imap, uid: u64) -> Option<Vec<u8>> needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     for g in i.fetch("$uid", "(UID BODY.PEEK[])")? { if g.uid == uid && !g.body.is_empty() { return .Some(g.body.clone()) } }
     .None
 }
 
-pub fn Imap.mark(mut i: Imap, uids: Vec<u64>, flag: str, sets: bool) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+pub fn Imap.mark(mut i: Imap, uids: Vec<u64>, flag: str, sets: bool) needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let _ = i.run("UID STORE ${ranges(uids)} ${if sets { "+" } else { "-" }}FLAGS.SILENT ($flag)")?
 }
 
 /// False when the mail is not there any more. Without MOVE only this mail is removed after the copy, never all which are marked as deleted.
-pub fn Imap.move_to(mut i: Imap, uid: u64, folder: str) -> bool needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+pub fn Imap.move_to(mut i: Imap, uid: u64, folder: str) -> bool needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let there = !i.fetch("$uid", "(UID FLAGS)")?.is_empty()
     if !there { return false }
     if i.has("MOVE") {
         let _ = i.run("UID MOVE $uid ${quoted(folder)}")?
         return true
     }
-    if !i.has("UIDPLUS") { fail bfiles.mail_wire.Fail { msg: "The server can not move single mails" } }
+    if !i.has("UIDPLUS") { fail tang.mail_wire.Fail { msg: "The server can not move single mails" } }
     let _ = i.run("UID COPY $uid ${quoted(folder)}")?
     let _ = i.run("UID STORE $uid +FLAGS.SILENT (\\Deleted)")?
     let _ = i.run("UID EXPUNGE $uid")?
     true
 }
 
-pub fn Imap.append(mut i: Imap, folder: str, mail: [u8]) needs { bfiles.mail_net.Post } fails { bfiles.mail_wire.Fail } {
+pub fn Imap.append(mut i: Imap, folder: str, mail: [u8]) needs { tang.mail_net.Post } fails { tang.mail_wire.Fail } {
     let tag = i.next_tag()
     i.send("$tag APPEND ${quoted(folder)} (\\Seen) {${mail.len()}}\r\n")?
     let go = i.wire.line()?
-    if go.is_empty() || go[0] != '+' { fail bfiles.mail_wire.Fail { msg: "The server does not take the mail for $folder" } }
+    if go.is_empty() || go[0] != '+' { fail tang.mail_wire.Fail { msg: "The server does not take the mail for $folder" } }
     i.wire.send(mail)?
     i.send("\r\n")?
     let _ = i.answers(tag)?

@@ -1,37 +1,37 @@
-namespace bfiles.chess_tests
+namespace tang.chess_tests
 
 const AREA: ui.Rect = ui.Rect { x: 0.0, y: 32.0, w: 1_300.0, h: 768.0 }
 
-priv fn state() -> bfiles.chess.State { bfiles.chess.State.new("/nowhere") }
+priv fn state() -> tang.chess.State { tang.chess.State.new("/nowhere") }
 priv fn event(kind: ui.InputKind, x: f32 = 0.0, y: f32 = 0.0, mods: ui.Mods = ui.Mods {}) -> ui.InputEvent { ui.InputEvent { kind: kind.clone(), x, y, rect: AREA, mods, time_ns: 0 } }
-priv fn text(mut s: bfiles.chess.State, keys: str) -> Vec<bfiles.frame.Ask> { s.input(event(.Text { text: keys.clone() }), AREA) }
-priv fn key(mut s: bfiles.chess.State, k: ui.KeyIn) { let _ = s.input(event(.Key { key: k, repeat: false }), AREA) }
+priv fn text(mut s: tang.chess.State, keys: str) -> Vec<tang.frame.Ask> { s.input(event(.Text { text: keys.clone() }), AREA) }
+priv fn key(mut s: tang.chess.State, k: ui.KeyIn) { let _ = s.input(event(.Key { key: k, repeat: false }), AREA) }
 
 /// The middle of a square, in the window.
-priv fn at(s: bfiles.chess.State, square: str) -> (f32, f32) {
-    let box = s.square_box(s.places(AREA).board, bfiles.chess_rules.at(square.byte(0) - 'a', square.byte(1) - '1'))
+priv fn at(s: tang.chess.State, square: str) -> (f32, f32) {
+    let box = s.square_box(s.places(AREA).board, tang.chess_rules.at(square.byte(0) - 'a', square.byte(1) - '1'))
     (box.x + box.w / 2.0, box.y + box.h / 2.0)
 }
-priv fn press(mut s: bfiles.chess.State, square: str, button: ui.Button = .Left, mods: ui.Mods = ui.Mods {}) {
+priv fn press(mut s: tang.chess.State, square: str, button: ui.Button = .Left, mods: ui.Mods = ui.Mods {}) {
     let (x, y) = at(s, square)
     let _ = s.input(event(.Down { button, clicks: 1 }, x, y, mods), AREA)
 }
-priv fn release(mut s: bfiles.chess.State, square: str, button: ui.Button = .Left) {
+priv fn release(mut s: tang.chess.State, square: str, button: ui.Button = .Left) {
     let (x, y) = at(s, square)
     let _ = s.input(event(.Move, x, y), AREA)
     let _ = s.input(event(.Up { button }, x, y), AREA)
 }
-priv fn moves(s: bfiles.chess.State) -> str { s.game.uci(s.game.len()) }
-priv fn found(mut s: bfiles.chess.State, line: str, cp: i32) {
+priv fn moves(s: tang.chess.State) -> str { s.game.uci(s.game.len()) }
+priv fn found(mut s: tang.chess.State, line: str, cp: i32) {
     let .Some(search) = s.wanted() else { assert false; return }
-    s.take(bfiles.chess_engine.Found { search, eval: bfiles.chess_game.Eval { score: .Pawns { cp }, line: bfiles.chess_engine.line_of("pv $line") } })
+    s.take(tang.chess_engine.Found { search, eval: tang.chess_game.Eval { score: .Pawns { cp }, line: tang.chess_engine.line_of("pv $line") } })
 }
-priv fn answered(mut s: bfiles.chess.State, line: str) {
+priv fn answered(mut s: tang.chess.State, line: str) {
     let .Some(search) = s.wanted_answer() else { assert false; return }
-    s.take(bfiles.chess_engine.Found { search, eval: bfiles.chess_game.Eval { score: .Pawns { cp: 0 }, line: bfiles.chess_engine.line_of("pv $line") } })
+    s.take(tang.chess_engine.Found { search, eval: tang.chess_game.Eval { score: .Pawns { cp: 0 }, line: tang.chess_engine.line_of("pv $line") } })
 }
 /// Some rounds of the main loop.
-priv fn wait(mut s: bfiles.chess.State, ms: u64) {
+priv fn wait(mut s: tang.chess.State, ms: u64) {
     let end = s.now + ms * 1_000_000
     while s.now < end { let now = s.now + 16_000_000; let _ = s.tick(now, 0.016, AREA) }
 }
@@ -148,7 +148,7 @@ test "the right button draws, and the same again takes it away" {
     assert s.drawings.is_empty()
 }
 
-priv fn analysis() -> bfiles.chess.State {
+priv fn analysis() -> tang.chess.State {
     let s = state()
     s.paste("1. e4 e5 2. Qh5 g6 3. Qxe5+ *")
     for (line, cp) in [("e2e4", 20i32), ("e7e5", 30), ("g1f3", 30), ("b8c6", -20), ("h5e5", 500), ("d8e7", 480)] { found(mut s, line, cp) }
@@ -186,7 +186,7 @@ test "a click on the graph and on a move goes there" {
     let _ = s.input(event(.Down { button: .Left, clicks: 1 }, box.x + 5.0, box.y + 5.0), AREA)
     assert s.ply == 4
     let _ = s.input(event(.Down { button: .Right, clicks: 1 }, box.x + 5.0, box.y + 5.0), AREA)
-    assert s.dialog == (bfiles.chess.Dialog.Confirm { ply: 4, in_line: false })
+    assert s.dialog == (tang.chess.Dialog.Confirm { ply: 4, in_line: false })
     key(mut s, .Escape)
     key(mut s, .Escape)
     assert !s.in_analysis
@@ -222,10 +222,10 @@ test "a position is saved with its note and played on" {
     let _ = text(mut s, "sgood")
     key(mut s, .Enter)
     assert s.saved.len() == 1 && s.saved_changed
-    let line = bfiles.chess_files.line_of(s.saved[0])
+    let line = tang.chess_files.line_of(s.saved[0])
     assert line == "1766844300000\twhite\tgood\t\te2e4\n"
-    let again = bfiles.chess_files.saved_of(line[0..line.len() - 1].clone())
-    assert again is .Some(_) && bfiles.chess_files.saved_of("1\twhite\tx\t\te2e5") is .None
+    let again = tang.chess_files.saved_of(line[0..line.len() - 1].clone())
+    assert again is .Some(_) && tang.chess_files.saved_of("1\twhite\tx\t\te2e5") is .None
     let _ = text(mut s, "rw")
     let _ = text(mut s, "lgo")
     assert s.game.len() == 0 && s.found().len() == 1
@@ -236,11 +236,11 @@ test "a position is saved with its note and played on" {
 test "the game is there again after a new start" {
     let s = state()
     let _ = text(mut s, "r4b")
-    let file = bfiles.chess_files.written(s)
+    let file = tang.chess_files.written(s)
     let next = state()
     let lines: Vec<str> = []
     for l in file.split("\n") { lines.push(l.clone()) }
-    bfiles.chess_files.restore(mut next, lines)
+    tang.chess_files.restore(mut next, lines)
     assert !next.is_white && next.level == 3 && !next.game_changed
 }
 

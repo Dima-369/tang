@@ -1,20 +1,20 @@
-namespace bfiles.settings_tests
+namespace tang.settings_tests
 
 test "the template can be read, and what is missing has a value" {
-    let s = bfiles.settings.parse(bfiles.settings.TEMPLATE, "/home")?
+    let s = tang.settings.parse(tang.settings.TEMPLATE, "/home")?
     assert s.tab_width == 4 && s.agents.command == "claude" && s.email.password.is_empty()
-    let t = bfiles.settings.parse("[agents]\nprojects = ['~/a', '/b']\n[editor]\ntab_width = 2\n", "/home")?
+    let t = tang.settings.parse("[agents]\nprojects = ['~/a', '/b']\n[editor]\ntab_width = 2\n", "/home")?
     assert t.agents.projects == ["/home/a", "/b"] && t.tab_width == 2
 }
 
 test "a wrong file says in which line" {
-    let r = try bfiles.settings.parse("a = 1\nb = \n", "/home")
+    let r = try tang.settings.parse("a = 1\nb = \n", "/home")
     if r is .Err(e) { assert e.line == 2 } else { assert false }
 }
 
 /// The line and the message, 0 when the text is right.
 priv fn wrong(text: str) -> (u64, str) {
-    match try bfiles.settings.parse(text, "/home") { .Ok(_) => (0, ""), .Err(e) => (e.line, e.msg.clone()) }
+    match try tang.settings.parse(text, "/home") { .Ok(_) => (0, ""), .Err(e) => (e.line, e.msg.clone()) }
 }
 
 test "a wrong type, a wrong range and a typing mistake are told with their line" {
@@ -35,7 +35,7 @@ test "a password is never in a message" {
 
 test "folders of the mails" {
     let source = "[email]\naddress = \"a@example.org\"\nimap = \"i\"\nsmtp_port = 2465\nthread_senders = [\"x@example.org\"]\n[[email.folder]]\nname = \"Alle\"\nkind = \"all\"\nserver = [\"INBOX\", \"Sent\"]\nsync = true"
-    let s = try bfiles.settings.parse(source, "/home")
+    let s = try tang.settings.parse(source, "/home")
     let .Ok(x) = s else { assert false; return }
     assert x.email.imap_port == 993 && x.email.smtp_port == 2465
     assert x.email.folders.len() == 1

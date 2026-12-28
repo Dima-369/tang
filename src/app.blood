@@ -1,6 +1,6 @@
 /// The state and what a key does to it, like in Kotlin Explorer. Pure: what the system has to do is
 /// asked for in `wishes`, which `main.blood` fulfils.
-namespace bfiles.app
+namespace tang.app
 
 pub const PAD: f32 = 12.0
 /// A row without a picture, and one with it.
@@ -120,7 +120,7 @@ pub fn Line.key(mut l: Line, key: ui.KeyIn, mods: ui.Mods) {
 
 pub struct Files {
     pub dir: str
-    pub all: Vec<bfiles.files.Entry> = []
+    pub all: Vec<tang.files.Entry> = []
     /// The lines of each name in `all` which is too long for one, else nothing.
     pub broken: Vec<Vec<str>> = []
     /// For which place the names were broken.
@@ -138,7 +138,7 @@ pub struct Files {
     pub search: Line = Line {}
     pub is_searching: bool = false
     pub shows_hidden: bool = false
-    pub sort: bfiles.files.Sort = .Name
+    pub sort: tang.files.Sort = .Name
     pub thumbs: Thumbs = .List
     before_grid: Thumbs = .List
     /// Where each row begins, and the end of the last one. The grid does not need it.
@@ -167,8 +167,8 @@ fn Files.twin(f: Files) -> Files {
 
 pub fn Files.entry(f: Files) -> Option<u64> { if f.at < f.shown.len() { .Some(f.shown[f.at]) } else { .None } }
 pub fn Files.name(f: Files) -> str { if f.entry() is .Some(i) { f.all[i].name.clone() } else { "" } }
-pub fn Files.path(f: Files) -> str { if f.entry() is .Some(i) { bfiles.files.join(f.dir, f.all[i].name) } else { "" } }
-pub fn Files.kind(f: Files) -> bfiles.files.Kind { if f.entry() is .Some(i) { f.all[i].kind } else { .Other } }
+pub fn Files.path(f: Files) -> str { if f.entry() is .Some(i) { tang.files.join(f.dir, f.all[i].name) } else { "" } }
+pub fn Files.kind(f: Files) -> tang.files.Kind { if f.entry() is .Some(i) { f.all[i].kind } else { .Other } }
 
 fn Files.reset_view(mut f: Files) {
     f.zoom = 1.0
@@ -188,7 +188,7 @@ pub fn Files.refresh(mut f: Files, name: str) {
     let shown: Vec<u64> = []
     let found: Option<u64> = .None
     for i in 0..f.all.len() {
-        if !bfiles.files.matches(f.all[i].name, f.search.text) { continue }
+        if !tang.files.matches(f.all[i].name, f.search.text) { continue }
         if f.all[i].name == name { found = .Some(shown.len()) }
         shown.push(i)
     }
@@ -217,7 +217,7 @@ pub fn Files.measure(mut f: Files) {
 }
 
 /// Entries which are sorted already, the first one is selected.
-pub fn Files.show(mut f: Files, dir: str, move all: Vec<bfiles.files.Entry>) {
+pub fn Files.show(mut f: Files, dir: str, move all: Vec<tang.files.Entry>) {
     f.dir = dir.clone()
     f.all = move all
     f.broken.clear()
@@ -229,14 +229,14 @@ pub fn Files.show(mut f: Files, dir: str, move all: Vec<bfiles.files.Entry>) {
 }
 
 /// The new entries of the directory.
-pub fn Files.fill(mut f: Files, move all: Vec<bfiles.files.Entry>) {
+pub fn Files.fill(mut f: Files, move all: Vec<tang.files.Entry>) {
     if !f.want.is_empty() { f.is_free = false }
     if f.all.is_empty() { f.is_new = true }
     let name = if f.want.is_empty() { f.name() } else { std.mem.replace(mut f.want, "") }
     f.all = move all
     f.broken.clear()
     f.broken_for = ""
-    bfiles.files.sorted(mut f.all, f.sort)
+    tang.files.sorted(mut f.all, f.sort)
     f.refresh(name)
 }
 
@@ -290,15 +290,15 @@ pub struct App {
     pub wishes: Vec<Wish> = []
     pub to_terminal: Vec<ui.InputEvent> = []
     pub remembered: std.Map<str, str> = std.Map.new<str, str>()
-    pub apps: bfiles.frame.Apps
-    pub sound: bfiles.sound.Player = bfiles.sound.Player {}
+    pub apps: tang.frame.Apps
+    pub sound: tang.sound.Player = tang.sound.Player {}
     pub home: str
     pub w: f32 = 1400.0
     pub h: f32 = 860.0
     pub now: u64 = 0
     /// Days since 1970 here, for the moon.
     pub today: i64 = 0
-    pub look: bfiles.look.Look = bfiles.look.Look {}
+    pub look: tang.look.Look = tang.look.Look {}
     held: Vec<str> = []
     /// The window is only over the left half of the screen.
     is_half: bool = false
@@ -319,7 +319,7 @@ pub struct App {
 pub enum Msg { Input { ev: ui.InputEvent } }
 
 pub fn App.new(home: str, dir: str, want: str) -> App {
-    let s = App { apps: bfiles.frame.Apps.new(home), home: home.clone(), panes: [Pane { files: Files.new(dir, want) }] }
+    let s = App { apps: tang.frame.Apps.new(home), home: home.clone(), panes: [Pane { files: Files.new(dir, want) }] }
     s.wishes.push(.List { pane: 0 })
     s
 }
@@ -341,7 +341,7 @@ pub fn App.is_marked(s: App, path: str) -> bool { s.marked.contains(path) }
 
 /// Two are side by side, the third is at the bottom right, the fourth at the bottom left.
 pub fn App.pane_rect(s: App, i: u64) -> ui.Rect {
-    let top = bfiles.bar.H
+    let top = tang.bar.H
     let whole = std.f32.max(s.h - top, 1.0)
     let (w, h, n) = (s.w / 2.0, whole / 2.0, s.panes.len())
     if n <= 1 { return ui.Rect.new(0.0, top, s.w, whole) }
@@ -426,7 +426,7 @@ pub fn text_bar(p: Pane, area: ui.Rect) -> Option<Bar> {
 // Changes of the place.
 
 /// Used now, so it is the first one in the history.
-pub fn App.use_path(mut s: App, path: str) { if bfiles.store.remember(mut s.recent, path) { s.is_dirty = true } }
+pub fn App.use_path(mut s: App, path: str) { if tang.store.remember(mut s.recent, path) { s.is_dirty = true } }
 
 fn App.go(mut s: App, dir: str, want: str) {
     let i = s.active
@@ -464,7 +464,7 @@ pub fn App.switch_to(mut s: App, to: Program) {
     s.ring = ring
 }
 
-/// One of the apps of `bfiles.frame` is in the pane.
+/// One of the apps of `tang.frame` is in the pane.
 pub fn App.has_app(s: App, i: u64) -> bool { s.panes[i].program != .Files && s.panes[i].program != .Terminal }
 
 /// An app has one state, so only one of the panes with it moves it on: the one with the keys, else the first one.
@@ -483,7 +483,7 @@ pub fn App.app_area(s: App, i: u64) -> ui.Rect {
     ui.Rect.new(all.x, all.y + 32.0, all.w, std.f32.max(all.h - 32.0, 1.0))
 }
 
-pub fn App.do_ask(mut s: App, ask: bfiles.frame.Ask) {
+pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
     match ask {
         .Say { text, is_error } => s.say(text, is_error)
         .Copy { text } => s.wishes.push(.Copy { text: text.clone() })
@@ -557,7 +557,7 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         "k" => s.switch_to(.Chess)
         "t e" => if s.program() == .Mail { s.apps.mail.to_new() } else { s.switch_to(.Mail) }
         "t n" => s.apps.editor.open_copy("")
-        "h s" => { let path = bfiles.settings.path(s.home); s.do_ask(.Edit { path }) }
+        "h s" => { let path = tang.settings.path(s.home); s.do_ask(.Edit { path }) }
         "m" => { let home = s.home.clone(); s.show_dir(home, "") }
         "t z" => s.show_dir("${s.home}/Downloads", "")
         "t s" => s.show_dir("${s.home}/Desktop", "")
@@ -593,7 +593,7 @@ fn App.to_edge(mut s: App, end: bool) {
 fn App.ask_trash(mut s: App) {
     let f = s.panes[s.active].files
     let paths: Vec<str> = []
-    for p in s.marked { if (bfiles.files.parent(p) ?? "") == f.dir { paths.push(p.clone()) } }
+    for p in s.marked { if (tang.files.parent(p) ?? "") == f.dir { paths.push(p.clone()) } }
     if paths.is_empty() && !f.path().is_empty() { paths.push(f.path()) }
     if paths.is_empty() { s.say("No file selected to trash", true) } else { s.dialog = .Trash { paths } }
 }
@@ -609,12 +609,12 @@ fn App.ask_copy(mut s: App) {
     let kind = f.kind()
     let home = s.short(path)
     let choices: Vec<Choice> = [Choice { key: "b", label: "Base", value: name.clone() }]
-    let stem = bfiles.files.stem(name)
+    let stem = tang.files.stem(name)
     if stem != name { choices.push(Choice { key: "n", label: "Base no extension", value: stem }) }
-    if name.contains(" ") || name.contains("'") { choices.push(Choice { key: "q", label: "Quoted", value: bfiles.files.quoted(name) }) }
+    if name.contains(" ") || name.contains("'") { choices.push(Choice { key: "q", label: "Quoted", value: tang.files.quoted(name) }) }
     choices.push(Choice { key: "j", label: "Home", value: home })
     choices.push(Choice { key: "f", label: "Full", value: path.clone() })
-    if path.contains(" ") || path.contains("'") { choices.push(Choice { key: "u", label: "Full quoted", value: bfiles.files.quoted(path) }) }
+    if path.contains(" ") || path.contains("'") { choices.push(Choice { key: "u", label: "Full quoted", value: tang.files.quoted(path) }) }
     if kind == .Text { choices.push(Choice { key: "o", label: "Contents", value: "" }) }
     s.dialog = .Copy { choices }
 }
@@ -632,7 +632,7 @@ fn App.menu_key(mut s: App, key: str) {
     let i = s.active
     match key {
         "s" => {
-            let next = match s.panes[i].files.sort { .Name => bfiles.files.Sort.Size, .Size => bfiles.files.Sort.Modified, .Modified => bfiles.files.Sort.Name }
+            let next = match s.panes[i].files.sort { .Name => tang.files.Sort.Size, .Size => tang.files.Sort.Modified, .Modified => tang.files.Sort.Name }
             s.panes[i].files.sort = next
             s.panes[i].files.is_new = true
             s.panes[i].files.want = s.panes[i].files.name()
@@ -686,11 +686,11 @@ fn App.show_track(mut s: App) {
     s.dialog = .Nothing
     if s.sound.path.is_empty() { return }
     let path = s.sound.path.clone()
-    s.show_dir(bfiles.files.parent(path) ?? "/", bfiles.files.last(path))
+    s.show_dir(tang.files.parent(path) ?? "/", tang.files.last(path))
 }
 
 pub fn App.forget_track(mut s: App) {
-    s.sound = bfiles.sound.Player { is_quiet: s.sound.is_quiet }
+    s.sound = tang.sound.Player { is_quiet: s.sound.is_quiet }
 }
 
 /// The keys of Space -, as in Kotlin Explorer.
@@ -761,9 +761,9 @@ fn App.mark_all(mut s: App) {
     let i = s.active
     let dir = s.panes[i].files.dir.clone()
     let kept: Vec<str> = []
-    for p in s.marked { if (bfiles.files.parent(p) ?? "") != dir { kept.push(p.clone()) } }
+    for p in s.marked { if (tang.files.parent(p) ?? "") != dir { kept.push(p.clone()) } }
     if kept.len() == s.marked.len() {
-        for k in s.panes[i].files.shown { kept.push(bfiles.files.join(dir, s.panes[i].files.all[k].name)) }
+        for k in s.panes[i].files.shown { kept.push(tang.files.join(dir, s.panes[i].files.all[k].name)) }
         s.say("Marked ${s.panes[i].files.shown.len()} paths")
     } else { s.say("Unmarked ${s.marked.len() - kept.len()} paths") }
     s.marked = kept
@@ -776,7 +776,7 @@ fn App.enter_dir(mut s: App) {
 
 fn App.dir_back(mut s: App) {
     let dir = s.panes[s.active].files.dir.clone()
-    if bfiles.files.parent(dir) is .Some(up) { s.go(up, bfiles.files.last(dir)) } else { s.say("No parent directory to go back", true) }
+    if tang.files.parent(dir) is .Some(up) { s.go(up, tang.files.last(dir)) } else { s.say("No parent directory to go back", true) }
 }
 
 fn App.enter(mut s: App) {
@@ -850,7 +850,7 @@ fn App.files_letter(mut s: App, ch: str) {
         "u" => {
             let from = s.panes[i].files.path()
             if from.is_empty() { s.say("No file selected to rename", true) } else {
-                s.line = Line.of(bfiles.files.last(from))
+                s.line = Line.of(tang.files.last(from))
                 s.dialog = .Rename { from }
             }
         }
@@ -981,7 +981,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         if key is .Enter {
             s.dialog = .Nothing
             s.wishes.push(.Transfer { sources: from, target: to, is_copy: copies, overwrites: true })
-        } else if key is .Escape { s.open_transfer(from, copies, bfiles.files.parent(to) ?? "/") }
+        } else if key is .Escape { s.open_transfer(from, copies, tang.files.parent(to) ?? "/") }
         return
     }
     if key is .Escape {
@@ -995,8 +995,8 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
             .Trash { paths } => s.wishes.push(.Trash { paths })
             .Rename { from } => {
                 let to = s.line.text.trim().clone()
-                if to.is_empty() || to.contains("/") { s.say("This is no name", true) } else if to != bfiles.files.last(from) {
-                    s.wishes.push(.Rename { to: bfiles.files.join(bfiles.files.parent(from) ?? "/", to), from })
+                if to.is_empty() || to.contains("/") { s.say("This is no name", true) } else if to != tang.files.last(from) {
+                    s.wishes.push(.Rename { to: tang.files.join(tang.files.parent(from) ?? "/", to), from })
                 }
             }
             _ => {}
@@ -1223,11 +1223,11 @@ fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
         s.dialog_down(x, y, clicks)
         return
     }
-    if bfiles.bar.hit(x, y, s.w) is .Some(item) {
+    if tang.bar.hit(x, y, s.w) is .Some(item) {
         match item { .Sound => s.dialog = .Sound, .Agents => s.switch_to(.Agents), .Chess => s.switch_to(.Chess), .Help => s.open_help(), .Moon => {} }
         return
     }
-    if y < bfiles.bar.H { return }
+    if y < tang.bar.H { return }
     for i in 0..s.panes.len() { if inside(s.pane_rect(i), x, y) { s.active = i } }
     let i = s.active
     if s.panes[i].program == .Terminal {

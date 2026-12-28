@@ -1,5 +1,5 @@
 /// Why a line of Stockfish is good or bad, by fixed rules: mate, material, and the tactics of its first moves.
-namespace bfiles.chess_reasons
+namespace tang.chess_reasons
 
 /// The line is counted this far, further only while pieces are taken.
 const QUIET_PLIES: u64 = 6
@@ -20,14 +20,14 @@ pub struct Tactic { pub kind: Kind, pub by_white: bool, pub targets: u64 }
 priv fn bit(square: u8) -> u64 { 1u64 << square.to_u64() }
 
 /// The king is worth more than all, a fork or a pin with it is always worth a word.
-priv fn worth(piece: u8) -> i32 { let k = bfiles.chess_rules.kind(piece); if k == bfiles.chess_rules.KING { 100 } else { bfiles.chess_game.value(k) } }
-priv fn is_of(piece: u8, white: bool) -> bool { piece != bfiles.chess_rules.NOTHING && bfiles.chess_rules.is_black(piece) != white }
+priv fn worth(piece: u8) -> i32 { let k = tang.chess_rules.kind(piece); if k == tang.chess_rules.KING { 100 } else { tang.chess_game.value(k) } }
+priv fn is_of(piece: u8, white: bool) -> bool { piece != tang.chess_rules.NOTHING && tang.chess_rules.is_black(piece) != white }
 
 priv fn many(bits: u64) -> bool { bits & bits.saturating_sub(1) != 0 }
 
 /// The pieces this one attacks which are worth more or are undefended.
-priv fn forked(b: bfiles.chess_rules.Board, square: u8) -> u64 {
-    let white = !bfiles.chess_rules.is_black(b.piece(square))
+priv fn forked(b: tang.chess_rules.Board, square: u8) -> u64 {
+    let white = !tang.chess_rules.is_black(b.piece(square))
     let mine = worth(b.piece(square))
     let out: u64 = 0
     for t in 0..64u8 {
@@ -39,19 +39,19 @@ priv fn forked(b: bfiles.chess_rules.Board, square: u8) -> u64 {
 }
 
 /// Another bishop, rook or queen attacks them only now that the moved piece has left its line.
-priv fn discovered(before: bfiles.chess_rules.Board, b: bfiles.chess_rules.Board, moved: u8) -> u64 {
-    let white = !bfiles.chess_rules.is_black(b.piece(moved))
+priv fn discovered(before: tang.chess_rules.Board, b: tang.chess_rules.Board, moved: u8) -> u64 {
+    let white = !tang.chess_rules.is_black(b.piece(moved))
     let out: u64 = 0
     for t in 0..64u8 {
         let p = b.piece(t)
-        if !is_of(p, !white) || bfiles.chess_rules.kind(p) == bfiles.chess_rules.KING { continue }
+        if !is_of(p, !white) || tang.chess_rules.kind(p) == tang.chess_rules.KING { continue }
         let new = b.attackers(t, white) & ~before.attackers(t, white)
         if new == 0 { continue }
         for s in 0..64u8 {
             // The rook of a castling was not there before.
             if new & bit(s) == 0 || s == moved || before.piece(s) != b.piece(s) { continue }
-            let k = bfiles.chess_rules.kind(b.piece(s))
-            if k != bfiles.chess_rules.BISHOP && k != bfiles.chess_rules.ROOK && k != bfiles.chess_rules.QUEEN { continue }
+            let k = tang.chess_rules.kind(b.piece(s))
+            if k != tang.chess_rules.BISHOP && k != tang.chess_rules.ROOK && k != tang.chess_rules.QUEEN { continue }
             if worth(p) > worth(b.piece(s)) || !b.is_attacked(t, !white) { out |= bit(t) }
         }
     }
@@ -59,23 +59,23 @@ priv fn discovered(before: bfiles.chess_rules.Board, b: bfiles.chess_rules.Board
 }
 
 /// Along each line of a bishop, rook or queen: the first piece and the one behind it.
-priv fn add_rays(mut out: Vec<Tactic>, b: bfiles.chess_rules.Board, square: u8) {
-    let k = bfiles.chess_rules.kind(b.piece(square))
-    let white = !bfiles.chess_rules.is_black(b.piece(square))
-    let (first, end) = match k { bfiles.chess_rules.BISHOP => (0u64, 4u64), bfiles.chess_rules.ROOK => (4u64, 8u64), bfiles.chess_rules.QUEEN => (0u64, 8u64), _ => return }
+priv fn add_rays(mut out: Vec<Tactic>, b: tang.chess_rules.Board, square: u8) {
+    let k = tang.chess_rules.kind(b.piece(square))
+    let white = !tang.chess_rules.is_black(b.piece(square))
+    let (first, end) = match k { tang.chess_rules.BISHOP => (0u64, 4u64), tang.chess_rules.ROOK => (4u64, 8u64), tang.chess_rules.QUEEN => (0u64, 8u64), _ => return }
     for l in first..end {
-        let (df, dr) = bfiles.chess_rules.LINES[l]
+        let (df, dr) = tang.chess_rules.LINES[l]
         let found: Vec<u8> = []
-        let s = bfiles.chess_rules.away(square, df, dr)
-        while s != bfiles.chess_rules.OFF && found.len() < 2 {
-            if b.piece(s) != bfiles.chess_rules.NOTHING { found.push(s) }
-            s = bfiles.chess_rules.away(s, df, dr)
+        let s = tang.chess_rules.away(square, df, dr)
+        while s != tang.chess_rules.OFF && found.len() < 2 {
+            if b.piece(s) != tang.chess_rules.NOTHING { found.push(s) }
+            s = tang.chess_rules.away(s, df, dr)
         }
         if found.len() < 2 { continue }
         let (front, behind) = (b.piece(found[0]), b.piece(found[1]))
         if !is_of(front, !white) || !is_of(behind, !white) { continue }
-        let f = bfiles.chess_rules.kind(front)
-        if worth(behind) > worth(front) { out.push(Tactic { kind: .Pin, by_white: white, targets: bit(found[0]) | bit(found[1]) }) } else if (f == bfiles.chess_rules.KING || f == bfiles.chess_rules.QUEEN) && worth(front) > worth(behind) {
+        let f = tang.chess_rules.kind(front)
+        if worth(behind) > worth(front) { out.push(Tactic { kind: .Pin, by_white: white, targets: bit(found[0]) | bit(found[1]) }) } else if (f == tang.chess_rules.KING || f == tang.chess_rules.QUEEN) && worth(front) > worth(behind) {
             // The king or the queen steps aside, the piece behind is won.
             out.push(Tactic { kind: .Skewer, by_white: white, targets: bit(found[1]) })
         }
@@ -83,7 +83,7 @@ priv fn add_rays(mut out: Vec<Tactic>, b: bfiles.chess_rules.Board, square: u8) 
 }
 
 /// What a move does: a queen can fork and pin at once.
-pub fn tactics_of(before: bfiles.chess_rules.Board, m: bfiles.chess_rules.Move) -> Vec<Tactic> {
+pub fn tactics_of(before: tang.chess_rules.Board, m: tang.chess_rules.Move) -> Vec<Tactic> {
     let b = before.after(m)
     let by_white = before.is_white
     let out: Vec<Tactic> = []
@@ -97,14 +97,14 @@ pub fn tactics_of(before: bfiles.chess_rules.Board, m: bfiles.chess_rules.Move) 
 }
 
 /// After the whole line, None when a move is not legal.
-priv fn after_all(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move]) -> Option<bfiles.chess_rules.Board> {
+priv fn after_all(start: tang.chess_rules.Board, line: [tang.chess_rules.Move]) -> Option<tang.chess_rules.Board> {
     let b = start
     for m in line { b = b.play(m)? }
     .Some(b)
 }
 
 /// The names of the moves, empty when one is not legal.
-pub fn names_of(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move]) -> Vec<str> {
+pub fn names_of(start: tang.chess_rules.Board, line: [tang.chess_rules.Move]) -> Vec<str> {
     let b = start
     let out: Vec<str> = []
     for m in line {
@@ -116,23 +116,23 @@ pub fn names_of(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move]
 }
 
 /// "a back-rank mate", "a smothered mate" or "mate", for a line which ends with it.
-pub fn mate_name(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move]) -> str {
+pub fn mate_name(start: tang.chess_rules.Board, line: [tang.chess_rules.Move]) -> str {
     let .Some(b) = after_all(start, line) else { return "mate" }
     if line.len() == 0 || !b.is_mate() { return "mate" }
     let king = b.king(b.is_white)
     let home: u8 = if b.is_white { 0 } else { 7 }
-    let on_rank = bfiles.chess_rules.rank(king) == home
+    let on_rank = tang.chess_rules.rank(king) == home
     let by_knight = true
     let checkers = b.attackers(king, !b.is_white)
     for s in 0..64u8 {
         if checkers & bit(s) == 0 { continue }
-        if bfiles.chess_rules.rank(s) != home { on_rank = false }
-        if bfiles.chess_rules.kind(b.piece(s)) != bfiles.chess_rules.KNIGHT { by_knight = false }
+        if tang.chess_rules.rank(s) != home { on_rank = false }
+        if tang.chess_rules.kind(b.piece(s)) != tang.chess_rules.KNIGHT { by_knight = false }
     }
     if on_rank { return "a back-rank mate" }
-    for (df, dr) in bfiles.chess_rules.LINES {
-        let s = bfiles.chess_rules.away(king, df, dr)
-        if s != bfiles.chess_rules.OFF && !is_of(b.piece(s), b.is_white) { by_knight = false }
+    for (df, dr) in tang.chess_rules.LINES {
+        let s = tang.chess_rules.away(king, df, dr)
+        if s != tang.chess_rules.OFF && !is_of(b.piece(s), b.is_white) { by_knight = false }
     }
     if by_knight { "a smothered mate" } else { "mate" }
 }
@@ -141,54 +141,54 @@ pub fn mate_name(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move
 @derive(Copy)
 priv struct Capture { white: bool, kind: u8, square: u8, ply: u64 }
 
-priv struct Counted { board: bfiles.chess_rules.Board, captures: Vec<Capture> = [], by_white: u8 = 0, by_black: u8 = 0 }
+priv struct Counted { board: tang.chess_rules.Board, captures: Vec<Capture> = [], by_white: u8 = 0, by_black: u8 = 0 }
 
 /// The counted part of the line, with the kinds of new pieces.
-priv fn counted(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move]) -> Option<Counted> {
+priv fn counted(start: tang.chess_rules.Board, line: [tang.chess_rules.Move]) -> Option<Counted> {
     let c = Counted { board: start }
     for i in 0..line.len() {
         let m = line[i]
         let b = c.board
         let next = b.play(m)?
         let taken = b.piece(m.to)
-        let passes = taken == bfiles.chess_rules.NOTHING && bfiles.chess_rules.kind(b.piece(m.from)) == bfiles.chess_rules.PAWN && bfiles.chess_rules.file(m.from) != bfiles.chess_rules.file(m.to)
-        let takes = taken != bfiles.chess_rules.NOTHING || passes
+        let passes = taken == tang.chess_rules.NOTHING && tang.chess_rules.kind(b.piece(m.from)) == tang.chess_rules.PAWN && tang.chess_rules.file(m.from) != tang.chess_rules.file(m.to)
+        let takes = taken != tang.chess_rules.NOTHING || passes
         if i >= MOST_PLIES || (i >= QUIET_PLIES && !takes) { break }
-        if m.promotion != bfiles.chess_rules.NOTHING { if b.is_white { c.by_white = m.promotion } else { c.by_black = m.promotion } }
+        if m.promotion != tang.chess_rules.NOTHING { if b.is_white { c.by_white = m.promotion } else { c.by_black = m.promotion } }
         // A pawn taken en passant stands beside.
-        let square = if passes { bfiles.chess_rules.at(bfiles.chess_rules.file(m.to), bfiles.chess_rules.rank(m.from)) } else { m.to }
-        if takes { c.captures.push(Capture { white: !b.is_white, kind: if passes { bfiles.chess_rules.PAWN } else { bfiles.chess_rules.kind(taken) }, square, ply: i }) }
+        let square = if passes { tang.chess_rules.at(tang.chess_rules.file(m.to), tang.chess_rules.rank(m.from)) } else { m.to }
+        if takes { c.captures.push(Capture { white: !b.is_white, kind: if passes { tang.chess_rules.PAWN } else { tang.chess_rules.kind(taken) }, square, ply: i }) }
         c.board = next
     }
     .Some(c)
 }
 
-priv fn ends_in_draw(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move]) -> bool {
-    let g = bfiles.chess_game.Game.from(start)
+priv fn ends_in_draw(start: tang.chess_rules.Board, line: [tang.chess_rules.Move]) -> bool {
+    let g = tang.chess_game.Game.from(start)
     for i in 0..std.num.min(line.len(), MOST_PLIES) { if !g.play(line[i]) { return false } }
     if g.end(g.len()) is .Some(e) { e == .Stalemate || e == .Repetition || e == .Material } else { false }
 }
 
 /// How many pieces of a kind `white` has won, less what it has lost.
-priv fn gain(start: bfiles.chess_rules.Board, end: bfiles.chess_rules.Board, white: bool, kind: u8) -> i32 {
-    let (own, other) = if white { (kind, kind + bfiles.chess_rules.BLACK) } else { (kind + bfiles.chess_rules.BLACK, kind) }
+priv fn gain(start: tang.chess_rules.Board, end: tang.chess_rules.Board, white: bool, kind: u8) -> i32 {
+    let (own, other) = if white { (kind, kind + tang.chess_rules.BLACK) } else { (kind + tang.chess_rules.BLACK, kind) }
     (start.count(other).to_i32() - end.count(other).to_i32()) - (start.count(own).to_i32() - end.count(own).to_i32())
 }
 
 /// The most valuable first.
-const KINDS: [u8; 5] = [bfiles.chess_rules.QUEEN, bfiles.chess_rules.ROOK, bfiles.chess_rules.KNIGHT, bfiles.chess_rules.BISHOP, bfiles.chess_rules.PAWN]
+const KINDS: [u8; 5] = [tang.chess_rules.QUEEN, tang.chess_rules.ROOK, tang.chess_rules.KNIGHT, tang.chess_rules.BISHOP, tang.chess_rules.PAWN]
 
-priv fn balance(b: bfiles.chess_rules.Board, white: bool) -> i32 {
+priv fn balance(b: tang.chess_rules.Board, white: bool) -> i32 {
     let sum: i32 = 0
-    for k in KINDS { sum += (b.count(k).to_i32() - b.count(k + bfiles.chess_rules.BLACK).to_i32()) * bfiles.chess_game.value(k) }
+    for k in KINDS { sum += (b.count(k).to_i32() - b.count(k + tang.chess_rules.BLACK).to_i32()) * tang.chess_game.value(k) }
     if white { sum } else { -sum }
 }
 
-priv fn kind_name(kind: u8) -> str { match kind { bfiles.chess_rules.PAWN => "pawn", bfiles.chess_rules.KNIGHT => "knight", bfiles.chess_rules.BISHOP => "bishop", bfiles.chess_rules.ROOK => "rook", _ => "queen" } }
+priv fn kind_name(kind: u8) -> str { match kind { tang.chess_rules.PAWN => "pawn", tang.chess_rules.KNIGHT => "knight", tang.chess_rules.BISHOP => "bishop", tang.chess_rules.ROOK => "rook", _ => "queen" } }
 
 /// Like "wins a knight" or "allows mate in 2", None when nothing happens which can be counted.
 /// `score` belongs to `start`, `white` is the side whose view the text has.
-pub fn reason(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move], score: bfiles.chess_game.Score, white: bool) -> Option<str> {
+pub fn reason(start: tang.chess_rules.Board, line: [tang.chess_rules.Move], score: tang.chess_game.Score, white: bool) -> Option<str> {
     let mine = match score {
         .Mate { n } => {
             let kind = mate_name(start, line)
@@ -199,14 +199,14 @@ pub fn reason(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move], 
     let c = counted(start, line)?
     if mine > -50 && mine < 50 && ends_in_draw(start, line) { return .Some("leads to a draw") }
     let delta: i32 = 0
-    for k in KINDS { delta += gain(start, c.board, white, k) * bfiles.chess_game.value(k) }
+    for k in KINDS { delta += gain(start, c.board, white, k) * tang.chess_game.value(k) }
     // Only what the score agrees with: a sacrifice which comes back later is no loss.
     let needed: i32 = if delta == 1 || delta == -1 { 50 } else { 100 }
     let beyond = mine - balance(start, white) * 100
     if (delta > 0 && beyond < needed) || (delta < 0 && beyond > -needed) { return mate_threat(start, line, white) }
     let (own, other) = if white { (c.by_white, c.by_black) } else { (c.by_black, c.by_white) }
-    if own != bfiles.chess_rules.NOTHING && delta >= bfiles.chess_game.value(own) - 1 { return .Some("promotes to a ${kind_name(own)}") }
-    if other != bfiles.chess_rules.NOTHING && -delta >= bfiles.chess_game.value(other) - 1 { return .Some("allows a ${kind_name(other)}") }
+    if own != tang.chess_rules.NOTHING && delta >= tang.chess_game.value(own) - 1 { return .Some("promotes to a ${kind_name(own)}") }
+    if other != tang.chess_rules.NOTHING && -delta >= tang.chess_game.value(other) - 1 { return .Some("allows a ${kind_name(other)}") }
     if delta > 0 { return .Some("wins ${won(start, c, white, delta)}${tactic_text(start, line, c, white, true)}") }
     if delta < 0 { return .Some("loses ${won(start, c, !white, -delta)}${tactic_text(start, line, c, white, false)}") }
     if mate_threat(start, line, white) is .Some(t) { return .Some(t) }
@@ -215,17 +215,17 @@ pub fn reason(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move], 
 }
 
 /// Like "the knight on d4", "the exchange" or "material (+4)". `winner` has taken it.
-priv fn won(start: bfiles.chess_rules.Board, c: Counted, winner: bool, delta: i32) -> str {
-    let best = bfiles.chess_rules.NOTHING
-    for k in KINDS { if best == bfiles.chess_rules.NOTHING && gain(start, c.board, winner, k) > 0 { best = k } }
-    let minor = gain(start, c.board, winner, bfiles.chess_rules.KNIGHT) + gain(start, c.board, winner, bfiles.chess_rules.BISHOP)
-    if gain(start, c.board, winner, bfiles.chess_rules.ROOK) == 1 && minor == -1 && delta == 2 { return "the exchange" }
+priv fn won(start: tang.chess_rules.Board, c: Counted, winner: bool, delta: i32) -> str {
+    let best = tang.chess_rules.NOTHING
+    for k in KINDS { if best == tang.chess_rules.NOTHING && gain(start, c.board, winner, k) > 0 { best = k } }
+    let minor = gain(start, c.board, winner, tang.chess_rules.KNIGHT) + gain(start, c.board, winner, tang.chess_rules.BISHOP)
+    if gain(start, c.board, winner, tang.chess_rules.ROOK) == 1 && minor == -1 && delta == 2 { return "the exchange" }
     // Two pawns are material.
-    let worth = bfiles.chess_game.value(best)
-    let is_one = best != bfiles.chess_rules.PAWN || gain(start, c.board, winner, best) == 1
-    if best != bfiles.chess_rules.NOTHING && is_one && delta >= worth && delta - worth <= 1 {
-        if lost_at(c, !winner, best) is .Some(square) { return "the ${kind_name(best)} on ${bfiles.chess_rules.name(square)}" }
-        return if best == bfiles.chess_rules.QUEEN { "the queen" } else { "a ${kind_name(best)}" }
+    let worth = tang.chess_game.value(best)
+    let is_one = best != tang.chess_rules.PAWN || gain(start, c.board, winner, best) == 1
+    if best != tang.chess_rules.NOTHING && is_one && delta >= worth && delta - worth <= 1 {
+        if lost_at(c, !winner, best) is .Some(square) { return "the ${kind_name(best)} on ${tang.chess_rules.name(square)}" }
+        return if best == tang.chess_rules.QUEEN { "the queen" } else { "a ${kind_name(best)}" }
     }
     if delta == 1 { "a pawn" } else { "material (+$delta)" }
 }
@@ -237,7 +237,7 @@ priv fn lost_at(c: Counted, victim: bool, kind: u8) -> Option<u8> {
     for lost in c.captures {
         if lost.white != victim || lost.kind != kind { continue }
         let sum: i32 = 0
-        for o in c.captures { if o.square == lost.square { sum += if o.white == victim { bfiles.chess_game.value(o.kind) } else { -bfiles.chess_game.value(o.kind) } } }
+        for o in c.captures { if o.square == lost.square { sum += if o.white == victim { tang.chess_game.value(o.kind) } else { -tang.chess_game.value(o.kind) } } }
         if sum > most {
             best = .Some(lost.square)
             most = sum
@@ -248,7 +248,7 @@ priv fn lost_at(c: Counted, victim: bool, kind: u8) -> Option<u8> {
 
 /// " with a fork" for the side which wins, " to a fork" for the other one. Only when a target is taken after it, else a
 /// check of the first move.
-priv fn tactic_text(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move], c: Counted, white: bool, wins: bool) -> str {
+priv fn tactic_text(start: tang.chess_rules.Board, line: [tang.chess_rules.Move], c: Counted, white: bool, wins: bool) -> str {
     let gainer = if wins { white } else { !white }
     let b = start
     let has_check = false
@@ -265,7 +265,7 @@ priv fn tactic_text(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.M
 }
 
 /// The first move threatens mate in one, which costs the other side a defence even when nothing is taken.
-priv fn mate_threat(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move], white: bool) -> Option<str> {
+priv fn mate_threat(start: tang.chess_rules.Board, line: [tang.chess_rules.Move], white: bool) -> Option<str> {
     if line.len() == 0 { return .None }
     let b = start.play(line[0])?
     if b.in_check() || !b.has_moves() { return .None }
@@ -275,14 +275,14 @@ priv fn mate_threat(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.M
 }
 
 /// The first move puts a pawn before its last rank, and nobody can take it or guard the square in front of it.
-pub fn threatens_to_promote(start: bfiles.chess_rules.Board, line: [bfiles.chess_rules.Move]) -> bool {
+pub fn threatens_to_promote(start: tang.chess_rules.Board, line: [tang.chess_rules.Move]) -> bool {
     if line.len() == 0 { return false }
     let m = line[0]
     let .Some(b) = start.play(m) else { return false }
     let white = start.is_white
-    if bfiles.chess_rules.kind(b.piece(m.to)) != bfiles.chess_rules.PAWN || bfiles.chess_rules.rank(m.to) != (if white { 6u8 } else { 1u8 }) { return false }
-    let last = bfiles.chess_rules.away(m.to, 0, if white { 1 } else { -1 })
-    b.piece(last) == bfiles.chess_rules.NOTHING && !b.is_attacked(m.to, !white) && !b.is_attacked(last, !white)
+    if tang.chess_rules.kind(b.piece(m.to)) != tang.chess_rules.PAWN || tang.chess_rules.rank(m.to) != (if white { 6u8 } else { 1u8 }) { return false }
+    let last = tang.chess_rules.away(m.to, 0, if white { 1 } else { -1 })
+    b.piece(last) == tang.chess_rules.NOTHING && !b.is_attacked(m.to, !white) && !b.is_attacked(last, !white)
 }
 
 /// The texts below a move of the analysis.
@@ -299,10 +299,10 @@ pub struct Comment {
 }
 
 /// For the move to position `ply`, with the evaluations of the positions before and after it.
-pub fn comment_of(g: bfiles.chess_game.Game, ply: u64, before: bfiles.chess_game.Eval, after: bfiles.chess_game.Eval) -> Comment {
+pub fn comment_of(g: tang.chess_game.Game, ply: u64, before: tang.chess_game.Eval, after: tang.chess_game.Eval) -> Comment {
     let m = g.moves[ply - 1]
     let (old, new) = (g.boards[ply - 1], g.boards[ply])
-    let none: Vec<bfiles.chess_rules.Move> = []
+    let none: Vec<tang.chess_rules.Move> = []
     let better = if before.line.len() > 0 && before.line[0] != m { before.line } else { none }
     let next = after.line
     let c = Comment { better_line: names_of(old, better), next_line: names_of(new, next) }

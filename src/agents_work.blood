@@ -1,5 +1,5 @@
 /// What the agents app does on its two threads: one asks tmux, the other one git. Nothing here changes a repository but `Revert`.
-namespace bfiles.agents_work
+namespace tang.agents_work
 
 /// The processes and the changed directories, `native/agents.h`. Safe on every thread.
 pub shareable extern service Native {
@@ -67,7 +67,7 @@ pub struct Look {
     /// Empty when it is not in a repository.
     pub root: str = ""
     pub branch: str = ""
-    pub files: Vec<bfiles.agents_diff.File> = []
+    pub files: Vec<tang.agents_diff.File> = []
     pub commits: Vec<Past> = []
     pub committed: Vec<Changed> = []
     /// Commits which are not on the server, -1 without one.
@@ -75,7 +75,7 @@ pub struct Look {
     pub ms: u64 = 0
 }
 
-pub struct Page { pub lines: Vec<str> = [], pub inks: Vec<Vec<bfiles.agents_diff.Ink>> = [], pub error: str = "" }
+pub struct Page { pub lines: Vec<str> = [], pub inks: Vec<Vec<tang.agents_diff.Ink>> = [], pub error: str = "" }
 
 pub enum Done {
     Seen { all: Vec<Seen>, error: str }
@@ -169,19 +169,19 @@ priv fn look(program: str, dir: str) -> Look needs { std.sys.Process, std.sys.Fs
     let sum: u64 = 0
     for c in numbers { sum += c.added + c.removed }
     if sum > LINES_MAX {
-        for c in numbers { out.files.push(bfiles.agents_diff.File { path: c.path.clone(), added: c.added, removed: c.removed, rows: [bfiles.agents_diff.note("too large to show")] }) }
+        for c in numbers { out.files.push(tang.agents_diff.File { path: c.path.clone(), added: c.added, removed: c.removed, rows: [tang.agents_diff.note("too large to show")] }) }
     } else if !numbers.is_empty() {
-        if git(program, root, ["diff", from.clone(), "--no-color", "--no-ext-diff", "--full-index", "-M", "--src-prefix=a/", "--dst-prefix=b/"]) is .Ok(x) { out.files = bfiles.agents_diff.parse(x) }
+        if git(program, root, ["diff", from.clone(), "--no-color", "--no-ext-diff", "--full-index", "-M", "--src-prefix=a/", "--dst-prefix=b/"]) is .Ok(x) { out.files = tang.agents_diff.parse(x) }
     }
     for name in untracked(program, root) {
         let path = "$root/$name"
         if name.ends_with("/") { continue }
         let st = std.sys.Fs.stat(path) catch { _ => continue }
-        if st.len.to_i64() > UNTRACKED_MAX { out.files.push(bfiles.agents_diff.untracked(name, .None)); continue }
-        let data = std.sys.Fs.read(path) catch { _ => { out.files.push(bfiles.agents_diff.File { path: name.clone(), status: .New, rows: [bfiles.agents_diff.note("could not be read")] }); continue } }
-        out.files.push(bfiles.agents_diff.untracked(name, .Some(data.view_of())))
+        if st.len.to_i64() > UNTRACKED_MAX { out.files.push(tang.agents_diff.untracked(name, .None)); continue }
+        let data = std.sys.Fs.read(path) catch { _ => { out.files.push(tang.agents_diff.File { path: name.clone(), status: .New, rows: [tang.agents_diff.note("could not be read")] }); continue } }
+        out.files.push(tang.agents_diff.untracked(name, .Some(data.view_of())))
     }
-    out.files.sort_by({ (a: bfiles.agents_diff.File, b: bfiles.agents_diff.File) -> std.Ordering => a.path.cmp(b.path) })
+    out.files.sort_by({ (a: tang.agents_diff.File, b: tang.agents_diff.File) -> std.Ordering => a.path.cmp(b.path) })
     if out.files.is_empty() && from == "HEAD" {
         if git(program, root, ["log", "-4", "--no-show-signature", "--format=%x1e%H%x00%h%x00%s%x00%cr"]) is .Ok(x) { out.commits = past_of(x) }
         out.ahead = std.text.parse_i64(line_of(git(program, root, ["rev-list", "--count", "@{upstream}..HEAD"]))) catch { _ => -1 }
@@ -311,11 +311,11 @@ priv fn read(path: str) -> Page needs { std.sys.Fs } {
     let data = std.sys.Fs.read(path) catch { _ => return Page { error: "could not be read" } }
     for i in 0..std.num.min(data.len(), 8_000) { if data[i] == 0 { return Page { error: "binary" } } }
     let out = Page {}
-    let lexer = bfiles.agents_diff.lexer_of(path)
+    let lexer = tang.agents_diff.lexer_of(path)
     let text = std.text.from_utf8_lossy(data)
     for line in text.split("\n") {
-        let l = bfiles.agents_diff.clean(line)
-        out.inks.push(bfiles.agents_diff.lex(mut lexer, l))
+        let l = tang.agents_diff.clean(line)
+        out.inks.push(tang.agents_diff.lex(mut lexer, l))
         out.lines.push(l)
     }
     if out.lines.len() > 1 && out.lines[out.lines.len() - 1].is_empty() { let _ = out.lines.try_pop(); let _ = out.inks.try_pop() }
@@ -324,7 +324,7 @@ priv fn read(path: str) -> Page needs { std.sys.Fs } {
 
 /// git checks the lines around it, so a file which has changed since then stays as it is.
 priv fn revert(program: str, dir: str, patch: str, home: str) -> str needs { std.sys.Process, std.sys.Fs } {
-    let file = "${bfiles.store.dir(home)}/agents.patch"
+    let file = "${tang.store.dir(home)}/agents.patch"
     if (try std.sys.Fs.write(file, std.bytes.of_str(patch))) is .Err(_) { return "The patch can not be written" }
     let out = git(program, dir, ["apply", "-R", "--whitespace=nowarn", file.clone()])
     let _ = try std.sys.Fs.remove(file)

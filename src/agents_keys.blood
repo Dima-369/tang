@@ -1,5 +1,5 @@
 /// The keys and the mouse of the agents app.
-namespace bfiles.agents
+namespace tang.agents
 
 /// The keys of the jump hints, the threads come first.
 pub const HINTS: str = "dhtnsfgcrbmwv"
@@ -29,7 +29,7 @@ pub fn State.leader(mut s: State, keys: str) -> bool {
         "t i" => s.pick_changed()
         "t g" => { let dir = s.dir(); if !dir.is_empty() { s.open_pick("Find a file of ${name_of(dir)}", .File); s.ask_work(.Files { dir }) } }
         "t q" => s.close_tab()
-        "l" => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(bfiles.frame.say("Copied ${s.short(p)}")) }
+        "l" => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.say("Copied ${s.short(p)}")) }
         "m" => if s.path() is .Some(p) { s.asks.push(.Show { path: p }) }
         "w u" => s.ask_revert()
         "d" => s.to_edge(false)
@@ -49,7 +49,7 @@ fn State.to_edge(mut s: State, end: bool) {
 }
 
 /// `area` is below the title of the pane.
-pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<bfiles.frame.Ask> {
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
     s.area = area
     match ev.kind {
         .Blur => s.has_keys = false
@@ -78,7 +78,7 @@ fn State.text(mut s: State, ev: ui.InputEvent, text: str) {
         return
     }
     if s.typed_term() is .Some(id) {
-        if s.term_at(id) is .Some(i) { if bfiles.term_input(ev) is .Some(input) { s.give(i, input) } }
+        if s.term_at(id) is .Some(i) { if tang.term_input(ev) is .Some(input) { s.give(i, input) } }
         return
     }
     for ch in letters(text) { if s.focus == .Tabs { s.tab_key(ch) } else { s.side_key(ch) } }
@@ -151,7 +151,7 @@ fn State.term_key(mut s: State, id: str, ev: ui.InputEvent, key: ui.KeyIn, ch: s
         }
         return
     }
-    if bfiles.term_input(ev) is .Some(input) { s.give(at, input) }
+    if tang.term_input(ev) is .Some(input) { s.give(at, input) }
 }
 
 fn State.go_terminal(mut s: State) {
@@ -183,7 +183,7 @@ fn State.side_key(mut s: State, ch: str) {
         "a" => { s.open_pick("Add a project, a directory of zoxide or a typed path", .Project); s.ask_work(.Dirs) }
         "g" => s.go(.Tabs)
         "r" => if s.thread_at(s.pick) is .Some(i) {
-            s.line = bfiles.app.Line.of(s.threads[i].name)
+            s.line = tang.app.Line.of(s.threads[i].name)
             let id = s.pick.clone()
             s.dialog = .Rename { id }
         }
@@ -248,7 +248,7 @@ fn State.recent_thread(mut s: State) {
         s.select(id)
         return
     }
-    s.asks.push(bfiles.frame.say("No other thread"))
+    s.asks.push(tang.frame.say("No other thread"))
 }
 
 fn State.unfold_of(mut s: State, id: str) {
@@ -317,7 +317,7 @@ fn State.close_tab(mut s: State) {
     let .Some(d) = s.desk() else { return }
     let t = s.desks[d].tab
     if t == 0 {
-        if s.focus == .Tabs && s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else { s.asks.push(bfiles.frame.say("The uncommitted changes stay, only the other tabs close")) }
+        if s.focus == .Tabs && s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else { s.asks.push(tang.frame.say("The uncommitted changes stay, only the other tabs close")) }
         return
     }
     let id = s.tab_term()
@@ -361,7 +361,7 @@ fn State.path(s: State) -> Option<str> {
             let .Some(l) = k.look else { return .Some(k.dir.clone()) }
             let at = k.tabs[0].at
             if at >= k.spots.len() { return .Some(k.dir.clone()) }
-            .Some(bfiles.files.join(l.root, l.files[k.spots[at].file].path))
+            .Some(tang.files.join(l.root, l.files[k.spots[at].file].path))
         }
     }
 }
@@ -393,7 +393,7 @@ fn State.jump_change(mut s: State, down: bool) {
         for x in starts { if x < at { best = .Some(x) } }
         if best is .Some(x) { s.move_to(x); return }
     }
-    s.asks.push(bfiles.frame.say(if down { "No next change" } else { "No previous change" }))
+    s.asks.push(tang.frame.say(if down { "No next change" } else { "No previous change" }))
 }
 
 /// Where groups of changed lines begin in the open tab.
@@ -416,7 +416,7 @@ pub fn Desk.starts(d: Desk) -> Vec<u64> {
     }
     out
 }
-priv fn is_change(f: bfiles.agents_diff.File, row: i64) -> bool { let k = f.rows[row.to_u64()].kind; k == .Added || k == .Removed }
+priv fn is_change(f: tang.agents_diff.File, row: i64) -> bool { let k = f.rows[row.to_u64()].kind; k == .Added || k == .Removed }
 
 /// The changed lines of the open file, from 0. The second is false where lines were only removed.
 pub fn Desk.marks(d: Desk) -> Vec<(u64, bool)> {
@@ -424,7 +424,7 @@ pub fn Desk.marks(d: Desk) -> Vec<(u64, bool)> {
     let .Some(l) = d.look else { return out }
     let .File { path } = d.tabs[d.tab].kind else { return out }
     for f in l.files {
-        if bfiles.files.join(l.root, f.path) != path { continue }
+        if tang.files.join(l.root, f.path) != path { continue }
         let next: u32 = 1
         for r in f.rows {
             if r.new > 0 { next = r.new + 1 }
@@ -456,7 +456,7 @@ fn State.tab_key(mut s: State, ch: str) {
         "z" => s.toggle_fold()
         "y" => { let at = s.desks[d].tabs[k].at; s.desks[d].tabs[k].from = if s.desks[d].tabs[k].from is .Some(_) { Option<u64>.None } else { .Some(at) } }
         "j" => s.copy_lines()
-        "b" => { s.line = bfiles.app.Line.of(s.query); s.dialog = .Find }
+        "b" => { s.line = tang.app.Line.of(s.query); s.dialog = .Find }
         "+" => s.new_terminal_tab()
         _ => {}
     }
@@ -499,7 +499,7 @@ fn State.enter_line(mut s: State) {
     if at >= s.desks[d].spots.len() { return }
     let p = s.desks[d].spots[at]
     let f = l.files[p.file]
-    if f.status == .Deleted { s.asks.push(bfiles.frame.say("The file is deleted")); return }
+    if f.status == .Deleted { s.asks.push(tang.frame.say("The file is deleted")); return }
     let line: u64 = 0
     if p.row >= 0 {
         // A removed line has no place in the file, so it is the next one.
@@ -543,7 +543,7 @@ fn State.copy_lines(mut s: State) {
     let (a, b) = (std.num.min(from, t.at), std.num.max(from, t.at))
     let lines: Vec<str> = [k.text(i) for i in a..b + 1]
     s.asks.push(.Copy { text: std.text.join(lines, "\n") })
-    s.asks.push(bfiles.frame.say(if a == b { "Copied the line" } else { "Copied ${b - a + 1} lines" }))
+    s.asks.push(tang.frame.say(if a == b { "Copied the line" } else { "Copied ${b - a + 1} lines" }))
     s.desks[d].tabs[s.desks[d].tab].from = .None
 }
 
@@ -557,15 +557,15 @@ fn State.ask_revert(mut s: State) {
     } else if k.tabs[k.tab].kind is .File { path } {
         let line = k.tabs[k.tab].at.to_u32() + 1
         for f in 0..l.files.len() {
-            if bfiles.files.join(l.root, l.files[f].path) != path { continue }
+            if tang.files.join(l.root, l.files[f].path) != path { continue }
             for r in 0..l.files[f].rows.len() { if l.files[f].rows[r].new == line { hit = .Some((f, r)) } }
         }
     }
-    let .Some((f, r)) = hit else { s.asks.push(bfiles.frame.say("There is no change at the cursor")); return }
-    let .Some(patch) = bfiles.agents_diff.patch_of(l.files[f], r) else { s.asks.push(bfiles.frame.fail("Only changed lines of a file which git knows can be taken back")); return }
+    let .Some((f, r)) = hit else { s.asks.push(tang.frame.say("There is no change at the cursor")); return }
+    let .Some(patch) = tang.agents_diff.patch_of(l.files[f], r) else { s.asks.push(tang.frame.fail("Only changed lines of a file which git knows can be taken back")); return }
     let name = l.files[f].path.clone()
     let dir = l.root.clone()
-    s.dialog = .Confirm { title: "Take back this change in ${bfiles.files.last(name)}?", text: "The lines around the cursor are like in the last commit again", button: "Take back", act: .Revert { dir, patch } }
+    s.dialog = .Confirm { title: "Take back this change in ${tang.files.last(name)}?", text: "The lines around the cursor are like in the last commit again", button: "Take back", act: .Revert { dir, patch } }
 }
 
 // The mouse.
@@ -691,7 +691,7 @@ fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, precise: bool) {
 
 fn State.open_pick(mut s: State, title: str, use: Use) {
     s.dialog = .Pick { title: title.clone(), use }
-    s.line = bfiles.app.Line {}
+    s.line = tang.app.Line {}
     s.items = []
     s.found = []
     s.item = 0
@@ -703,9 +703,9 @@ pub fn State.offer(mut s: State, move items: Vec<Item>) {
 }
 
 fn State.filter(mut s: State) {
-    let words = bfiles.search.terms(s.line.text)
+    let words = tang.search.terms(s.line.text)
     let all: Vec<(u64, u64)> = []
-    for i in 0..s.items.len() { if bfiles.search.cost([s.items[i].text.clone(), s.items[i].detail.clone()], words) is .Some(c) { all.push((c, i)) } }
+    for i in 0..s.items.len() { if tang.search.cost([s.items[i].text.clone(), s.items[i].detail.clone()], words) is .Some(c) { all.push((c, i)) } }
     // Those which match the same stay in their order.
     if !words.is_empty() { all.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }) }
     all.truncate(FOUND_MAX)
@@ -714,7 +714,7 @@ fn State.filter(mut s: State) {
 }
 
 fn State.pick_thread(mut s: State) {
-    if s.threads.is_empty() && s.projects.is_empty() { s.asks.push(bfiles.frame.say("No thread")); return }
+    if s.threads.is_empty() && s.projects.is_empty() { s.asks.push(tang.frame.say("No thread")); return }
     s.open_pick("Jump to a thread or project", .Jump)
     let items: Vec<Item> = []
     let own: Option<Item> = .None
@@ -731,8 +731,8 @@ fn State.pick_thread(mut s: State) {
 fn State.pick_changed(mut s: State) {
     let .Some(d) = s.desk() else { return }
     let .Some(l) = s.desks[d].look else { return }
-    if l.files.is_empty() { s.asks.push(bfiles.frame.say("No uncommitted changes")); return }
-    let items: Vec<Item> = [Item { text: bfiles.files.last(f.path), detail: "+${f.added} −${f.removed}   ${bfiles.files.parent(f.path) ?? ""}", value: f.path.clone() } for f in l.files]
+    if l.files.is_empty() { s.asks.push(tang.frame.say("No uncommitted changes")); return }
+    let items: Vec<Item> = [Item { text: tang.files.last(f.path), detail: "+${f.added} −${f.removed}   ${tang.files.parent(f.path) ?? ""}", value: f.path.clone() } for f in l.files]
     s.open_pick("Jump to a file of the uncommitted changes", .Changed)
     s.offer(move items)
 }
@@ -743,14 +743,14 @@ fn State.pick_text(mut s: State) {
     let items: Vec<Item> = []
     if s.desks[d].look is .Some(l) {
         for f in l.files {
-            items.push(Item { text: f.path.clone(), detail: "changed", value: bfiles.files.join(l.root, f.path) })
-            for r in f.rows { if r.new > 0 && !r.text.trim().is_empty() { items.push(Item { text: r.text.trim().clone(), detail: "${bfiles.files.last(f.path)}:${r.new}", value: bfiles.files.join(l.root, f.path), line: r.new.to_u64() }) } }
+            items.push(Item { text: f.path.clone(), detail: "changed", value: tang.files.join(l.root, f.path) })
+            for r in f.rows { if r.new > 0 && !r.text.trim().is_empty() { items.push(Item { text: r.text.trim().clone(), detail: "${tang.files.last(f.path)}:${r.new}", value: tang.files.join(l.root, f.path), line: r.new.to_u64() }) } }
         }
     }
     for t in s.desks[d].tabs {
         let .File { path } = t.kind else { continue }
-        items.push(Item { text: bfiles.files.last(path), detail: "tab", value: path.clone() })
-        if t.page is .Some(p) { for i in 0..p.lines.len() { if !p.lines[i].trim().is_empty() { items.push(Item { text: p.lines[i].trim().clone(), detail: "${bfiles.files.last(path)}:${i + 1}", value: path.clone(), line: i + 1 }) } } }
+        items.push(Item { text: tang.files.last(path), detail: "tab", value: path.clone() })
+        if t.page is .Some(p) { for i in 0..p.lines.len() { if !p.lines[i].trim().is_empty() { items.push(Item { text: p.lines[i].trim().clone(), detail: "${tang.files.last(path)}:${i + 1}", value: path.clone(), line: i + 1 }) } } }
     }
     s.open_pick("Search the open tabs and their texts", .Search)
     s.offer(move items)
@@ -823,7 +823,7 @@ fn State.picked(mut s: State, use: Use) {
             s.to_changes()
             s.desks[d].go_to(it.value, -1)
         }
-        .File => if s.desk() is .Some(d) { let path = bfiles.files.join(s.desks[d].dir, it.value); s.open_file(path, 0) }
+        .File => if s.desk() is .Some(d) { let path = tang.files.join(s.desks[d].dir, it.value); s.open_file(path, 0) }
         .Project => s.add_typed(it.value)
         .Search => { s.query = s.line.text.clone(); s.open_file(it.value, it.line) }
     }
@@ -852,7 +852,7 @@ fn State.find(mut s: State) {
         let i = (at + k) % n
         if std.text.lower(s.desks[d].text(i)).contains(q) { s.move_to(i); return }
     }
-    s.asks.push(bfiles.frame.say("Nothing found"))
+    s.asks.push(tang.frame.say("Nothing found"))
 }
 
 /// For the help dialog.

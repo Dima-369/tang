@@ -3,7 +3,7 @@
 ///
 /// The state is here and pure. `src/agents_serve.blood` does what is in `wishes` and reads the terminals,
 /// `src/agents_keys.blood` has the keys, `src/agents_paint.blood` draws.
-namespace bfiles.agents
+namespace tang.agents
 
 pub const ROW: f32 = 22.0
 pub const BAR: f32 = 38.0
@@ -18,7 +18,7 @@ const COMPACT: f32 = 1000.0
 pub enum Focus { Sidebar, Terminal, Tabs }
 
 pub enum Wish {
-    Work { job: bfiles.agents_work.Job }
+    Work { job: tang.agents_work.Job }
     Paste { term: str }
     /// The clipboard into the field of the dialog.
     PasteLine
@@ -58,7 +58,7 @@ pub struct Tab {
     /// Hidden characters at the left.
     pub left: u64 = 0
     pub from: Option<u64> = .None
-    pub page: Option<bfiles.agents_work.Page> = .None
+    pub page: Option<tang.agents_work.Page> = .None
     pub asks: bool = false
     /// The line it was opened at.
     pub line: u64 = 0
@@ -73,7 +73,7 @@ pub struct Desk {
     pub dir: str
     pub tabs: Vec<Tab> = [Tab { kind: .Changes }]
     pub tab: u64 = 0
-    pub look: Option<bfiles.agents_work.Look> = .None
+    pub look: Option<tang.agents_work.Look> = .None
     pub spots: Vec<Spot> = []
     /// What the user has folded or unfolded, by the path.
     pub folds: std.Map<str, bool> = std.Map.new<str, bool>()
@@ -103,9 +103,9 @@ pub struct Cell { pub project: u64, pub thread: Option<u64>, pub at: ui.Rect }
 
 pub struct State {
     pub home: str
-    pub projects: Vec<bfiles.agents_threads.Project> = []
+    pub projects: Vec<tang.agents_threads.Project> = []
     pub closed: Vec<str> = []
-    pub threads: Vec<bfiles.agents_threads.Thread> = []
+    pub threads: Vec<tang.agents_threads.Thread> = []
     pub desks: Vec<Desk> = []
     pub terms: Vec<Term> = []
     /// The id of a thread or the directory of a project.
@@ -116,13 +116,13 @@ pub struct State {
     pub hints: bool = false
     pub side_scroll: f32 = 0.0
     pub dialog: Dialog = .Nothing
-    pub line: bfiles.app.Line = bfiles.app.Line {}
+    pub line: tang.app.Line = tang.app.Line {}
     pub items: Vec<Item> = []
     pub found: Vec<u64> = []
     pub item: u64 = 0
     pub query: str = ""
     pub wishes: Vec<Wish> = []
-    pub asks: Vec<bfiles.frame.Ask> = []
+    pub asks: Vec<tang.frame.Ask> = []
     pub metrics: Option<ui.terminal.CellMetrics> = .None
     pub cell_w: f32 = 8.4
     pub now: u64 = 0
@@ -154,7 +154,7 @@ pub fn State.new(home: str) -> State { State { home: home.clone() } }
 
 // Projects and threads.
 
-pub fn name_of(dir: str) -> str { bfiles.files.last(dir) }
+pub fn name_of(dir: str) -> str { tang.files.last(dir) }
 
 pub fn State.thread_at(s: State, id: str) -> Option<u64> {
     for i in 0..s.threads.len() { if s.threads[i].id == id { return .Some(i) } }
@@ -267,9 +267,9 @@ fn State.step(mut s: State, by: i64) {
 
 fn State.new_thread(mut s: State) {
     let dir = s.dir()
-    if dir.is_empty() { s.asks.push(bfiles.frame.say("Add a project first")); return }
+    if dir.is_empty() { s.asks.push(tang.frame.say("Add a project first")); return }
     let id = "agent-${s.fresh()}"
-    s.threads.push(bfiles.agents_threads.Thread { id: id.clone(), dir: dir.clone(), is_new: true, zoom: .Terminal })
+    s.threads.push(tang.agents_threads.Thread { id: id.clone(), dir: dir.clone(), is_new: true, zoom: .Terminal })
     if s.project_at(dir) is .Some(p) { s.projects[p].folded = false }
     s.is_dirty = true
     s.select(id)
@@ -291,7 +291,7 @@ fn State.fresh(mut s: State) -> str {
 
 fn State.close_threads(mut s: State, ids: Vec<str>) {
     let at = s.rows().index_of(s.pick) catch { _ => 0 }
-    let left: Vec<bfiles.agents_threads.Thread> = []
+    let left: Vec<tang.agents_threads.Thread> = []
     for t in std.mem.replace(mut s.threads, []) { if !ids.contains(t.id) { left.push(t.clone()) } }
     s.threads = left
     s.drop_terms(ids)
@@ -323,7 +323,7 @@ fn State.close_project(mut s: State, dir: str) {
 pub fn State.add_project(mut s: State, dir: str) {
     let path = dir.clone()
     while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
-    if s.project_at(path) is .None { s.projects.push(bfiles.agents_threads.Project { dir: path.clone() }) }
+    if s.project_at(path) is .None { s.projects.push(tang.agents_threads.Project { dir: path.clone() }) }
     s.closed = [c.clone() for c in s.closed if c != path]
     s.is_dirty = true
     s.wishes.push(.Watch)
@@ -331,17 +331,17 @@ pub fn State.add_project(mut s: State, dir: str) {
 
 /// What is saved, and the projects of the settings which nobody has closed.
 pub fn State.load(mut s: State, lines: Vec<str>, wanted: Vec<str>) {
-    let saved = bfiles.agents_threads.of_lines(lines)
+    let saved = tang.agents_threads.of_lines(lines)
     s.is_loaded = true
     s.closed = saved.closed.clone()
     s.threads = saved.threads.clone()
     s.projects = saved.projects.clone()
     s.want(wanted)
     // A thread without its project would run on unseen.
-    for t in saved.threads { if s.project_at(t.dir) is .None { s.projects.push(bfiles.agents_threads.Project { dir: t.dir.clone() }) } }
+    for t in saved.threads { if s.project_at(t.dir) is .None { s.projects.push(tang.agents_threads.Project { dir: t.dir.clone() }) } }
     for k in saved.tabs {
         let d = s.need_desk(k.dir)
-        if k.kind == "file" { s.desks[d].tabs.push(Tab { kind: .File { path: k.value.clone() } }) } else if bfiles.agents_threads.is_id(k.value) { s.desks[d].tabs.push(Tab { kind: .Term { id: k.value.clone() } }) }
+        if k.kind == "file" { s.desks[d].tabs.push(Tab { kind: .File { path: k.value.clone() } }) } else if tang.agents_threads.is_id(k.value) { s.desks[d].tabs.push(Tab { kind: .Term { id: k.value.clone() } }) }
     }
     s.select(saved.pick)
     s.keep_pick(0)
@@ -355,17 +355,17 @@ pub fn State.want(mut s: State, wanted: Vec<str>) {
 }
 
 pub fn State.saved(s: State) -> Vec<str> {
-    let tabs: Vec<bfiles.agents_threads.Kept> = []
+    let tabs: Vec<tang.agents_threads.Kept> = []
     for d in s.desks {
         for t in d.tabs {
             match t.kind {
                 .Changes => {}
-                .File { path } => tabs.push(bfiles.agents_threads.Kept { dir: d.dir.clone(), kind: "file", value: path.clone() })
-                .Term { id } => tabs.push(bfiles.agents_threads.Kept { dir: d.dir.clone(), kind: "term", value: id.clone() })
+                .File { path } => tabs.push(tang.agents_threads.Kept { dir: d.dir.clone(), kind: "file", value: path.clone() })
+                .Term { id } => tabs.push(tang.agents_threads.Kept { dir: d.dir.clone(), kind: "term", value: id.clone() })
             }
         }
     }
-    bfiles.agents_threads.to_lines(bfiles.agents_threads.Saved { projects: s.projects.clone(), closed: s.closed.clone(), threads: s.threads.clone(), tabs, pick: s.pick.clone() })
+    tang.agents_threads.to_lines(tang.agents_threads.Saved { projects: s.projects.clone(), closed: s.closed.clone(), threads: s.threads.clone(), tabs, pick: s.pick.clone() })
 }
 
 // The places.
@@ -474,7 +474,7 @@ fn State.act(mut s: State, i: u64, move actions: Vec<ui.terminal.PaneAction>) {
             .RequestPaste => { let id = s.terms[i].id.clone(); s.wishes.push(.Paste { term: id }) }
             .OpenLink(target) => match target {
                 .Url(url) => s.asks.push(.Open { path: url.clone() })
-                .File { path, .. } => { let dir = s.dir(); s.asks.push(.Show { path: if path.starts_with("/") { path.clone() } else { bfiles.files.join(dir, path) } }) }
+                .File { path, .. } => { let dir = s.dir(); s.asks.push(.Show { path: if path.starts_with("/") { path.clone() } else { tang.files.join(dir, path) } }) }
             }
             _ => {}
         }
@@ -495,14 +495,14 @@ pub fn State.give(mut s: State, i: u64, input: ui.terminal.PaneInput) {
     s.act(i, move actions)
 }
 
-fn State.ask_work(mut s: State, job: bfiles.agents_work.Job) {
+fn State.ask_work(mut s: State, job: tang.agents_work.Job) {
     s.open_jobs += 1
     s.wishes.push(.Work { job: job.clone() })
 }
 
 // The changes.
 
-pub fn Desk.is_folded(d: Desk, f: bfiles.agents_diff.File) -> bool {
+pub fn Desk.is_folded(d: Desk, f: tang.agents_diff.File) -> bool {
     if d.folds.get_cloned_str(f.path) is .Some(x) { return x }
     if f.is_large() { return true }
     let .Some(l) = d.look else { return false }
@@ -543,7 +543,7 @@ fn Desk.go_to(mut d: Desk, path: str, row: i64) {
     d.tabs[0].follows = true
 }
 
-fn Desk.take(mut d: Desk, look: bfiles.agents_work.Look) {
+fn Desk.take(mut d: Desk, look: tang.agents_work.Look) {
     let (path, row) = d.place()
     d.look = .Some(look.clone())
     d.lay_out()
@@ -568,7 +568,7 @@ pub fn State.tab_title(s: State, dir: str, t: Tab) -> str {
             let .Some(l) = s.desks[i].look else { return "Uncommitted Changes" }
             if l.root.is_empty() { "No Git Repository" } else if l.files.is_empty() { "No Uncommitted Changes" } else if l.files.len() == 1 { "Uncommitted Changes (1 file)" } else { "Uncommitted Changes (${l.files.len()} files)" }
         }
-        .File { path } => bfiles.files.last(path)
+        .File { path } => tang.files.last(path)
         .Term { id } => {
             let n: u64 = 0
             if s.desk_at(dir) is .Some(i) { for x in s.desks[i].tabs { if x.kind is .Term { id: other } { n += 1; if other == id { break } } } }
@@ -580,7 +580,7 @@ pub fn State.tab_title(s: State, dir: str, t: Tab) -> str {
 // What the threads have found.
 
 /// True when it is to be drawn.
-pub fn State.take(mut s: State, done: bfiles.agents_work.Done) -> bool {
+pub fn State.take(mut s: State, done: tang.agents_work.Done) -> bool {
     s.open_jobs = s.open_jobs.saturating_sub(1)
     match done {
         .Seen { all, error } => return s.take_seen(all, error)
@@ -617,7 +617,7 @@ pub fn State.take(mut s: State, done: bfiles.agents_work.Done) -> bool {
         }
         .Files { dir, paths } => if s.dialog is .Pick { use, .. } && use == .File && s.dir() == dir { s.offer([Item { text: p.clone(), value: p.clone() } for p in paths]) }
         .Dirs { paths } => if s.dialog is .Pick { use, .. } && use == .Project { s.offer([Item { text: s.short(p), value: p.clone() } for p in paths if s.project_at(p) is .None]) }
-        .Add { dir, is_dir } => if is_dir { s.add_and_select(dir) } else { s.asks.push(bfiles.frame.fail("No directory: ${s.short(dir)}")) }
+        .Add { dir, is_dir } => if is_dir { s.add_and_select(dir) } else { s.asks.push(tang.frame.fail("No directory: ${s.short(dir)}")) }
         .Read { path, page } => for d in 0..s.desks.len() {
             for t in 0..s.desks[d].tabs.len() {
                 if !(s.desks[d].tabs[t].kind is .File { path: own } && own == path) { continue }
@@ -631,7 +631,7 @@ pub fn State.take(mut s: State, done: bfiles.agents_work.Done) -> bool {
             }
         }
         .Reverted { dir, error } => {
-            s.asks.push(if error.is_empty() { bfiles.frame.say("The change is taken back") } else { bfiles.frame.fail(error) })
+            s.asks.push(if error.is_empty() { tang.frame.say("The change is taken back") } else { tang.frame.fail(error) })
             s.look_again(dir)
         }
     }
@@ -643,11 +643,11 @@ pub fn State.short(s: State, path: str) -> str { if path.starts_with("${s.home}/
 /// True while the user can see this thread.
 pub fn State.is_seen(s: State, id: str) -> bool { s.pick == id && s.now.saturating_sub(s.shown_at) < 3 * SECOND && s.places().term.w > 0.0 }
 
-fn State.take_seen(mut s: State, all: Vec<bfiles.agents_work.Seen>, error: str) -> bool {
+fn State.take_seen(mut s: State, all: Vec<tang.agents_work.Seen>, error: str) -> bool {
     s.polls = false
     s.polled = s.now
     if !error.is_empty() {
-        if !s.has_polled { s.asks.push(bfiles.frame.fail(error)) }
+        if !s.has_polled { s.asks.push(tang.frame.fail(error)) }
         s.has_polled = true
         return true
     }
@@ -854,4 +854,4 @@ pub fn State.rest(s: State) -> u64 {
 }
 
 /// Paints have to come before all children. `id` is unique for the pane.
-pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) { draw_all(mut v, look, s, area, has_keys, id) }
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) { draw_all(mut v, look, s, area, has_keys, id) }

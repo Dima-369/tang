@@ -1,9 +1,9 @@
-namespace bfiles.agents_tests
+namespace tang.agents_tests
 
 const DIFF: str = "diff --git a/src/a.kt b/src/a.kt\nindex 1..2 100644\n--- a/src/a.kt\n+++ b/src/a.kt\n@@ -1,3 +1,3 @@ fun x\n val a = 1\n-val b = \"old\"\n+val b = \"new\"\n val c = 3\n@@ -10,2 +10,1 @@\n--- a comment of SQL\n end\ndiff --git a/one.txt b/two.txt\nsimilarity index 100%\nrename from one.txt\nrename to two.txt\ndiff --git a/gone b/gone\ndeleted file mode 100644\n--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n\\ No newline at end of file\ndiff --git a/b.png b/b.png\nBinary files a/b.png and b/b.png differ\n"
 
 test "a diff has its files, numbers and changed words" {
-    let all = bfiles.agents_diff.parse(DIFF)
+    let all = tang.agents_diff.parse(DIFF)
     assert all.len() == 4
     assert all[0].path == "src/a.kt"
     assert (all[0].added, all[0].removed) == (1u64, 2u64)
@@ -21,87 +21,87 @@ test "a diff has its files, numbers and changed words" {
 }
 
 test "a hunk becomes a patch again, also with tabs" {
-    let all = bfiles.agents_diff.parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -3,2 +3,3 @@\n \tx\n+\ty\n z\n")
+    let all = tang.agents_diff.parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -3,2 +3,3 @@\n \tx\n+\ty\n z\n")
     assert all[0].rows[0].text == "    x"
-    let patch = bfiles.agents_diff.patch_of(all[0], 1) ?? ""
+    let patch = tang.agents_diff.patch_of(all[0], 1) ?? ""
     assert patch == "--- a/a\n+++ b/a\n@@ -3,2 +3,3 @@\n \tx\n+\ty\n z\n"
-    assert bfiles.agents_diff.patch_of(bfiles.agents_diff.parse(DIFF)[2], 0) is .None
+    assert tang.agents_diff.patch_of(tang.agents_diff.parse(DIFF)[2], 0) is .None
 }
 
 test "an untracked file is new, binary or too large" {
     let data = std.bytes.of_str("a\nb\n")
-    let f = bfiles.agents_diff.untracked("x", .Some(data.view_of()))
+    let f = tang.agents_diff.untracked("x", .Some(data.view_of()))
     assert f.added == 2
     let bin: Vec<u8> = [1u8, 0u8]
-    assert bfiles.agents_diff.untracked("x", .Some(bin.view_of())).rows[0].text == "binary"
-    assert bfiles.agents_diff.untracked("x", .None).rows[0].text == "too large to show"
+    assert tang.agents_diff.untracked("x", .Some(bin.view_of())).rows[0].text == "binary"
+    assert tang.agents_diff.untracked("x", .None).rows[0].text == "too large to show"
 }
 
 test "words in other letters are cut between letters" {
-    let .Some(d) = bfiles.agents_diff.differs("name = \"ä\"", "name = \"ö\"") else { assert false; return }
+    let .Some(d) = tang.agents_diff.differs("name = \"ä\"", "name = \"ö\"") else { assert false; return }
     assert d.0 == 8
     assert d.1 == 10
-    assert bfiles.agents_diff.differs("abc", "xyz") is .None
+    assert tang.agents_diff.differs("abc", "xyz") is .None
 }
 
 test "the sign of a title is split off" {
-    let .Some(p) = bfiles.agents_threads.split_glyph("✳ Fix it") else { assert false; return }
+    let .Some(p) = tang.agents_threads.split_glyph("✳ Fix it") else { assert false; return }
     assert p.0 == "✳"
     assert p.1 == "Fix it"
-    let .Some(q) = bfiles.agents_threads.split_glyph("⏳3 Waits") else { assert false; return }
+    let .Some(q) = tang.agents_threads.split_glyph("⏳3 Waits") else { assert false; return }
     assert q.0 == "⏳3"
-    assert bfiles.agents_threads.split_glyph("vim x") is .None
-    assert bfiles.agents_threads.split_glyph("über uns") is .None
-    let .Some(r) = bfiles.agents_threads.split_glyph("✳ ") else { assert false; return }
+    assert tang.agents_threads.split_glyph("vim x") is .None
+    assert tang.agents_threads.split_glyph("über uns") is .None
+    let .Some(r) = tang.agents_threads.split_glyph("✳ ") else { assert false; return }
     assert r.1.is_empty()
-    assert bfiles.agents_threads.split_glyph("✳x") is .None
+    assert tang.agents_threads.split_glyph("✳x") is .None
 }
 
-priv fn seen(id: str, title: str, command: str = "zsh", is_claude: bool = false, is_busy: bool = false) -> bfiles.agents_work.Seen {
-    bfiles.agents_work.Seen { id: id.clone(), title: title.clone(), command: command.clone(), is_claude, is_busy, session: if is_claude { "abc-1" } else { "" } }
+priv fn seen(id: str, title: str, command: str = "zsh", is_claude: bool = false, is_busy: bool = false) -> tang.agents_work.Seen {
+    tang.agents_work.Seen { id: id.clone(), title: title.clone(), command: command.clone(), is_claude, is_busy, session: if is_claude { "abc-1" } else { "" } }
 }
 
 test "marks come from the state of Claude, then from the title" {
-    assert bfiles.agents_threads.mark_of("⠐", seen("a", "", "node", true, false)) == .Waits
-    assert bfiles.agents_threads.mark_of("✳", seen("a", "", "node", true, true)) == .Works
-    assert bfiles.agents_threads.mark_of("✶", seen("a", "", "node")) == .Works
-    assert bfiles.agents_threads.mark_of("", seen("a", "")) == .Shell
-    assert bfiles.agents_threads.mark_of("", seen("a", "", "vim")) == .Runs
+    assert tang.agents_threads.mark_of("⠐", seen("a", "", "node", true, false)) == .Waits
+    assert tang.agents_threads.mark_of("✳", seen("a", "", "node", true, true)) == .Works
+    assert tang.agents_threads.mark_of("✶", seen("a", "", "node")) == .Works
+    assert tang.agents_threads.mark_of("", seen("a", "")) == .Shell
+    assert tang.agents_threads.mark_of("", seen("a", "", "vim")) == .Runs
 }
 
 test "a line of tmux is read, the name of the Mac is no title" {
-    let .Some(s) = bfiles.agents_work.seen_of("agent-1|42|zsh|mac.local|✳ a|b") else { assert false; return }
+    let .Some(s) = tang.agents_work.seen_of("agent-1|42|zsh|mac.local|✳ a|b") else { assert false; return }
     assert (s.id, s.pid) == ("agent-1", 42u32)
     assert s.title == "✳ a|b"
-    let .Some(t) = bfiles.agents_work.seen_of("agent-1|42|zsh|mac.local|mac.local") else { assert false; return }
+    let .Some(t) = tang.agents_work.seen_of("agent-1|42|zsh|mac.local|mac.local") else { assert false; return }
     assert t.title.is_empty()
-    assert bfiles.agents_work.seen_of("") is .None
+    assert tang.agents_work.seen_of("") is .None
 }
 
 test "what is saved is read again, and only own names go to tmux" {
     let s = start()
     s.threads[0].name = "tab\there"
     s.projects[1].folded = true
-    let again = bfiles.agents_threads.of_lines(s.saved())
+    let again = tang.agents_threads.of_lines(s.saved())
     assert again.threads.len() == 3
     assert again.threads[0].name == "tab here"
     assert again.projects[1].folded
-    assert !bfiles.agents_threads.is_id("agent-1; rm")
-    assert !bfiles.agents_threads.is_id("other")
+    assert !tang.agents_threads.is_id("agent-1; rm")
+    assert !tang.agents_threads.is_id("other")
 }
 
 test "a conversation is only resumed with a harmless name" {
-    let t = bfiles.agents_threads.Thread { id: "agent-1", dir: "/a", session: "ab-12" }
-    assert bfiles.agents_threads.paused("/bin/zsh", "claude", t)[9] == "claude --resume ab-12; exec '/bin/zsh' -l"
+    let t = tang.agents_threads.Thread { id: "agent-1", dir: "/a", session: "ab-12" }
+    assert tang.agents_threads.paused("/bin/zsh", "claude", t)[9] == "claude --resume ab-12; exec '/bin/zsh' -l"
     t.session = "x; rm -rf"
-    assert bfiles.agents_threads.paused("/bin/zsh", "claude", t)[9] == "claude; exec '/bin/zsh' -l"
+    assert tang.agents_threads.paused("/bin/zsh", "claude", t)[9] == "claude; exec '/bin/zsh' -l"
 }
 
 priv fn area() -> ui.Rect { ui.Rect.new(0.0, 32.0, 1400.0, 800.0) }
 
 /// Project /a with two threads, /b with one, /c without.
-priv fn start() -> bfiles.agents.State {
-    let s = bfiles.agents.State.new("/home")
+priv fn start() -> tang.agents.State {
+    let s = tang.agents.State.new("/home")
     s.load(["project\t/a\t0", "project\t/b\t0", "thread\tagent-1\t/a\t1\t\t\tone\t", "thread\tagent-2\t/a\t3\t\t\ttwo\t", "thread\tagent-3\t/b\t2\t\t\tthree\t", "pick\tagent-1"], ["/a", "/c"])
     s.area = area()
     s.now = 10_000_000_000
@@ -109,12 +109,12 @@ priv fn start() -> bfiles.agents.State {
     s.wishes.clear()
     s
 }
-priv fn send(mut s: bfiles.agents.State, kind: ui.InputKind, mods: ui.Mods = ui.Mods {}) -> Vec<bfiles.frame.Ask> {
+priv fn send(mut s: tang.agents.State, kind: ui.InputKind, mods: ui.Mods = ui.Mods {}) -> Vec<tang.frame.Ask> {
     s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods, time_ns: 0 }, area())
 }
-priv fn text(mut s: bfiles.agents.State, t: str) { let _ = send(mut s, .Text { text: t.clone() }) }
-priv fn key(mut s: bfiles.agents.State, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { let _ = send(mut s, .Key { key: k, repeat: false }, mods) }
-priv fn kills(s: bfiles.agents.State) -> Vec<str> {
+priv fn text(mut s: tang.agents.State, t: str) { let _ = send(mut s, .Text { text: t.clone() }) }
+priv fn key(mut s: tang.agents.State, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { let _ = send(mut s, .Key { key: k, repeat: false }, mods) }
+priv fn kills(s: tang.agents.State) -> Vec<str> {
     let out: Vec<str> = []
     for w in s.wishes { if w is .Work { job } { if job is .Kill { names } { for n in names { out.push(n.clone()) } } } }
     out
@@ -207,13 +207,13 @@ test "a thread which has finished out of sight is unread" {
     assert !s.threads[1].unread
 }
 
-priv fn with_diff() -> bfiles.agents.State {
+priv fn with_diff() -> tang.agents.State {
     let s = start()
-    let _ = s.take(.Looked { dir: "/a", look: bfiles.agents_work.Look { root: "/a", branch: "main", files: bfiles.agents_diff.parse(DIFF) } })
+    let _ = s.take(.Looked { dir: "/a", look: tang.agents_work.Look { root: "/a", branch: "main", files: tang.agents_diff.parse(DIFF) } })
     text(mut s, "g")
     s
 }
-priv fn at(s: bfiles.agents.State) -> str { let .Some(d) = s.desk() else { return "" }; s.desks[d].text(s.desks[d].tabs[s.desks[d].tab].at) }
+priv fn at(s: tang.agents.State) -> str { let .Some(d) = s.desk() else { return "" }; s.desks[d].text(s.desks[d].tabs[s.desks[d].tab].at) }
 
 test "changes: jumps, folding and the file of a line" {
     let s = with_diff()
@@ -239,7 +239,7 @@ test "the cursor stays in its file when the changes are read again" {
     let s = with_diff()
     assert s.leader("b")
     assert at(s) == "binary"
-    let _ = s.take(.Looked { dir: "/a", look: bfiles.agents_work.Look { root: "/a", files: [bfiles.agents_diff.untracked("a", .None), bfiles.agents_diff.parse(DIFF)[3].clone()] } })
+    let _ = s.take(.Looked { dir: "/a", look: tang.agents_work.Look { root: "/a", files: [tang.agents_diff.untracked("a", .None), tang.agents_diff.parse(DIFF)[3].clone()] } })
     assert at(s) == "binary"
 }
 

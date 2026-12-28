@@ -1,7 +1,7 @@
 /// A text with the keys of the vim text input of Kotlin Explorer, which are not those of vim. Pure: what it wants from
-/// outside is in `wants`. `bfiles.editor.host.care` measures the font, colors the text and does the clipboard, so another
+/// outside is in `wants`. `tang.editor.host.care` measures the font, colors the text and does the clipboard, so another
 /// app can also have one.
-namespace bfiles.editor.vim
+namespace tang.editor.vim
 
 pub const SIZE: f32 = 16.0
 pub const ROW: f32 = 20.0
@@ -37,7 +37,7 @@ pub enum Want {
     Disk
 }
 
-pub struct Faces { pub text: bfiles.editor.face.Face, pub mono: bfiles.editor.face.Face }
+pub struct Faces { pub text: tang.editor.face.Face, pub mono: tang.editor.face.Face }
 
 priv struct Change { at: u64, removed: Vec<u8>, added: u64 }
 priv struct Step { cursor: u64, rev: u64, changes: Vec<Change> }
@@ -54,8 +54,8 @@ pub struct Splice { pub from: u64, pub to: u64, pub text: Vec<u8> }
 /// The search of `b`, and the one of Cmd R which also replaces.
 pub struct Search {
     pub is_open: bool = false
-    pub query: bfiles.app.Line = bfiles.app.Line {}
-    pub with: bfiles.app.Line = bfiles.app.Line {}
+    pub query: tang.app.Line = tang.app.Line {}
+    pub with: tang.app.Line = tang.app.Line {}
     pub replaces: bool = false
     pub in_with: bool = false
     pub is_exact: bool = false
@@ -74,7 +74,7 @@ pub struct Search {
 }
 
 pub struct Vim {
-    pub text: bfiles.editor.buffer.Buffer
+    pub text: tang.editor.buffer.Buffer
     pub cursor: u64 = 0
     pub mode: Mode = .Normal
     /// The other end of the selection.
@@ -111,7 +111,7 @@ pub struct Vim {
     is_free: bool = false
     /// Where the text is drawn, without the numbers.
     pub area: ui.Rect = ui.Rect.new(0.0, 0.0, 600.0, 400.0)
-    /// For the colors, see `bfiles.editor.host`. Without a language there are none.
+    /// For the colors, see `tang.editor.host`. Without a language there are none.
     pub language: str = ""
     pub syntax: u64 = 0
     /// These are not yet with the thread.
@@ -129,11 +129,11 @@ pub struct Vim {
 /// The panel above the text.
 pub fn Search.height(s: Search) -> f32 { if !s.is_open { 0.0 } else if s.replaces { 82.0 } else { 34.0 } }
 
-pub fn Vim.of(move text: bfiles.editor.buffer.Buffer) -> Vim { Vim { text, was_normal: true } }
+pub fn Vim.of(move text: tang.editor.buffer.Buffer) -> Vim { Vim { text, was_normal: true } }
 
 /// A field to write in, it begins with typing.
 pub fn Vim.typing(text: str) -> Vim {
-    let v = Vim { text: bfiles.editor.buffer.Buffer.from_bytes(text[0..text.len()]), mode: .Insert }
+    let v = Vim { text: tang.editor.buffer.Buffer.from_bytes(text[0..text.len()]), mode: .Insert }
     v.cursor = v.text.len()
     v
 }
@@ -141,7 +141,7 @@ pub fn Vim.typing(text: str) -> Vim {
 pub fn Vim.is_visual(v: Vim) -> bool { v.mode == .Visual || v.mode == .VisualLine }
 /// A key means a letter now, so none may act on the window.
 pub fn Vim.is_busy(v: Vim) -> bool { v.mode != .Normal || !(v.leader is .Off) || !(v.jump is .Off) || v.search.is_open }
-pub fn Vim.face(v: Vim, f: Faces) -> view bfiles.editor.face.Face { if v.is_mono { f.mono } else { f.text } }
+pub fn Vim.face(v: Vim, f: Faces) -> view tang.editor.face.Face { if v.is_mono { f.mono } else { f.text } }
 
 pub fn Vim.is_dragging(v: Vim) -> bool { v.is_dragging }
 
@@ -272,7 +272,7 @@ pub fn Vim.selection(v: Vim) -> Option<(u64, u64)> {
     let z = std.num.max(v.cursor, v.anchor)
     if v.mode == .VisualLine { return .Some((v.text.line_begin(a), std.num.min(v.text.line_end(z) + 1, v.text.len()))) }
     if a >= v.text.len() { return .None }
-    .Some((a, bfiles.editor.words.right_of(v.text, z)))
+    .Some((a, tang.editor.words.right_of(v.text, z)))
 }
 
 pub fn Vim.selected_text(v: Vim) -> str { if v.selection() is .Some((a, z)) { v.text.text(a, z) } else { "" } }
@@ -281,19 +281,19 @@ priv fn Vim.w(v: Vim) -> f32 { std.f32.max(v.area.w, 40.0) }
 
 priv fn Vim.move_rows(mut v: Vim, faces: Faces, down: bool, count: u64) {
     let face = v.face(faces)
-    let n = bfiles.editor.rows.near(v.text, face, v.w(), v.cursor, if down { 0 } else { count }, if down { count } else { 0 })
+    let n = tang.editor.rows.near(v.text, face, v.w(), v.cursor, if down { 0 } else { count }, if down { count } else { 0 })
     let row = n.rows[n.at]
-    let goal = v.goal ?? bfiles.editor.rows.x_of(v.text, face, row, v.cursor)
+    let goal = v.goal ?? tang.editor.rows.x_of(v.text, face, row, v.cursor)
     let to = if down { std.num.min(n.at + count, n.rows.len() - 1) } else { n.at.saturating_sub(count) }
-    if to != n.at { v.cursor = bfiles.editor.rows.place_at(v.text, face, n.rows[to], goal) }
+    if to != n.at { v.cursor = tang.editor.rows.place_at(v.text, face, n.rows[to], goal) }
     v.goal = .Some(goal)
 }
 
 /// Whole lines, also when they are wrapped.
 priv fn Vim.move_lines(mut v: Vim, faces: Faces, down: bool, count: u64) {
     let face = v.face(faces)
-    let row = bfiles.editor.rows.near(v.text, face, v.w(), v.cursor, 0, 0).rows[0]
-    let goal = v.goal ?? bfiles.editor.rows.x_of(v.text, face, row, v.cursor)
+    let row = tang.editor.rows.near(v.text, face, v.w(), v.cursor, 0, 0).rows[0]
+    let goal = v.goal ?? tang.editor.rows.x_of(v.text, face, row, v.cursor)
     let at = v.text.line_begin(v.cursor)
     for _ in 0..count {
         if down {
@@ -302,7 +302,7 @@ priv fn Vim.move_lines(mut v: Vim, faces: Faces, down: bool, count: u64) {
         } else if at > 0 { at = v.text.line_begin(at - 1) }
     }
     if at != v.text.line_begin(v.cursor) {
-        v.cursor = bfiles.editor.rows.place_at(v.text, face, bfiles.editor.rows.near(v.text, face, v.w(), at, 0, 0).rows[0], goal)
+        v.cursor = tang.editor.rows.place_at(v.text, face, tang.editor.rows.near(v.text, face, v.w(), at, 0, 0).rows[0], goal)
     }
     v.goal = .Some(goal)
 }
@@ -312,7 +312,7 @@ priv fn Vim.follow(mut v: Vim, faces: Faces) {
     let face = v.face(faces)
     let h = v.area.h
     let half = (h / ROW).to_u64() / 2 + 2
-    let n = bfiles.editor.rows.near(v.text, face, v.w(), v.cursor, half * 2, half * 2)
+    let n = tang.editor.rows.near(v.text, face, v.w(), v.cursor, half * 2, half * 2)
     let above = n.at.to_f32() * ROW
     let below = (n.rows.len() - n.at).to_f32() * ROW
     // How far the row of the cursor is from the top.
@@ -329,7 +329,7 @@ priv fn Vim.follow(mut v: Vim, faces: Faces) {
     } else {
         let far = half * 4
         let is_down = to > v.top
-        let way = bfiles.editor.rows.near(v.text, face, v.w(), v.top, if is_down { 0 } else { far }, if is_down { far } else { 0 })
+        let way = tang.editor.rows.near(v.text, face, v.w(), v.top, if is_down { 0 } else { far }, if is_down { far } else { 0 })
         let rows: Option<f32> = .None
         for r in 0..way.rows.len() { if way.rows[r].from == to { rows = .Some(r.to_f32() - way.at.to_f32()) } }
         let most = 2.0 * h
@@ -352,7 +352,7 @@ pub fn Vim.rewrap(mut v: Vim, faces: Faces) {
 pub fn Vim.scroll(mut v: Vim, faces: Faces, dy: f32) {
     let face = v.face(faces)
     let count = ((v.area.h + dy.abs()) / ROW).to_u64() + 2
-    let n = bfiles.editor.rows.near(v.text, face, v.w(), v.top, count, count * 2)
+    let n = tang.editor.rows.near(v.text, face, v.w(), v.top, count, count * 2)
     let whole = (n.rows.len() - n.at).to_f32() * ROW
     let to = n.at.to_f32() * ROW + v.hidden + dy
     // The last row stays at the bottom.
@@ -365,12 +365,12 @@ pub fn Vim.scroll(mut v: Vim, faces: Faces, dy: f32) {
 }
 
 /// The rows on the screen with the y of the first one.
-pub fn Vim.seen(v: Vim, faces: Faces) -> (Vec<bfiles.editor.rows.Row>, f32) {
+pub fn Vim.seen(v: Vim, faces: Faces) -> (Vec<tang.editor.rows.Row>, f32) {
     let face = v.face(faces)
     let y = v.slide - v.hidden
     let above = if y > 0.0 { (y / ROW).to_u64() + 1 } else { 0 }
     let below = (std.f32.max(v.area.h - y, 0.0) / ROW).to_u64() + 1
-    let n = bfiles.editor.rows.near(v.text, face, v.w(), v.top, above, below)
+    let n = tang.editor.rows.near(v.text, face, v.w(), v.top, above, below)
     let first = y - n.at.to_f32() * ROW
     let skip: u64 = 0
     while skip + 1 < n.rows.len() && first + ROW <= 0.0 {
@@ -384,7 +384,7 @@ pub fn Vim.seen(v: Vim, faces: Faces) -> (Vec<bfiles.editor.rows.Row>, f32) {
 priv fn Vim.place_of(v: Vim, faces: Faces, x: f32, y: f32) -> u64 {
     let (rows, first) = v.seen(faces)
     let i = std.num.min((std.f32.max(y - v.area.y - first, 0.0) / ROW).to_u64(), rows.len() - 1)
-    bfiles.editor.rows.place_at(v.text, v.face(faces), rows[i], x - v.area.x)
+    tang.editor.rows.place_at(v.text, v.face(faces), rows[i], x - v.area.x)
 }
 
 /// Its place is new when the pane or the numbers became wider.
@@ -406,7 +406,7 @@ pub fn Vim.gutter(v: Vim, faces: Faces) -> f32 {
         digits += 1
         n /= 10
     }
-    digits.to_f32() * faces.mono.width(bfiles.editor.face.Glyph { code: '0', len: 1 }, 0.0) + PAD
+    digits.to_f32() * faces.mono.width(tang.editor.face.Glyph { code: '0', len: 1 }, 0.0) + PAD
 }
 
 /// True when it has to be drawn again.
@@ -451,8 +451,8 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
             v.go(at)
             v.anchor = at
             v.is_dragging = true
-            if clicks == 2 && bfiles.editor.words.word_from(v.text, at) is .Some((a, z)) {
-                let (from, last) = (a, bfiles.editor.words.left_of(v.text, z))
+            if clicks == 2 && tang.editor.words.word_from(v.text, at) is .Some((a, z)) {
+                let (from, last) = (a, tang.editor.words.left_of(v.text, z))
                 if at >= from { v.select(from, last) }
             } else if clicks > 2 { v.mode = .VisualLine }
             // The text must not run away below the mouse.
@@ -590,8 +590,8 @@ priv fn Vim.insert_key(mut v: Vim, faces: Faces, key: ui.KeyIn) {
         .Tab => v.type_in("\t")
         .Backspace => v.delete_left()
         .Delete => v.delete_right()
-        .Left => v.go(bfiles.editor.words.left_of(v.text, v.cursor))
-        .Right => v.go(bfiles.editor.words.right_of(v.text, v.cursor))
+        .Left => v.go(tang.editor.words.left_of(v.text, v.cursor))
+        .Right => v.go(tang.editor.words.right_of(v.text, v.cursor))
         .Up => v.move_rows(faces, false, 1)
         .Down => v.move_rows(faces, true, 1)
         _ => {}
@@ -637,8 +637,8 @@ priv fn Vim.command(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
 
 priv fn Vim.normal(mut v: Vim, faces: Faces, ch: str) {
     match ch {
-        "D" => { let r = bfiles.editor.rows.near(v.text, v.face(faces), v.w(), v.cursor, 0, 0).rows[0]; v.go(r.from); return }
-        "S" => { let r = bfiles.editor.rows.near(v.text, v.face(faces), v.w(), v.cursor, 0, 0).rows[0]; v.go(bfiles.editor.rows.last_place(v.text, r)); return }
+        "D" => { let r = tang.editor.rows.near(v.text, v.face(faces), v.w(), v.cursor, 0, 0).rows[0]; v.go(r.from); return }
+        "S" => { let r = tang.editor.rows.near(v.text, v.face(faces), v.w(), v.cursor, 0, 0).rows[0]; v.go(tang.editor.rows.last_place(v.text, r)); return }
         "F" => { v.go_back(true); return }
         "O" => { v.open_line(true); return }
         "I" => { v.shrink(); return }
@@ -657,12 +657,12 @@ priv fn Vim.normal(mut v: Vim, faces: Faces, ch: str) {
         "t" => if is_line { v.move_lines(faces, true, 1) } else { v.move_rows(faces, true, 1) }
         "v" => if is_line { v.move_lines(faces, false, MANY_LINES) } else { v.move_rows(faces, false, MANY_LINES) }
         "m" => if is_line { v.move_lines(faces, true, MANY_LINES) } else { v.move_rows(faces, true, MANY_LINES) }
-        "h" => v.go(bfiles.editor.words.left_of(v.text, v.cursor))
-        "n" => v.go(bfiles.editor.words.right_of(v.text, v.cursor))
-        "g" => v.go(bfiles.editor.words.word_left(v.text, v.cursor, false))
-        "r" => v.go(bfiles.editor.words.word_right(v.text, v.cursor, false))
-        "7" => v.go(bfiles.editor.words.word_left(v.text, v.cursor, true))
-        "9" => v.go(bfiles.editor.words.word_right(v.text, v.cursor, true))
+        "h" => v.go(tang.editor.words.left_of(v.text, v.cursor))
+        "n" => v.go(tang.editor.words.right_of(v.text, v.cursor))
+        "g" => v.go(tang.editor.words.word_left(v.text, v.cursor, false))
+        "r" => v.go(tang.editor.words.word_right(v.text, v.cursor, false))
+        "7" => v.go(tang.editor.words.word_left(v.text, v.cursor, true))
+        "9" => v.go(tang.editor.words.word_right(v.text, v.cursor, true))
         "b" => v.search = Search { is_open: true, cursor: v.cursor }
         "j" => if v.selection() is .Some((a, z)) {
             v.wants.push(.Copy { text: v.text.text(a, z), is_quiet: false })
@@ -709,7 +709,7 @@ priv fn Vim.leader_key(mut v: Vim, first: str, key: str) {
         "q" => { v.delete_all(); v.end_selection() }
         "v" => { v.mode = .VisualLine; v.anchor = v.cursor }
         "x" => { v.mode = .Visual; v.anchor = 0; v.go(v.text.len()) }
-        "t u" => if bfiles.editor.words.link_at(v.text, v.cursor) is .Some((a, z)) { v.wants.push(.Link { url: v.text.text(a, z) }) } else { v.say("No link at the cursor", true) }
+        "t u" => if tang.editor.words.link_at(v.text, v.cursor) is .Some((a, z)) { v.wants.push(.Link { url: v.text.text(a, z) }) } else { v.say("No link at the cursor", true) }
         "w h" => v.duplicate()
         "w j" => v.join_line()
         _ => v.wants.push(.Leader { first: first.clone(), key: k })
@@ -726,7 +726,7 @@ priv fn Vim.delete_all(mut v: Vim) {
 
 priv fn Vim.delete_left(mut v: Vim) {
     if v.cursor == 0 || (v.is_one_line && v.text.byte(v.cursor - 1) == '\n') { return }
-    let from = bfiles.editor.words.left_of(v.text, v.cursor)
+    let from = tang.editor.words.left_of(v.text, v.cursor)
     v.begin()
     v.change(from, v.cursor, [])
     v.go(from)
@@ -735,13 +735,13 @@ priv fn Vim.delete_left(mut v: Vim) {
 priv fn Vim.delete_right(mut v: Vim) {
     if v.cursor >= v.text.len() || (v.is_one_line && v.text.byte(v.cursor) == '\n') { return }
     v.begin()
-    v.change(v.cursor, bfiles.editor.words.right_of(v.text, v.cursor), [])
+    v.change(v.cursor, tang.editor.words.right_of(v.text, v.cursor), [])
     v.goal = .None
 }
 
 priv fn Vim.delete_word(mut v: Vim) {
     let to = v.text.len()
-    if bfiles.editor.words.word_from(v.text, v.cursor) is .Some((_, end)) { to = end }
+    if tang.editor.words.word_from(v.text, v.cursor) is .Some((_, end)) { to = end }
     v.begin()
     v.change(v.cursor, to, [])
     v.goal = .None
@@ -870,7 +870,7 @@ priv fn swapped(text: str) -> str {
 
 priv fn Vim.swap_case(mut v: Vim) {
     let is_visual = v.is_visual()
-    let (a, z) = v.selection() ?? (v.cursor, bfiles.editor.words.right_of(v.text, v.cursor))
+    let (a, z) = v.selection() ?? (v.cursor, tang.editor.words.right_of(v.text, v.cursor))
     if a == z { return }
     let t = swapped(v.text.text(a, z))
     v.begin()
@@ -888,10 +888,10 @@ priv fn Vim.select(mut v: Vim, from: u64, last: u64) {
 /// The next larger part, `node` is the one of the code.
 pub fn Vim.expand(mut v: Vim, faces: Faces, node: Option<(u64, u64)>) {
     let now = v.selection()
-    let next = bfiles.editor.words.expand(v.text, v.cursor, now, node)
+    let next = tang.editor.words.expand(v.text, v.cursor, now, node)
     let .Some((from, to)) = next else { return }
     if v.grown.is_empty() { v.grown.push((v.cursor, v.cursor)) } else if now is .Some(old) { v.grown.push(old) }
-    let (a, z) = (from, bfiles.editor.words.left_of(v.text, to))
+    let (a, z) = (from, tang.editor.words.left_of(v.text, to))
     v.select(a, z)
     v.follow(faces)
 }
@@ -901,7 +901,7 @@ priv fn Vim.shrink(mut v: Vim) {
     if !v.is_visual() { return }
     let last = try v.grown.pop()
     let .Ok((a, z)) = last else { v.to_normal(); return }
-    if a == z { v.to_normal(); v.go(a) } else { v.select(a, bfiles.editor.words.left_of(v.text, z)) }
+    if a == z { v.to_normal(); v.go(a) } else { v.select(a, tang.editor.words.left_of(v.text, z)) }
 }
 
 // The hints of `l`.
@@ -923,7 +923,7 @@ priv fn Vim.find_targets(mut v: Vim, faces: Faces, ch: str) {
         let last: f32 = -1.0e6
         let k: u64 = 0
         while k < d.len() {
-            let g = bfiles.editor.face.glyph_at(d, k)
+            let g = tang.editor.face.glyph_at(d, k)
             let is_it = std.text.lower(std.text.from_utf8_lossy(d.view_of()[k..k + g.len])) == wanted
             if is_it && x - last >= HINT_GAP {
                 all.push(Target { at: r.from + k, x, y: first + i.to_f32() * ROW })

@@ -51,7 +51,7 @@ int32_t fx_file_save(const uint8_t *path, size_t path_len, const uint8_t *data, 
     if (is_there && access(to, W_OK) != 0) return errno;
     const char *slash = strrchr(to, '/');
     if (!slash) return EINVAL;
-    int n = snprintf(next, sizeof next, "%.*s/.bfiles.XXXXXX", (int)(slash - to), to);
+    int n = snprintf(next, sizeof next, "%.*s/.tang.XXXXXX", (int)(slash - to), to);
     if (n < 0 || (size_t)n >= sizeof next) return ENAMETOOLONG;
     int fd = mkstemp(next);
     if (fd < 0) return errno;

@@ -1,10 +1,10 @@
-/// `~/.config/bfiles/settings.toml`: what belongs to one person, with passwords and API keys. Never in this repository.
+/// `~/.config/tang/settings.toml`: what belongs to one person, with passwords and API keys. Never in this repository.
 ///
 /// Each version which could be read is kept in `backups` beside it. A value like "keychain:NAME" is read from the keychain.
-namespace bfiles.settings
+namespace tang.settings
 
-pub const TEMPLATE: str = r#"# Settings of bfiles, with passwords and API keys: keep it out of public repositories.
-# It is read again as soon as it is saved, and every version is kept in ~/.config/bfiles/backups.
+pub const TEMPLATE: str = r#"# Settings of tang, with passwords and API keys: keep it out of public repositories.
+# It is read again as soon as it is saved, and every version is kept in ~/.config/tang/backups.
 #
 # Instead of a password you can write "keychain:NAME", after storing it once with:
 #   security add-generic-password -s NAME -a "$USER" -w
@@ -29,7 +29,7 @@ smtp = ""            # like "smtp.gmail.com", only to send. It has to speak TLS 
 # pill = ""          # a short text at each mail of this folder
 
 [agents]
-projects = []        # directories, like ["~/Developer/bfiles"]
+projects = []        # directories, like ["~/Developer/tang"]
 command = "claude"   # started in a new thread
 
 [chess]
@@ -68,7 +68,7 @@ pub struct Settings {
     pub longitude: f64 = -3.7038
 }
 
-pub fn path(home: str) -> str { "${bfiles.store.dir(home)}/settings.toml" }
+pub fn path(home: str) -> str { "${tang.store.dir(home)}/settings.toml" }
 
 /// Reads the tables and remembers the first thing which is wrong. It never says a value, that could be a password.
 struct Reader { doc: toml.Value, table: str = "", known: Vec<str> = [], wrong_key: str = "", wrong: str = "", wrong_table: str = "" }
@@ -237,13 +237,13 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
 }
 
 /// The value itself, or what the keychain has under its name. Never log the result.
-pub fn secret(value: str) -> str needs { bfiles.mac.Mac } {
+pub fn secret(value: str) -> str needs { tang.mac.Mac } {
     if !value.starts_with("keychain:") { return value.clone() }
     let name = value[9..value.len()].clone()
     let out: Vec<u8> = Vec.filled(4096, 0u8)
     let n = {
         let room: [u8] = out.slice_mut(0, out.len())
-        bfiles.mac.Mac.secret(name[0..name.len()], mut room)
+        tang.mac.Mac.secret(name[0..name.len()], mut room)
     }
     std.text.from_utf8_lossy(out.view_of()[0..n])
 }
@@ -252,10 +252,10 @@ pub fn secret(value: str) -> str needs { bfiles.mac.Mac } {
 pub struct Source { changed: i64 = -1, pub error: str = "" }
 
 /// None when nothing has changed or the file is wrong, `error` then says why. Makes the file when there is none.
-pub fn Source.look(mut s: Source, home: str) -> Option<Settings> needs { std.sys.Fs, bfiles.mac.Mac } {
+pub fn Source.look(mut s: Source, home: str) -> Option<Settings> needs { std.sys.Fs, tang.mac.Mac } {
     let file = path(home)
     let there = std.sys.Fs.exists(file) catch { _ => true }
-    if !there { let _ = bfiles.store.save(file, TEMPLATE) }
+    if !there { let _ = tang.store.save(file, TEMPLATE) }
     let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(file)) catch { _ => return .None }
     if st.modified.ns == s.changed { return .None }
     s.changed = st.modified.ns
@@ -264,8 +264,8 @@ pub fn Source.look(mut s: Source, home: str) -> Option<Settings> needs { std.sys
     let made = try parse(source, home)
     match move made {
         .Ok(x) => {
-            let copy = "${bfiles.store.dir(home)}/backups/settings-${st.modified.ns / 1_000_000_000}.toml"
-            if source != TEMPLATE && !(std.sys.Fs.exists(copy) catch { _ => true }) { let _ = bfiles.store.save(copy, source) }
+            let copy = "${tang.store.dir(home)}/backups/settings-${st.modified.ns / 1_000_000_000}.toml"
+            if source != TEMPLATE && !(std.sys.Fs.exists(copy) catch { _ => true }) { let _ = tang.store.save(copy, source) }
             .Some(move x)
         }
         .Err(e) => {

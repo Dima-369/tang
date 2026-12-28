@@ -1,24 +1,24 @@
-namespace bfiles.app_tests
+namespace tang.app_tests
 
-priv fn entry(name: str, kind: bfiles.files.Kind, size: u64 = 1, modified: i64 = 0) -> bfiles.files.Entry {
-    bfiles.files.Entry { name: name.clone(), kind, size, modified }
+priv fn entry(name: str, kind: tang.files.Kind, size: u64 = 1, modified: i64 = 0) -> tang.files.Entry {
+    tang.files.Entry { name: name.clone(), kind, size, modified }
 }
 
-priv fn start() -> bfiles.app.App {
-    let s = bfiles.app.App.new("/home", "/home/pics", "")
+priv fn start() -> tang.app.App {
+    let s = tang.app.App.new("/home", "/home/pics", "")
     s.wishes.clear()
-    let all: Vec<bfiles.files.Entry> = [entry("b10.jpg", .Photo, 5, 3), entry("b2.jpg", .Photo, 9, 1), entry("sub", .Directory), entry("a.txt", .Text, 7, 2)]
+    let all: Vec<tang.files.Entry> = [entry("b10.jpg", .Photo, 5, 3), entry("b2.jpg", .Photo, 9, 1), entry("sub", .Directory), entry("a.txt", .Text, 7, 2)]
     s.panes[0].files.fill(move all)
     s
 }
 
-priv fn send(mut s: bfiles.app.App, kind: ui.InputKind, mods: ui.Mods = ui.Mods {}) {
+priv fn send(mut s: tang.app.App, kind: ui.InputKind, mods: ui.Mods = ui.Mods {}) {
     s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods, time_ns: 0 })
 }
-priv fn text(mut s: bfiles.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
-priv fn key(mut s: bfiles.app.App, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { send(mut s, .Key { key: k, repeat: false }, mods) }
-priv fn release(mut s: bfiles.app.App, ch: u32) { send(mut s, .KeyUp { key: .Char { ch } }) }
-priv fn names(s: bfiles.app.App) -> str {
+priv fn text(mut s: tang.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
+priv fn key(mut s: tang.app.App, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { send(mut s, .Key { key: k, repeat: false }, mods) }
+priv fn release(mut s: tang.app.App, ch: u32) { send(mut s, .KeyUp { key: .Char { ch } }) }
+priv fn names(s: tang.app.App) -> str {
     let out = ""
     for i in s.panes[s.active].files.shown { out.push("${s.panes[s.active].files.all[i].name} ") }
     out
@@ -28,11 +28,11 @@ test "names are sorted like people do, directories first" {
     let s = start()
     assert names(s) == "sub a.txt b2.jpg b10.jpg "
     s.panes[0].files.sort = .Size
-    let all: Vec<bfiles.files.Entry> = [entry("small", .Text, 1), entry("d", .Directory), entry("big", .Text, 9)]
+    let all: Vec<tang.files.Entry> = [entry("small", .Text, 1), entry("d", .Directory), entry("big", .Text, 9)]
     s.panes[0].files.fill(move all)
     assert names(s) == "d big small "
-    assert bfiles.files.natural("a02", "a2") != .Equal
-    assert bfiles.files.natural("IMG_9", "img_10") == .Less
+    assert tang.files.natural("a02", "a2") != .Equal
+    assert tang.files.natural("IMG_9", "img_10") == .Less
 }
 
 test "c t v m move, h goes back and n enters" {
@@ -150,16 +150,16 @@ test "search and rename take the letters" {
     assert s.panes[0].files.shown.len() == 4
 }
 
-priv fn long() -> bfiles.app.App {
+priv fn long() -> tang.app.App {
     let s = start()
-    let all: Vec<bfiles.files.Entry> = []
+    let all: Vec<tang.files.Entry> = []
     for n in 0..500 { all.push(entry("f$n", .Text)) }
     s.panes[0].files.fill(move all)
     text(mut s, "c")
     let _ = s.tick(1, 1.0)
     s
 }
-priv fn mouse(mut s: bfiles.app.App, kind: ui.InputKind, x: f32, y: f32) {
+priv fn mouse(mut s: tang.app.App, kind: ui.InputKind, x: f32, y: f32) {
     s.input(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
 }
 
@@ -172,7 +172,7 @@ test "the trackpad scrolls the list until a key moves the selection" {
     // Never over the ends.
     mouse(mut s, .Wheel { dx: 0.0, dy: 1.0e6, precise: true }, 100.0, 300.0)
     let _ = s.tick(1_020_000_000, 0.01)
-    assert (s.panes[0].files.scroll - (500.0 * bfiles.app.ROW - (860.0 - 48.0 - bfiles.bar.H))).abs() < 0.1
+    assert (s.panes[0].files.scroll - (500.0 * tang.app.ROW - (860.0 - 48.0 - tang.bar.H))).abs() < 0.1
     // The rest of the swing does not take the list away from the key.
     text(mut s, "t")
     mouse(mut s, .Wheel { dx: 0.0, dy: 50.0, precise: true }, 100.0, 300.0)
@@ -185,7 +185,7 @@ test "the trackpad scrolls the list until a key moves the selection" {
 test "the scrollbar can be dragged, and a click keeps the list in place" {
     let s = long()
     let (list, _) = s.areas(0)
-    let .Some(b) = bfiles.app.list_bar(s.panes[0].files, list) else { assert false; return }
+    let .Some(b) = tang.app.list_bar(s.panes[0].files, list) else { assert false; return }
     let x = b.thumb.x + 3.0
     mouse(mut s, .Down { button: .Left, clicks: 1 }, x, b.thumb.y + 5.0)
     assert s.is_dragging() && s.panes[0].files.scroll == 0.0
@@ -223,11 +223,11 @@ test "the list always glides to the next entry, and is at once at its place in a
         text(mut s, "m")
         let _ = s.tick(300, dt)
         let moved = s.panes[0].files.scroll - before
-        assert moved > 10.0 && moved < 6.0 * bfiles.app.ROW * 0.6
+        assert moved > 10.0 && moved < 6.0 * tang.app.ROW * 0.6
     }
     assert s.panes[0].files.scroll > from
     text(mut s, "h")
-    let all: Vec<bfiles.files.Entry> = []
+    let all: Vec<tang.files.Entry> = []
     for n in 0..100 { all.push(entry("d$n", .Directory)) }
     all.push(entry("pics", .Directory))
     s.panes[0].files.fill(move all)
@@ -239,24 +239,24 @@ test "the list always glides to the next entry, and is at once at its place in a
 }
 
 test "long names are broken after spaces and hyphens, else in the word but never in a letter" {
-    assert bfiles.files.break_at("one two three", 9) == 8
-    assert bfiles.files.break_at("one two three", 7) == 8
-    assert bfiles.files.break_at("song-name", 7) == 5
-    assert bfiles.files.break_at("2026-12-27", 7) == 7
-    assert bfiles.files.break_at("aaaaaaaa", 5) == 5
-    assert bfiles.files.break_at("aa\u{00E4}aa", 3) == 2
+    assert tang.files.break_at("one two three", 9) == 8
+    assert tang.files.break_at("one two three", 7) == 8
+    assert tang.files.break_at("song-name", 7) == 5
+    assert tang.files.break_at("2026-12-27", 7) == 7
+    assert tang.files.break_at("aaaaaaaa", 5) == 5
+    assert tang.files.break_at("aa\u{00E4}aa", 3) == 2
 }
 
 test "a row with a broken name is higher, and the next ones are below it" {
     let s = long()
     s.panes[0].files.broken = [["a", "b", "c"]]
     s.panes[0].files.measure()
-    assert s.panes[0].files.top(1) == 72.0 && s.panes[0].files.top(2) == 72.0 + bfiles.app.ROW
+    assert s.panes[0].files.top(1) == 72.0 && s.panes[0].files.top(2) == 72.0 + tang.app.ROW
     assert s.panes[0].files.row_at(71.0) == 0 && s.panes[0].files.row_at(73.0) == 1
 }
 
 test "an app gets the keys, but Space, the panes and the terminal key stay with the window" {
-    let s = bfiles.app.App.new("/home", "/home", "")
+    let s = tang.app.App.new("/home", "/home", "")
     s.switch_to(.Chess)
     text(mut s, "t")
     assert s.panes[0].files.at == 0 && s.program() == .Chess
@@ -270,8 +270,8 @@ test "an app gets the keys, but Space, the panes and the terminal key stay with 
 test "panes: right, then bottom right, then bottom left, never more than four" {
     let s = start()
     s.w = 1000.0
-    s.h = 800.0 + bfiles.bar.H
-    let top = bfiles.bar.H
+    s.h = 800.0 + tang.bar.H
+    let top = tang.bar.H
     text(mut s, "2")
     assert s.pane_rect(0) == ui.Rect.new(0.0, top, 500.0, 800.0) && s.pane_rect(1) == ui.Rect.new(500.0, top, 500.0, 800.0)
     release(mut s, '2')

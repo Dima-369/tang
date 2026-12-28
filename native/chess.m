@@ -96,7 +96,7 @@ int64_t fx_chess_read(uint32_t which, uint8_t *out, uint64_t cap) {
 static dispatch_queue_t writer(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ queue = dispatch_queue_create("bfiles.chess", DISPATCH_QUEUE_SERIAL); });
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("tang.chess", DISPATCH_QUEUE_SERIAL); });
     return queue;
 }
 

@@ -181,7 +181,7 @@ int32_t fx_launch(const uint8_t *path, uint64_t len) {
 static dispatch_queue_t transfers(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ queue = dispatch_queue_create("bfiles.transfer", DISPATCH_QUEUE_SERIAL); });
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("tang.transfer", DISPATCH_QUEUE_SERIAL); });
     return queue;
 }
 static _Atomic uint64_t transfer_left, transfer_done, transfer_failed;

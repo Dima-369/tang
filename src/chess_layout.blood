@@ -1,5 +1,5 @@
 /// Where everything of the Chess App is, for the mouse and for drawing.
-namespace bfiles.chess
+namespace tang.chess
 
 /// Below this the panel goes under the board.
 const NARROW: f32 = 900.0
@@ -41,7 +41,7 @@ pub fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w &&
 /// The place of a square.
 pub fn State.square_box(s: State, board: ui.Rect, square: u8) -> ui.Rect {
     let side = board.w / 8.0
-    let (f, r) = (bfiles.chess_rules.file(square).to_f32(), bfiles.chess_rules.rank(square).to_f32())
+    let (f, r) = (tang.chess_rules.file(square).to_f32(), tang.chess_rules.rank(square).to_f32())
     let (column, row) = if s.white_below() { (f, 7.0f32 - r) } else { (7.0f32 - f, r) }
     ui.Rect.new(board.x + column * side, board.y + row * side, side, side)
 }
@@ -239,7 +239,7 @@ fn State.dialog_down(mut s: State, x: f32, y: f32, area: ui.Rect) {
 
 @derive(Copy, Eq) pub struct Arrow { pub from: u8, pub to: u8, pub color: u32, pub alpha: f32, pub w: f32, pub head: f32, pub is_drawn: bool }
 
-priv fn hint_arrow(m: bfiles.chess_rules.Move, color: u32, alpha: f32) -> Arrow { Arrow { from: m.from, to: m.to, color, alpha, w: 0.16, head: 0.42, is_drawn: false } }
+priv fn hint_arrow(m: tang.chess_rules.Move, color: u32, alpha: f32) -> Arrow { Arrow { from: m.from, to: m.to, color, alpha, w: 0.16, head: 0.42, is_drawn: false } }
 
 pub fn ink_color(i: Ink) -> u32 { match i { .Red => 0x882020, .Green => 0x15781B, .Blue => 0x003088, .Yellow => 0xE68F00 } }
 
@@ -290,10 +290,10 @@ priv fn State.center(s: State, square: u8) -> (f32, f32) {
 /// 8 x 8, and the size of the picture. The arrow of a knight goes around the corner like on chess.com.
 pub fn State.arrow_svg(s: State, a: Arrow) -> (str, ui.Rect) {
     let points: Vec<(f32, f32)> = [s.center(a.from)]
-    let files = bfiles.chess_rules.file(a.to).to_i32() - bfiles.chess_rules.file(a.from).to_i32()
-    let ranks = bfiles.chess_rules.rank(a.to).to_i32() - bfiles.chess_rules.rank(a.from).to_i32()
-    if a.is_drawn && files * files == 1 && ranks * ranks == 4 { points.push(s.center(bfiles.chess_rules.at(bfiles.chess_rules.file(a.from), bfiles.chess_rules.rank(a.to)))) }
-    if a.is_drawn && files * files == 4 && ranks * ranks == 1 { points.push(s.center(bfiles.chess_rules.at(bfiles.chess_rules.file(a.to), bfiles.chess_rules.rank(a.from)))) }
+    let files = tang.chess_rules.file(a.to).to_i32() - tang.chess_rules.file(a.from).to_i32()
+    let ranks = tang.chess_rules.rank(a.to).to_i32() - tang.chess_rules.rank(a.from).to_i32()
+    if a.is_drawn && files * files == 1 && ranks * ranks == 4 { points.push(s.center(tang.chess_rules.at(tang.chess_rules.file(a.from), tang.chess_rules.rank(a.to)))) }
+    if a.is_drawn && files * files == 4 && ranks * ranks == 1 { points.push(s.center(tang.chess_rules.at(tang.chess_rules.file(a.to), tang.chess_rules.rank(a.from)))) }
     points.push(s.center(a.to))
     let (ex, ey) = points[points.len() - 1]
     let (px, py) = points[points.len() - 2]
@@ -320,7 +320,7 @@ pub fn State.arrow_svg(s: State, a: Arrow) -> (str, ui.Rect) {
     ("<svg xmlns='http://www.w3.org/2000/svg' width='${box.w}' height='${box.h}' viewBox='${box.x} ${box.y} ${box.w} ${box.h}'><path d='$path' fill='none' stroke='$color' stroke-width='${a.w}' stroke-linecap='round' stroke-linejoin='round'/><path d='$head' fill='$color'/></svg>", box)
 }
 
-priv fn graph_y(h: f32, x: bfiles.chess_game.Score) -> f32 { h / 2.0 * (1.0 - bfiles.chess_game.chances(x).to_f32()) }
+priv fn graph_y(h: f32, x: tang.chess_game.Score) -> f32 { h / 2.0 * (1.0 - tang.chess_game.chances(x).to_f32()) }
 
 /// The curve of Lichess: white above the middle when White is better, the mistakes as dots in their color.
 pub fn State.graph_svg(s: State, w: f32, h: f32) -> str {

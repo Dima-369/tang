@@ -1,19 +1,19 @@
 /// The keys of the vim text input, as they are in Kotlin Explorer.
-namespace bfiles.editor_vim_tests
+namespace tang.editor_vim_tests
 
-priv fn faces() -> bfiles.editor.vim.Faces {
-    bfiles.editor.vim.Faces { text: bfiles.editor.face.Face.fixed(0, 10.0), mono: bfiles.editor.face.Face.fixed(4, 10.0) }
+priv fn faces() -> tang.editor.vim.Faces {
+    tang.editor.vim.Faces { text: tang.editor.face.Face.fixed(0, 10.0), mono: tang.editor.face.Face.fixed(4, 10.0) }
 }
 
-priv fn of(text: str) -> bfiles.editor.vim.Vim {
-    let v = bfiles.editor.vim.Vim.of(bfiles.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
+priv fn of(text: str) -> tang.editor.vim.Vim {
+    let v = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
     v.set_area(faces(), ui.Rect.new(0.0, 0.0, 616.0, 416.0))
     v
 }
 
-priv fn text(v: bfiles.editor.vim.Vim) -> str { v.text.text(0, v.text.len()) }
+priv fn text(v: tang.editor.vim.Vim) -> str { v.text.text(0, v.text.len()) }
 
-priv fn hit(mut v: bfiles.editor.vim.Vim, key: ui.KeyIn, cmd: bool = false, shift: bool = false) {
+priv fn hit(mut v: tang.editor.vim.Vim, key: ui.KeyIn, cmd: bool = false, shift: bool = false) {
     let mods = ui.Mods {}
     mods.cmd = cmd
     mods.shift = shift
@@ -21,7 +21,7 @@ priv fn hit(mut v: bfiles.editor.vim.Vim, key: ui.KeyIn, cmd: bool = false, shif
 }
 
 /// Types letters. `<e>` is Escape, `<n>` Enter, `<b>` Backspace, `<s>` Space, `<u> <d> <l> <r>` the arrows.
-priv fn keys(mut v: bfiles.editor.vim.Vim, all: str) {
+priv fn keys(mut v: tang.editor.vim.Vim, all: str) {
     let i: u64 = 0
     while i < all.len() {
         if all[i..].starts_with("<") && i + 3 <= all.len() {
@@ -45,7 +45,7 @@ priv fn keys(mut v: bfiles.editor.vim.Vim, all: str) {
     }
 }
 
-priv fn copied(mut v: bfiles.editor.vim.Vim) -> str {
+priv fn copied(mut v: tang.editor.vim.Vim) -> str {
     let out = ""
     for w in std.mem.take(mut v.wants) { if w is .Copy { text, .. } { out = text.clone() } }
     out
@@ -306,7 +306,7 @@ test "Cmd A while typing is replaced by the next letter" {
 }
 
 test "a line of a field takes no newlines" {
-    let v = bfiles.editor.vim.Vim.typing("name")
+    let v = tang.editor.vim.Vim.typing("name")
     v.is_one_line = true
     v.types_enter = false
     v.set_area(faces(), ui.Rect.new(0.0, 0.0, 616.0, 40.0))
@@ -315,11 +315,11 @@ test "a line of a field takes no newlines" {
     assert text(v) == "name a b"
     v.wants.clear()
     keys(mut v, "<n>")
-    assert v.wants == [bfiles.editor.vim.Want.Enter]
+    assert v.wants == [tang.editor.vim.Want.Enter]
     v.wants.clear()
     keys(mut v, "<e>")
     // It began with typing, so there is no other mode to go back to.
-    assert v.wants == [bfiles.editor.vim.Want.Escape]
+    assert v.wants == [tang.editor.vim.Want.Escape]
 }
 
 test "the row of the cursor stays in the middle, the wheel leaves it" {

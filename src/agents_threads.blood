@@ -1,5 +1,5 @@
 /// The threads and projects of the agents app, what is saved of them and which mark they have. Pure.
-namespace bfiles.agents_threads
+namespace tang.agents_threads
 
 @derive(Copy, Eq, Show)
 pub enum Mark {
@@ -70,7 +70,7 @@ priv fn is_letter(ch: str) -> bool { ch.len() == 3 && ch.byte(0) >= 0xE3 && ch.b
 fn is_shell(command: str) -> bool { match command { "fish" | "zsh" | "bash" | "sh" | "-fish" | "-zsh" | "-bash" | "-sh" | "login" | "" => true, _ => false } }
 
 /// The state which Claude writes counts more than the sign in the title.
-pub fn mark_of(glyph: str, s: bfiles.agents_work.Seen) -> Mark {
+pub fn mark_of(glyph: str, s: tang.agents_work.Seen) -> Mark {
     if glyph.starts_with("⏳") || glyph == "⏸" { return .Other }
     if s.is_claude { return if s.is_busy { .Works } else { .Waits } }
     // A title which was left behind by a program which has ended.
@@ -85,7 +85,7 @@ pub fn mark_of(glyph: str, s: bfiles.agents_work.Seen) -> Mark {
 }
 
 /// True when something has changed which is seen or saved.
-pub fn Thread.take(mut t: Thread, s: bfiles.agents_work.Seen) -> bool {
+pub fn Thread.take(mut t: Thread, s: tang.agents_work.Seen) -> bool {
     let glyph = ""
     let title = s.title.clone()
     if split_glyph(s.title) is .Some(p) {
@@ -120,7 +120,7 @@ pub fn to_lines(s: Saved) -> Vec<str> {
 }
 
 /// Only names which this app has made, they become arguments of tmux.
-pub fn is_id(id: str) -> bool { (id.starts_with("agent-") || id.starts_with("tab-")) && bfiles.agents_work.is_session(id) }
+pub fn is_id(id: str) -> bool { (id.starts_with("agent-") || id.starts_with("tab-")) && tang.agents_work.is_session(id) }
 
 pub fn of_lines(lines: Vec<str>) -> Saved {
     let out = Saved {}
@@ -150,7 +150,7 @@ pub fn command_of(shell: str, command: str) -> Vec<str> {
 
 /// Waits for Enter, so that no old conversation goes on by itself after a restart of the Mac.
 pub fn paused(shell: str, command: str, t: Thread) -> Vec<str> {
-    let resumes = bfiles.agents_work.is_session(t.session) && !command.trim().is_empty()
+    let resumes = tang.agents_work.is_session(t.session) && !command.trim().is_empty()
     let full = if resumes { "$command --resume ${t.session}" } else { command.clone() }
     let what = if resumes { "Enter resumes the conversation." } else { "Enter starts it again." }
     let script = "printf '\\033]0;⏸ %s\\007\\n  %s\\n\\n  Its terminal ended, like after a restart of the Mac.\\n  $what\\n' \"$1\" \"$1\"; read -r _; shift; exec \"$@\""

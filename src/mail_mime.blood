@@ -1,7 +1,7 @@
 /// Reads mails: headers, encoded words, parts and character sets. Pure, only rare character sets are asked from macOS.
 ///
 /// A broken mail never fails, as much as possible of it is read.
-namespace bfiles.mail_mime
+namespace tang.mail_mime
 
 @derive(Eq, Show)
 pub struct Address { pub name: str = "", pub email: str = "" }
@@ -125,16 +125,16 @@ pub fn unbased(data: [u8]) -> Vec<u8> {
 }
 
 /// The text in its character set.
-pub fn decoded(data: [u8], charset: str) -> str needs { bfiles.mail_net.Post } {
+pub fn decoded(data: [u8], charset: str) -> str needs { tang.mail_net.Post } {
     match std.text.ascii_lower_str(charset.trim()) {
         "" | "utf-8" | "utf8" | "us-ascii" | "ascii" | "unknown-8bit" | "x-unknown" => guessed(data)
         "iso-8859-1" | "latin1" | "windows-1252" | "cp1252" => std.text.from_windows_1252(data)
-        _ => bfiles.mail_net.decode(charset.trim(), data) ?? guessed(data)
+        _ => tang.mail_net.decode(charset.trim(), data) ?? guessed(data)
     }
 }
 
 /// `=?utf-8?Q?Gr=C3=BC=C3=9Fe?=` in a header as text.
-pub fn words(text: str) -> str needs { bfiles.mail_net.Post } {
+pub fn words(text: str) -> str needs { tang.mail_net.Post } {
     let out = ""
     // The bytes of words which follow each other: a letter can be split between two.
     let set = ""
@@ -185,7 +185,7 @@ priv fn encoded_word(text: str, start: u64) -> Option<Word> {
 }
 
 /// The value before the first semicolon in lower case, and the parameters.
-pub fn params(value: str) -> (str, Vec<Header>) needs { bfiles.mail_net.Post } {
+pub fn params(value: str) -> (str, Vec<Header>) needs { tang.mail_net.Post } {
     let pieces: Vec<str> = []
     let piece = std.bytes.Bytes.new()
     let in_quotes = false
@@ -248,7 +248,7 @@ priv fn unpercent(text: str) -> Vec<u8> {
 }
 
 /// `"Name, First" <a@b.c>, d@e.f (Comment)`, also with groups.
-pub fn addresses(text: str) -> Vec<Address> needs { bfiles.mail_net.Post } {
+pub fn addresses(text: str) -> Vec<Address> needs { tang.mail_net.Post } {
     let out: Vec<Address> = []
     let name = std.bytes.Bytes.new()
     let mail = std.bytes.Bytes.new()
@@ -346,13 +346,13 @@ pub fn ids(text: str) -> Vec<str> {
 }
 
 /// All parts which have a content, in their order.
-pub fn parts(data: [u8]) -> Vec<Part> needs { bfiles.mail_net.Post } {
+pub fn parts(data: [u8]) -> Vec<Part> needs { tang.mail_net.Post } {
     let out: Vec<Part> = []
     walk(data, 0, data.len(), 0, "text/plain", mut out)
     out
 }
 
-priv fn walk(data: [u8], from: u64, end: u64, depth: u64, usual: str, mut out: Vec<Part>) needs { bfiles.mail_net.Post } {
+priv fn walk(data: [u8], from: u64, end: u64, depth: u64, usual: str, mut out: Vec<Part>) needs { tang.mail_net.Post } {
     if depth > MAX_DEPTH || out.len() >= MAX_PARTS { return }
     let (heads, at) = headers(data, from, end)
     let (kind, of_type) = params(header(heads, "Content-Type"))
@@ -414,7 +414,7 @@ pub fn content(data: [u8], p: Part) -> Vec<u8> {
     match p.encoding { "base64" => unbased(raw), "quoted-printable" => unquoted(raw, false), _ => raw.to_vec() }
 }
 
-pub fn text_of(data: [u8], p: Part) -> str needs { bfiles.mail_net.Post } {
+pub fn text_of(data: [u8], p: Part) -> str needs { tang.mail_net.Post } {
     let bytes = content(data, p)
     let charset = p.charset.clone()
     if charset.is_empty() && p.kind == "text/html" { charset = html_charset(bytes) }
@@ -464,7 +464,7 @@ pub struct File { pub name: str, pub kind: str, pub cid: str, pub size: u64, pub
 /// What is shown of a mail.
 pub struct Body { pub plain: str = "", pub html: str = "", pub files: Vec<File> = [] }
 
-pub fn body(data: [u8]) -> Body needs { bfiles.mail_net.Post } {
+pub fn body(data: [u8]) -> Body needs { tang.mail_net.Post } {
     let all = parts(data)
     let out = Body {}
     for i in 0..all.len() {

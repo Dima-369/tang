@@ -1,46 +1,46 @@
-namespace bfiles.mail_tests
+namespace tang.mail_tests
 
 const AREA: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1400.0, h: 860.0 }
 
-priv fn mail(uid: u64, subject: str, flags: u32) -> bfiles.mail_box.Mail {
-    bfiles.mail_box.Mail { folder: "INBOX", uid, flags, at: 1_800_000_000 + uid.to_i64(), subject: subject.clone(), from: [bfiles.mail_mime.Address { name: "Erika", email: "e@example.org" }] }
+priv fn mail(uid: u64, subject: str, flags: u32) -> tang.mail_box.Mail {
+    tang.mail_box.Mail { folder: "INBOX", uid, flags, at: 1_800_000_000 + uid.to_i64(), subject: subject.clone(), from: [tang.mail_mime.Address { name: "Erika", email: "e@example.org" }] }
 }
 
 /// Three mails, the newest is the first of the list and all were read.
-priv fn state() -> bfiles.mail.State {
-    let s = bfiles.mail.State.new("/home/x")
-    let _ = s.set_account(bfiles.settings.Email {
+priv fn state() -> tang.mail.State {
+    let s = tang.mail.State.new("/home/x")
+    let _ = s.set_account(tang.settings.Email {
         address: "t@example.org", password: "p", imap: "i.example.org", smtp: "s.example.org"
-        folders: [bfiles.settings.EmailFolder { name: "Inbox", kind: "inbox", server: ["INBOX"], is_synced: true }, bfiles.settings.EmailFolder { name: "Trash", kind: "trash", server: ["Müll"] }]
+        folders: [tang.settings.EmailFolder { name: "Inbox", kind: "inbox", server: ["INBOX"], is_synced: true }, tang.settings.EmailFolder { name: "Trash", kind: "trash", server: ["Müll"] }]
     })
-    let _ = s.hear(.Box { box: bfiles.mail_box.Box { name: "INBOX", mails: [mail(1, "Tee", bfiles.mail_imap.SEEN), mail(2, "Kaffee", bfiles.mail_imap.SEEN), mail(3, "Kuchen", bfiles.mail_imap.SEEN)] } })
+    let _ = s.hear(.Box { box: tang.mail_box.Box { name: "INBOX", mails: [mail(1, "Tee", tang.mail_imap.SEEN), mail(2, "Kaffee", tang.mail_imap.SEEN), mail(3, "Kuchen", tang.mail_imap.SEEN)] } })
     s.jobs.clear()
     s
 }
 
-priv fn key(mut s: bfiles.mail.State, k: ui.KeyIn, mods: ui.Mods) {
+priv fn key(mut s: tang.mail.State, k: ui.KeyIn, mods: ui.Mods) {
     let _ = s.input(ui.InputEvent { kind: .Key { key: k, repeat: false }, x: 0.0, y: 0.0, rect: AREA, mods, time_ns: 0 }, AREA)
 }
-priv fn press(mut s: bfiles.mail.State, ch: str) {
+priv fn press(mut s: tang.mail.State, ch: str) {
     let _ = s.input(ui.InputEvent { kind: .Text { text: ch.clone() }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 }, AREA)
 }
-priv fn enter(mut s: bfiles.mail.State) { key(mut s, .Enter, ui.Mods {}) }
+priv fn enter(mut s: tang.mail.State) { key(mut s, .Enter, ui.Mods {}) }
 
-priv fn deeds(s: bfiles.mail.State) -> Vec<str> {
+priv fn deeds(s: tang.mail.State) -> Vec<str> {
     let out: Vec<str> = []
     for j in s.jobs { if j is .Do { uid, target, .. } { out.push("$uid to $target") } }
     out
 }
 
-priv fn sends(s: bfiles.mail.State) -> u64 {
+priv fn sends(s: tang.mail.State) -> u64 {
     let n: u64 = 0
     for j in s.jobs { if j is .Send { .. } { n += 1 } }
     n
 }
 
 test "without an account nothing is asked of a server" {
-    let s = bfiles.mail.State.new("/home/x")
-    let _ = s.set_account(bfiles.settings.Email {})
+    let s = tang.mail.State.new("/home/x")
+    let _ = s.set_account(tang.settings.Email {})
     press(mut s, "+")
     assert !s.has_account() && s.jobs.is_empty()
 }
@@ -79,7 +79,7 @@ test "a mail is sent only after the question" {
 }
 
 test "people of a line" {
-    let all = bfiles.mail.people("\"Muster, Erika\" <e@example.org>, b@example.org; ") ?? []
+    let all = tang.mail.people("\"Muster, Erika\" <e@example.org>, b@example.org; ") ?? []
     assert all.len() == 2 && all[0].email == "e@example.org" && all[1].email == "b@example.org"
-    assert bfiles.mail.people("e@example.org, nobody") is .None
+    assert tang.mail.people("e@example.org, nobody") is .None
 }

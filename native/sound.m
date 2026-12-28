@@ -85,7 +85,7 @@ static dispatch_queue_t queue(void) {
     static dispatch_queue_t made;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        made = dispatch_queue_create("bfiles.sound", DISPATCH_QUEUE_SERIAL);
+        made = dispatch_queue_create("tang.sound", DISPATCH_QUEUE_SERIAL);
     });
     return made;
 }

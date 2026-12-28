@@ -2,7 +2,7 @@
 ///
 /// This file is what it knows and what the keys do, without the system: jobs for the threads of `src/mail_post.blood`
 /// wait in `jobs` and `errands`, and `src/mail_run.blood` brings the answers. It is drawn in `src/mail_draw.blood`.
-namespace bfiles.mail
+namespace tang.mail
 
 const TOP: f32 = 98.0
 /// Px in 16 ms.
@@ -36,10 +36,10 @@ pub enum Hints { Off, On { typed: str } }
 
 /// A mail which is written. The fields are To, CC, Subject and the text.
 pub struct Letter {
-    pub to: bfiles.app.Line = bfiles.app.Line {}
-    pub cc: bfiles.app.Line = bfiles.app.Line {}
-    pub subject: bfiles.app.Line = bfiles.app.Line {}
-    pub text: bfiles.app.Line = bfiles.app.Line {}
+    pub to: tang.app.Line = tang.app.Line {}
+    pub cc: tang.app.Line = tang.app.Line {}
+    pub subject: tang.app.Line = tang.app.Line {}
+    pub text: tang.app.Line = tang.app.Line {}
     pub field: u64 = 0
     pub is_changed: bool = false
     pub is_sending: bool = false
@@ -53,20 +53,20 @@ pub struct Letter {
 /// A text at its place in the preview.
 pub struct Word { pub x: f32, pub y: f32, pub text: str, pub font: u8, pub color: u32, pub w: f32 }
 /// The preview of a mail as it is drawn, 0, 0 is its corner.
-pub struct Sheet { pub words: Vec<Word> = [], pub frames: Vec<ui.Rect> = [], pub line: f32 = 0.0, pub body: f32 = 0.0, pub page: bfiles.mail_layout.Page = bfiles.mail_layout.Page {}, pub h: f32 = 0.0 }
+pub struct Sheet { pub words: Vec<Word> = [], pub frames: Vec<ui.Rect> = [], pub line: f32 = 0.0, pub body: f32 = 0.0, pub page: tang.mail_layout.Page = tang.mail_layout.Page {}, pub h: f32 = 0.0 }
 
 pub struct State {
     pub home: str
     /// Where the account is on the disk, empty without one.
     pub dir: str = ""
-    pub email: bfiles.settings.Email = bfiles.settings.Email {}
+    pub email: tang.settings.Email = tang.settings.Email {}
     /// Someone has looked at it, before that nothing is done.
     pub is_open: bool = false
-    pub folders: Vec<bfiles.mail_imap.Folder> = []
-    pub kinds: Vec<bfiles.settings.EmailFolder> = []
+    pub folders: Vec<tang.mail_imap.Folder> = []
+    pub kinds: Vec<tang.settings.EmailFolder> = []
     pub kind: u64 = 0
-    pub boxes: Vec<bfiles.mail_box.Box> = []
-    pub rows: Vec<bfiles.mail_box.Row> = []
+    pub boxes: Vec<tang.mail_box.Box> = []
+    pub rows: Vec<tang.mail_box.Row> = []
     /// The places in `rows` which are seen.
     pub shown: Vec<u64> = []
     /// Where each one begins, and the end of the last.
@@ -76,7 +76,7 @@ pub struct State {
     pub hidden: std.Set<str> = std.Set.new<str>()
     pub marks: std.Set<str> = std.Set.new<str>()
     pub last_marked: str = ""
-    pub search: bfiles.app.Line = bfiles.app.Line {}
+    pub search: tang.app.Line = tang.app.Line {}
     pub is_searching: bool = false
     pub only_unread: bool = false
     /// They were unread when only those were asked for, so they stay.
@@ -87,7 +87,7 @@ pub struct State {
     glides: bool = false
     /// The mail in the preview, `body` is empty while it is read.
     pub looks_at: str = ""
-    pub body: Option<bfiles.mail_post.Shown> = .None
+    pub body: Option<tang.mail_post.Shown> = .None
     pub trouble: str = ""
     /// The last error of the server, longer than the note has room for.
     pub problem: str = ""
@@ -95,7 +95,7 @@ pub struct State {
     pub sheet: Sheet = Sheet {}
     sheet_w: f32 = 0.0
     pub needs_sheet: bool = false
-    pub widths: bfiles.mail_layout.Widths = bfiles.mail_layout.Widths.new()
+    pub widths: tang.mail_layout.Widths = tang.mail_layout.Widths.new()
     /// Letters whose width nobody knows yet.
     pub letters: std.Set<u64> = std.Set.new<u64>()
     pub y: f32 = 0.0
@@ -103,13 +103,13 @@ pub struct State {
     held: str = ""
     pub hints: Hints = .Off
     pub dialog: Dialog = .Nothing
-    pub pick: bfiles.app.Line = bfiles.app.Line {}
+    pub pick: tang.app.Line = tang.app.Line {}
     pub picked: u64 = 0
     pub letter: Letter = Letter {}
     pub is_busy: bool = false
     pub turn: f32 = 0.0
-    pub jobs: Vec<bfiles.mail_post.Job> = []
-    pub errands: Vec<bfiles.mail_post.Errand> = []
+    pub jobs: Vec<tang.mail_post.Job> = []
+    pub errands: Vec<tang.mail_post.Errand> = []
     /// Links to open.
     pub links: Vec<str> = []
     /// Someone pressed Cmd V, the clipboard is read outside.
@@ -151,10 +151,10 @@ priv fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x <
 
 // The mails.
 
-pub fn State.mail(s: State, k: u64) -> bfiles.mail_box.Mail { s.boxes[s.rows[s.shown[k]].box].mails[s.rows[s.shown[k]].at].clone() }
+pub fn State.mail(s: State, k: u64) -> tang.mail_box.Mail { s.boxes[s.rows[s.shown[k]].box].mails[s.rows[s.shown[k]].at].clone() }
 /// Without a copy of the whole mail.
 pub fn State.key_at(s: State, k: u64) -> str { s.boxes[s.rows[s.shown[k]].box].mails[s.rows[s.shown[k]].at].key() }
-pub fn State.row(s: State, k: u64) -> bfiles.mail_box.Row { s.rows[s.shown[k]] }
+pub fn State.row(s: State, k: u64) -> tang.mail_box.Row { s.rows[s.shown[k]] }
 pub fn State.current(s: State) -> str { if s.at < s.shown.len() { s.key_at(s.at) } else { "" } }
 
 priv fn State.place(s: State, key: str) -> Option<(u64, u64)> {
@@ -175,8 +175,8 @@ fn State.server_of(s: State, kind: str) -> str {
     ""
 }
 
-priv fn role(f: bfiles.mail_imap.Folder) -> str {
-    let name = std.text.ascii_lower_str(bfiles.mail_imap.shown_name(f.name))
+priv fn role(f: tang.mail_imap.Folder) -> str {
+    let name = std.text.ascii_lower_str(tang.mail_imap.shown_name(f.name))
     let slash = std.text.rfind(name.replace(".", "/"), "/") catch { _ => NO }
     let last = if slash == NO { name.clone() } else { name[slash + 1..name.len()].clone() }
     if name == "inbox" { return "inbox" }
@@ -197,7 +197,7 @@ fn State.find_kinds(mut s: State) {
     for k in 0..next.len() {
         for j in 0..next[k].server.len() {
             let name = next[k].server[j].clone()
-            if !name.is_ascii() { next[k].server[j] = bfiles.mail_imap.wire_name(name) }
+            if !name.is_ascii() { next[k].server[j] = tang.mail_imap.wire_name(name) }
         }
     }
     if next.is_empty() {
@@ -211,31 +211,31 @@ fn State.find_kinds(mut s: State) {
             has_trash = has_trash || kind == "trash"
             has_sent = has_sent || kind == "sent"
             let is_inbox = kind == "inbox"
-            let made = bfiles.settings.EmailFolder { name: if is_inbox { "Inbox" } else { bfiles.mail_imap.shown_name(f.name) }, kind: kind.clone(), server: [f.name.clone()], is_synced: is_inbox, is_new: is_inbox }
+            let made = tang.settings.EmailFolder { name: if is_inbox { "Inbox" } else { tang.mail_imap.shown_name(f.name) }, kind: kind.clone(), server: [f.name.clone()], is_synced: is_inbox, is_new: is_inbox }
             if is_inbox { let _ = try next.insert(0, made) } else { next.push(made) }
         }
-        if s.folders.is_empty() { next.push(bfiles.settings.EmailFolder { name: "Inbox", kind: "inbox", server: ["INBOX"], is_synced: true, is_new: true }) }
+        if s.folders.is_empty() { next.push(tang.settings.EmailFolder { name: "Inbox", kind: "inbox", server: ["INBOX"], is_synced: true, is_new: true }) }
     }
     s.kinds = next
     s.kind = 0
     for k in 0..s.kinds.len() { if s.kinds[k].name == before { s.kind = k } }
 }
-priv fn has_flag(all: Vec<bfiles.mail_imap.Folder>, flag: str) -> bool {
+priv fn has_flag(all: Vec<tang.mail_imap.Folder>, flag: str) -> bool {
     for f in all { if f.flags.contains(flag) { return true } }
     false
 }
 
 /// The account of the settings. True when it is another one.
-pub fn State.set_account(mut s: State, email: bfiles.settings.Email) -> bool {
+pub fn State.set_account(mut s: State, email: tang.settings.Email) -> bool {
     if s.email == email { return false }
     let letter = std.mem.replace(mut s.letter, Letter {})
-    let next = State { home: s.home.clone(), email: email.clone(), is_open: s.is_open, icons: s.icons.clone(), widths: std.mem.replace(mut s.widths, bfiles.mail_layout.Widths.new()), wall: s.wall, today: s.today, area: s.area }
+    let next = State { home: s.home.clone(), email: email.clone(), is_open: s.is_open, icons: s.icons.clone(), widths: std.mem.replace(mut s.widths, tang.mail_layout.Widths.new()), wall: s.wall, today: s.today, area: s.area }
     if s.dialog is .Write { next.letter = move letter; next.dialog = .Write }
     s = next
     if s.has_account() {
-        s.dir = "${bfiles.store.dir(s.home)}/mail/${bfiles.mail_box.safe("${email.address}@${email.imap}")}"
+        s.dir = "${tang.store.dir(s.home)}/mail/${tang.mail_box.safe("${email.address}@${email.imap}")}"
         s.find_kinds()
-        s.jobs.push(.Account { of: bfiles.mail_post.Account { email: email.clone(), dir: s.dir.clone() } })
+        s.jobs.push(.Account { of: tang.mail_post.Account { email: email.clone(), dir: s.dir.clone() } })
     }
     true
 }
@@ -261,12 +261,12 @@ fn State.arrange(mut s: State) {
     s.arrange_with(which, if want.is_empty() { [] } else { below })
 }
 fn State.arrange_with(mut s: State, which: Vec<u64>, wanted: Vec<str>) {
-    s.rows = bfiles.mail_box.arranged(s.boxes, which, s.hidden)
+    s.rows = tang.mail_box.arranged(s.boxes, which, s.hidden)
     s.filter(wanted)
 }
 
 fn State.filter(mut s: State, wanted: Vec<str>) {
-    let terms = bfiles.search.terms(s.search.text)
+    let terms = tang.search.terms(s.search.text)
     let next: Vec<u64> = []
     for i in 0..s.rows.len() {
         let m = s.boxes[s.rows[i].box].mails[s.rows[i].at]
@@ -274,7 +274,7 @@ fn State.filter(mut s: State, wanted: Vec<str>) {
         if !terms.is_empty() {
             let text = m.subject.clone()
             for a in m.from { text = "$text ${a.name} ${a.email}" }
-            if bfiles.search.cost([text], terms) is .None { continue }
+            if tang.search.cost([text], terms) is .None { continue }
         }
         next.push(i)
     }
@@ -295,15 +295,15 @@ fn State.filter(mut s: State, wanted: Vec<str>) {
     s.selected()
 }
 
-pub fn card_h(r: bfiles.mail_box.Row, has_pills: bool) -> f32 { if r.hides_subject { 48.0 } else if has_pills { 98.0 } else { 68.0 } }
+pub fn card_h(r: tang.mail_box.Row, has_pills: bool) -> f32 { if r.hides_subject { 48.0 } else if has_pills { 98.0 } else { 68.0 } }
 
-pub fn State.pills(s: State, m: bfiles.mail_box.Mail) -> Vec<(str, u32)> {
+pub fn State.pills(s: State, m: tang.mail_box.Mail) -> Vec<(str, u32)> {
     let out: Vec<(str, u32)> = []
     for k in s.kinds { if !k.pill.is_empty() && k.server.contains(m.folder) { out.push((k.pill.clone(), 0x155DFC)); break } }
-    if m.flags & bfiles.mail_imap.DRAFT != 0 { out.push(("Draft", 0xD08700)) }
-    if m.flags & bfiles.mail_imap.DELETED != 0 { out.push(("Deleted", 0x009689)) }
-    if m.flags & bfiles.mail_imap.FLAGGED != 0 { out.push(("Flagged", 0x7F22FE)) }
-    if m.flags & bfiles.mail_imap.ANSWERED != 0 { out.push(("Replied", 0x155DFC)) }
+    if m.flags & tang.mail_imap.DRAFT != 0 { out.push(("Draft", 0xD08700)) }
+    if m.flags & tang.mail_imap.DELETED != 0 { out.push(("Deleted", 0x009689)) }
+    if m.flags & tang.mail_imap.FLAGGED != 0 { out.push(("Flagged", 0x7F22FE)) }
+    if m.flags & tang.mail_imap.ANSWERED != 0 { out.push(("Replied", 0x155DFC)) }
     out
 }
 
@@ -331,7 +331,7 @@ fn State.selected(mut s: State) {
     s.errands.push(.Read { dir: s.dir.clone(), folder: folder.clone(), uid })
     s.waits = true
     if !s.boxes[b].mails[i].is_seen() {
-        s.boxes[b].mails[i].flags = s.boxes[b].mails[i].flags | bfiles.mail_imap.SEEN
+        s.boxes[b].mails[i].flags = s.boxes[b].mails[i].flags | tang.mail_imap.SEEN
         if s.only_unread { let _ = s.kept.insert(key) }
         s.jobs.push(.Do { deed: .Seen, folder, uid, target: "" })
     }
@@ -354,7 +354,7 @@ fn State.go(mut s: State, k: u64) {
 
 // The news of the threads.
 
-pub fn State.hear(mut s: State, move x: bfiles.mail_post.News) -> Vec<bfiles.frame.Ask> {
+pub fn State.hear(mut s: State, move x: tang.mail_post.News) -> Vec<tang.frame.Ask> {
     match move x {
         .Folders { all } => {
             s.folders = all
@@ -365,7 +365,7 @@ pub fn State.hear(mut s: State, move x: bfiles.mail_post.News) -> Vec<bfiles.fra
             }
         }
         .Box { box } => {
-            for p in box.pending { if p.deed != .Seen { let _ = s.hidden.insert(bfiles.mail_box.key_of(box.name, p.uid)) } }
+            for p in box.pending { if p.deed != .Seen { let _ = s.hidden.insert(tang.mail_box.key_of(box.name, p.uid)) } }
             let was_empty = s.shown.is_empty()
             let b = s.box_of(box.name)
             if b == NO { s.boxes.push(move box) } else { s.boxes[b] = move box }
@@ -390,7 +390,7 @@ pub fn State.hear(mut s: State, move x: bfiles.mail_post.News) -> Vec<bfiles.fra
                 for (uid, f) in flags {
                     if s.boxes[b].find(uid) is .Some(i) {
                         // What is on the screen was read now, the server may not know it yet.
-                        let seen = if s.boxes[b].mails[i].key() == s.looks_at { bfiles.mail_imap.SEEN } else { 0 }
+                        let seen = if s.boxes[b].mails[i].key() == s.looks_at { tang.mail_imap.SEEN } else { 0 }
                         s.boxes[b].mails[i].flags = f | seen
                     }
                 }
@@ -402,13 +402,13 @@ pub fn State.hear(mut s: State, move x: bfiles.mail_post.News) -> Vec<bfiles.fra
             let b = s.box_of(folder)
             if b != NO {
                 for u in uids {
-                    let key = bfiles.mail_box.key_of(folder, u)
+                    let key = tang.mail_box.key_of(folder, u)
                     let _ = s.marks.remove(key)
                 }
                 let below: Vec<str> = []
                 for k in s.at..std.num.min(s.at + 500, s.shown.len()) { below.push(s.key_at(k)) }
                 s.boxes[b].remove(uids)
-                for u in uids { let _ = s.hidden.remove(bfiles.mail_box.key_of(folder, u)) }
+                for u in uids { let _ = s.hidden.remove(tang.mail_box.key_of(folder, u)) }
                 // The places in `rows` are wrong now.
                 s.shown = []
                 s.rows = []
@@ -420,13 +420,13 @@ pub fn State.hear(mut s: State, move x: bfiles.mail_post.News) -> Vec<bfiles.fra
         .Updated { folder, at } => { let b = s.box_of(folder); if b != NO { s.boxes[b].updated = at }; s.problem = "" }
         .Busy { is_on } => s.is_busy = is_on
         .Body { folder, uid, why } => {
-            if bfiles.mail_box.key_of(folder, uid) == s.looks_at && s.body is .None {
+            if tang.mail_box.key_of(folder, uid) == s.looks_at && s.body is .None {
                 if why.is_empty() { s.errands.push(.Read { dir: s.dir.clone(), folder, uid }) } else { s.trouble = why; s.waits = false; s.needs_sheet = true }
             }
         }
-        .Missing { folder, uid } => if bfiles.mail_box.key_of(folder, uid) == s.looks_at { s.is_fetching = true; s.jobs.push(.Body { folder, uid }) }
+        .Missing { folder, uid } => if tang.mail_box.key_of(folder, uid) == s.looks_at { s.is_fetching = true; s.jobs.push(.Body { folder, uid }) }
         .Shown { of } => {
-            if bfiles.mail_box.key_of(of.folder, of.uid) == s.looks_at {
+            if tang.mail_box.key_of(of.folder, of.uid) == s.looks_at {
                 s.body = .Some(move of)
                 s.waits = false
                 s.needs_sheet = true
@@ -434,28 +434,28 @@ pub fn State.hear(mut s: State, move x: bfiles.mail_post.News) -> Vec<bfiles.fra
         }
         .Done { deed, folder, uid, target, why, was_gone } => {
             if deed == .Seen { return [] }
-            let key = bfiles.mail_box.key_of(folder, uid)
+            let key = tang.mail_box.key_of(folder, uid)
             if !why.is_empty() {
                 let _ = s.hidden.remove(key)
                 s.arrange()
-                return [bfiles.frame.fail("${if deed == .Trash { "Failed to trash email" } else { "Failed to move email to ${bfiles.mail_imap.shown_name(target)}" }}: $why")]
+                return [tang.frame.fail("${if deed == .Trash { "Failed to trash email" } else { "Failed to move email to ${tang.mail_imap.shown_name(target)}" }}: $why")]
             }
-            return [bfiles.frame.say(if was_gone { "Email already removed" } else if deed == .Trash { "Email trashed" } else { "Email moved to ${bfiles.mail_imap.shown_name(target)}" })]
+            return [tang.frame.say(if was_gone { "Email already removed" } else if deed == .Trash { "Email trashed" } else { "Email moved to ${tang.mail_imap.shown_name(target)}" })]
         }
         .Sent { why } => {
             s.letter.is_sending = false
             s.letter.why = why.clone()
-            if !why.is_empty() { return [bfiles.frame.fail("Not sent. $why")] }
+            if !why.is_empty() { return [tang.frame.fail("Not sent. $why")] }
             s.letter = Letter {}
             if s.dialog is .Write { s.dialog = .Nothing }
-            return [bfiles.frame.say("Email sent")]
+            return [tang.frame.say("Email sent")]
         }
         .Saved { path, count } => {
-            if count == 0 { return [bfiles.frame.say("No attachments found to download or save.")] }
-            return [bfiles.frame.say("Downloaded email attachments to ${bfiles.files.last(path)}"), .Show { path }]
+            if count == 0 { return [tang.frame.say("No attachments found to download or save.")] }
+            return [tang.frame.say("Downloaded email attachments to ${tang.files.last(path)}"), .Show { path }]
         }
         .Text { path } => return [.Edit { path }]
-        .Say { text, is_error } => { if is_error { s.problem = text.clone(); s.widths.missing(bfiles.mail_layout.PLAIN, text, mut s.letters) }; return [.Say { text, is_error }] }
+        .Say { text, is_error } => { if is_error { s.problem = text.clone(); s.widths.missing(tang.mail_layout.PLAIN, text, mut s.letters) }; return [.Say { text, is_error }] }
     }
     []
 }
@@ -505,7 +505,7 @@ pub fn State.tick(mut s: State, _now: u64, dt: f32, area: ui.Rect) -> bool {
     if s.needs_sheet { any = s.lay_out() || any }
     if s.dialog is .Write && s.letter.text.text.len() != s.measured {
         s.measured = s.letter.text.text.len()
-        s.widths.missing(bfiles.mail_layout.PLAIN, s.letter.text.text, mut s.letters)
+        s.widths.missing(tang.mail_layout.PLAIN, s.letter.text.text, mut s.letters)
     }
     any
 }
@@ -538,51 +538,51 @@ pub fn State.lay_out(mut s: State) -> bool {
     rows.push(("An", shown(m.to)))
     rows.push(("CC", shown(m.cc)))
     rows.push(("BCC", shown(m.bcc)))
-    rows.push(("Datum", bfiles.mail_box.date_long(m.day, m.minute)))
+    rows.push(("Datum", tang.mail_box.date_long(m.day, m.minute)))
     let files: Vec<str> = []
     if s.body is .Some(x) { for f in x.files { files.push(f.name.clone()) } }
-    let doc = if s.body is .Some(x) { if s.is_plain { bfiles.mail_html.plain(x.plain) } else { x.doc.clone() } } else { bfiles.mail_html.Doc {} }
+    let doc = if s.body is .Some(x) { if s.is_plain { tang.mail_html.plain(x.plain) } else { x.doc.clone() } } else { tang.mail_html.Doc {} }
 
-    let missing = bfiles.mail_layout.missing(doc, s.widths)
-    s.widths.missing(bfiles.mail_layout.TITLE, m.title(), mut missing)
-    for (_, text) in rows { s.widths.missing(bfiles.mail_layout.PLAIN, text, mut missing) }
-    for f in files { s.widths.missing(bfiles.mail_layout.PLAIN, f, mut missing); s.widths.missing(bfiles.mail_layout.BOLD, ending(f), mut missing) }
+    let missing = tang.mail_layout.missing(doc, s.widths)
+    s.widths.missing(tang.mail_layout.TITLE, m.title(), mut missing)
+    for (_, text) in rows { s.widths.missing(tang.mail_layout.PLAIN, text, mut missing) }
+    for f in files { s.widths.missing(tang.mail_layout.PLAIN, f, mut missing); s.widths.missing(tang.mail_layout.BOLD, ending(f), mut missing) }
     if !missing.is_empty() {
         s.letters = missing
         return false
     }
 
     let title = m.title()
-    for (from, to) in bfiles.mail_layout.wrap(title, [bfiles.mail_layout.Span { to: title.len(), font: bfiles.mail_layout.TITLE }], w, s.widths) {
-        out.words.push(Word { x: left, y, text: title[from..to].clone(), font: bfiles.mail_layout.TITLE, color: bfiles.paint.INK, w })
+    for (from, to) in tang.mail_layout.wrap(title, [tang.mail_layout.Span { to: title.len(), font: tang.mail_layout.TITLE }], w, s.widths) {
+        out.words.push(Word { x: left, y, text: title[from..to].clone(), font: tang.mail_layout.TITLE, color: tang.paint.INK, w })
         y += 26.0
     }
     y += 10.0
     let label_w: f32 = if files.is_empty() && rows[1].0 != "Antwort" { 60.0 } else { 72.0 }
     for (label, text) in rows {
         if text.is_empty() { continue }
-        out.words.push(Word { x: left, y, text: label.clone(), font: bfiles.mail_layout.PLAIN, color: bfiles.paint.DIM, w: label_w })
-        for (from, to) in bfiles.mail_layout.wrap(text, [bfiles.mail_layout.Span { to: text.len(), font: bfiles.mail_layout.PLAIN }], w - label_w, s.widths) {
+        out.words.push(Word { x: left, y, text: label.clone(), font: tang.mail_layout.PLAIN, color: tang.paint.DIM, w: label_w })
+        for (from, to) in tang.mail_layout.wrap(text, [tang.mail_layout.Span { to: text.len(), font: tang.mail_layout.PLAIN }], w - label_w, s.widths) {
             let piece = text[from..to].clone()
-            let wide = s.widths.text(bfiles.mail_layout.PLAIN, piece)
-            out.words.push(Word { x: left + label_w, y, text: piece, font: bfiles.mail_layout.PLAIN, color: bfiles.paint.INK, w: w - label_w })
+            let wide = s.widths.text(tang.mail_layout.PLAIN, piece)
+            out.words.push(Word { x: left + label_w, y, text: piece, font: tang.mail_layout.PLAIN, color: tang.paint.INK, w: w - label_w })
             // The draw adds how long ago it is behind the last word of this row.
-            if label == "Datum" { out.words.push(Word { x: left + label_w + wide, y, text: "", font: bfiles.mail_layout.PLAIN, color: bfiles.paint.DIM, w: 200.0 }) }
+            if label == "Datum" { out.words.push(Word { x: left + label_w + wide, y, text: "", font: tang.mail_layout.PLAIN, color: tang.paint.DIM, w: 200.0 }) }
             y += 20.0
         }
         y += 8.0
     }
     if !files.is_empty() {
-        out.words.push(Word { x: left, y: y + 4.0, text: "Anhang", font: bfiles.mail_layout.PLAIN, color: bfiles.paint.DIM, w: label_w })
+        out.words.push(Word { x: left, y: y + 4.0, text: "Anhang", font: tang.mail_layout.PLAIN, color: tang.paint.DIM, w: label_w })
         let x = left + label_w
         for f in files {
             let end = ending(f)
-            let end_w = if end.is_empty() { 0.0 } else { s.widths.text(bfiles.mail_layout.BOLD, end) + 6.0 }
-            let chip = std.f32.min(end_w + s.widths.text(bfiles.mail_layout.PLAIN, f) + 22.0, w - label_w)
+            let end_w = if end.is_empty() { 0.0 } else { s.widths.text(tang.mail_layout.BOLD, end) + 6.0 }
+            let chip = std.f32.min(end_w + s.widths.text(tang.mail_layout.PLAIN, f) + 22.0, w - label_w)
             if x > left + label_w && x + chip > left + w { x = left + label_w; y += 36.0 }
             out.frames.push(ui.Rect.new(x, y, chip, 28.0))
-            if !end.is_empty() { out.words.push(Word { x: x + 10.0, y: y + 4.0, text: end, font: bfiles.mail_layout.BOLD, color: 0xFF8904, w: end_w }) }
-            out.words.push(Word { x: x + 10.0 + end_w, y: y + 4.0, text: f.clone(), font: bfiles.mail_layout.PLAIN, color: bfiles.paint.INK, w: std.f32.max(chip - end_w - 18.0, 1.0) })
+            if !end.is_empty() { out.words.push(Word { x: x + 10.0, y: y + 4.0, text: end, font: tang.mail_layout.BOLD, color: 0xFF8904, w: end_w }) }
+            out.words.push(Word { x: x + 10.0 + end_w, y: y + 4.0, text: f.clone(), font: tang.mail_layout.PLAIN, color: tang.paint.INK, w: std.f32.max(chip - end_w - 18.0, 1.0) })
             x += chip + 8.0
         }
         y += 36.0
@@ -591,7 +591,7 @@ pub fn State.lay_out(mut s: State) -> bool {
     out.line = y
     y += 16.0
     out.body = y
-    out.page = bfiles.mail_layout.page(doc, std.f32.min(w, TEXT_W), s.widths)
+    out.page = tang.mail_layout.page(doc, std.f32.min(w, TEXT_W), s.widths)
     out.h = y + out.page.h + 24.0
     s.sheet = out
     s.needs_sheet = false
@@ -599,7 +599,7 @@ pub fn State.lay_out(mut s: State) -> bool {
     true
 }
 
-priv fn shown(all: Vec<bfiles.mail_mime.Address>) -> str {
+priv fn shown(all: Vec<tang.mail_mime.Address>) -> str {
     let out = ""
     for a in all {
         if !out.is_empty() { out.push(", ") }
@@ -641,31 +641,31 @@ pub fn State.link_tags(s: State) -> Vec<(str, f32, f32, u64)> {
 fn State.address_of(s: State, link: u64) -> str {
     let .Some(x) = s.body else { return "" }
     // The plain text has its own links.
-    if s.is_plain { let d = bfiles.mail_html.plain(x.plain); return if link >= 1 && link <= d.links.len() { d.links[link - 1].clone() } else { "" } }
+    if s.is_plain { let d = tang.mail_html.plain(x.plain); return if link >= 1 && link <= d.links.len() { d.links[link - 1].clone() } else { "" } }
     if link >= 1 && link <= x.doc.links.len() { x.doc.links[link - 1].clone() } else { "" }
 }
 
-fn State.open_link(mut s: State, url: str) -> Vec<bfiles.frame.Ask> {
+fn State.open_link(mut s: State, url: str) -> Vec<tang.frame.Ask> {
     let low = std.text.ascii_lower_str(url)
     if low.starts_with("mailto:") {
         let end = std.text.find(url, "?") catch { _ => url.len() }
-        s.letter = Letter { to: bfiles.app.Line.of(url[7..std.num.max(end, 7)].clone().replace("%40", "@")), field: 2 }
+        s.letter = Letter { to: tang.app.Line.of(url[7..std.num.max(end, 7)].clone().replace("%40", "@")), field: 2 }
         s.dialog = .Write
         return []
     }
     // Only these, a mail must not open files or other apps.
-    if !low.starts_with("https://") && !low.starts_with("http://") { return [bfiles.frame.fail("This link is not opened: $url")] }
+    if !low.starts_with("https://") && !low.starts_with("http://") { return [tang.frame.fail("This link is not opened: $url")] }
     s.links.push(url.clone())
-    [bfiles.frame.say("Opening $url")]
+    [tang.frame.say("Opening $url")]
 }
 
 // The input.
 
-pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<bfiles.frame.Ask> {
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
     s.area = area
     match ev.kind {
         .Text { text } => {
-            let out: Vec<bfiles.frame.Ask> = []
+            let out: Vec<tang.frame.Ask> = []
             // A dialog which was just opened does not get the rest of a word.
             if s.types() { return s.type_in(text) }
             for c in text.chars() {
@@ -719,7 +719,7 @@ fn State.click(mut s: State, x: f32, y: f32, area: ui.Rect) {
 fn State.types(s: State) -> bool { s.is_searching || !(s.dialog is .Nothing) || !(s.hints is .Off) }
 
 /// Text for the field which has the keys.
-pub fn State.type_in(mut s: State, text: str) -> Vec<bfiles.frame.Ask> {
+pub fn State.type_in(mut s: State, text: str) -> Vec<tang.frame.Ask> {
     if s.hints is .On { typed } {
         let now = "$typed${std.text.ascii_upper_str(text)}"
         let fits = false
@@ -764,10 +764,10 @@ fn State.searched(mut s: State) {
 /// What is in `Choose` after the search, the best first.
 pub fn State.choices(s: State) -> Vec<u64> {
     let .Choose { all, .. } = s.dialog else { return [] }
-    let terms = bfiles.search.terms(s.pick.text)
+    let terms = tang.search.terms(s.pick.text)
     let found: Vec<(u64, u64)> = []
     for i in 0..all.len() {
-        if terms.is_empty() { found.push((0, i)) } else if bfiles.search.cost(["${all[i].label} ${all[i].text}"], terms) is .Some(c) { found.push((c, i)) }
+        if terms.is_empty() { found.push((0, i)) } else if tang.search.cost(["${all[i].label} ${all[i].text}"], terms) is .Some(c) { found.push((c, i)) }
     }
     found.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => (a.0 * 100_000 + a.1).cmp(b.0 * 100_000 + b.1) })
     let out: Vec<u64> = []
@@ -776,7 +776,7 @@ pub fn State.choices(s: State) -> Vec<u64> {
 }
 
 /// The one place where a field gets its keys, so another editor can be put here.
-fn edit(mut l: bfiles.app.Line, key: ui.KeyIn, mods: ui.Mods, has_lines: bool) {
+fn edit(mut l: tang.app.Line, key: ui.KeyIn, mods: ui.Mods, has_lines: bool) {
     if !has_lines { l.key(key, mods); return }
     let begin = line_start(l.text, l.at)
     match key {
@@ -803,7 +803,7 @@ priv fn line_start(text: str, at: u64) -> u64 {
     i
 }
 
-fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Vec<bfiles.frame.Ask> {
+fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Vec<tang.frame.Ask> {
     if mods.cmd && key is .Char { ch } {
         let v: u32 = 'v'
         if ch == v { s.wants_paste = true }
@@ -858,7 +858,7 @@ pub fn State.to_edge(mut s: State, end: bool) {
 /// Space T E while it is open already.
 pub fn State.to_new(mut s: State) {
     s.in_preview = false
-    s.search = bfiles.app.Line {}
+    s.search = tang.app.Line {}
     s.only_unread = false
     for k in 0..s.kinds.len() { if s.kinds[k].is_new { s.show_kind(k); break } }
     s.go(0)
@@ -877,12 +877,12 @@ fn State.show_kind(mut s: State, k: u64) {
     s.sync(false)
 }
 
-fn State.enter(mut s: State) -> Vec<bfiles.frame.Ask> {
+fn State.enter(mut s: State) -> Vec<tang.frame.Ask> {
     if s.shown.is_empty() { return [] }
     if !s.in_preview { s.in_preview = true; return [] }
     let .Some(x) = s.body else { return [] }
     let text = if s.is_plain { x.plain.clone() } else { x.doc.written(false) }
-    if text.trim().is_empty() { return [bfiles.frame.say("Email has no content")] }
+    if text.trim().is_empty() { return [tang.frame.say("Email has no content")] }
     s.errands.push(.Text { dir: s.dir.clone(), text })
     []
 }
@@ -892,12 +892,12 @@ fn State.scroll_key(mut s: State, ch: str) {
     match ch { "t" => s.go(s.at + 1), "c" => s.go(s.at.saturating_sub(1)), "m" => s.go(s.at + 6), _ => s.go(s.at.saturating_sub(6)) }
 }
 
-fn State.letter_key(mut s: State, ch: str) -> Vec<bfiles.frame.Ask> {
+fn State.letter_key(mut s: State, ch: str) -> Vec<tang.frame.Ask> {
     if !s.has_account() { return [] }
     match ch {
         "t" | "c" | "m" | "v" => s.scroll_key(ch)
         "b" => { s.is_searching = true; s.search.at = s.search.text.len() }
-        "q" => { s.search = bfiles.app.Line {}; s.searched() }
+        "q" => { s.search = tang.app.Line {}; s.searched() }
         "+" => { s.sync(true) }
         "s" => s.dialog = .Confirm { title: "Download all emails in current folder?", sub: [], button: "Download", act: .Download }
         "u" => s.choose_folder()
@@ -906,7 +906,7 @@ fn State.letter_key(mut s: State, ch: str) -> Vec<bfiles.frame.Ask> {
         "x" => return s.mark_all()
         "d" => return s.ask_trash()
         "D" => {
-            if !s.marks.is_empty() { return [bfiles.frame.fail("Not implemented with marked emails")] }
+            if !s.marks.is_empty() { return [tang.frame.fail("Not implemented with marked emails")] }
             if s.at < s.shown.len() { s.dialog = .Confirm { title: "Delete email from the cache?", sub: [s.mail(s.at).title(), "It stays on the server and comes back with the next reload when it is there."], button: "Delete", act: .Forget { key: s.current() } } }
         }
         "r" => return s.ask_move()
@@ -914,45 +914,45 @@ fn State.letter_key(mut s: State, ch: str) -> Vec<bfiles.frame.Ask> {
         "a" => return s.ask_save()
         "j" => return s.ask_copy()
         "h" => {
-            if s.folders.is_empty() { return [bfiles.frame.say("The server was not asked yet")] }
+            if s.folders.is_empty() { return [tang.frame.say("The server was not asked yet")] }
             let all: Vec<Choice> = []
-            for f in s.folders { all.push(Choice { text: bfiles.mail_imap.shown_name(f.name), value: f.name.clone() }) }
+            for f in s.folders { all.push(Choice { text: tang.mail_imap.shown_name(f.name), value: f.name.clone() }) }
             s.choose("Copy server email folder path", all, .Server)
         }
         "e" => {
             let .Some(x) = s.body else { return [] }
-            if x.html.is_empty() { return [bfiles.frame.say("Email has no HTML")] }
-            if x.plain.is_empty() { return [bfiles.frame.say("The email has no plain text")] }
+            if x.html.is_empty() { return [tang.frame.say("Email has no HTML")] }
+            if x.plain.is_empty() { return [tang.frame.say("The email has no plain text")] }
             s.is_plain = !s.is_plain
             s.y = 0.0
             s.needs_sheet = true
-            return [bfiles.frame.say(if s.is_plain { "Emails are shown as plain text" } else { "Emails are shown from HTML" })]
+            return [tang.frame.say(if s.is_plain { "Emails are shown as plain text" } else { "Emails are shown from HTML" })]
         }
         "f" => {
-            let .Some(x) = s.body else { return [bfiles.frame.fail("No email selected")] }
-            if x.html.is_empty() { return [bfiles.frame.say("Email has no HTML")] }
+            let .Some(x) = s.body else { return [tang.frame.fail("No email selected")] }
+            if x.html.is_empty() { return [tang.frame.say("Email has no HTML")] }
             s.errands.push(.Page { dir: s.dir.clone(), folder: x.folder.clone(), uid: x.uid })
         }
-        "g" | "i" => if s.link_tags().is_empty() { return [bfiles.frame.say("No links are visible")] } else { s.held = ""; s.speed = 0.0; s.hints = .On { typed: "" } }
-        "p" => { s.jobs.push(.Login); return [bfiles.frame.say("Testing the email login...")] }
+        "g" | "i" => if s.link_tags().is_empty() { return [tang.frame.say("No links are visible")] } else { s.held = ""; s.speed = 0.0; s.hints = .On { typed: "" } }
+        "p" => { s.jobs.push(.Login); return [tang.frame.say("Testing the email login...")] }
         "n" => return s.write(.New)
         "R" => return s.write(.Reply { all: false })
         "A" => return s.write(.Reply { all: true })
         "F" => return s.write(.Forward)
-        "o" | "k" => return [bfiles.frame.say("$ch is only in Kotlin Explorer")]
+        "o" | "k" => return [tang.frame.say("$ch is only in Kotlin Explorer")]
         _ => {}
     }
     []
 }
 
-fn State.toggle_unread(mut s: State) -> Vec<bfiles.frame.Ask> {
+fn State.toggle_unread(mut s: State) -> Vec<tang.frame.Ask> {
     s.kept = std.Set.new<str>()
     let n: u64 = 0
     for r in s.rows { if !s.boxes[r.box].mails[r.at].is_seen() { n += 1 } }
-    if !s.only_unread && n == 0 { return [bfiles.frame.say("No unread emails")] }
+    if !s.only_unread && n == 0 { return [tang.frame.say("No unread emails")] }
     s.only_unread = !s.only_unread
     s.searched()
-    [bfiles.frame.say(if s.only_unread { "Showing $n unread email${if n == 1 { "" } else { "s" }}" } else { "Showing all emails" })]
+    [tang.frame.say(if s.only_unread { "Showing $n unread email${if n == 1 { "" } else { "s" }}" } else { "Showing all emails" })]
 }
 
 // Marks.
@@ -976,15 +976,15 @@ fn State.mark(mut s: State) {
     s.go(last + 1)
 }
 
-fn State.mark_all(mut s: State) -> Vec<bfiles.frame.Ask> {
-    if s.shown.is_empty() { return [bfiles.frame.fail("No emails to mark/unmark")] }
+fn State.mark_all(mut s: State) -> Vec<tang.frame.Ask> {
+    if s.shown.is_empty() { return [tang.frame.fail("No emails to mark/unmark")] }
     let n = s.marks.len()
     if n > 0 {
         s.marks = std.Set.new<str>()
-        return [bfiles.frame.say(if n == 1 { "Unmarked 1 email" } else { "Unmarked all $n emails" })]
+        return [tang.frame.say(if n == 1 { "Unmarked 1 email" } else { "Unmarked all $n emails" })]
     }
     for k in 0..s.shown.len() { let _ = s.marks.insert(s.key_at(k)) }
-    [bfiles.frame.say("Marked ${s.marks.len()} emails")]
+    [tang.frame.say("Marked ${s.marks.len()} emails")]
 }
 
 pub fn State.visible_marks(s: State) -> Vec<str> {
@@ -1008,14 +1008,14 @@ fn State.titles(s: State, keys: Vec<str>) -> Vec<str> {
 
 // Questions.
 
-fn State.ask_trash(mut s: State) -> Vec<bfiles.frame.Ask> {
+fn State.ask_trash(mut s: State) -> Vec<tang.frame.Ask> {
     let keys = s.chosen()
-    if keys.is_empty() { return [bfiles.frame.fail("No email selected")] }
+    if keys.is_empty() { return [tang.frame.fail("No email selected")] }
     let trash = s.server_of("trash")
-    if trash.is_empty() { return [bfiles.frame.fail("No Trash folder defined")] }
+    if trash.is_empty() { return [tang.frame.fail("No Trash folder defined")] }
     let left: Vec<str> = []
     for k in keys { if !k.ends_with("@$trash") { left.push(k.clone()) } }
-    if left.is_empty() { return [bfiles.frame.say("Email is already in ${bfiles.mail_imap.shown_name(trash)}")] }
+    if left.is_empty() { return [tang.frame.say("Email is already in ${tang.mail_imap.shown_name(trash)}")] }
     s.in_preview = false
     let title = if s.marks.is_empty() { "Trash email?" } else if left.len() == 1 { "Trash email" } else { "Trash ${left.len()} emails" }
     s.dialog = .Confirm { title, sub: s.titles(left), button: "Trash", act: .Trash { keys: left } }
@@ -1023,7 +1023,7 @@ fn State.ask_trash(mut s: State) -> Vec<bfiles.frame.Ask> {
 }
 
 fn State.choose(mut s: State, title: str, all: Vec<Choice>, use: Use) {
-    s.pick = bfiles.app.Line {}
+    s.pick = tang.app.Line {}
     s.picked = 0
     s.dialog = .Choose { title: title.clone(), all: all.clone(), use: use.clone() }
 }
@@ -1034,40 +1034,40 @@ fn State.choose_folder(mut s: State) {
     s.choose("Change email folder type", all, .Folder)
 }
 
-fn State.ask_move(mut s: State) -> Vec<bfiles.frame.Ask> {
+fn State.ask_move(mut s: State) -> Vec<tang.frame.Ask> {
     let keys = s.chosen()
-    if keys.is_empty() { return [bfiles.frame.fail("No email selected")] }
+    if keys.is_empty() { return [tang.frame.fail("No email selected")] }
     let names = s.recent.clone()
     let others: Vec<str> = []
     for k in s.kinds { for f in k.server { if !names.contains(f) && !others.contains(f) { others.push(f.clone()) } } }
     others.sort_by({ (a: str, b: str) -> std.Ordering => a.cmp(b) })
     for o in others { names.push(o.clone()) }
     let all: Vec<Choice> = []
-    for f in names { all.push(Choice { text: bfiles.mail_imap.shown_name(f), value: f.clone() }) }
+    for f in names { all.push(Choice { text: tang.mail_imap.shown_name(f), value: f.clone() }) }
     let title = if s.marks.is_empty() { "Move 1 email to folder" } else if keys.len() == 1 { "Move 1 marked email to folder" } else { "Move ${keys.len()} marked emails to folder" }
     s.choose(title, all, .Target { keys })
     []
 }
 
-fn State.ask_inbox(mut s: State) -> Vec<bfiles.frame.Ask> {
+fn State.ask_inbox(mut s: State) -> Vec<tang.frame.Ask> {
     let inbox = s.server_of("inbox")
-    if inbox.is_empty() { return [bfiles.frame.fail("No Inbox folder defined")] }
-    if !s.marks.is_empty() { return [bfiles.frame.fail("Not implemented with marked emails")] }
-    if s.at >= s.shown.len() { return [bfiles.frame.fail("No email selected")] }
-    if s.mail(s.at).folder == inbox { return [bfiles.frame.say("Email is already in Inbox")] }
+    if inbox.is_empty() { return [tang.frame.fail("No Inbox folder defined")] }
+    if !s.marks.is_empty() { return [tang.frame.fail("Not implemented with marked emails")] }
+    if s.at >= s.shown.len() { return [tang.frame.fail("No email selected")] }
+    if s.mail(s.at).folder == inbox { return [tang.frame.say("Email is already in Inbox")] }
     s.dialog = .Confirm { title: "Move email to Inbox?", sub: [s.mail(s.at).title()], button: "Move", act: .Move { keys: [s.current()], target: inbox } }
     []
 }
 
-fn State.ask_save(mut s: State) -> Vec<bfiles.frame.Ask> {
-    let .Some(x) = s.body else { return [bfiles.frame.fail(if s.shown.is_empty() { "No email selected" } else { "The email is not loaded yet" })] }
+fn State.ask_save(mut s: State) -> Vec<tang.frame.Ask> {
+    let .Some(x) = s.body else { return [tang.frame.fail(if s.shown.is_empty() { "No email selected" } else { "The email is not loaded yet" })] }
     let n = x.files.len()
-    if n == 0 { return [bfiles.frame.say("Email has no attachments")] }
+    if n == 0 { return [tang.frame.say("Email has no attachments")] }
     s.dialog = .Confirm { title: if n == 1 { "Download 1 attachment to Downloads?" } else { "Download $n attachments to Downloads?" }, sub: [s.mail(s.at).title()], button: "Download", act: .Save }
     []
 }
 
-fn State.ask_copy(mut s: State) -> Vec<bfiles.frame.Ask> {
+fn State.ask_copy(mut s: State) -> Vec<tang.frame.Ask> {
     if s.at >= s.shown.len() { return [] }
     let m = s.mail(s.at)
     let all: Vec<Choice> = [Choice { label: "ID", text: m.key(), value: m.key() }]
@@ -1094,7 +1094,7 @@ priv fn brief(text: str) -> str {
     if t.len() > 300 { "${t[0..std.text.floor_char_boundary(t, 300)]}…" } else { t }
 }
 
-fn State.choose_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> Vec<bfiles.frame.Ask> {
+fn State.choose_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> Vec<tang.frame.Ask> {
     match key {
         .Escape => s.dialog = .Nothing
         .Down => s.picked = std.num.min(s.picked + 1, s.choices().len().saturating_sub(1))
@@ -1109,7 +1109,7 @@ fn State.choose_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> Vec<bfiles.fr
             match what {
                 .Folder => for k in 0..s.kinds.len() { if s.kinds[k].name == value { s.show_kind(k); break } }
                 .Target { keys } => return s.move_all(keys, value)
-                .Copy | .Server => return [.Copy { text: value }, bfiles.frame.say("Copied")]
+                .Copy | .Server => return [.Copy { text: value }, tang.frame.say("Copied")]
             }
         }
         _ => { edit(mut s.pick, key, mods, false); s.picked = 0 }
@@ -1117,13 +1117,13 @@ fn State.choose_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> Vec<bfiles.fr
     []
 }
 
-fn State.confirmed(mut s: State, act: Act) -> Vec<bfiles.frame.Ask> {
+fn State.confirmed(mut s: State, act: Act) -> Vec<tang.frame.Ask> {
     s.dialog = .Nothing
     match act {
         .Trash { keys } => {
             let trash = s.server_of("trash")
             s.do_all(keys, .Trash, trash)
-            return [bfiles.frame.say(if keys.len() == 1 { "Trashing email..." } else { "Trashing ${keys.len()} emails..." })]
+            return [tang.frame.say(if keys.len() == 1 { "Trashing email..." } else { "Trashing ${keys.len()} emails..." })]
         }
         .Move { keys, target } => return s.move_all(keys, target)
         .Save => if s.place(s.looks_at) is .Some((b, i)) {
@@ -1141,24 +1141,24 @@ fn State.confirmed(mut s: State, act: Act) -> Vec<bfiles.frame.Ask> {
             let (folder, uid) = (s.boxes[b].name.clone(), s.boxes[b].mails[i].uid)
             s.in_preview = false
             s.jobs.push(.Forget { folder, uid })
-            return [bfiles.frame.say("Deleted email from the cache")]
+            return [tang.frame.say("Deleted email from the cache")]
         }
     }
     []
 }
 
-fn State.move_all(mut s: State, keys: Vec<str>, target: str) -> Vec<bfiles.frame.Ask> {
+fn State.move_all(mut s: State, keys: Vec<str>, target: str) -> Vec<tang.frame.Ask> {
     let left: Vec<str> = []
     for k in keys { if !k.ends_with("@$target") { left.push(k.clone()) } }
-    let name = bfiles.mail_imap.shown_name(target)
-    if left.is_empty() { return [bfiles.frame.say(if keys.len() == 1 { "Email is already in $name" } else { "All selected emails are already in $name" })] }
-    let _ = bfiles.store.remember(mut s.recent, target)
+    let name = tang.mail_imap.shown_name(target)
+    if left.is_empty() { return [tang.frame.say(if keys.len() == 1 { "Email is already in $name" } else { "All selected emails are already in $name" })] }
+    let _ = tang.store.remember(mut s.recent, target)
     s.do_all(left, .Move, target)
-    [bfiles.frame.say(if left.len() == 1 { "Moving email to $name..." } else { "Moving ${left.len()} emails to $name..." })]
+    [tang.frame.say(if left.len() == 1 { "Moving email to $name..." } else { "Moving ${left.len()} emails to $name..." })]
 }
 
 /// They leave the list at once, and come back when the server refuses.
-fn State.do_all(mut s: State, keys: Vec<str>, deed: bfiles.mail_box.Deed, target: str) {
+fn State.do_all(mut s: State, keys: Vec<str>, deed: tang.mail_box.Deed, target: str) {
     s.in_preview = false
     for k in keys {
         let .Some((b, i)) = s.place(k) else { continue }
@@ -1174,7 +1174,7 @@ fn State.do_all(mut s: State, keys: Vec<str>, deed: bfiles.mail_box.Deed, target
 enum Kind { New, Reply { all: bool }, Forward }
 
 /// "Name <a@b>, c@d". None when one of them is no address.
-pub fn people(text: str) -> Option<Vec<bfiles.mail_mime.Address>> {
+pub fn people(text: str) -> Option<Vec<tang.mail_mime.Address>> {
     let parts: Vec<str> = []
     let part = ""
     let in_quotes = false
@@ -1184,18 +1184,18 @@ pub fn people(text: str) -> Option<Vec<bfiles.mail_mime.Address>> {
         std.text.push_scalar(mut part, c)
     }
     parts.push(part)
-    let out: Vec<bfiles.mail_mime.Address> = []
+    let out: Vec<tang.mail_mime.Address> = []
     for p in parts {
         let t = p.trim()
         if t.is_empty() { continue }
         let at = std.text.rfind(t, "<") catch { _ => NO }
-        let a = if at == NO { bfiles.mail_mime.Address { email: t.clone() } } else { bfiles.mail_mime.Address { name: t[0..at].trim().clone(), email: t[at + 1..t.len()].clone().replace(">", "").trim() } }
-        if !bfiles.mail_smtp.is_address(a.email) { return .None }
+        let a = if at == NO { tang.mail_mime.Address { email: t.clone() } } else { tang.mail_mime.Address { name: t[0..at].trim().clone(), email: t[at + 1..t.len()].clone().replace(">", "").trim() } }
+        if !tang.mail_smtp.is_address(a.email) { return .None }
         out.push(a)
     }
     .Some(out)
 }
-priv fn typed(all: Vec<bfiles.mail_mime.Address>) -> str {
+priv fn typed(all: Vec<tang.mail_mime.Address>) -> str {
     let out = ""
     for a in all {
         if a.email.is_empty() { continue }
@@ -1206,20 +1206,20 @@ priv fn typed(all: Vec<bfiles.mail_mime.Address>) -> str {
     out
 }
 
-fn State.write(mut s: State, kind: Kind) -> Vec<bfiles.frame.Ask> {
-    if s.email.smtp.is_empty() { return [bfiles.frame.fail("Enter smtp in the settings to send mails, Space H S opens them")] }
+fn State.write(mut s: State, kind: Kind) -> Vec<tang.frame.Ask> {
+    if s.email.smtp.is_empty() { return [tang.frame.fail("Enter smtp in the settings to send mails, Space H S opens them")] }
     // What was not sent stays until it is discarded.
-    if s.letter.is_changed { s.dialog = .Write; return [bfiles.frame.say("This email was not sent yet")] }
+    if s.letter.is_changed { s.dialog = .Write; return [tang.frame.say("This email was not sent yet")] }
     if kind is .New {
         s.letter = Letter {}
         s.dialog = .Write
         return []
     }
-    if s.at >= s.shown.len() { return [bfiles.frame.fail("No email selected")] }
-    let .Some(x) = s.body else { return [bfiles.frame.fail("The email is not loaded yet")] }
+    if s.at >= s.shown.len() { return [tang.frame.fail("No email selected")] }
+    let .Some(x) = s.body else { return [tang.frame.fail("The email is not loaded yet")] }
     let m = s.mail(s.at)
     let text = if x.plain.trim().is_empty() { x.doc.written(false) } else { x.plain.replace("\r\n", "\n") }
-    let when = bfiles.mail_box.date_long(m.day, m.minute)
+    let when = tang.mail_box.date_long(m.day, m.minute)
     let next = Letter {}
     let low = std.text.ascii_lower_str(m.subject)
     let has_files = !x.files.is_empty()
@@ -1228,21 +1228,21 @@ fn State.write(mut s: State, kind: Kind) -> Vec<bfiles.frame.Ask> {
             let quoted = ""
             for line in text.trim().split("\n") { quoted.push(if line.starts_with(">") { ">$line\n" } else { "> $line\n" }) }
             let first = if m.reply_to.is_empty() { m.from.clone() } else { m.reply_to.clone() }
-            next.to = bfiles.app.Line.of(typed(first))
+            next.to = tang.app.Line.of(typed(first))
             if all {
                 let used: Vec<str> = [std.text.ascii_lower_str(s.email.address)]
                 for a in first { used.push(std.text.ascii_lower_str(a.email)) }
-                let rest: Vec<bfiles.mail_mime.Address> = []
+                let rest: Vec<tang.mail_mime.Address> = []
                 for list in [m.to.clone(), m.cc.clone()] {
                     for a in list {
                         let e = std.text.ascii_lower_str(a.email)
-                        if !used.contains(e) { used.push(e); rest.push(bfiles.mail_mime.Address { name: a.name.clone(), email: a.email.clone() }) }
+                        if !used.contains(e) { used.push(e); rest.push(tang.mail_mime.Address { name: a.name.clone(), email: a.email.clone() }) }
                     }
                 }
-                next.cc = bfiles.app.Line.of(typed(rest))
+                next.cc = tang.app.Line.of(typed(rest))
             }
-            next.subject = bfiles.app.Line.of(if low.starts_with("re:") || low.starts_with("aw:") { m.subject.clone() } else { "Re: ${m.subject}" })
-            next.text = bfiles.app.Line { text: "\n\nAm $when schrieb ${m.sender()}:\n$quoted", at: 0 }
+            next.subject = tang.app.Line.of(if low.starts_with("re:") || low.starts_with("aw:") { m.subject.clone() } else { "Re: ${m.subject}" })
+            next.text = tang.app.Line { text: "\n\nAm $when schrieb ${m.sender()}:\n$quoted", at: 0 }
             next.answers = m.id.clone()
             next.refs = m.refs.clone()
             next.folder = m.folder.clone()
@@ -1250,23 +1250,23 @@ fn State.write(mut s: State, kind: Kind) -> Vec<bfiles.frame.Ask> {
             next.field = 3
         }
         _ => {
-            next.subject = bfiles.app.Line.of(if low.starts_with("fwd:") || low.starts_with("wg:") { m.subject.clone() } else { "Fwd: ${m.subject}" })
-            next.text = bfiles.app.Line { text: "\n\n---------- Weitergeleitete Nachricht ----------\nVon: ${typed(m.from)}\nDatum: $when\nBetreff: ${m.subject}\nAn: ${typed(m.to)}\n\n${text.trim()}\n", at: 0 }
+            next.subject = tang.app.Line.of(if low.starts_with("fwd:") || low.starts_with("wg:") { m.subject.clone() } else { "Fwd: ${m.subject}" })
+            next.text = tang.app.Line { text: "\n\n---------- Weitergeleitete Nachricht ----------\nVon: ${typed(m.from)}\nDatum: $when\nBetreff: ${m.subject}\nAn: ${typed(m.to)}\n\n${text.trim()}\n", at: 0 }
         }
     }
     s.letter = next
     s.dialog = .Write
-    if kind is .Forward && has_files { [bfiles.frame.fail("The attachments are not forwarded")] } else { [] }
+    if kind is .Forward && has_files { [tang.frame.fail("The attachments are not forwarded")] } else { [] }
 }
 
 /// The text comes back from the vim dialog.
 pub fn State.written(mut s: State, text: str) {
     if !(s.dialog is .Write) || s.letter.is_sending || s.letter.text.text == text { return }
-    s.letter.text = bfiles.app.Line { text: text.clone(), at: 0 }
+    s.letter.text = tang.app.Line { text: text.clone(), at: 0 }
     s.letter.is_changed = true
 }
 
-fn State.write_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Vec<bfiles.frame.Ask> {
+fn State.write_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Vec<tang.frame.Ask> {
     if s.letter.is_sending {
         // It goes on without the dialog.
         if key is .Escape { s.dialog = .Nothing }
@@ -1293,11 +1293,11 @@ fn State.write_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> 
     []
 }
 
-fn State.ask_send(mut s: State) -> Vec<bfiles.frame.Ask> {
-    let .Some(to) = people(s.letter.to.text) else { s.letter.field = 0; return [bfiles.frame.fail("To has a wrong address")] }
-    let .Some(cc) = people(s.letter.cc.text) else { s.letter.field = 1; return [bfiles.frame.fail("CC has a wrong address")] }
-    if to.is_empty() { s.letter.field = 0; return [bfiles.frame.fail("To is empty")] }
-    if s.letter.text.text.trim().is_empty() { s.letter.field = 3; return [bfiles.frame.fail("The email has no text")] }
+fn State.ask_send(mut s: State) -> Vec<tang.frame.Ask> {
+    let .Some(to) = people(s.letter.to.text) else { s.letter.field = 0; return [tang.frame.fail("To has a wrong address")] }
+    let .Some(cc) = people(s.letter.cc.text) else { s.letter.field = 1; return [tang.frame.fail("CC has a wrong address")] }
+    if to.is_empty() { s.letter.field = 0; return [tang.frame.fail("To is empty")] }
+    if s.letter.text.text.trim().is_empty() { s.letter.field = 3; return [tang.frame.fail("The email has no text")] }
     let sub: Vec<str> = ["To: ${typed(to)}"]
     if !cc.is_empty() { sub.push("CC: ${typed(cc)}") }
     sub.push("Subject: ${if s.letter.subject.text.trim().is_empty() { "No Subject" } else { s.letter.subject.text.clone() }}")
@@ -1306,21 +1306,21 @@ fn State.ask_send(mut s: State) -> Vec<bfiles.frame.Ask> {
     []
 }
 
-fn State.send(mut s: State) -> Vec<bfiles.frame.Ask> {
+fn State.send(mut s: State) -> Vec<tang.frame.Ask> {
     s.dialog = .Write
     s.letter.is_sending = true
     s.letter.why = ""
     let l = s.letter
     // Google puts it there itself.
     let is_google = s.email.smtp.contains("gmail.") || s.email.smtp.contains("googlemail.")
-    let draft = bfiles.mail_smtp.Draft {
-        from: bfiles.mail_mime.Address { name: s.email.name.clone(), email: s.email.address.clone() }, to: people(l.to.text) ?? [], cc: people(l.cc.text) ?? []
+    let draft = tang.mail_smtp.Draft {
+        from: tang.mail_mime.Address { name: s.email.name.clone(), email: s.email.address.clone() }, to: people(l.to.text) ?? [], cc: people(l.cc.text) ?? []
         subject: l.subject.text.trim(), text: l.text.text.clone(), answers: l.answers.clone(), refs: l.refs.clone()
     }
     let folder = l.folder.clone()
     let uid = l.uid
     s.jobs.push(.Send { draft, sent: if is_google { "" } else { s.server_of("sent") }, folder, uid })
-    [bfiles.frame.say("Sending email...")]
+    [tang.frame.say("Sending email...")]
 }
 
 /// For the help dialog.
@@ -1363,4 +1363,4 @@ pub const KEYS: [(str, str); 36] = [
     ("?", "Open help dialog or restore focus")
 ]
 
-pub fn draw(mut v: ui.View<bfiles.app.Msg>, look: bfiles.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) { bfiles.mail_draw.draw(mut v, look, s, area, has_keys, id) }
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) { tang.mail_draw.draw(mut v, look, s, area, has_keys, id) }
