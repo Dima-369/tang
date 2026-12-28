@@ -713,11 +713,13 @@ priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs
     if !s.is_building { return false }
     let code = tang.mac.Mac.build_end()
     if code == -1 {
-        s.say("Compiling before the restart...")
+        let data = std.sys.Fs.read(tang.rebuild.log(s.home)) catch { _ => [] }
+        let since = if s.task is .Some(t) { t.since } else { s.now }
+        s.task = .Some(tang.app.Task { title: "Building tang", lines: tang.app.last_lines(std.text.from_utf8_lossy(data)), since })
         return false
     }
     s.is_building = false
-    s.note = ""
+    s.task = .None
     if code != 0 {
         let data = std.sys.Fs.read(tang.rebuild.log(s.home)) catch { _ => [] }
         s.open(.Failed { lines: tang.rebuild.errors_of(std.text.from_utf8_lossy(data)) })

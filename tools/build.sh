@@ -14,8 +14,11 @@ if [ -x tang ] && [ "$(cat tang.stamp 2>/dev/null)" = "$now" ]; then
     exit 0
 fi
 # Errors come after a second, also those in code which nothing calls.
+echo "checking the types ..."
 "$blood" check
+echo "compiling and linking ..."
 "$blood" build --release -o tang.new
 mv tang.new tang
+echo "ready, restarting ..."
 # From before the build, so what changed meanwhile is built the next time.
 echo "$now" > tang.stamp

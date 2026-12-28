@@ -26,3 +26,18 @@ test "the icons do what they show" {
 priv fn click_at(mut s: tang.app.App, x: f32) {
     s.input(ui.InputEvent { kind: .Down { clicks: 1, button: .Left }, x, y: s.h - 12.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
 }
+
+test "the threads which work, wait or have something new" {
+    let s = tang.agents.State.new("/home")
+    assert tang.bar.signs(s).is_empty()
+    let all: Vec<(tang.agents_threads.Mark, str)> = [(tang.agents_threads.Mark.Works, ""), (tang.agents_threads.Mark.Other, "⏳2"), (tang.agents_threads.Mark.Waits, "")]
+    for (mark, glyph) in all {
+        s.threads.push(tang.agents_threads.Thread { id: "agent-$glyph", dir: "/a", mark, glyph: glyph.clone() })
+    }
+    assert tang.bar.signs(s) == [(tang.bar.Sign.Works, 1u64), (tang.bar.Sign.Background, 1u64)]
+    s.threads[2].unread = true
+    assert tang.bar.signs(s)[0] == (tang.bar.Sign.Unread, 1u64)
+    s.threads[2].unread = false
+    s.threads = [s.threads[2].clone()]
+    assert tang.bar.signs(s) == [(tang.bar.Sign.Done, 0u64)]
+}

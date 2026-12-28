@@ -11,16 +11,6 @@ const GRAY: u32 = 0x99A1AF
 /// The terminals, the changes and the files are dark in both modes.
 priv const DARK: tang.look.Look = tang.look.Look { is_light: false }
 
-priv fn mix(a: u32, b: u32, by: f32) -> u32 {
-    let out: u32 = 0
-    for shift: u32 in [16u32, 8, 0] {
-        let x = ((a >> shift) & 0xFF).to_f32()
-        let y = ((b >> shift) & 0xFF).to_f32()
-        out |= (x + (y - x) * by + 0.5).to_u32() << shift
-    }
-    out
-}
-
 fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) {
     if area.w != s.area.w || area.x != s.area.x {
         if s.area.w == 0.0 { return }
@@ -85,15 +75,15 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
             let last = k
             while last + 1 < cells.len() && cells[last + 1].project == c.project { last += 1 }
             let end = cells[last].at.y + cells[last].at.h - s.side_scroll
-            tang.paint.fill(mut v, DARK, ui.Rect.new(at.x, at.y - 2.0, at.w, end - at.y + 4.0), if look.is_light { mix(0xFFFFFF, color, 0.26) } else { mix(0x232323, color, 0.3) }, 8.0)
+            tang.paint.fill(mut v, DARK, ui.Rect.new(at.x, at.y - 2.0, at.w, end - at.y + 4.0), if look.is_light { tang.paint.mix(0xFFFFFF, color, 0.26) } else { tang.paint.mix(0x232323, color, 0.3) }, 8.0)
         }
         let x = at.x + (if is_narrow { 3.0f32 } else { 8.0f32 })
-        let ink = if is_picked && has_keys { 0xFFFFFF } else if look.is_light { if is_picked { 0x7E2A0C } else if c.thread is .Some(_) { 0x000000 } else { mix(0x000000, color, 0.55) } } else if is_picked { WEAK_ORANGE } else { mix(0xFFFFFF, color, 0.55) }
+        let ink = if is_picked && has_keys { 0xFFFFFF } else if look.is_light { if is_picked { 0x7E2A0C } else if c.thread is .Some(_) { 0x000000 } else { tang.paint.mix(0x000000, color, 0.55) } } else if is_picked { WEAK_ORANGE } else { tang.paint.mix(0xFFFFFF, color, 0.55) }
         if is_picked {
             let box = ui.Rect.new(at.x + 2.0, at.y + 1.0, at.w - 4.0, at.h - 2.0)
             if has_keys { tang.paint.fill(mut v, DARK, box, PICKED, 5.0) } else { let _ = v.paint_rect(ui.PaintRect { at: box, fill: ui.Color.clear(), radius: 5.0, border_w: 2.0, border_color: tang.paint.rgb(DARK, ORANGE) }) }
         }
-        let glyph = if look.is_light { mix(0x000000, color, 0.85) } else { mix(0xCCCCCC, color, 0.65) }
+        let glyph = if look.is_light { tang.paint.mix(0x000000, color, 0.85) } else { tang.paint.mix(0xCCCCCC, color, 0.65) }
         let hint = ""
         for (letter, to) in targets { if to == key { hint = std.text.ascii_upper_str(letter) } }
         let right = at.x + at.w - 6.0
@@ -108,7 +98,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 tang.paint.fill(mut v, DARK, ui.Rect.new(right - 9.0, at.y + at.h / 2.0 - 4.5, 9.0, 9.0), if look.is_light { 0x155DFC } else { 0x51A2FF }, 4.5)
                 right -= 13.0
             }
-            let left = x + (if is_narrow { 17.0f32 } else { 22.0f32 })
+            let left = x + (if is_narrow { 17.0f32 } else { 22.0f32 }) + (if t.mark == .Other && t.glyph.len() > 3 { 7.0f32 } else { 0.0f32 })
             tang.paint.write(mut v, DARK, s.title(i), ui.Rect.new(left, y, right - left, 17.0), ink, ui.Font { size_pt: 12.0, face })
         } else {
             let all = s.threads_of(p.dir)
