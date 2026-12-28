@@ -181,10 +181,10 @@ priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
         let cx = x + 12.0 + (if row.hides_subject { 12.0 } else { 20.0 })
         let circle = ui.Rect.new(cx - size / 2.0, y + (h - size) / 2.0, size, size)
         let own = if is_marked { tang.paint.WHITE } else { color_of(if sender.is_empty() { " " } else { sender.clone() }) }
-        tang.paint.fill(mut v, look, circle, if is_faded { faded(own) } else { own }, size / 2.0)
+        let on = tang.paint.boxed(mut v, look, circle, if is_faded { faded(own) } else { own }, size / 2.0)
         let letter = if is_marked { "✓" } else if sender.is_empty() { "" } else { first_letter(sender) }
         let ink = if is_marked { tang.look.Ground.Marked.color() } else { tang.apca.on(look.of(own)) }
-        tang.paint.write(mut v, look.on(.Own), letter, ui.Rect.new(circle.x, circle.y + (size - 26.0) / 2.0, size, 26.0), if is_faded { faded(ink) } else { ink }, ui.Font { size_pt: 21.0, align: .Center })
+        tang.paint.write(mut v, on, letter, ui.Rect.new(circle.x, circle.y + (size - 26.0) / 2.0, size, 26.0), if is_faded { faded(ink) } else { ink }, ui.Font { size_pt: 21.0, align: .Center })
         let is_trashed = !trash.is_empty() && m.folder == trash
         let color = if is_trashed { tang.paint.DIM } else if m.is_seen() { tang.paint.INK } else { YELLOW }
         if is_faded { color = faded(color) }
@@ -211,8 +211,8 @@ priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
         let px = left
         for (text, pill) in s.pills(m) {
             let wide = s.widths.text(tang.mail.layout.PLAIN, text) + 12.0
-            tang.paint.fill(mut v, look, ui.Rect.new(px, y + 60.0, wide, 26.0), if is_faded { faded(pill) } else { pill }, 5.0)
-            tang.paint.write(mut v, look, text, ui.Rect.new(px + 6.0, y + 63.0, wide, 20.0), tang.apca.on(look.of(if is_faded { faded(pill) } else { pill })), tang.paint.NAME)
+            let on = tang.paint.boxed(mut v, look, ui.Rect.new(px, y + 60.0, wide, 26.0), if is_faded { faded(pill) } else { pill }, 5.0)
+            tang.paint.write(mut v, on, text, ui.Rect.new(px + 6.0, y + 63.0, wide, 20.0), tang.apca.on(look.of(if is_faded { faded(pill) } else { pill })), tang.paint.NAME)
             px += wide + 12.0
         }
     }
@@ -300,8 +300,8 @@ priv fn draw_welcome(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang
 priv fn button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, text: str) {
     tang.paint.write(mut v, look, "Cancel  esc", ui.Rect.new(box.x + box.w - 290.0, box.y + box.h - 41.0, 120.0, 20.0), tang.paint.DIM, ui.Font { size_pt: 15.0, align: .Center })
     let at = ui.Rect.new(box.x + box.w - 166.0, box.y + box.h - 48.0, 150.0, 34.0)
-    tang.paint.fill(mut v, look, at, tang.paint.BLUE, 5.0)
-    tang.paint.write(mut v, look, "$text  ⏎", ui.Rect.new(at.x, at.y + 7.0, at.w, 20.0), tang.look.ON, ui.Font { size_pt: 15.0, align: .Center })
+    let on = tang.paint.boxed(mut v, look, at, tang.paint.BLUE, 5.0)
+    tang.paint.write(mut v, on, "$text  ⏎", ui.Rect.new(at.x, at.y + 7.0, at.w, 20.0), tang.look.ON, ui.Font { size_pt: 15.0, align: .Center })
 }
 
 priv fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, area: ui.Rect, has_keys: bool) {

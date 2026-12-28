@@ -54,17 +54,17 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, i:
         .Check => {
             let box = ui.Rect.new(x + 1.0, at.y + 7.0, 16.0, 16.0)
             let is_on = r.value == "1"
-            tang.paint.fill(mut v, look, box, if is_on { tang.paint.BLUE } else { tang.paint.DIM }, 4.0)
+            let on = tang.paint.boxed(mut v, look, box, if is_on { tang.paint.BLUE } else { tang.paint.DIM }, 4.0)
             if !is_on { tang.paint.fill(mut v, look, ui.Rect.new(box.x + 1.5, box.y + 1.5, 13.0, 13.0), if is_here { look.ground.color() } else { tang.paint.DEEP }, 3.0) }
-            if is_on { tang.paint.write(mut v, look, "✓", ui.Rect.new(box.x, box.y, 16.0, 16.0), tang.look.ON, ui.Font { size_pt: 12.0, face: ui.FACE_BOLD, align: .Center }) }
+            if is_on { tang.paint.write(mut v, on, "✓", ui.Rect.new(box.x, box.y, 16.0, 16.0), tang.look.ON, ui.Font { size_pt: 12.0, face: ui.FACE_BOLD, align: .Center }) }
             tang.paint.write(mut v, look, title, ui.Rect.new(x + 26.0, at.y + 5.0, w - 26.0, 20.0), ink, tang.paint.NAME)
         }
         .Button => {
             let wide = v.measure_text(r.title, tang.paint.NAME) + 24.0
             let box = ui.Rect.new(x, at.y + 1.0, wide, 28.0)
             if is_here { tang.paint.fill(mut v, look, ui.Rect.new(box.x - 2.0, box.y - 1.0, box.w + 4.0, 30.0), 0x51A2FF, 7.0) }
-            tang.paint.fill(mut v, look, box, if r.is_off { tang.paint.RIM } else if r.value == "red" { tang.paint.RED } else { tang.paint.BLUE }, 6.0)
-            tang.paint.write(mut v, look, r.title, ui.Rect.new(box.x, box.y + 4.0, box.w, 20.0), tang.look.ON, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD, align: .Center })
+            let on = tang.paint.boxed(mut v, look, box, if r.is_off { tang.paint.RIM } else if r.value == "red" { tang.paint.RED } else { tang.paint.BLUE }, 6.0)
+            tang.paint.write(mut v, on, r.title, ui.Rect.new(box.x, box.y + 4.0, box.w, 20.0), tang.look.ON, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD, align: .Center })
         }
         _ => {
             tang.paint.write(mut v, look, title, ui.Rect.new(x, at.y + 3.0, w, 18.0), if types { 0x51A2FF } else if is_here { tang.paint.INK } else { tang.paint.DIM })
@@ -95,10 +95,9 @@ priv fn draw_days(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w
             let cell = ui.Rect.new(at.x + (k % 7).to_f32() * DAY, at.y + (k / 7).to_f32() * DAY, DAY, DAY)
             let is_picked = f.month.day == .Some(day)
             if k % 7 == 0 { tang.paint.write(mut v, look, "${tang.days.week(day)}", ui.Rect.new(cell.x - DAY, cell.y + 8.0, DAY - 6.0, 16.0), tang.paint.WEAK, small) }
-            if is_picked { tang.paint.fill(mut v, look, ui.Rect.new(cell.x + 2.0, cell.y + 2.0, DAY - 4.0, DAY - 4.0), tang.paint.BLUE, 6.0) } else if day == f.today {
-                tang.paint.fill(mut v, look, ui.Rect.new(cell.x + 2.0, cell.y + 2.0, DAY - 4.0, DAY - 4.0), tang.paint.TRACK, 6.0)
-            }
-            tang.paint.write(mut v, look, "${d.day}", ui.Rect.new(cell.x, cell.y + 6.0, DAY, 20.0), if is_picked { tang.look.ON } else if d.month == m.month { tang.paint.INK } else { tang.paint.WEAK }, ui.Font { size_pt: 15.0, align: .Center })
+            let inner = ui.Rect.new(cell.x + 2.0, cell.y + 2.0, DAY - 4.0, DAY - 4.0)
+            let on = if is_picked { tang.paint.boxed(mut v, look, inner, tang.paint.BLUE, 6.0) } else if day == f.today { tang.paint.boxed(mut v, look, inner, tang.paint.TRACK, 6.0) } else { look }
+            tang.paint.write(mut v, on, "${d.day}", ui.Rect.new(cell.x, cell.y + 6.0, DAY, 20.0), if is_picked { tang.look.ON } else if d.month == m.month { tang.paint.INK } else { tang.paint.WEAK }, ui.Font { size_pt: 15.0, align: .Center })
         }
     }
 }

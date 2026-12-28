@@ -62,7 +62,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
     let (cells, _) = s.cells()
     let w = s.side_w()
     let is_narrow = w < 100.0
-    if cells.is_empty() { tang.paint.write(mut v, DARK, "A adds a project", ui.Rect.new(12.0, 10.0, w - 20.0, 20.0), GRAY) }
+    if cells.is_empty() { tang.paint.write(mut v, look, "A adds a project", ui.Rect.new(12.0, 10.0, w - 20.0, 20.0), GRAY) }
     let targets = if s.hints { s.targets() } else { [] }
     let tags: Vec<tang.paint.Tag> = []
     let picked = if s.thread_at(s.pick) is .Some(_) { s.pick.clone() } else { s.dir() }
@@ -74,12 +74,14 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
         let at = ui.Rect.new(c.at.x, c.at.y - s.side_scroll, c.at.w, c.at.h)
         let key = s.key_of(c)
         let is_picked = key == picked
+        let card = if look.is_light { tang.paint.mix(0xFFFFFF, color, 0.26) } else { tang.paint.mix(0x232323, color, 0.3) }
+        let on = DARK.on(.Box { color: if is_picked && has_keys { PICKED } else { card } })
         if c.thread is .None {
             // One card around the project and its threads.
             let last = k
             while last + 1 < cells.len() && cells[last + 1].project == c.project { last += 1 }
             let end = cells[last].at.y + cells[last].at.h - s.side_scroll
-            tang.paint.fill(mut v, DARK, ui.Rect.new(at.x, at.y - 2.0, at.w, end - at.y + 4.0), if look.is_light { tang.paint.mix(0xFFFFFF, color, 0.26) } else { tang.paint.mix(0x232323, color, 0.3) }, 8.0)
+            tang.paint.fill(mut v, DARK, ui.Rect.new(at.x, at.y - 2.0, at.w, end - at.y + 4.0), card, 8.0)
         }
         let x = at.x + (if is_narrow { 3.0f32 } else { 8.0f32 })
         let ink = if is_picked && has_keys { 0xFFFFFF } else if look.is_light { if is_picked { 0x7E2A0C } else if c.thread is .Some(_) { 0x1E2939 } else { tang.paint.mix(0x000000, color, 0.55) } } else if is_picked { WEAK_ORANGE } else { tang.paint.mix(0xFFFFFF, color, 0.55) }
@@ -95,7 +97,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
         if c.thread is .Some(i) {
             let t = s.threads[i]
             let face = if s.is_strong(i) { ui.FACE_BOLD } else { 0u8 }
-            if t.mark == .Other && t.glyph != "⏸" { tang.paint.write(mut v, DARK.on(.Own), t.glyph, ui.Rect.new(x - 1.0, y, 24.0, 17.0), if is_picked && has_keys { 0xFFFFFF } else { glyph }, ui.Font { size_pt: 13.0 }) } else {
+            if t.mark == .Other && t.glyph != "⏸" { tang.paint.write(mut v, on, t.glyph, ui.Rect.new(x - 1.0, y, 24.0, 17.0), if is_picked && has_keys { 0xFFFFFF } else { glyph }, ui.Font { size_pt: 13.0 }) } else {
                 marks.push((ui.Rect.new(x, at.y + at.h / 2.0 - 8.0, 16.0, 16.0), if t.mark == .Other { .Gone } else { t.mark }, if is_picked && has_keys { 0xFFFFFF } else { glyph }))
             }
             if t.unread {
@@ -103,7 +105,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 right -= 13.0
             }
             let left = x + (if is_narrow { 17.0f32 } else { 22.0f32 }) + (if t.mark == .Other && t.glyph.len() > 3 { 7.0f32 } else { 0.0f32 })
-            tang.paint.write(mut v, DARK.on(.Own), s.title(i), ui.Rect.new(left, y, right - left, 17.0), ink, ui.Font { size_pt: 13.0, face })
+            tang.paint.write(mut v, on, s.title(i), ui.Rect.new(left, y, right - left, 17.0), ink, ui.Font { size_pt: 13.0, face })
         } else {
             let all = s.threads_of(p.dir)
             if p.folded {
@@ -117,11 +119,11 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 let info = "${if works { "✶ " } else { "" }}${if all.is_empty() { "" } else { "${all.len()}" }}"
                 if !info.is_empty() {
                     let room = info.len().to_f32() * 7.0 + 4.0
-                    tang.paint.write(mut v, DARK.on(.Own), info, ui.Rect.new(right - room, y, room, 17.0), ink, ui.Font { size_pt: 13.0, align: .Right })
+                    tang.paint.write(mut v, on, info, ui.Rect.new(right - room, y, room, 17.0), ink, ui.Font { size_pt: 13.0, align: .Right })
                     right -= room
                 }
             }
-            tang.paint.write(mut v, DARK.on(.Own), name_of(p.dir), ui.Rect.new(x, y, right - x, 17.0), ink, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD })
+            tang.paint.write(mut v, on, name_of(p.dir), ui.Rect.new(x, y, right - x, 17.0), ink, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD })
             // How much of the changes is new and how much is gone.
             let sum = p.added + p.removed
             let line = ui.Rect.new(x, at.y + at.h - 3.0, at.w - 16.0, 2.0)

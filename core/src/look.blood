@@ -81,12 +81,12 @@ pub fn light(c: u32) -> u32 {
 @derive(Copy, Eq, Show)
 pub enum Ground {
     Window, Selected, Unfocused, Marked
-    /// A box of another color, whose text has a color which was chosen for it.
-    Own
+    /// Any other box, with the color it really has in this mode.
+    Box { color: u32 }
 }
 
 /// The color of the box in the dark mode.
-pub fn Ground.color(g: Ground) -> u32 { match g { .Window | .Own => 0x262626, .Selected => 0x1C398E, .Unfocused => 0x364153, .Marked => 0x9F2D00 } }
+pub fn Ground.color(g: Ground) -> u32 { match g { .Window => 0x262626, .Box { color } => color, .Selected => 0x1C398E, .Unfocused => 0x364153, .Marked => 0x9F2D00 } }
 
 /// The colors of texts by the names they have in the code, with the least APCA contrast each must have on every ground.
 pub const INKS: [(u32, f32); 47] = [
@@ -106,8 +106,9 @@ pub const INKS: [(u32, f32); 47] = [
 /// A text can be on each of them.
 pub fn grounds(g: Ground, is_light: bool) -> Vec<u32> {
     match (g, is_light) {
-        (.Window, false) | (.Own, false) => [0x262626, 0x2B2B2B, 0x18181B, 0x171717]
-        (.Window, true) | (.Own, true) => [0xFFFFFF, 0xF5F5F5, 0xF3F4F6]
+        (.Box { color }, _) => [color]
+        (.Window, false) => [0x262626, 0x2B2B2B, 0x18181B, 0x171717]
+        (.Window, true) => [0xFFFFFF, 0xF5F5F5, 0xF3F4F6]
         (.Selected, false) => [0x1C398E]
         (.Selected, true) => [0xBEDBFF]
         (.Unfocused, false) => [0x364153]
@@ -119,7 +120,7 @@ pub fn grounds(g: Ground, is_light: bool) -> Vec<u32> {
 
 priv const WAYS: u64 = 8
 
-priv fn way(g: Ground, is_light: bool) -> u64 { (match g { .Window | .Own => 0u64, .Selected => 2, .Unfocused => 4, .Marked => 6 }) + (if is_light { 1 } else { 0 }) }
+priv fn way(g: Ground, is_light: bool) -> u64 { (match g { .Window | .Box { .. } => 0u64, .Selected => 2, .Unfocused => 4, .Marked => 6 }) + (if is_light { 1 } else { 0 }) }
 
 /// Made by the compiler, for each of `INKS` its colors on the four grounds in both modes.
 const TABLE: [u32; 376] = made()
@@ -145,11 +146,13 @@ pub fn Look.of(l: Look, c: u32) -> u32 { if l.is_light { light(c) } else { c } }
 
 /// What any other color of a text must have.
 const LEAST: f32 = 45.0
+/// And on a box, like a button or the cursor.
+const ON_BOX: f32 = 60.0
 
 /// The same for a text, so that it can be read on what is behind it. A color which is not one of `INKS` is made readable
-/// too, but each time anew. Only texts on a box of their own stay as they are.
+/// too, but each time anew.
 pub fn Look.ink(l: Look, c: u32) -> u32 {
-    if l.ground == .Own || c == ON || c == tang.apca.BLACK { return l.of(c) }
+    if l.ground is .Box { color } { return tang.apca.readable(l.of(c), [color], ON_BOX) }
     for i in 0..INKS.len { if INKS[i].0 == c { return TABLE[i * WAYS + way(l.ground, l.is_light)] } }
     tang.apca.readable(l.of(c), grounds(l.ground, l.is_light).view_of(), LEAST)
 }

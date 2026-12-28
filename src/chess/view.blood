@@ -155,10 +155,10 @@ priv fn draw_squares(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Stat
         let f = tang.chess.rules.at(i, below)
         let at = s.square_box(board, f)
         let h = side * 0.23
-        tang.paint.write(mut v, look.on(.Own), tang.chess.rules.name(f)[0..1], ui.Rect.new(at.x + pad, at.y + side - h - pad / 2.0, side * 0.3, h), if (i + below) % 2 == 0 { LIGHT } else { DARK }, font)
+        tang.paint.write(mut v, look.on(.Box { color: if (i + below) % 2 == 0 { DARK } else { LIGHT } }), tang.chess.rules.name(f)[0..1], ui.Rect.new(at.x + pad, at.y + side - h - pad / 2.0, side * 0.3, h), if (i + below) % 2 == 0 { LIGHT } else { DARK }, font)
         let r = tang.chess.rules.at(7 - below, i)
         let to = s.square_box(board, r)
-        tang.paint.write(mut v, look.on(.Own), tang.chess.rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { LIGHT } else { DARK }, ui.Font { align: .Right, ..font })
+        tang.paint.write(mut v, look.on(.Box { color: if (i + 7 - below) % 2 == 0 { DARK } else { LIGHT } }), tang.chess.rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { LIGHT } else { DARK }, ui.Font { align: .Right, ..font })
     }
 }
 
@@ -234,7 +234,7 @@ priv fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, b
     let is_ahead = tang.chess.game.chances(x) >= 0.0
     let text = tang.chess.game.score_text(x, is_ahead)
     let short = if text.starts_with("+") { text[1..text.len()].clone() } else { text }
-    tang.paint.write(mut v, look.on(.Own), short, ui.Rect.new(bar.x - 2.0, if is_ahead == low { bar.y + bar.h - 18.0 } else { bar.y + 4.0 }, bar.w + 4.0, 14.0), if is_ahead { BAR_BLACK } else { BAR_WHITE }, ui.Font { size_pt: 10.0, align: .Center })
+    tang.paint.write(mut v, look.on(.Box { color: if is_ahead { BAR_WHITE } else { BAR_BLACK } }), short, ui.Rect.new(bar.x - 2.0, if is_ahead == low { bar.y + bar.h - 18.0 } else { bar.y + 4.0 }, bar.w + 4.0, 14.0), if is_ahead { BAR_BLACK } else { BAR_WHITE }, ui.Font { size_pt: 10.0, align: .Center })
 }
 
 // The panel of the game.
@@ -307,7 +307,7 @@ priv fn draw_buttons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Stat
 
 priv fn badge(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, q: tang.chess.game.Quality, x: f32, y: f32) {
     tint(mut v, ui.Rect.new(x, y, 26.0, 26.0), color_of(q), 1.0, 13.0)
-    if q.is_bad() { tang.paint.write(mut v, look, q.symbol(), ui.Rect.new(x, y + 5.0, 26.0, 17.0), tang.look.ON, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD, align: .Center }) } else { pics.push(Pic { at: ui.Rect.new(x + 5.0, y + 5.0, 16.0, 16.0), id: s.art.icon(if q == .Best { "star" } else { "check" }) }) }
+    if q.is_bad() { tang.paint.write(mut v, look.on(.Box { color: color_of(q) }), q.symbol(), ui.Rect.new(x, y + 5.0, 26.0, 17.0), tang.look.ON, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD, align: .Center }) } else { pics.push(Pic { at: ui.Rect.new(x + 5.0, y + 5.0, 16.0, 16.0), id: s.art.icon(if q == .Best { "star" } else { "check" }) }) }
 }
 
 priv fn draw_feedback(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut pics: Vec<Pic>, at: ui.Rect) {
@@ -460,7 +460,7 @@ priv fn draw_banner(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State
         let w = std.f32.min(v.measure_text(b.text, font) + 84.0, board.w)
         let at = ui.Rect.new(board.x + (board.w - w) / 2.0, board.y + board.w * 0.06 - 54.0 * (1.0 - part), w, 54.0)
         tint(mut v, at, color, 1.0, 16.0)
-        tang.paint.write(mut v, look, b.text, ui.Rect.new(at.x + 60.0, at.y + 14.0, w - 70.0, 27.0), tang.look.ON, font)
+        tang.paint.write(mut v, look.on(.Box { color }), b.text, ui.Rect.new(at.x + 60.0, at.y + 14.0, w - 70.0, 27.0), tang.look.ON, font)
         image(mut v, "icon", ui.Rect.new(at.x + 22.0, at.y + 14.0, 26.0, 26.0), s.art.icon(icon))
     }
 }

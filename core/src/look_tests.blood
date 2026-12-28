@@ -54,11 +54,18 @@ test "every color of a text can be read on every ground, in both modes" {
     } }
 }
 
-test "a color which nobody wrote down is made readable too, but not on a box of its own" {
+test "on a box of any color all texts can be read, like the letter on the cursor" {
+    for box in [0xE5E5E5u32, 0x155DFC, 0xE7000B, 0xFFFFFF, 0x101828, 0xCA3500] { for is_light in [false, true] {
+        let look = tang.look.Look { is_light }.on(.Box { color: box })
+        for c in [0x000002u32, tang.look.ON, tang.apca.BLACK, 0x777777] { assert tang.apca.contrast(look.ink(c), box) >= 59.99 }
+        for (c, _) in tang.look.INKS { assert tang.apca.contrast(look.ink(c), box) >= 59.99 }
+    } }
+}
+
+test "a color which nobody wrote down is made readable too" {
     for is_light in [false, true] { for c in [0x123456u32, 0x777777, 0x00FF01, 0x202020] {
         let look = tang.look.Look { is_light }
         for behind in tang.look.grounds(.Window, is_light) { assert tang.apca.contrast(look.ink(c), behind) >= 44.99 }
-        assert look.on(.Own).ink(c) == look.of(c)
     } }
 }
 

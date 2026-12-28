@@ -84,7 +84,14 @@ fn ground(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, on: t
     if on != .Window { fill(mut v, look, at, on.color(), radius) }
     look.on(on)
 }
-/// For a text on a box of another color, which `color` has to fit to: `tang.apca.on` says what does.
+/// The same for a box of any other color, like a button.
+fn boxed(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, radius: f32 = 0.0) -> tang.look.Look { boxed_exact(mut v, look, at, look.of(color), radius) }
+/// The color is the same in both modes.
+fn boxed_exact(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, radius: f32 = 0.0) -> tang.look.Look {
+    fill_exact(mut v, at, color, radius)
+    look.on(.Box { color })
+}
+/// For a text on a box which is seen through, which `color` has to fit to: `tang.apca.on` says what does.
 fn write_exact(mut v: ui.View<tang.app.Msg>, text: str, at: ui.Rect, color: u32, alpha: f32, font: ui.Font) { let _ = v.paint_text(text, ui.PaintText { at, color: ui.Color.from_rgb(color, alpha), font }) }
 fn frame(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, w: f32) {
     let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: 6.0, border_w: w, border_color: rgb(look, color) })
@@ -189,8 +196,8 @@ fn draw_key(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, 
     let w = key_w(mut v, key)
     // The shadow below it.
     fill_exact(mut v, ui.Rect.new(x, y + 1.0, w, 20.0), if look.is_light { 0xCBCED4 } else { 0x8D9096 }, 5.0)
-    fill(mut v, look, ui.Rect.new(x, y, w, 20.0), 0xE5E7EB, 5.0)
-    write(mut v, look, key, ui.Rect.new(x, y + 1.0, w, 18.0), 0x101828, KEY_FONT)
+    let on = boxed(mut v, look, ui.Rect.new(x, y, w, 20.0), 0xE5E7EB, 5.0)
+    write(mut v, on, key, ui.Rect.new(x, y + 1.0, w, 18.0), 0x101828, KEY_FONT)
     x + w + 4.0
 }
 fn key_w(mut v: ui.View<tang.app.Msg>, key: str) -> f32 { std.f32.max(v.measure_text(key, KEY_FONT) + 9.0, 20.0) }

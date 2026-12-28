@@ -2,9 +2,8 @@
 namespace tang.editor.paint
 
 const BACK: u32 = 0x2B2B2B
-/// The line of the cursor, and the letter under it. The light mode knows them by these numbers.
+/// The line of the cursor. The light mode knows it by this number.
 const OWN: u32 = 0x000001
-const UNDER: u32 = 0x000002
 const INK: u32 = 0xF3F4F6
 const SELECTION: u32 = 0x214283
 const FOUND: u32 = 0x32593D
@@ -142,9 +141,9 @@ priv fn draw_block(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces
     let (x, y) = (std.f32.floor(at.x * 2.0) / 2.0, std.f32.floor(at.y * 2.0) / 2.0)
     let box = ui.Rect.new(x, y, std.f32.ceil((at.x + at.w) * 2.0) / 2.0 - x, at.h)
     tang.paint.cut(mut v, "cursor", box) { mut v =>
-        tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, 0.0, box.w, box.h), CURSOR)
+        let on = tang.paint.boxed(mut v, DARK, ui.Rect.new(0.0, 0.0, box.w, box.h), CURSOR)
         let d = vim.text.slice(r.from, r.to)
-        draw_row(mut v, DARK, vim.face(faces), d, looks(vim, r.from, d), left - x, at.y - y, std.f32.min(w - x, box.w + 40.0), 0.0 - x, .Some(UNDER))
+        draw_row(mut v, on, vim.face(faces), d, looks(vim, r.from, d), left - x, at.y - y, std.f32.min(w - x, box.w + 40.0), 0.0 - x, .Some(tang.apca.BLACK))
     }
 }
 
@@ -241,8 +240,8 @@ priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vi
             let lines = vim.text.line_of(std.num.max(to, 1) - 1) - vim.text.line_of(from) + 1
             let text = "$count chars   $lines ${if lines == 1 { "line" } else { "lines" }}"
             let w = v.measure_text(text, ui.Font { size_pt: 14.0, face: tang.paint.TEXT }) + 14.0
-            tang.paint.fill(mut v, DARK, ui.Rect.new(box.w - w - 4.0, 4.0, w, 24.0), tang.paint.BLUE, 4.0)
-            tang.paint.write(mut v, DARK, text, ui.Rect.new(box.w - w - 4.0, 7.0, w, 18.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
+            let on = tang.paint.boxed(mut v, DARK, ui.Rect.new(box.w - w - 4.0, 4.0, w, 24.0), tang.paint.BLUE, 4.0)
+            tang.paint.write(mut v, on, text, ui.Rect.new(box.w - w - 4.0, 7.0, w, 18.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
         }
     }
     if vim.search.is_open {
@@ -537,9 +536,9 @@ pub fn draw_doc(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.edit
         let text = tang.editor.text_area(all, d.side != .Same)
         if d.side != .Same {
             let foot = ui.Rect.new(8.0, all.h - tang.editor.FOOT + 5.0, all.w - 16.0, 17.0)
-            tang.paint.fill(mut v, look, ui.Rect.new(2.0, all.h - tang.editor.FOOT, all.w - 4.0, tang.editor.FOOT), tang.paint.ORANGE, 4.0)
+            let on = tang.paint.boxed(mut v, look, ui.Rect.new(2.0, all.h - tang.editor.FOOT, all.w - 4.0, tang.editor.FOOT), tang.paint.ORANGE, 4.0)
             let what = if d.side == .Gone { "was deleted on disk" } else { "changed on disk   +${d.added} −${d.removed}" }
-            tang.paint.write(mut v, look, "⚠  ${d.name()} $what   ⌘D  what to do", foot, tang.look.ON)
+            tang.paint.write(mut v, on, "⚠  ${d.name()} $what   ⌘D  what to do", foot, tang.look.ON)
         }
         if d.is_loading { tang.paint.write(mut v, look, "Reading ${d.name()} ...", ui.Rect.new(12.0, 10.0, all.w - 24.0, 18.0), tang.paint.DIM) }
         if !d.is_loading { draw_vim(mut v, "vim", d.vim, s.faces, text, has_keys && d.question == .Nothing) }
