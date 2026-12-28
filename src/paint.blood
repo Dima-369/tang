@@ -370,6 +370,68 @@ fn draw_sound(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
     }
 }
 
+/// The dialog of the key -.
+fn draw_spotify(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
+    let s = d.app
+    let at = s.spotify_box()
+    let line = ui.Rect.new(at.x + 48.0, at.y + 16.0, at.w - 96.0, 24.0)
+    over_all(mut v, look, at) { mut v =>
+        let pic = s.spotify_cover()
+        if s.spotify.track() is .Some(t) {
+            write(mut v, look, t.name, line, WHITE, ui.Font { size_pt: 17.0, face: ui.FACE_BOLD, align: .Center })
+            write(mut v, look, "${t.artist}  ·  ${t.album}", ui.Rect.new(line.x, at.y + 46.0, line.w, 20.0), INK, ui.Font { size_pt: 15.0, align: .Center })
+            write(mut v, look, "${tang.sound.clock(s.spotify.place(s.now))} / ${tang.sound.clock(t.all)}${if t.is_playing { "" } else { "  (paused)" }}", ui.Rect.new(line.x, at.y + 72.0, line.w, 20.0), WHITE, ui.Font { size_pt: 15.0, align: .Center })
+            if !s.spotify.bridge.from.is_empty() { write(mut v, look, "Playing from ${s.spotify.bridge.from}", ui.Rect.new(line.x, at.y + 98.0, line.w, 18.0), INK, ui.Font { size_pt: 13.0, align: .Center }) }
+            fill(mut v, look, pic, 0x6A7282, 5.0)
+            if !s.spotify.bridge.is_connected { write(mut v, look, "Search and exclude need the Spicetify extension spicetify/tang-bridge.js, it is not connected", ui.Rect.new(at.x + 12.0, pic.y + pic.h + 8.0, at.w - 24.0, 18.0), RED, ui.Font { size_pt: 13.0, align: .Center }) }
+        } else {
+            let text = match s.spotify.now {
+                .Asking => "Asking Spotify…"
+                .Off => "Spotify is not running"
+                .Failed { error } => error.clone()
+                _ => "Spotify plays nothing"
+            }
+            write(mut v, look, text, ui.Rect.new(line.x, at.y + 28.0, line.w, 24.0), WHITE, ui.Font { size_pt: 17.0, align: .Center })
+        }
+        for (key, text, row) in s.spotify_rows() { draw_keys(mut v, look, row.x, row.y + 3.0, row.w, [(key.clone(), text.clone())]) }
+        let all = ui.Rect.new(0.0, 0.0, s.w, s.h)
+        if s.spotify.track() is .Some(t) {
+            let path = s.spotify.cover(t.art)
+            if !path.is_empty() && d.photos.get(cover_key(path)) is .Some(c) { if !c.is_broken() { picture(mut v, "cover", all, pic, c.image) } }
+        }
+        icon(mut v, d, "logo", all, ui.Rect.new(at.x + 12.0, at.y + 12.0, 28.0, 28.0), tang.bar.logo(s.spotify))
+    }
+}
+
+/// What was played before: the query, and below it what it plays.
+fn draw_play(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
+    let s = d.app
+    let at = s.play_place()
+    let l = s.top.picker
+    over_all(mut v, look, at.box) { mut v =>
+        draw_field(mut v, look, at.field, "Play on Spotify", s.top.line, "${l.shown.len()}/${l.rows.len()}", true)
+        draw_foot(mut v, look, at.box, [("⌘ d", "Remove from history"), ("⌘ ↵", "Accept with query")])
+        draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.list.x + at.list.w + 2.0, at.list.y, 6.0, at.list.h), l.height(), l.scroll))
+        cut(mut v, "plays", at.list) { mut v =>
+            let (first, last) = l.in_sight(at.list.h)
+            let all = ui.Rect.new(0.0, 0.0, at.list.w, at.list.h)
+            for k in first..last {
+                let r = l.rows[l.shown[k]]
+                let y = k.to_f32() * l.row_h - l.scroll
+                if k == l.at { fill(mut v, look, ui.Rect.new(0.0, y, at.list.w, l.row_h), SELECTED, 4.0) }
+                write(mut v, look, r.text, ui.Rect.new(60.0, y + 6.0, at.list.w - 70.0, 20.0), INK, NAME)
+                write(mut v, look, r.detail, ui.Rect.new(60.0, y + 27.0, at.list.w - 70.0, 20.0), DIM, NAME)
+            }
+            for k in first..last {
+                let .Some(e) = s.play_entry(k) else { continue }
+                let path = s.spotify.cover(e.imageUrl ?? "")
+                if path.is_empty() { continue }
+                if d.thumbs.get(cover_key(path)) is .Some(c) { if !c.is_broken() { picture(mut v, "cover$k", all, ui.Rect.new(10.0, k.to_f32() * l.row_h - l.scroll + 6.0, 40.0, 40.0), c.image) } }
+            }
+        }
+    }
+}
+
 fn draw_picture(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.app.Files, i: str, area: ui.Rect) {
     let .Some(e) = f.entry() else { return }
     if f.all[e].kind == .Audio {
@@ -654,7 +716,7 @@ fn draw_button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, 
 
 fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     match s.top.dialog {
-        .Nothing | .Sound | .Transfer { .. } | .Pick { .. } | .Jump => {}
+        .Nothing | .Sound | .Spotify | .Play | .Transfer { .. } | .Pick { .. } | .Jump => {}
         .Overwrite { names, is_copy, .. } => {
             let rows: Vec<(str, str)> = []
             for k in 0..std.num.min(names.len(), 12) { rows.push(("•", names[k].clone())) }
@@ -673,6 +735,7 @@ fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.A
         .Menu => {
             draw_box(mut v, look, s, "Files", "", tang.app.menu_rows(), "esc dismisses")
         }
+        .SpotifyHelp => draw_box(mut v, look, s, "Spotify", "", tang.app.spotify_help(), "esc dismisses")
         .Restart => draw_box(mut v, look, s, "Restart the app?", "The code is compiled first, with an error the app stays open. The agents run on.", [], "")
         .Failed { lines } => {
             let rows: Vec<(str, str)> = []
@@ -756,7 +819,11 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 if s.panes.len() == 2 { fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } else { frame(mut v, look, ui.Rect.new(1.0, 1.0, at.w - 2.0, at.h - 2.0), MARK, 3.0) }
             }
         }
-        if s.top.dialog is .Sound { draw_sound(mut v, look, d) } else if s.top.has_side() { draw_side(mut v, look, d, s.top, true) } else {
+        if s.top.dialog is .Sound { draw_sound(mut v, look, d) } else if s.sees_spotify() {
+            // What was opened from it is above it.
+            cut(mut v, "spotify", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_spotify(mut v, look, d) }
+            if s.top.dialog is .Play { cut(mut v, "play", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_play(mut v, look, d) } } else { draw_dialog(mut v, look, s) }
+        } else if s.top.has_side() { draw_side(mut v, look, d, s.top, true) } else {
             if s.sees_below() { cut(mut v, "below", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_side(mut v, look, d, s.below[s.below.len() - 1], false) } }
             draw_dialog(mut v, look, s)
         }

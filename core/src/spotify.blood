@@ -1,0 +1,138 @@
+/// What the Spotify app plays, and the AppleScript which reads and controls it. It never brings Spotify to the front.
+namespace tang.spotify
+
+pub struct Track {
+    pub is_playing: bool = false
+    pub name: str = ""
+    pub artist: str = ""
+    pub album: str = ""
+    pub uri: str = ""
+    /// Of the cover, empty for a file without one.
+    pub art: str = ""
+    pub all: u64 = 0
+    pub shuffles: bool = false
+}
+
+pub enum Now { Asking, Off, Stopped, Failed { error: str }, Plays { track: Track } }
+
+@derive(Copy, Eq)
+pub enum Command { Toggle, Next, Previous, Start, Seek { seconds: i64 }, Shuffle { on: bool }, Show }
+
+const SECOND: u64 = 1_000_000_000
+
+pub struct State {
+    pub now: Now = .Asking
+    /// Where the track was at `since`, it goes on alone from there.
+    at: u64 = 0
+    since: u64 = 0
+    pub commands: Vec<Command> = []
+    /// Where the covers are, and those which are there.
+    pub dir: str = ""
+    pub covers: Vec<str> = []
+    /// What was searched and played, the last one first.
+    pub history: Vec<Entry> = []
+    pub bridge: Bridge = Bridge {}
+}
+
+pub fn State.track(s: State) -> Option<Track> { if s.now is .Plays { track } { .Some(track.clone()) } else { .None } }
+
+/// The place in the track in ms.
+pub fn State.place(s: State, now: u64) -> u64 {
+    let .Plays { track } = s.now else { return 0 }
+    if !track.is_playing { return s.at }
+    let at = s.at + now.saturating_sub(s.since) / 1_000_000
+    // Some ads have no length.
+    if track.all == 0 { s.at } else { std.num.min(at, track.all) }
+}
+
+/// Until the next second is shown, in ms. None when nothing moves.
+pub fn State.rest(s: State, now: u64) -> Option<u64> {
+    if s.now is .Plays { track } { if track.is_playing && track.all > 0 { return .Some(1_000 - s.place(now) % 1_000) } }
+    .None
+}
+
+/// What `READ` has printed at `now`.
+pub fn State.take(mut s: State, text: str, now: u64) {
+    let out = text.trim()
+    s.since = now
+    s.at = 0
+    if out == "NOT_RUNNING" { s.now = .Off; return }
+    if out == "stopped" { s.now = .Stopped; return }
+    let f: Vec<str> = []
+    for x in out.split("\u{1E}") { f.push(x.clone()) }
+    if f.len() != 9 { s.now = .Failed { error: "Spotify said something unknown" }; return }
+    s.at = number(f[7])
+    s.now = .Plays { track: Track { is_playing: f[0] == "playing", name: f[1].clone(), artist: f[2].clone(), album: f[3].clone(), uri: f[4].clone(), art: f[5].clone(), all: number(f[6]), shuffles: f[8] == "true" } }
+}
+
+priv fn number(text: str) -> u64 { std.text.parse_u64(text) catch { _ => 0 } }
+
+/// Shows at once what the command will do, Spotify is asked again a moment later.
+pub fn State.tell(mut s: State, c: Command, now: u64) {
+    let place = s.place(now)
+    s.commands.push(c)
+    let .Some(t) = s.track() else { return }
+    s.at = match c {
+        .Start => 0
+        .Seek { seconds } => std.num.min(std.num.max(place.to_i64() + seconds * 1_000, 0).to_u64(), t.all.saturating_sub(1_000))
+        _ => place
+    }
+    s.since = now
+    match c {
+        .Toggle => t.is_playing = !t.is_playing
+        .Shuffle { on } => t.shuffles = on
+        _ => {}
+    }
+    s.now = .Plays { track: t }
+}
+
+/// A file without a cover has "missing value" there, which can not be joined.
+pub const READ: str = "on txt(v)
+if v is missing value then return \"\"
+return v as string
+end txt
+if application \"Spotify\" is not running then return \"NOT_RUNNING\"
+set sep to ASCII character 30
+tell application \"Spotify\"
+set s to player state as string
+if s is \"stopped\" then return s
+set t to current track
+return s & sep & my txt(name of t) & sep & my txt(artist of t) & sep & my txt(album of t) & sep & my txt(id of t) & sep & my txt(artwork url of t) & sep & my txt(duration of t) & sep & my txt(round ((player position) * 1000)) & sep & my txt(shuffling)
+end tell"
+
+pub fn script(c: Command) -> str {
+    let does = match c {
+        .Toggle => "playpause"
+        .Next => "next track"
+        // Later than 3 seconds Spotify would only start the track again.
+        .Previous => "if player position > 2 then\nset player position to 0\ndelay 0.15\nend if\nprevious track"
+        .Start => "set player position to 0"
+        // Not behind the last second, so that the track ends by itself.
+        .Seek { seconds } => "set p to (player position) + ($seconds)\nset e to ((duration of current track) / 1000) - 1\nif p > e then set p to e\nif p < 0 then set p to 0\nset player position to p"
+        .Shuffle { on } => "set shuffling to $on"
+        .Show => "activate"
+    }
+    "tell application \"Spotify\"\n$does\nend tell"
+}
+
+/// The file for a cover, empty as long as it is not there.
+pub fn State.cover(s: State, url: str) -> str {
+    let .Some(name) = cover_name(url) else { return "" }
+    let path = "${s.dir}/$name"
+    if s.covers.contains(path) { path } else { "" }
+}
+
+/// The name for the file of a cover. None when the address is not one of Spotify.
+pub fn cover_name(url: str) -> Option<str> {
+    if !url.starts_with("https://") || url.len() > 300 { return .None }
+    let rest = url[8..url.len()].clone()
+    let end = std.text.find(rest, "/") catch { _ => return .None }
+    let host = rest[0..end]
+    if !host.ends_with(".scdn.co") && !host.ends_with(".spotifycdn.com") { return .None }
+    let out = ""
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        out.push(if c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' { rest[i..i + 1].clone() } else { "_" })
+    }
+    .Some(out)
+}

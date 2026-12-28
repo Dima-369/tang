@@ -25,3 +25,7 @@ build:
 # starts it in this terminal, in dekit it is the task `run`
 run:
     tools/run.sh
+
+# puts the extension for the Spotify dialog into the Spotify app, which starts again. Spicetify has to be installed
+spotify:
+    tools/spotify.sh

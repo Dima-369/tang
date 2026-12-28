@@ -440,6 +440,31 @@ priv fn hear(mut d: tang.paint.Desk) -> bool needs { std.sys.Fs, std.sys.Clock, 
     true
 }
 
+/// True when another second of Spotify is seen.
+priv fn spotify_moved(s: tang.app.App, mut second: u64) -> bool {
+    let at = s.spotify.place(s.now) / 1_000
+    if at == second { return false }
+    second = at
+    true
+}
+
+/// The covers of Spotify which are seen and there.
+priv fn plan_spotify(d: tang.paint.Desk, mut b: Busy, m: Makers) {
+    let is_list = d.app.top.dialog is .Play
+    for url in d.app.spotify_covers() {
+        let path = d.app.spotify.cover(url)
+        let key = tang.paint.cover_key(path)
+        if path.is_empty() { continue }
+        if d.photos.get(key) is .None && b.photo.is_empty() && !is_list {
+            b.photo = key.clone()
+            let _ = m.photos.send(tang.photo.Job { key, path, edge: 640, is_own: true })
+        } else if is_list && d.thumbs.get(key) is .None && !b.thumbs.contains(key) && b.thumbs.len() < MAX_THUMB_JOBS {
+            b.thumbs.push(key.clone())
+            let _ = m.thumbs.send(tang.photo.Job { key, path, edge: 80, is_own: true, is_thumb: true })
+        }
+    }
+}
+
 /// The cover of the track, for its dialog.
 priv fn plan_cover(mut d: tang.paint.Desk, mut b: Busy, photos: std.sync.Channel<tang.photo.Job>) {
     if !(d.app.top.dialog is .Sound) || d.app.sound.path.is_empty() { return }
@@ -479,7 +504,7 @@ priv fn icons_of(mut keys: Vec<str>, p: tang.app.Pane, list: ui.Rect, preview: u
 
 priv fn need_icons(mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
     let keys: Vec<str> = [tang.icons.MARK.clone(), tang.icons.CORNER_DOC.clone(), tang.icons.CORNER_VIDEO.clone()]
-    for key in tang.bar.keys(d.app.sound) { keys.push(key.clone()) }
+    for key in tang.bar.keys(d.app) { keys.push(key.clone()) }
     for i in 0..d.app.panes.len() {
         let (list, preview) = d.app.areas(i)
         icons_of(mut keys, d.app.panes[i], list, preview)
@@ -844,9 +869,9 @@ priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.ap
 }
 
 /// How it was started.
-priv struct Start { root: str = "", is_again: bool = false, goes_on: bool = true, times_frames: bool = false }
+priv struct Start { root: str = "", is_again: bool = false, goes_on: bool = true, times_frames: bool = false, is_test: bool = false }
 
-priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, pty.PtySys, std.os.Libc } {
+priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { std.sys.Host, std.sys.Threads, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify_run.Native, pty.PtySys, std.os.Libc } {
     let sh = ui.Window.open(W, H, "tang", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
@@ -881,6 +906,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let moving = Moving {}
     let finder = tang.finder.Finder.start()
     let folders = tang.folders.Folders.start(sh)
+    let spotify = tang.spotify_run.Runner.start(mut d.app, sh, start.is_test)
     let links = tang.mail_run.Links.new()
     let source = tang.settings.Source {}
     let settings = tang.settings.Settings {}
@@ -890,6 +916,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let kept_at: u64 = 0
     load(mut d.app)
     let session = ""
+    let second: u64 = 0
     let code: u8 = 0
     d.app.root = start.root.clone()
     if start.goes_on { let _ = go_on(mut d) }
@@ -922,7 +949,8 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         let resized = size.w != d.app.w || size.h != d.app.h
         d.app.w = size.w
         d.app.h = size.h
-        d.app.today = (std.time.wall_ns() / 1_000_000_000 + d.offset) / 86_400
+        let today = (std.time.wall_ns() / 1_000_000_000 + d.offset) / 86_400
+        if today != d.app.today { d.app.today = today; d.app.spotify.bridge.today = "${std.time.civil_from_days(today)}" }
         let now = std.sys.Clock.now()
         // After a rest the first frame is one like all others, else half of a movement would be over in it.
         let dt = if rested { 0.016 } else { std.f32.min((now - before).to_f32() / 1.0e9, 0.05) }
@@ -936,6 +964,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         changed = d.app.tick(now, dt) || changed
         changed = collect(mut d, mut b, mut sh, done) || changed
         changed = hear(mut d) || changed
+        changed = spotify.serve(mut d.app) || spotify_moved(d.app, mut second) || changed
         while finder.take() is .Some(done) { d.app.found(move done); changed = true }
         changed = finish(mut d.app, mut moving) || changed
         if tang.mac.Mac.asked_to_end() != 0 { break }
@@ -964,6 +993,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
             keep(mut d.app)
         }
         plan_cover(mut d, mut b, makers.photos)
+        plan_spotify(d, mut b, makers)
         for i in 0..d.app.panes.len() { if d.app.panes[i].program == .Files { changed = peek(mut d.app.panes[i], d.app.remembered) || changed } }
         if d.app.top.has_side() { changed = peek(mut d.app.top.side, d.app.remembered) || changed }
         if d.app.sees_below() { let k = d.app.below.len() - 1; changed = peek(mut d.app.below[k].side, d.app.remembered) || changed }
@@ -1018,6 +1048,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         for p in d.app.panes { wait = std.num.min(wait, d.app.apps.rest(p.program)) }
         wait = std.num.min(wait, d.app.apps.editor.rest())
         if d.app.top.hunt.is_busy || (d.app.sees_below() && d.app.below[d.app.below.len() - 1].hunt.is_busy) { wait = std.num.min(wait, 12) }
+        wait = std.num.min(wait, spotify.rest(d.app))
         if folders.waits() { wait = std.num.min(wait, 50) }
         if editor.waits { wait = std.num.min(wait, 8) }
         if script.is_on() { wait = std.num.min(wait, script.rest(now)) }
@@ -1035,6 +1066,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     editor.stop()
     finder.stop()
     folders.stop()
+    spotify.stop()
     if wake is .Some(x) { let last = x; last.close() }
     let last_dir = d.app.panes[d.app.active].files.dir.clone()
     let last_name = d.app.panes[d.app.active].files.name()
@@ -1092,7 +1124,7 @@ priv fn areas_of(s: tang.app.App, p: tang.app.Program) -> Vec<ui.Rect> {
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.chess_native.Chess, tang.agents_work.Native, tang.mail_net.Post, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify_run.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()
@@ -1103,6 +1135,7 @@ pub fn main() -> u8 {
         let reads_cert = false
         // Only without a window, so that no normal run can accept another certificate.
         let is_test = args.contains("--headless-daemon")
+        start.is_test = is_test
         for a in args {
             if reads_script {
                 reads_script = false

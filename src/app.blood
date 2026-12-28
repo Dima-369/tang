@@ -86,6 +86,7 @@ pub struct App {
     pub remembered: std.Map<str, str> = std.Map.new<str, str>()
     pub apps: tang.frame.Apps
     pub sound: tang.sound.Player = tang.sound.Player {}
+    pub spotify: tang.spotify.State = tang.spotify.State {}
     pub home: str
     pub w: f32 = 1400.0
     pub h: f32 = 860.0
@@ -177,6 +178,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
         s.panes[i].inner.scroll = s.panes[i].files.line * LINE
     }
     any = s.edit_tick(now, dt) || any
+    if s.top.dialog is .Play { let h = s.play_place().list.h; any = s.top.picker.settle(h, dt) || any }
     if s.top.has_side() { let at = s.side_areas(s.top); any = s.top.settle(at, dt) || any }
     if s.sees_below() { let k = s.below.len() - 1; let at = s.side_areas(s.below[k]); any = s.below[k].settle(at, dt) || any }
     if s.top.has_help() { any = s.settle_help(dt) || any }
@@ -240,8 +242,9 @@ fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         }
         return
     }
-    if s.top.dialog is .Pick { .. } || s.top.dialog is .Jump || s.top.dialog is .Rename { .. } || s.top.dialog is .Filter { .. } || s.top.has_help() {
+    if s.top.dialog is .Pick { .. } || s.top.dialog is .Jump || s.top.dialog is .Rename { .. } || s.top.dialog is .Filter { .. } || s.top.dialog is .Play || s.top.has_help() {
         match ch {
+            "d" if s.top.dialog is .Play => s.forget_play()
             "e" if s.top.dialog is .Jump => { let text = s.top.side.files.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
             "v" => s.wishes.push(.PasteLine)
             "q" => s.wishes.push(.Quit)
@@ -306,7 +309,7 @@ fn App.released(mut s: App, key: ui.KeyIn) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14 }
+    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .SpotifyHelp => 16, .Play => 17 }
     // The edited text of a pane and each vim dialog are places of their own.
     (dialog + (if s.edits() { 20 } else { 0 }) + s.apps.editor.pages.len() * 40 + s.below.len() * 4_000, s.leader is .Off, s.program(), s.active)
 }

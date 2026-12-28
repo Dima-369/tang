@@ -54,10 +54,14 @@ pub enum Purpose {
     /// Into the field with the cursor, see `tang.app.App.typed`.
     Field
     App { program: tang.app.Program, tag: str }
+    /// Only to read.
+    Shown
 }
 
 pub struct Page {
     pub title: str
+    /// Weaker, beside the title.
+    pub note: str = ""
     pub hint: str
     pub vim: tang.editor.vim.Vim
     pub purpose: Purpose
@@ -470,6 +474,14 @@ pub fn State.open_text(mut s: State, title: str, text: str, program: tang.app.Pr
     s.pages.push(Page { title: title.clone(), hint: "takes the text", vim: move vim, purpose: .App { program, tag: tag.clone() } })
 }
 
+/// A text to read and copy from, with the cursor at `at`.
+pub fn State.open_shown(mut s: State, title: str, note: str, text: str, at: u64) {
+    let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
+    vim.types_enter = false
+    vim.cursor = at
+    s.pages.push(Page { title: title.clone(), note: note.clone(), hint: "closes", vim: move vim, purpose: .Shown })
+}
+
 /// Each one is smaller than the one below.
 pub fn page_box(i: u64, purpose: Purpose, w: f32, h: f32) -> ui.Rect {
     let wide = std.f32.min(std.f32.max(w * 0.6, 800.0), w - 24.0) * (1.0 - 0.04 * i.to_f32())
@@ -505,6 +517,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
                 match page.purpose {
                     .Clipboard => { asks.push(.Copy { text }); asks.push(tang.frame.say("Copied")) }
                     .Field => asks.push(.Typed { text, at })
+                    .Shown => {}
                     .App { program, tag } => asks.push(.Written { program, tag: tag.clone(), text })
                 }
                 return asks

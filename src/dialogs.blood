@@ -157,6 +157,7 @@ fn App.box_parts(s: App) -> (u64, bool, str) {
         .Failed { lines } => (lines.len(), false, "")
         .Rename { .. } => (0, true, "Rename")
         .Filter { .. } => (0, true, "Filter")
+        .SpotifyHelp => (spotify_help().len(), false, "")
         _ => (0, false, "")
     }
 }
@@ -164,6 +165,8 @@ fn App.box_parts(s: App) -> (u64, bool, str) {
 /// The box of the open dialog, whatever it is.
 pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.top.dialog is .Sound { return s.sound_box().0 }
+    if s.top.dialog is .Spotify { return s.spotify_box() }
+    if s.top.dialog is .Play { return s.play_place().box }
     if s.top.has_help() { return s.help_box() }
     if s.top.has_side() { return s.side_areas(s.top).box }
     let (rows, has_sub, button) = s.box_parts()
@@ -205,6 +208,15 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
         if !key.is_empty() { s.dialog_letter(key) }
         return
     }
+    if s.top.dialog is .Play {
+        let at = s.play_place().list
+        if inside(at, x, y) && s.top.picker.click(y - at.y) && clicks == 2 { s.play_key(.Enter, ui.Mods {}) }
+        return
+    }
+    if s.top.dialog is .Spotify {
+        for (key, _, at) in s.spotify_rows() { if inside(at, x, y) { s.spotify_key(key); return } }
+        return
+    }
     if s.top.dialog is .Sound {
         let (_, tile) = s.sound_box()
         if s.sound.cover_w == 0.0 && inside(ui.Rect.new(tile.x, tile.y, tile.w + 10.0, tile.h + 10.0), x, y) { s.toggle_play() }
@@ -227,6 +239,8 @@ fn App.dialog_letter(mut s: App, ch: str) {
             s.target_changed()
         }
         .Sound => { let key = ch.clone(); s.sound_key(key); return }
+        .Spotify => { let key = ch.clone(); s.spotify_key(key); return }
+        .Play => { s.top.line.type_in(ch); let query = s.top.line.text.clone(); s.top.picker.search(query) }
         _ => {}
     }
     if copied is .Some((label, value)) {
@@ -250,6 +264,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     if s.top.dialog is .Pick { .. } { s.picker_key(key, mods); return }
     if s.top.dialog is .Filter { .. } { s.filter_key(key, mods); return }
     if s.top.has_help() { s.help_key(key, mods); return }
+    if s.top.dialog is .Play { s.play_key(key, mods); return }
     if s.top.dialog is .Overwrite { sources, target, is_copy, .. } {
         let (from, to, copies) = (sources.clone(), target.clone(), is_copy)
         if key is .Enter {
@@ -263,7 +278,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         return
     }
     if key is .Enter {
-        if s.top.dialog is .Sound { return }
+        if s.top.dialog is .Sound || s.top.dialog is .Spotify { return }
         let was = s.uncover()
         match was.dialog {
             .Trash { paths } => s.wishes.push(.Trash { paths })
@@ -280,6 +295,10 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     }
     if key is .Space && s.top.dialog is .Sound {
         s.toggle_play()
+        return
+    }
+    if key is .Space && s.top.dialog is .Spotify {
+        s.spotify_key("␣")
         return
     }
     if key is .Tab && s.top.dialog is .Menu {

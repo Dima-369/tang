@@ -25,6 +25,9 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
   that one away, `s.close_all()` all. Answers which come later find their layer by an ID, never by "the open one".
 - `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
 - The preview of a text and the editor share how rows are placed (`editor/vim.blood`), so Enter and Escape move nothing. A test holds that.
+- Spotify: `core/src/spotify.blood` (what plays, the AppleScript) and `spotify_bridge.blood` (the talk with the extension) are pure, `src/spotify_run.blood`
+  has the threads, the socket (`native/spotify.m`, port 5077) and the files in `~/.config/tang/spotify`. `spicetify/tang-bridge.js` is installed with
+  `just spotify`, also after a change. For tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
 - The mail app is split the same way: `mail` (state and input), `mail_keys`, `mail_sheet`, `mail_ask`, `mail_letter`, `mail_folders`.
 
 ## An app beside the files

@@ -1,0 +1,168 @@
+/// The dialogs of Spotify: what plays, what was played, and the keys. The same as in Kotlin Explorer.
+namespace tang.app
+
+const COVER: f32 = 300.0
+pub const PLAY_ROW: f32 = 52.0
+/// Longer than that, a track with many artists fills the whole row.
+const PLAYED: u64 = 70
+
+pub fn App.sees_spotify(s: App) -> bool {
+    if s.top.dialog is .Spotify { return true }
+    for l in s.below { if l.dialog is .Spotify { return true } }
+    false
+}
+
+fn App.spotify_key(mut s: App, key: str) {
+    let now = s.now
+    match key {
+        "␣" => s.spotify.tell(.Toggle, now)
+        "n" => s.spotify.tell(.Next, now)
+        "h" => s.spotify.tell(.Previous, now)
+        "0" => s.spotify.tell(.Start, now)
+        "e" => s.spotify.tell(.Show, now)
+        "b" => s.open_play()
+        "x" => s.spotify.exclude(now)
+        "u" => s.spotify.undo(now)
+        "l" => s.spotify.ask_lyrics(now)
+        "?" => s.open(.SpotifyHelp)
+        _ => if s.spotify.track() is .Some(t) {
+            // Without a track they would start Spotify.
+            match key {
+                "-" => s.spotify.tell(.Seek { seconds: -30 }, now)
+                "+" => s.spotify.tell(.Seek { seconds: 30 }, now)
+                "r" => s.spotify.tell(.Shuffle { on: !t.shuffles }, now)
+                _ => {}
+            }
+        }
+    }
+}
+
+pub fn spotify_help() -> Vec<(str, str)> {
+    [
+        ("␣", "Toggle play/pause")
+        ("n", "Next track")
+        ("h", "Previous track")
+        ("0", "Jump to start of track")
+        ("-", "Jump back 30 seconds")
+        ("+", "Jump forward 30 seconds")
+        ("r", "Toggle shuffle")
+        ("b", "Search for a song, artist, album or playlist and play it")
+        ("x", "Block the track (spotify/blocked.json), exclude it from the taste profile and skip")
+        ("u", "Undo the last block and exclude")
+        ("l", "Lyrics with timestamps")
+        ("e", "Show Spotify app")
+    ]
+}
+
+/// The keys of the left and the right column.
+fn App.spotify_keys(s: App) -> (Vec<(str, str)>, Vec<(str, str)>) {
+    let is_playing = if s.spotify.track() is .Some(t) { t.is_playing } else { false }
+    let left: Vec<(str, str)> = [
+        ("␣", if is_playing { "Pause" } else { "Play" })
+        ("n", "Next track")
+        ("h", "Previous track")
+        ("0", "Jump to start")
+        ("-", "Back 30 seconds")
+        ("+", "Forward 30 seconds")
+        ("r", s.spotify.shuffle_text())
+        ("x", "Exclude from taste profile, skip")
+    ]
+    if s.spotify.bridge.excluded is .Some(t) { left.push(("u", "Include ${t.name} again")) }
+    (left, [("b", "Search for a song…"), ("l", "Lyrics"), ("e", "Show Spotify app")])
+}
+
+/// What is above the keys, from the top of the box.
+fn App.spotify_head(s: App) -> f32 {
+    if s.spotify.track() is .None { return 74.0 }
+    100.0 + (if s.spotify.bridge.from.is_empty() { 0.0 } else { 24.0 }) + s.cover_side() + (if s.spotify.bridge.is_connected { 12.0 } else { 36.0 })
+}
+
+pub fn App.spotify_box(s: App) -> ui.Rect {
+    let w = std.f32.min(if s.w >= 1100.0 { s.w / 2.0 } else { s.w * 0.9 }, s.w - 20.0)
+    let h = s.spotify_head() + s.spotify_keys().0.len().to_f32() * 24.0 + 16.0
+    ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.0, 6.0), w, h)
+}
+
+/// Smaller in a low window.
+fn App.cover_side(s: App) -> f32 { std.f32.max(std.f32.min(COVER, s.h - 390.0), 0.0) }
+
+/// Without a height when there is none.
+pub fn App.spotify_cover(s: App) -> ui.Rect {
+    let at = s.spotify_box()
+    let side = if s.spotify.track() is .None { 0.0 } else { s.cover_side() }
+    ui.Rect.new(at.x + (at.w - side) / 2.0, at.y + 100.0 + (if s.spotify.bridge.from.is_empty() { 0.0 } else { 24.0 }), side, side)
+}
+
+/// The keys with their texts, each can be clicked.
+pub fn App.spotify_rows(s: App) -> Vec<(str, str, ui.Rect)> {
+    let box = s.spotify_box()
+    let half = (box.w - 40.0) / 2.0
+    let out: Vec<(str, str, ui.Rect)> = []
+    let (left, right) = s.spotify_keys()
+    for (rows, x) in [(left, box.x + 20.0), (right, box.x + 20.0 + half)] {
+        for i in 0..rows.len() { out.push((rows[i].0.clone(), rows[i].1.clone(), ui.Rect.new(x, box.y + s.spotify_head() + i.to_f32() * 24.0, half, 24.0))) }
+    }
+    out
+}
+
+// What was played.
+
+fn App.open_play(mut s: App) {
+    s.open(.Play)
+    s.offer_plays()
+}
+
+fn App.offer_plays(mut s: App) {
+    s.top.picker = tang.pick.List { rows: [tang.pick.Row { text: e.query.clone(), detail: tang.bar.cut(tang.spotify.played(e), PLAYED), value: e.uri.clone() } for e in s.spotify.history], row_h: PLAY_ROW }
+    let query = s.top.line.text.clone()
+    s.top.picker.search(query)
+}
+
+pub fn App.play_place(s: App) -> tang.pick_view.Place { tang.pick_view.place(ui.Rect.new(0.0, 0.0, s.w, s.h)) }
+
+/// The entry of a shown row.
+pub fn App.play_entry(s: App, k: u64) -> Option<tang.spotify.Entry> {
+    if k >= s.top.picker.shown.len() { return .None }
+    let i = s.top.picker.shown[k]
+    if i < s.spotify.history.len() { .Some(s.spotify.history[i].clone()) } else { .None }
+}
+
+fn App.play_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Escape => s.close()
+        .Up => s.top.picker.move_by(-1)
+        .Down => s.top.picker.move_by(1)
+        .Enter => {
+            // Cmd Enter searches what was typed, also when something matches.
+            let entry = if mods.cmd { Option<tang.spotify.Entry>.None } else { s.play_entry(s.top.picker.at) }
+            let query = s.top.line.text.clone()
+            s.close()
+            let now = s.now
+            if entry is .Some(e) { s.spotify.play(e, now) } else { s.spotify.search(query, now) }
+        }
+        _ => {
+            let before = s.top.line.text.clone()
+            s.top.line.key(key, mods)
+            if before != s.top.line.text { let query = s.top.line.text.clone(); s.top.picker.search(query) }
+        }
+    }
+}
+
+fn App.forget_play(mut s: App) {
+    let at = s.top.picker.at
+    let .Some(entry) = s.play_entry(at) else { return }
+    s.spotify.forget(entry)
+    s.offer_plays()
+    s.top.picker.at = std.num.min(at, s.top.picker.shown.len().saturating_sub(1))
+}
+
+/// The addresses of the covers which are seen now.
+pub fn App.spotify_covers(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.sees_spotify() && s.spotify.track() is .Some(t) { out.push(t.art.clone()) }
+    if s.top.dialog is .Play {
+        let (first, last) = s.top.picker.in_sight(s.play_place().list.h)
+        for k in first..last { if s.play_entry(k) is .Some(e) { if e.imageUrl is .Some(url) { out.push(url.clone()) } } }
+    }
+    out
+}
