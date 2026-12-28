@@ -115,15 +115,15 @@ fn cell(f: tang.app.Files, list: ui.Rect, k: u64) -> ui.Rect {
 
 /// The square of a thumbnail in its row or cell.
 fn square(f: tang.app.Files, at: ui.Rect) -> ui.Rect {
-    let side = tang.app.THUMB
-    if f.thumbs == .Grid { ui.Rect.new(at.x + (at.w - side) / 2.0, at.y + 4.0, side, side) } else { ui.Rect.new(at.x + 8.0, at.y + 6.0, side, side) }
+    let side = if f.thumbs == .Grid { tang.app.THUMB } else { tang.app.ROW_THUMB }
+    if f.thumbs == .Grid { ui.Rect.new(at.x + (at.w - side) / 2.0, at.y + 4.0, side, side) } else { ui.Rect.new(at.x + 6.0, at.y + 3.0, side, side) }
 }
 
 /// Where the icon and the name begin without a picture.
-fn indent(f: tang.app.Files) -> f32 { if f.thumbs == .List && f.has_thumbs { 78.0 } else { 8.0 } }
+fn indent(f: tang.app.Files) -> f32 { if f.thumbs == .List && f.has_thumbs { 44.0 } else { 6.0 } }
 
 /// Where the size or the time begins, and the name without them.
-fn info_left(f: tang.app.Files, e: tang.files.Entry) -> f32 { if f.thumbs == .List && e.kind.is_read() { 106.0 } else { indent(f) + 28.0 } }
+fn info_left(f: tang.app.Files, e: tang.files.Entry) -> f32 { if f.thumbs == .List && e.kind.is_read() { 72.0 } else { indent(f) + 28.0 } }
 fn info_width(f: tang.app.Files) -> f32 { match f.sort { .Name => 0.0, .Size => 80.0, .Modified => 134.0 } }
 pub fn name_left(f: tang.app.Files, e: tang.files.Entry) -> f32 { info_left(f, e) + info_width(f) }
 
@@ -155,12 +155,12 @@ fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tan
         let e = f.all[f.shown[k]]
         let at = cell(f, list, k)
         let marked = !is_inner && d.app.is_marked(tang.files.join(f.dir, e.name))
-        if k == f.at { fill(mut v, look, at, if has_keys { SELECTED } else { UNFOCUSED }, 6.0) } else if marked { fill(mut v, look, at, MARKED, 6.0) }
+        if k == f.at { fill(mut v, look, at, if has_keys { SELECTED } else { UNFOCUSED }, 4.0) } else if marked { fill(mut v, look, at, MARKED, 4.0) }
         // Without the keys the other rows are weaker.
         let ink = if k == f.at || !f.in_preview { INK } else { WEAK }
         if f.thumbs != .No && e.kind.has_picture() && d.thumbs.get(key_of(f, f.shown[k])) is .Some(p) {
             let box = square(f, at)
-            if p.is_broken() { write(mut v, look, "${std.text.ascii_upper_str(tang.files.extension(e.name))} broken", ui.Rect.new(box.x, box.y + 64.0, box.w, 16.0), AMBER, ui.Font { size_pt: 12.0, align: .Center }) }
+            if p.is_broken() { write(mut v, look, "${std.text.ascii_upper_str(tang.files.extension(e.name))} broken", ui.Rect.new(box.x, box.y + box.h - 26.0, box.w, 16.0), AMBER, ui.Font { size_pt: 12.0, align: .Center }) }
         }
         if f.thumbs == .Grid {
             write(mut v, look, e.name, ui.Rect.new(at.x + 6.0, at.y + tang.app.THUMB + 10.0, at.w - 12.0, 17.0), ink, ui.Font { size_pt: 11.5, align: .Center })
@@ -212,18 +212,19 @@ fn draw_thumbs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: t
             continue
         }
         let box = square(f, at)
+        let part = box.w / tang.app.THUMB
         let cover = if e.kind.is_read() { d.thumbs.get(key_of(f, f.shown[k])) } else { Option<tang.shelf.Picture>.None }
         let is_made = if cover is .Some(p) { !p.is_broken() } else { false }
         if is_made { if cover is .Some(p) { thumb(mut v, "thumb$id-$k", list, box, p) } } else if e.kind == .Audio {
             picture(mut v, "thumb$id-$k", list, ui.Rect.new(box.x + 13.0, box.y + 13.0, 64.0, 64.0), d.art.small_tile)
-        } else { icon(mut v, d, "thumb$id-$k", list, ui.Rect.new(box.x + 27.0, box.y + 24.0, 36.0, 36.0), "big $own") }
+        } else { icon(mut v, d, "thumb$id-$k", list, ui.Rect.new(box.x + 27.0 * part, box.y + 27.0 * part, 36.0 * part, 36.0 * part), "big $own") }
         let corner = tang.icons.corner_of(e.name)
-        if is_made && !corner.is_empty() { icon(mut v, d, "corner$id-$k", list, ui.Rect.new(box.x + 62.0, box.y + 62.0, 28.0, 28.0), corner) }
+        if is_made && !corner.is_empty() { icon(mut v, d, "corner$id-$k", list, ui.Rect.new(box.x + 62.0 * part, box.y + 62.0 * part, 28.0 * part, 28.0 * part), corner) }
         if e.kind == .Audio {
             let plays = d.app.sound.state == .Playing && d.app.sound.path == path
-            picture(mut v, "badge$id-$k", list, ui.Rect.new(box.x + 58.0, box.y + 58.0, 26.0, 26.0), if plays { d.art.pause } else { d.art.play })
+            picture(mut v, "badge$id-$k", list, ui.Rect.new(box.x + 58.0 * part, box.y + 58.0 * part, 26.0 * part, 26.0 * part), if plays { d.art.pause } else { d.art.play })
         }
-        if marked { icon(mut v, d, "mark$id-$k", list, ui.Rect.new(box.x - 2.0, box.y - 2.0, 26.0, 26.0), tang.icons.MARK) }
+        if marked { icon(mut v, d, "mark$id-$k", list, ui.Rect.new(box.x - 2.0, box.y - 2.0, 26.0 * part, 26.0 * part), tang.icons.MARK) }
     }
 }
 
