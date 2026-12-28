@@ -102,7 +102,7 @@ pub fn parse(text: str) -> Option<Session> {
 
 /// Everything but the listings, for which `tang.main` asks the disk before it calls `settle`.
 pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
-    let panes: Vec<tang.app.Pane> = []
+    s.panes.clear()
     for p in x.panes {
         let f = tang.app.Files.new(p.dir, p.name)
         f.search = tang.app.Line.of(p.search)
@@ -110,9 +110,8 @@ pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
         f.thumbs = match p.thumbs { "no" => .No, "grid" => .Grid, _ => .List }
         f.shows_hidden = p.shows_hidden
         f.is_wide = p.is_wide
-        panes.push(tang.app.Pane { program: program_of(p.program), files: move f })
+        s.add_pane(program_of(p.program), move f)
     }
-    s.panes = move panes
     s.active = std.num.min(x.active, s.panes.len() - 1)
     s.is_half = x.is_half
     if x.is_half { s.wishes.push(.Place { is_half: true }) }
@@ -133,7 +132,7 @@ pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
         s.apps.mail.dialog = .Write
     }
     for i in 0..s.panes.len() {
-        if s.panes[i].program == .Terminal { s.wishes.push(.Terminal { dir: s.panes[i].files.dir.clone() }); s.types_in_terminal = i == s.active }
+        if s.panes[i].program == .Terminal { s.wishes.push(.Terminal { dir: s.explorers[s.shown(i)].files.dir.clone() }); s.types_in_terminal = i == s.active }
     }
 }
 
@@ -141,9 +140,9 @@ pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
 pub fn settle(x: Session, mut s: tang.app.App) {
     for i in 0..std.num.min(x.panes.len(), s.panes.len()) {
         let p = x.panes[i]
-        if s.panes[i].files.name() != p.name || p.name.is_empty() { continue }
-        s.panes[i].files.in_preview = p.in_preview
-        s.panes[i].files.want_line = p.line
-        if p.scroll is .Some(y) { s.panes[i].files.scroll = y; s.panes[i].files.is_free = true }
+        if s.explorers[s.shown(i)].files.name() != p.name || p.name.is_empty() { continue }
+        s.explorers[s.shown(i)].files.in_preview = p.in_preview
+        s.explorers[s.shown(i)].files.want_line = p.line
+        if p.scroll is .Some(y) { s.explorers[s.shown(i)].files.scroll = y; s.explorers[s.shown(i)].files.is_free = true }
     }
 }

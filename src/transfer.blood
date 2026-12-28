@@ -3,17 +3,17 @@ namespace tang.app
 
 /// R and S. With `smart` the target is the other pane, else this directory.
 fn App.ask_transfer(mut s: App, is_copy: bool, smart: bool) {
-    let dir = s.panes[s.active].files.dir.clone()
+    let dir = s.explorers[s.shown(s.active)].files.dir.clone()
     let sources: Vec<str> = []
     for p in s.marked { if (tang.files.parent(p) ?? "") == dir { sources.push(p.clone()) } }
-    if sources.is_empty() && !s.panes[s.active].files.path().is_empty() { sources.push(s.panes[s.active].files.path()) }
+    if sources.is_empty() && !s.explorers[s.shown(s.active)].files.path().is_empty() { sources.push(s.explorers[s.shown(s.active)].files.path()) }
     if sources.is_empty() {
         s.say("No file selected or marked to ${if is_copy { "copy" } else { "move" }}", true)
         return
     }
     let others: Vec<str> = []
     for i in 0..s.panes.len() {
-        let there = s.panes[i].files.dir.clone()
+        let there = s.explorers[s.shown(i)].files.dir.clone()
         if smart && i != s.active && s.has_files(i) && there != dir && !others.contains(there) { others.push(there) }
     }
     if others.len() >= 2 {
@@ -26,7 +26,7 @@ fn App.ask_transfer(mut s: App, is_copy: bool, smart: bool) {
 
 fn App.open_transfer(mut s: App, sources: Vec<str>, is_copy: bool, dir: str) {
     s.open(.Transfer { sources: sources.clone(), is_copy })
-    s.top.side = Pane { files: Files.new(dir, "") }
+    s.top.side = Explorer { files: Files.new(dir, "") }
     s.set_target(if dir == "/" { "/" } else { "$dir/" })
 }
 
@@ -104,9 +104,9 @@ fn App.path_back(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 }
 
 fn App.open_jump(mut s: App) {
-    let dir = s.panes[s.active].files.dir.clone()
+    let dir = s.explorers[s.shown(s.active)].files.dir.clone()
     s.open(.Jump)
-    s.top.side = Pane { files: Files.new(dir, "") }
+    s.top.side = Explorer { files: Files.new(dir, "") }
     s.set_target(if dir == "/" { "/" } else { "$dir/" })
 }
 

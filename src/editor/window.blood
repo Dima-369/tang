@@ -5,7 +5,7 @@ namespace tang.app
 pub fn App.edited(s: App, i: u64) -> Option<(str, ui.Rect)> {
     if s.panes[i].program == .Editor && s.apps.editor.takes_text() { return .Some(s.apps.editor.parts(s.app_area(i))[0].clone()) }
     if s.panes[i].program != .Files { return .None }
-    let path = s.panes[i].files.path()
+    let path = s.explorers[s.shown(i)].files.path()
     if s.apps.editor.find(path) is .None { return .None }
     let (_, preview) = s.areas(i)
     .Some((path, tang.editor.glance.area_of(preview)))
@@ -14,7 +14,7 @@ pub fn App.edited(s: App, i: u64) -> Option<(str, ui.Rect)> {
 /// The text of the active pane has the keys.
 pub fn App.edits(s: App) -> bool {
     let i = s.active
-    !(s.edited(i) is .None) && (s.panes[i].program == .Editor || s.panes[i].files.in_preview)
+    !(s.edited(i) is .None) && (s.panes[i].program == .Editor || s.explorers[s.shown(i)].files.in_preview)
 }
 
 fn App.edit_leader(s: App) -> str {
@@ -41,17 +41,17 @@ fn App.edit_preview(mut s: App, path: str) {
         s.apps.editor.shown = ""
     }
     s.held.clear()
-    if s.panes[s.active].glance is .Some(g) { s.apps.editor.open_from(path, g.vim.top, g.vim.hidden) } else { s.apps.editor.open(path) }
-    s.panes[s.active].files.in_preview = true
+    if s.explorers[s.shown(s.active)].glance is .Some(g) { s.apps.editor.open_from(path, g.vim.top, g.vim.hidden) } else { s.apps.editor.open(path) }
+    s.explorers[s.shown(s.active)].files.in_preview = true
 }
 
 /// The list is read again, so that the size and the preview are right.
 fn App.saved(mut s: App, path: str) {
     let dir = tang.files.parent(path) ?? "/"
     for i in 0..s.panes.len() {
-        if s.panes[i].files.dir != dir { continue }
-        s.panes[i].files.lines_of = ""
-        s.wishes.push(.List { pane: i })
+        if s.explorers[s.shown(i)].files.dir != dir { continue }
+        s.explorers[s.shown(i)].files.lines_of = ""
+        s.ask_list(i)
     }
 }
 
@@ -64,7 +64,7 @@ fn App.field(s: App) -> Option<(str, Line)> {
         .Filter { is_name } => .Some((filter_title(is_name), s.top.line.clone()))
         .Help => .Some(("Query", s.top.line.clone()))
         .Keys(_) => .Some(("Leader", s.top.line.clone()))
-        .Nothing => if s.in_file_list() && s.panes[s.active].files.is_searching { .Some(("Search", s.panes[s.active].files.search.clone())) } else { .None }
+        .Nothing => if s.in_file_list() && s.explorers[s.shown(s.active)].files.is_searching { .Some(("Search", s.explorers[s.shown(s.active)].files.search.clone())) } else { .None }
         _ => .None
     }
 }
@@ -73,7 +73,7 @@ fn App.field(s: App) -> Option<(str, Line)> {
 fn App.typed(mut s: App, text: str, at: u64) {
     let line = Line { text: text.clone(), at }
     match s.top.dialog {
-        .Nothing => { s.panes[s.active].files.search = move line; s.searched() }
+        .Nothing => { s.explorers[s.shown(s.active)].files.search = move line; s.searched() }
         _ => {
             s.top.line = move line
             if s.top.dialog is .Transfer { .. } { s.target_changed() }
@@ -119,7 +119,7 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
             }
             if s.edited(i) is .Some((path, area)) && inside(area, ev.x, ev.y) {
                 s.active = i
-                if s.panes[i].program == .Files { s.panes[i].files.in_preview = true }
+                if s.panes[i].program == .Files { s.explorers[s.shown(i)].files.in_preview = true }
                 let asks = s.apps.editor.doc_input(path, ev, area)
                 s.do_asks(asks)
                 return true
@@ -144,13 +144,13 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
 fn App.edit_tick(mut s: App, now: u64, dt: f32) -> bool {
     let kept: Vec<str> = []
     for i in 0..s.panes.len() {
-        if s.panes[i].program == .Files && s.panes[i].files.kind() == .Text && s.panes[i].files.in_preview {
+        if s.panes[i].program == .Files && s.explorers[s.shown(i)].files.kind() == .Text && s.explorers[s.shown(i)].files.in_preview {
             // Closed, so the list has the keys again.
             if s.edited(i) is .None {
-                s.panes[i].files.in_preview = false
+                s.explorers[s.shown(i)].files.in_preview = false
                 // The preview goes on with the same rows.
-                if s.apps.editor.left is .Some((path, top, hidden)) && path == s.panes[i].files.path() { s.panes[i].files.want_from = .Some((top, hidden)) }
-            } else { kept.push(s.panes[i].files.path()) }
+                if s.apps.editor.left is .Some((path, top, hidden)) && path == s.explorers[s.shown(i)].files.path() { s.explorers[s.shown(i)].files.want_from = .Some((top, hidden)) }
+            } else { kept.push(s.explorers[s.shown(i)].files.path()) }
         }
         if s.edited(i) is .Some((path, area)) { s.apps.editor.place(path, area) }
     }

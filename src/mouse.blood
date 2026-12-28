@@ -22,16 +22,16 @@ pub fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w &&
 
 /// The one of the text or of the directory in the preview.
 fn App.preview_bar(s: App, i: u64) -> Option<Bar> {
-    if s.panes[i].glance is .Some(g) { return g.vim.bar(s.apps.editor.faces) }
+    if s.explorers[s.shown(i)].glance is .Some(g) { return g.vim.bar(s.apps.editor.faces) }
     let (_, preview) = s.areas(i)
-    text_bar(s.panes[i], preview)
+    text_bar(s.explorers[s.shown(i)], preview)
 }
 
 /// Takes the scrollbar at this place. Beside its thumb, the thumb jumps there.
 fn App.take_bar(mut s: App, i: u64, x: f32, y: f32) -> bool {
     let (list, _) = s.areas(i)
     for is_text in [false, true] {
-        let found = if is_text { s.preview_bar(i) } else { list_bar(s.panes[i].files, list) }
+        let found = if is_text { s.preview_bar(i) } else { list_bar(s.explorers[s.shown(i)].files, list) }
         let .Some(b) = found else { continue }
         if !inside(ui.Rect.new(b.track.x - 3.0, b.track.y, b.track.w + 6.0, b.track.h), x, y) { continue }
         let grab = if y >= b.thumb.y && y < b.thumb.y + b.thumb.h { y - b.thumb.y } else { b.thumb.h / 2.0 }
@@ -45,20 +45,20 @@ fn App.take_bar(mut s: App, i: u64, x: f32, y: f32) -> bool {
 fn App.move_bar(mut s: App, i: u64, is_text: bool, top: f32) {
     if i >= s.panes.len() { return }
     let (list, _) = s.areas(i)
-    let found = if is_text { s.preview_bar(i) } else { list_bar(s.panes[i].files, list) }
+    let found = if is_text { s.preview_bar(i) } else { list_bar(s.explorers[s.shown(i)].files, list) }
     let .Some(b) = found else { return }
     let part = (top - b.track.y) / std.f32.max(b.track.h - b.thumb.h, 1.0)
     let to = std.f32.max(std.f32.min(part, 1.0), 0.0) * b.most
-    let had = if is_text { std.mem.replace(mut s.panes[i].glance, .None) } else { Option<tang.editor.glance.Glance>.None }
+    let had = if is_text { std.mem.replace(mut s.explorers[s.shown(i)].glance, .None) } else { Option<tang.editor.glance.Glance>.None }
     if move had is .Some(g) {
         g.vim.go_to_part(s.apps.editor.faces, std.f32.max(std.f32.min(part, 1.0), 0.0))
-        s.panes[i].files.line = g.line_at(g.vim.top, g.vim.hidden)
-        s.panes[i].glance = .Some(move g)
+        s.explorers[s.shown(i)].files.line = g.line_at(g.vim.top, g.vim.hidden)
+        s.explorers[s.shown(i)].glance = .Some(move g)
         return
     }
-    if is_text { s.panes[i].files.line = to / LINE } else {
-        s.panes[i].files.is_free = true
-        s.panes[i].files.scroll = to
+    if is_text { s.explorers[s.shown(i)].files.line = to / LINE } else {
+        s.explorers[s.shown(i)].files.is_free = true
+        s.explorers[s.shown(i)].files.scroll = to
     }
 }
 
@@ -82,26 +82,26 @@ fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
     if s.has_app(i) { s.apps.agents.to_tabs() }
     if s.take_bar(i, x, y) { return }
     let (list, preview) = s.areas(i)
-    if inside(preview, x, y) && s.panes[i].files.kind().has_picture() {
-        s.panes[i].files.in_preview = true
-        if clicks == 2 { s.panes[i].files.reset_view() }
+    if inside(preview, x, y) && s.explorers[s.shown(i)].files.kind().has_picture() {
+        s.explorers[s.shown(i)].files.in_preview = true
+        if clicks == 2 { s.explorers[s.shown(i)].files.reset_view() }
         s.mouse.drag = .Picture
         s.mouse.from_x = x
         s.mouse.from_y = y
         return
     }
     if !inside(list, x, y) { return }
-    s.panes[i].files.in_preview = false
-    let below = y - list.y + s.panes[i].files.scroll
-    if below >= s.panes[i].files.whole() { return }
-    let row = s.panes[i].files.row_at(below)
-    let at = if s.panes[i].files.thumbs == .Grid {
-        row * s.panes[i].files.columns + std.num.min(((x - list.x) / (list.w / s.panes[i].files.columns.to_f32())).to_u64(), s.panes[i].files.columns - 1)
+    s.explorers[s.shown(i)].files.in_preview = false
+    let below = y - list.y + s.explorers[s.shown(i)].files.scroll
+    if below >= s.explorers[s.shown(i)].files.whole() { return }
+    let row = s.explorers[s.shown(i)].files.row_at(below)
+    let at = if s.explorers[s.shown(i)].files.thumbs == .Grid {
+        row * s.explorers[s.shown(i)].files.columns + std.num.min(((x - list.x) / (list.w / s.explorers[s.shown(i)].files.columns.to_f32())).to_u64(), s.explorers[s.shown(i)].files.columns - 1)
     } else { row }
-    if at < s.panes[i].files.shown.len() {
-        s.panes[i].files.pick(at)
+    if at < s.explorers[s.shown(i)].files.shown.len() {
+        s.explorers[s.shown(i)].files.pick(at)
         // It is seen already, so the rows stay under the mouse.
-        s.panes[i].files.is_free = true
+        s.explorers[s.shown(i)].files.is_free = true
         if clicks == 2 { s.enter() }
     }
 }
@@ -118,16 +118,16 @@ fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
         if !s.has_files(i) || !inside(s.files_rect(i), x, y) { continue }
         let (list, preview) = s.areas(i)
         if x < list.x + list.w + PAD * 0.5 {
-            s.panes[i].files.is_free = true
-            s.panes[i].files.scroll += dy
+            s.explorers[s.shown(i)].files.is_free = true
+            s.explorers[s.shown(i)].files.scroll += dy
             continue
         }
         if !inside(preview, x, y) { continue }
-        if s.panes[i].files.kind().has_picture() {
+        if s.explorers[s.shown(i)].files.kind().has_picture() {
             // By a part of the size, so that it feels the same when far in.
-            let zoom = s.panes[i].files.zoom * std.f32.exp(-dy * 0.01)
-            s.panes[i].files.zoom = std.f32.max(std.f32.min(zoom, MAX_ZOOM), MIN_ZOOM)
-        } else { s.panes[i].files.line += dy / LINE }
+            let zoom = s.explorers[s.shown(i)].files.zoom * std.f32.exp(-dy * 0.01)
+            s.explorers[s.shown(i)].files.zoom = std.f32.max(std.f32.min(zoom, MAX_ZOOM), MIN_ZOOM)
+        } else { s.explorers[s.shown(i)].files.line += dy / LINE }
     }
 }
 

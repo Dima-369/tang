@@ -5,7 +5,7 @@ priv fn entry(name: str, kind: tang.files.Kind) -> tang.files.Entry { tang.files
 priv fn app() -> tang.app.App {
     let s = tang.app.App.new("/home", "/home/a", "")
     s.wishes.clear()
-    s.panes[0].files.fill([entry("one.txt", .Text), entry("two.txt", .Text)])
+    s.explorers[s.shown(0)].files.fill([entry("one.txt", .Text), entry("two.txt", .Text)])
     s
 }
 
@@ -27,8 +27,8 @@ test "s asks where to copy, enter wishes it and nothing is done before" {
 test "the marked files move to the other pane, R stays in this directory" {
     let s = app()
     text(mut s, "yy2")
-    s.panes[1].files.dir = "/home/b"
-    s.panes[1].files.fill([entry("x", .Text)])
+    s.explorers[s.shown(1)].files.dir = "/home/b"
+    s.explorers[s.shown(1)].files.fill([entry("x", .Text)])
     s.active = 0
     text(mut s, "r")
     assert s.top.line.text == "~/b/"
@@ -48,7 +48,7 @@ test "a click beside a dialog closes it, one in it does not" {
         assert !(s.top.dialog is .Nothing)
         click(mut s, b.x - 5.0, b.y - 5.0)
         assert s.top.dialog is .Nothing
-        assert s.panes[0].files.at == 0
+        assert s.explorers[s.shown(0)].files.at == 0
     }
 }
 

@@ -11,7 +11,7 @@ const LINES_PER_S: f32 = 45.0
 pub fn App.is_marked(s: App, path: str) -> bool { s.marked.contains(path) }
 
 fn App.ask_trash(mut s: App) {
-    let f = s.panes[s.active].files
+    let f = s.explorers[s.shown(s.active)].files
     let paths: Vec<str> = []
     for p in s.marked { if (tang.files.parent(p) ?? "") == f.dir { paths.push(p.clone()) } }
     if paths.is_empty() && !f.path().is_empty() { paths.push(f.path()) }
@@ -19,7 +19,7 @@ fn App.ask_trash(mut s: App) {
 }
 
 fn App.ask_copy(mut s: App) {
-    let f = s.panes[s.active].files
+    let f = s.explorers[s.shown(s.active)].files
     let path = f.path()
     if path.is_empty() {
         s.say("No entry selected", true)
@@ -43,111 +43,111 @@ fn App.in_menu(mut s: App, does: InMenu) {
     let i = s.active
     match does {
         .Sort => {
-            let next = match s.panes[i].files.sort { .Name => tang.files.Sort.Size, .Size => tang.files.Sort.Modified, .Modified => tang.files.Sort.Name }
-            s.panes[i].files.sort = next
-            s.panes[i].files.is_new = true
-            s.panes[i].files.want = s.panes[i].files.name()
-            s.wishes.push(.List { pane: i })
+            let next = match s.explorers[s.shown(i)].files.sort { .Name => tang.files.Sort.Size, .Size => tang.files.Sort.Modified, .Modified => tang.files.Sort.Name }
+            s.explorers[s.shown(i)].files.sort = next
+            s.explorers[s.shown(i)].files.is_new = true
+            s.explorers[s.shown(i)].files.want = s.explorers[s.shown(i)].files.name()
+            s.ask_list(i)
             return
         }
         .Thumbs => {
-            s.panes[i].files.is_free = false
-            s.panes[i].files.is_new = true
-            s.panes[i].files.thumbs = match s.panes[i].files.thumbs { .No => Thumbs.List, .List => .Grid, .Grid => .No }
-            s.panes[i].files.measure()
+            s.explorers[s.shown(i)].files.is_free = false
+            s.explorers[s.shown(i)].files.is_new = true
+            s.explorers[s.shown(i)].files.thumbs = match s.explorers[s.shown(i)].files.thumbs { .No => Thumbs.List, .List => .Grid, .Grid => .No }
+            s.explorers[s.shown(i)].files.measure()
             return
         }
         .Newest => {
             let best: Option<u64> = .None
-            for k in 0..s.panes[i].files.shown.len() {
-                let time = s.panes[i].files.all[s.panes[i].files.shown[k]].modified
-                let is_later = if best is .Some(b) { time > s.panes[i].files.all[s.panes[i].files.shown[b]].modified } else { true }
+            for k in 0..s.explorers[s.shown(i)].files.shown.len() {
+                let time = s.explorers[s.shown(i)].files.all[s.explorers[s.shown(i)].files.shown[k]].modified
+                let is_later = if best is .Some(b) { time > s.explorers[s.shown(i)].files.all[s.explorers[s.shown(i)].files.shown[b]].modified } else { true }
                 if is_later { best = .Some(k) }
             }
-            if best is .Some(k) { s.panes[i].files.pick(k) }
+            if best is .Some(k) { s.explorers[s.shown(i)].files.pick(k) }
         }
-        .Reveal => { let path = s.panes[i].files.path(); if !path.is_empty() { s.wishes.push(.Reveal { path }) } }
+        .Reveal => { let path = s.explorers[s.shown(i)].files.path(); if !path.is_empty() { s.wishes.push(.Reveal { path }) } }
         .Trashed => { let dir = "${s.home}/.Trash"; s.go(dir, "") }
     }
     s.close()
 }
 
 fn App.mark(mut s: App) {
-    let path = s.panes[s.active].files.path()
+    let path = s.explorers[s.shown(s.active)].files.path()
     if path.is_empty() { return }
     let kept: Vec<str> = []
     for p in s.marked { if p != path { kept.push(p.clone()) } }
     if kept.len() == s.marked.len() { kept.push(path) }
     s.marked = kept
-    s.panes[s.active].files.move_by(1)
+    s.explorers[s.shown(s.active)].files.move_by(1)
 }
 
 fn App.mark_all(mut s: App) {
     let i = s.active
-    let dir = s.panes[i].files.dir.clone()
+    let dir = s.explorers[s.shown(i)].files.dir.clone()
     let kept: Vec<str> = []
     for p in s.marked { if (tang.files.parent(p) ?? "") != dir { kept.push(p.clone()) } }
     if kept.len() == s.marked.len() {
-        for k in s.panes[i].files.shown { kept.push(tang.files.join(dir, s.panes[i].files.all[k].name)) }
-        s.say("Marked ${s.panes[i].files.shown.len()} paths")
+        for k in s.explorers[s.shown(i)].files.shown { kept.push(tang.files.join(dir, s.explorers[s.shown(i)].files.all[k].name)) }
+        s.say("Marked ${s.explorers[s.shown(i)].files.shown.len()} paths")
     } else { s.say("Unmarked ${s.marked.len() - kept.len()} paths") }
     s.marked = kept
 }
 
 fn App.enter_dir(mut s: App) {
-    let path = s.panes[s.active].files.path()
-    if s.panes[s.active].files.kind() == .Directory && !path.is_empty() { s.go(path, "") }
+    let path = s.explorers[s.shown(s.active)].files.path()
+    if s.explorers[s.shown(s.active)].files.kind() == .Directory && !path.is_empty() { s.go(path, "") }
 }
 
 fn App.dir_back(mut s: App) {
-    let dir = s.panes[s.active].files.dir.clone()
+    let dir = s.explorers[s.shown(s.active)].files.dir.clone()
     if tang.files.parent(dir) is .Some(up) { s.go(up, tang.files.last(dir)) } else { s.say("No parent directory to go back", true) }
 }
 
 fn App.enter(mut s: App) {
     let i = s.active
-    let path = s.panes[i].files.path()
+    let path = s.explorers[s.shown(i)].files.path()
     if path.is_empty() {
         s.say("No selected file to open", true)
         return
     }
-    if s.panes[i].files.kind() != .Directory { s.use_path(path) }
-    match s.panes[i].files.kind() {
+    if s.explorers[s.shown(i)].files.kind() != .Directory { s.use_path(path) }
+    match s.explorers[s.shown(i)].files.kind() {
         .Directory => s.enter_dir()
         .Other => s.wishes.push(.Open { path })
         .Audio => s.play(path)
         .Text => s.edit_preview(path)
         _ => {
-            if s.panes[i].files.in_preview {
-                s.panes[i].files.reset_view()
+            if s.explorers[s.shown(i)].files.in_preview {
+                s.explorers[s.shown(i)].files.reset_view()
                 s.say("Reset image zoom and translation")
-            } else { s.panes[i].files.in_preview = true }
+            } else { s.explorers[s.shown(i)].files.in_preview = true }
         }
     }
 }
 
 fn App.hold(mut s: App, ch: str, dt: f32) {
     let i = s.active
-    if s.panes[i].files.kind().has_picture() {
-        let zoom = s.panes[i].files.zoom
+    if s.explorers[s.shown(i)].files.kind().has_picture() {
+        let zoom = s.explorers[s.shown(i)].files.zoom
         match ch {
-            "m" => s.panes[i].files.zoom = std.f32.min(zoom + ZOOM_PER_S * dt, MAX_ZOOM)
-            "v" => s.panes[i].files.zoom = std.f32.max(zoom - ZOOM_PER_S * dt, MIN_ZOOM)
-            "h" => s.panes[i].files.x += MOVE_PER_S * dt
-            "n" => s.panes[i].files.x -= MOVE_PER_S * dt
-            "c" => s.panes[i].files.y += MOVE_PER_S * dt
-            _ => s.panes[i].files.y -= MOVE_PER_S * dt
+            "m" => s.explorers[s.shown(i)].files.zoom = std.f32.min(zoom + ZOOM_PER_S * dt, MAX_ZOOM)
+            "v" => s.explorers[s.shown(i)].files.zoom = std.f32.max(zoom - ZOOM_PER_S * dt, MIN_ZOOM)
+            "h" => s.explorers[s.shown(i)].files.x += MOVE_PER_S * dt
+            "n" => s.explorers[s.shown(i)].files.x -= MOVE_PER_S * dt
+            "c" => s.explorers[s.shown(i)].files.y += MOVE_PER_S * dt
+            _ => s.explorers[s.shown(i)].files.y -= MOVE_PER_S * dt
         }
     } else {
         let by = match ch { "t" => LINES_PER_S, "c" => -LINES_PER_S, "m" => LINES_PER_S * 4.0, "v" => -LINES_PER_S * 4.0, _ => 0.0 }
-        s.panes[i].files.line += by * dt
+        s.explorers[s.shown(i)].files.line += by * dt
     }
 }
 
 fn App.searched(mut s: App) {
     let i = s.active
-    let name = s.panes[i].files.name()
-    s.panes[i].files.is_free = false
-    s.panes[i].files.is_new = true
-    s.panes[i].files.refresh(name)
+    let name = s.explorers[s.shown(i)].files.name()
+    s.explorers[s.shown(i)].files.is_free = false
+    s.explorers[s.shown(i)].files.is_new = true
+    s.explorers[s.shown(i)].files.refresh(name)
 }

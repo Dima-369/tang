@@ -14,7 +14,8 @@ pub enum Wish {
     Place { is_half: bool }
     /// Light or dark, until the next sunrise or sunset.
     SwitchLook
-    List { pane: u64 }
+    /// The directory of the file explorer with this ID.
+    List { id: str }
     Trash { paths: Vec<str> }
     Rename { from: str, to: str }
     Open { path: str }
@@ -59,7 +60,10 @@ pub enum Leader { Off, Waits { first: str } }
 pub struct App {
     pub panes: Vec<Pane>
     pub active: u64 = 0
-    pub guests: Vec<Guest> = []
+    /// See `src/explorers.blood`.
+    pub explorers: Vec<Explorer> = []
+    /// So many panes were made, for their IDs.
+    made: u64 = 0
     pub marked: Vec<str> = []
     /// The dialog which has the keys, and those it was opened from, the nearest one last.
     pub top: Layer = Layer {}
@@ -116,8 +120,9 @@ pub struct App {
 pub enum Msg { Input { ev: ui.InputEvent } }
 
 pub fn App.new(home: str, dir: str, want: str) -> App {
-    let s = App { apps: tang.frame.Apps.new(home), home: home.clone(), panes: [Pane { files: Files.new(dir, want) }] }
-    s.wishes.push(.List { pane: 0 })
+    let s = App { apps: tang.frame.Apps.new(home), home: home.clone(), panes: [] }
+    s.add_pane(.Files, Files.new(dir, want))
+    s.ask_list(0)
     s
 }
 
@@ -176,14 +181,14 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
         s.note = ""
         any = true
     }
-    s.settle_guests()
+    s.settle_explorers()
     for i in 0..s.panes.len() {
         if s.leads_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
         if !s.has_files(i) { continue }
         let (list, preview) = s.areas(i)
-        let preview_h = s.panes[i].preview_h()
-        any = s.panes[i].files.settle(list, preview, preview_h, dt) || any
-        s.panes[i].inner.scroll = s.panes[i].files.line * LINE
+        let preview_h = s.explorers[s.shown(i)].preview_h()
+        any = s.explorers[s.shown(i)].files.settle(list, preview, preview_h, dt) || any
+        s.explorers[s.shown(i)].inner.scroll = s.explorers[s.shown(i)].files.line * LINE
     }
     any = s.edit_tick(now, dt) || any
     if s.top.dialog is .Play { let h = s.play_place().list.h; any = s.top.picker.settle(h, dt) || any }
@@ -211,8 +216,8 @@ fn App.letter(mut s: App, ch: str) {
         return
     }
     let i = s.active
-    if s.in_file_list() && s.panes[i].files.is_searching {
-        s.panes[i].files.search.type_in(ch)
+    if s.in_file_list() && s.explorers[s.shown(i)].files.is_searching {
+        s.explorers[s.shown(i)].files.search.type_in(ch)
         s.searched()
         return
     }
@@ -293,14 +298,14 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
         }
         return
     }
-    if s.panes[i].files.is_searching {
+    if s.explorers[s.shown(i)].files.is_searching {
         match key {
             .Escape => {
-                s.panes[i].files.search = Line {}
-                s.panes[i].files.is_searching = false
+                s.explorers[s.shown(i)].files.search = Line {}
+                s.explorers[s.shown(i)].files.is_searching = false
             }
-            .Enter => s.panes[i].files.is_searching = false
-            _ => s.panes[i].files.search.key(key, mods)
+            .Enter => s.explorers[s.shown(i)].files.is_searching = false
+            _ => s.explorers[s.shown(i)].files.search.key(key, mods)
         }
         s.searched()
         return
@@ -387,7 +392,7 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
         }
     }
     let i = s.active
-    if s.has_app(i) && s.top.dialog is .Nothing && s.leader is .Off && !s.is_for_guest(ev) {
+    if s.has_app(i) && s.top.dialog is .Nothing && s.leader is .Off && !s.is_for_tab(ev) {
         // The keys of the window stay, the app gets all others.
         let is_mine = match ev.kind {
             .Key { key, .. } => (ev.mods.cmd && is_window_key(key, ev.mods)) || key is .F { n: 3 } || (key is .Space && !s.apps.takes_text(s.program()))
@@ -410,8 +415,8 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
             s.move_bar(i, text, top)
         } else if s.mouse.drag is .Picture {
             let i = s.active
-            s.panes[i].files.x += (ev.x - s.mouse.from_x) / s.panes[i].files.zoom
-            s.panes[i].files.y += (ev.y - s.mouse.from_y) / s.panes[i].files.zoom
+            s.explorers[s.shown(i)].files.x += (ev.x - s.mouse.from_x) / s.explorers[s.shown(i)].files.zoom
+            s.explorers[s.shown(i)].files.y += (ev.y - s.mouse.from_y) / s.explorers[s.shown(i)].files.zoom
             s.mouse.from_x = ev.x
             s.mouse.from_y = ev.y
         }

@@ -65,7 +65,7 @@ pub fn files_groups() -> Vec<tang.keys.Group> { [tang.keys.group("File Explorer"
 priv fn is_held_key(ch: str) -> bool { match ch { "c" | "t" | "v" | "m" | "h" | "n" => true, _ => false } }
 
 fn App.files_letter(mut s: App, ch: str) {
-    if s.panes[s.active].files.in_preview && is_held_key(ch) {
+    if s.explorers[s.shown(s.active)].files.in_preview && is_held_key(ch) {
         if !s.held.contains(ch) {
             s.held.push(ch.clone())
             // The first step at once, also for a short press.
@@ -79,7 +79,7 @@ fn App.files_letter(mut s: App, ch: str) {
 fn App.files_key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
     if mods.ctrl && key is .Char { .. } {
         let ch = letter_of(key)
-        if s.panes[s.active].files.in_preview && is_held_key(ch) { s.files_letter(ch) }
+        if s.explorers[s.shown(s.active)].files.in_preview && is_held_key(ch) { s.files_letter(ch) }
         return
     }
     let .Some(does) = find_key(FILES, key, mods) else { return }
@@ -89,36 +89,36 @@ fn App.files_key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
 
 fn App.in_files(mut s: App, does: InFiles) {
     let i = s.active
-    let is_grid = s.panes[i].files.thumbs == .Grid
-    let columns = s.panes[i].files.columns.to_i64()
+    let is_grid = s.explorers[s.shown(i)].files.thumbs == .Grid
+    let columns = s.explorers[s.shown(i)].files.columns.to_i64()
     match does {
-        .Up => s.panes[i].files.move_by(if is_grid { -columns } else { -1 })
-        .Down => s.panes[i].files.move_by(if is_grid { columns } else { 1 })
-        .Up6 => s.panes[i].files.move_by(-6)
-        .Down6 => s.panes[i].files.move_by(6)
-        .Left => if is_grid { s.panes[i].files.move_by(-1) } else { s.dir_back() }
-        .Right => if is_grid { s.panes[i].files.move_by(1) } else { s.enter_dir() }
+        .Up => s.explorers[s.shown(i)].files.move_by(if is_grid { -columns } else { -1 })
+        .Down => s.explorers[s.shown(i)].files.move_by(if is_grid { columns } else { 1 })
+        .Up6 => s.explorers[s.shown(i)].files.move_by(-6)
+        .Down6 => s.explorers[s.shown(i)].files.move_by(6)
+        .Left => if is_grid { s.explorers[s.shown(i)].files.move_by(-1) } else { s.dir_back() }
+        .Right => if is_grid { s.explorers[s.shown(i)].files.move_by(1) } else { s.enter_dir() }
         // The arrows never hold, their release has another name.
-        .ArrowUp => if s.panes[i].files.in_preview { s.hold("c", 0.04) } else { s.in_files(.Up) }
-        .ArrowDown => if s.panes[i].files.in_preview { s.hold("t", 0.04) } else { s.in_files(.Down) }
+        .ArrowUp => if s.explorers[s.shown(i)].files.in_preview { s.hold("c", 0.04) } else { s.in_files(.Up) }
+        .ArrowDown => if s.explorers[s.shown(i)].files.in_preview { s.hold("t", 0.04) } else { s.in_files(.Down) }
         .Back => s.dir_back()
         .Enter => s.enter()
         .Escape => {
             s.held.clear()
-            if s.panes[i].files.in_preview { s.panes[i].files.in_preview = false } else if !s.panes[i].files.search.text.is_empty() {
-                s.panes[i].files.search = Line {}
+            if s.explorers[s.shown(i)].files.in_preview { s.explorers[s.shown(i)].files.in_preview = false } else if !s.explorers[s.shown(i)].files.search.text.is_empty() {
+                s.explorers[s.shown(i)].files.search = Line {}
                 s.searched()
             }
         }
-        .Wide => s.panes[i].files.is_wide = !s.panes[i].files.is_wide
+        .Wide => s.explorers[s.shown(i)].files.is_wide = !s.explorers[s.shown(i)].files.is_wide
         .Search => {
-            s.panes[i].files.is_searching = true
-            s.panes[i].files.in_preview = false
+            s.explorers[s.shown(i)].files.is_searching = true
+            s.explorers[s.shown(i)].files.in_preview = false
         }
         .Hidden => {
-            let shows = !s.panes[i].files.shows_hidden
-            s.panes[i].files.shows_hidden = shows
-            s.wishes.push(.List { pane: i })
+            let shows = !s.explorers[s.shown(i)].files.shows_hidden
+            s.explorers[s.shown(i)].files.shows_hidden = shows
+            s.ask_list(i)
             s.say(if shows { "Dotfiles are shown" } else { "Dotfiles are hidden" })
         }
         .Mark => s.mark()
@@ -136,22 +136,22 @@ fn App.in_files(mut s: App, does: InFiles) {
         .CopyHere => s.ask_transfer(true, false)
         .Copy => s.ask_copy()
         .Rename => {
-            let from = s.panes[i].files.path()
+            let from = s.explorers[s.shown(i)].files.path()
             if from.is_empty() { s.say("No file selected to rename", true) } else {
                 let name = Line.of(tang.files.last(from))
                 s.open(.Rename { from })
                 s.top.line = move name
             }
         }
-        .Open => { let path = s.panes[i].files.path(); if !path.is_empty() { s.wishes.push(.Open { path }) } }
+        .Open => { let path = s.explorers[s.shown(i)].files.path(); if !path.is_empty() { s.wishes.push(.Open { path }) } }
         .Grid => {
-            s.panes[i].files.is_free = false
-            s.panes[i].files.is_new = true
-            if is_grid { s.panes[i].files.thumbs = s.panes[i].files.before_grid } else {
-                s.panes[i].files.before_grid = s.panes[i].files.thumbs
-                s.panes[i].files.thumbs = .Grid
+            s.explorers[s.shown(i)].files.is_free = false
+            s.explorers[s.shown(i)].files.is_new = true
+            if is_grid { s.explorers[s.shown(i)].files.thumbs = s.explorers[s.shown(i)].files.before_grid } else {
+                s.explorers[s.shown(i)].files.before_grid = s.explorers[s.shown(i)].files.thumbs
+                s.explorers[s.shown(i)].files.thumbs = .Grid
             }
-            s.panes[i].files.measure()
+            s.explorers[s.shown(i)].files.measure()
         }
         .Menu => s.open(.Menu)
         .Jump => s.open_jump()

@@ -19,12 +19,13 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 
 ## Where what is
 
-- `app.blood` has the state and the input. Its parts are `files_list` (`Files` and `Pane`), `files_do` (what is done with files), `panes`, `mouse`,
+- `app.blood` has the state and the input. Its parts are `files_list` (`Files`, `Explorer` and `Pane`), `files_do` (what is done with files), `panes`, `mouse`,
   `player`, `transfer`, `hunt` (the searches), `help`, `dialogs` and `window_keys`. All are the namespace `tang.app`.
 - A dialog is a `Layer` (`layer.blood`) with its own field, list and preview. `s.open(...)` puts it above the one which is open, `s.close()` takes only
   that one away, `s.close_all()` all. Answers which come later find their layer by an ID, never by "the open one".
-- The file explorer is also a tab of the agents (Cmd O): `guest.blood` swaps the files of the tab into the pane while it is seen. So ask
-  `App.has_files(i)` whether a pane shows files, `in_file_list()` whether they have the keys and `files_rect(i)` where they are, never `program == .Files`.
+- Each file explorer is an `Explorer` with an ID in `App.explorers` (`explorers.blood`), a pane or a tab of the agents (Cmd O) only shows one.
+  Get it with `s.explorers[s.shown(i)]`. Ask `has_files(i)` whether a pane shows files, `in_file_list()` whether they have the keys and `files_rect(i)`
+  where they are, never `program == .Files`.
 - Work of seconds is an `App.task` (`task.blood`): a box at the top right with the last lines of its output, like the build of Space H R.
 - Slow work is behind a `tang.worker.Lane` (`src/worker.blood`): a queue with its threads. Never start a thread in another way.
 - The icons in the menu bar of macOS are in `tray.blood` (`look.menu_bar_icons`, off by default): `tip` says whether one is there, `click` what it does.

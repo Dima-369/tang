@@ -250,7 +250,7 @@ fn draw_thumbs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: t
     }
 }
 
-fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.app.Pane, area: ui.Rect, has_keys: bool) {
+fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.app.Explorer, area: ui.Rect, has_keys: bool) {
     let f = p.files
     fill(mut v, look, area, DEEP, 6.0)
     frame(mut v, look, area, if has_keys { BLUE } else { 0x333333 }, if has_keys { 2.0 } else { 1.0 })
@@ -278,7 +278,7 @@ fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: 
 
 fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64) {
     let all = d.app.files_rect(i)
-    let f = d.app.panes[i].files
+    let f = d.app.explorers[d.app.shown(i)].files
     let (list, preview) = d.app.areas(i)
     let x = all.x + tang.app.PAD
     let mark = if d.app.marked.is_empty() { "" } else { "   ${d.app.marked.len()} marked" }
@@ -292,7 +292,7 @@ fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u6
         write(mut v, look, if f.is_searching { with_cursor(f.search) } else { f.search.text.clone() }, ui.Rect.new(field.x + 9.0, field.y + 4.0, field.w - 18.0, 17.0), WHITE)
     }
     draw_bar(mut v, look, tang.app.list_bar(f, list))
-    draw_preview(mut v, look, d, d.app.panes[i], preview, f.in_preview && i == d.app.active)
+    draw_preview(mut v, look, d, d.app.explorers[d.app.shown(i)], preview, f.in_preview && i == d.app.active)
 }
 
 fn with_cursor(l: tang.app.Line) -> str { "${l.text[0..l.at]}▏${l.text[l.at..l.text.len()]}" }
@@ -452,7 +452,7 @@ fn draw_picture(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: 
 }
 
 /// What is in the preview: a text, a directory or a picture.
-fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.app.Pane, i: str, preview: ui.Rect) {
+fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.app.Explorer, i: str, preview: ui.Rect) {
     let f = p.files
     if f.kind() == .Directory {
         let text = tang.app.text_box(preview)
@@ -827,11 +827,11 @@ fn draw_pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
 fn draw_list_and_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64) {
     let s = d.app
     let (list, preview) = s.areas(i)
-    let f = s.panes[i].files
+    let f = s.explorers[s.shown(i)].files
     let has_keys = i == s.active && s.in_file_list() && !f.in_preview
     cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
     draw_thumbs(mut v, look, d, f, "$i", list, false)
-    if s.edited(i) is .Some((path, area)) && s.apps.editor.is_ready(path, s.now) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.panes[i], "$i", preview) }
+    if s.edited(i) is .Some((path, area)) && s.apps.editor.is_ready(path, s.now) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.explorers[s.shown(i)], "$i", preview) }
 }
 
 pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {

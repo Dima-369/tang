@@ -145,11 +145,15 @@ fn Files.move_by(mut f: Files, by: i64) {
     f.pick(std.num.min(to, f.shown.len() - 1))
 }
 
-/// `inner` is the directory in the preview, when one is selected. `guest` is the tab of the agents whose files these are.
-pub struct Pane { pub program: Program = .Files, pub files: Files, pub inner: Files = Files.new("", ""), pub glance: Option<tang.editor.glance.Glance> = .None, pub guest: str = "" }
+/// A list of files with what its preview shows: `inner` is the directory in it, when one is selected.
+/// It does not know where it is seen, see `src/explorers.blood`.
+pub struct Explorer { pub id: str = "", pub files: Files, pub inner: Files = Files.new("", ""), pub glance: Option<tang.editor.glance.Glance> = .None }
+
+/// `own` is its own file explorer, and `last` the one which was seen in it before.
+pub struct Pane { pub program: Program = .Files, pub own: str = "", last: str = "" }
 
 /// The height of all what the preview can scroll.
-pub fn Pane.preview_h(p: Pane) -> f32 { if p.files.kind() == .Directory { p.inner.whole() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 } }
+pub fn Explorer.preview_h(p: Explorer) -> f32 { if p.files.kind() == .Directory { p.inner.whole() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 } }
 
 /// The part of the preview for a picture, below its name.
 pub fn picture_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 1.0, area.y + 1.0, area.w - 2.0, std.f32.max(area.h - 2.0, 1.0)) }
@@ -201,7 +205,7 @@ pub fn list_bar(f: Files, list: ui.Rect) -> Option<Bar> {
 }
 
 /// The scrollbar of a directory in the preview. A text has the one of the editor.
-pub fn text_bar(p: Pane, area: ui.Rect) -> Option<Bar> {
+pub fn text_bar(p: Explorer, area: ui.Rect) -> Option<Bar> {
     if p.files.kind() != .Directory { return .None }
     let text = text_box(area)
     bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h() - 16.0, p.files.line * LINE)
