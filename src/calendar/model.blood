@@ -1,0 +1,255 @@
+/// The events of Google Calendar: what the server answers and what is sent to it. Times are those of the clock on the wall
+/// here, the server is told the time zone. Pure.
+namespace tang.calendar
+
+const API: str = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+pub const TOKEN_API: str = "https://oauth2.googleapis.com/token"
+/// So many days beside a year are loaded with it.
+const BESIDE: i64 = 7
+const BLUE: u32 = 0x0084D1
+const GREEN: u32 = 0x00A63E
+/// An event which the server has not got yet.
+const WAITING: str = "waiting-"
+const HOLIDAY: str = "holiday-"
+
+@derive(std.Json, Eq)
+pub struct Event {
+    pub id: str
+    pub title: str = ""
+    pub color: u32 = 0x0084D1
+    /// Days since 1970, `to` is the last one.
+    pub from: i64
+    pub to: i64
+    /// Minutes of the day, -1 for the whole day.
+    pub start: i64 = -1
+    pub end: i64 = -1
+    pub note: str = ""
+    /// The ID of the events which repeat.
+    pub series: str = ""
+}
+
+pub fn Event.is_whole(e: Event) -> bool { e.start < 0 }
+pub fn Event.is_waiting(e: Event) -> bool { e.id.starts_with(WAITING) || e.id.starts_with("changed-") }
+pub fn Event.is_holiday(e: Event) -> bool { e.id.starts_with(HOLIDAY) }
+/// One with a time is only shown on its first day.
+pub fn Event.is_on(e: Event, day: i64) -> bool { if e.is_whole() { day >= e.from && day <= e.to } else { day == e.from } }
+fn Event.last(e: Event) -> i64 { if e.is_whole() { e.to } else { e.from } }
+
+/// "09:05"
+pub fn clock(minutes: i64) -> str { let h = minutes / 60; let m = minutes % 60; "${if h < 10 { "0" } else { "" }}$h:${if m < 10 { "0" } else { "" }}$m" }
+
+/// 9, 915, 21:30 or 21.30 in minutes.
+pub fn time_of(text: str) -> Option<i64> {
+    let digits = text.trim().replace(":", "").replace(".", "")
+    if digits.is_empty() || digits.len() > 4 { return .None }
+    for i in 0..digits.len() { if !std.text.is_ascii_digit(digits.byte(i)) { return .None } }
+    let n = std.text.parse_i64(digits) catch { _ => return .None }
+    let (h, m) = if digits.len() <= 2 { (n, 0i64) } else { (n / 100, n % 100) }
+    if h > 23 || m > 59 { .None } else { .Some(h * 60 + m) }
+}
+
+// What the server answers.
+
+@derive(std.Json)
+priv struct When { date: Option<str> = .None, dateTime: Option<str> = .None }
+@derive(std.Json)
+priv struct Item { id: str = "", status: Option<str> = .None, summary: Option<str> = .None, description: Option<str> = .None, colorId: Option<str> = .None, start: Option<When> = .None, end: Option<When> = .None, recurringEventId: Option<str> = .None, originalStartTime: Option<When> = .None, recurrence: Option<Vec<str>> = .None }
+@derive(std.Json)
+priv struct Page { items: Vec<Item> = [], nextPageToken: Option<str> = .None }
+@derive(std.Json)
+priv struct Problem { message: str = "" }
+@derive(std.Json)
+priv struct Refused { error: Problem }
+@derive(std.Json)
+priv struct Granted { access_token: str = "", expires_in: i64 = 0 }
+
+/// The names of the colors at Google are Lavender, Sage, Grape and so on.
+priv fn color_of(id: str) -> u32 {
+    match id { "1" => 0x90A1B9, "2" => 0x00C950, "3" => 0xA800B7, "4" => 0xFF6467, "5" => 0xFFB900, "6" => 0xF54900, "7" => 0x00A6F4, "8" => 0x52525C, "9" => 0x432DD7, "10" => 0x008236, "11" => 0xC10007, _ => BLUE }
+}
+
+/// The day and the minute. The server writes them in the zone it was asked for.
+priv fn moment(text: str) -> Option<(i64, i64)> {
+    let .Some(day) = tang.days.from_iso(text) else { return .None }
+    if text.len() < 16 { return .Some((day, 0)) }
+    let .Some(minute) = time_of(text[11..16].clone()) else { return .None }
+    .Some((day, minute))
+}
+
+priv fn event_of(x: Item) -> Option<Event> {
+    if x.status is .Some(s) { if s == "cancelled" { return .None } }
+    let (Some(a), Some(b)) = (x.start.clone(), x.end.clone()) else { return .None }
+    let e = Event { id: x.id.clone(), title: x.summary.clone() ?? "No title", note: x.description.clone() ?? "", series: x.recurringEventId.clone() ?? "", color: color_of(x.colorId.clone() ?? ""), from: 0, to: 0 }
+    if a.date is .Some(day) {
+        let (Some(from), Some(to)) = (tang.days.from_iso(day), tang.days.from_iso(b.date.clone() ?? "")) else { return .None }
+        e.from = from
+        // Theirs is the day after the last one.
+        e.to = std.num.max(to - 1, from)
+        return .Some(e)
+    }
+    let (Some((from, start)), Some((to, end))) = (moment(a.dateTime.clone() ?? ""), moment(b.dateTime.clone() ?? "")) else { return .None }
+    e.from = from; e.to = to; e.start = start; e.end = end
+    .Some(e)
+}
+
+/// The events and the name of the next page, empty for the last one.
+pub fn page_of(text: str) -> Option<(Vec<Event>, str)> {
+    let p = std.json.decode<Page>(text) catch { _ => return .None }
+    let out: Vec<Event> = []
+    for x in p.items { if event_of(x) is .Some(e) { out.push(e.clone()) } }
+    .Some((out, p.nextPageToken.clone() ?? ""))
+}
+
+pub fn single_of(text: str) -> Option<Event> { let x = std.json.decode<Item>(text) catch { _ => return .None }; event_of(x) }
+
+/// The token and for how many seconds.
+pub fn token_of(text: str) -> Option<(str, i64)> {
+    let g = std.json.decode<Granted>(text) catch { _ => return .None }
+    if g.access_token.is_empty() { .None } else { .Some((g.access_token.clone(), g.expires_in)) }
+}
+
+/// Why the server refuses, in its own words.
+pub fn problem_of(text: str, status: str) -> str { let r = std.json.decode<Refused>(text) catch { _ => return status.clone() }; if r.error.message.is_empty() { status.clone() } else { r.error.message.clone() } }
+
+// What is sent.
+
+/// The login of the settings: `{"client_id": "", "client_secret": "", "refresh_token": ""}`.
+@derive(std.Json, Eq)
+pub struct Login { pub client_id: str = "", pub client_secret: str = "", pub refresh_token: str = "" }
+pub fn login_of(text: str) -> Option<Login> { let l = std.json.decode<Login>(text) catch { _ => return .None }; if l.client_id.is_empty() || l.refresh_token.is_empty() { .None } else { .Some(l) } }
+pub fn Login.body(l: Login) -> str {
+    let (id, secret, token) = (tang.browser.address.encoded(l.client_id), tang.browser.address.encoded(l.client_secret), tang.browser.address.encoded(l.refresh_token))
+    "grant_type=refresh_token&client_id=$id&client_secret=$secret&refresh_token=$token"
+}
+
+/// The first and the last day which are loaded with a year.
+pub fn window(year: i64) -> (i64, i64) { ((tang.days.of(year, 1, 1) ?? 0) - BESIDE, (tang.days.of(year, 12, 31) ?? 0) + BESIDE) }
+
+pub fn year_url(year: i64, zone: str, page: str) -> str {
+    let (a, b) = window(year)
+    let more = if page.is_empty() { "" } else { "&pageToken=${tang.browser.address.encoded(page)}" }
+    // A day more at both ends, the zone here may be any.
+    "$API?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin=${tang.days.iso(a - 1)}T00:00:00Z&timeMax=${tang.days.iso(b + 1)}T00:00:00Z&timeZone=${tang.browser.address.encoded(zone)}$more"
+}
+pub fn event_url(id: str) -> str { if id.is_empty() { API.clone() } else { "$API/${tang.browser.address.encoded(id)}" } }
+
+priv fn sent(day: i64, minute: i64, zone: str) -> str {
+    if minute < 0 { "{\"date\":\"${tang.days.iso(day)}\",\"dateTime\":null,\"timeZone\":null}" } else { "{\"date\":null,\"dateTime\":\"${tang.days.iso(day)}T${clock(minute)}:00\",\"timeZone\":${std.json.encode(zone)}}" }
+}
+
+/// What the user has filled in. The other kind of time is taken away, so that one with a time can become a whole day.
+pub fn body_of(e: Event, zone: str) -> str {
+    let last = if e.is_whole() { e.to + 1 } else { e.to }
+    "{\"summary\":${std.json.encode(e.title)},\"description\":${std.json.encode(e.note)},\"start\":${sent(e.from, e.start, zone)},\"end\":${sent(last, e.end, zone)}}"
+}
+
+/// How a series is ended before one of its events: `whole` says that it is the first one, then all of it is deleted.
+pub enum Cut { Whole, Rules { body: str }, Broken }
+
+/// `UNTIL` is the last moment which still counts, in UTC for one with a time.
+pub fn cut_of(series: str, one: str) -> Cut {
+    let s = std.json.decode<Item>(series) catch { _ => return .Broken }
+    let e = std.json.decode<Item>(one) catch { _ => return .Broken }
+    let (Some(first), Some(at)) = (s.start.clone(), e.originalStartTime.clone()) else { return .Broken }
+    let until = ""
+    if at.date is .Some(day) {
+        if first.date.clone() == at.date { return .Whole }
+        until = tang.days.iso((tang.days.from_iso(day) ?? 0) - 1).replace("-", "")
+    } else {
+        let (Some(a), Some(b)) = (tang.feeds.time_of(first.dateTime.clone() ?? ""), tang.feeds.time_of(at.dateTime.clone() ?? "")) else { return .Broken }
+        if a == b { return .Whole }
+        let t = b - 1
+        let day = if t >= 0 { t / 86_400 } else { (t - 86_399) / 86_400 }
+        let rest = t - day * 86_400
+        until = "${tang.days.iso(day).replace("-", "")}T${clock(rest / 60).replace(":", "")}${if rest % 60 < 10 { "0" } else { "" }}${rest % 60}Z"
+    }
+    let lines: Vec<str> = []
+    let has_rule = false
+    for l in s.recurrence.clone() ?? [] {
+        if !l.starts_with("RRULE:") { lines.push(l.clone()); continue }
+        has_rule = true
+        let parts: Vec<str> = [p.clone() for p in l[6..l.len()].clone().split(";") if !p.is_empty() && !p.starts_with("UNTIL=") && !p.starts_with("COUNT=")]
+        parts.push("UNTIL=$until")
+        lines.push("RRULE:${std.text.join(parts, ";")}")
+    }
+    if has_rule { .Rules { body: "{\"recurrence\":${std.json.encode(lines)}}" } } else { .Broken }
+}
+
+// The public holidays.
+
+/// Sunday of Easter, by Gauss.
+priv fn easter(year: i64) -> i64 {
+    let a = year % 19
+    let b = year / 100
+    let c = year % 100
+    let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30
+    let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7
+    let m = (a + 11 * h + 22 * l) / 451
+    let n = h + l - 7 * m + 114
+    tang.days.of(year, (n / 31).to_u64(), (n % 31 + 1).to_u64()) ?? 0
+}
+
+/// Those of a state of Germany, `where` is like "de-nw", of others the ones which all states have.
+pub fn holidays(year: i64, place: str) -> Vec<Event> {
+    if !place.starts_with("de") { return [] }
+    let out: Vec<Event> = []
+    let e = easter(year)
+    let state = if place.len() > 3 { place[3..place.len()].clone() } else { "" }
+    let all: Vec<(i64, str, str)> = [
+        (tang.days.of(year, 1, 1) ?? 0, "Neujahr", "")
+        (tang.days.of(year, 1, 6) ?? 0, "Heilige Drei Könige", "bw by st")
+        (tang.days.of(year, 3, 8) ?? 0, "Frauentag", "be mv")
+        (e - 2, "Karfreitag", "")
+        (e + 1, "Ostermontag", "")
+        (tang.days.of(year, 5, 1) ?? 0, "Tag der Arbeit", "")
+        (e + 39, "Christi Himmelfahrt", "")
+        (e + 50, "Pfingstmontag", "")
+        (e + 60, "Fronleichnam", "bw by he nw rp sl")
+        (tang.days.of(year, 8, 15) ?? 0, "Mariä Himmelfahrt", "sl")
+        (tang.days.of(year, 9, 20) ?? 0, "Weltkindertag", "th")
+        (tang.days.of(year, 10, 3) ?? 0, "Tag der Deutschen Einheit", "")
+        (tang.days.of(year, 10, 31) ?? 0, "Reformationstag", "bb hb hh mv ni sn st sh th")
+        (tang.days.of(year, 11, 1) ?? 0, "Allerheiligen", "bw by nw rp sl")
+        (tang.days.of(year, 12, 25) ?? 0, "1. Weihnachtstag", "")
+        (tang.days.of(year, 12, 26) ?? 0, "2. Weihnachtstag", "")
+    ]
+    for (at, name, states) in all {
+        if !states.is_empty() && (state.is_empty() || ![s.clone() for s in states.split(" ")].contains(state)) { continue }
+        out.push(Event { id: "$HOLIDAY$at-$name", title: name.clone(), color: GREEN, from: at, to: at })
+    }
+    out
+}
+
+// How a week is drawn.
+
+/// An event in a week: its days there, 0 is Monday, and its line below the date.
+@derive(Eq, Copy)
+pub struct Bar { pub event: u64, pub a: u64, pub b: u64, pub lane: u64 }
+
+/// Whole days first, the longer ones at the top. One with a time takes the first line which is free on its day.
+pub fn lanes(events: Vec<Event>, those: Vec<u64>, monday: i64) -> Vec<Bar> {
+    let sorted = those.clone()
+    sorted.sort_by({ i, k =>
+        let x = events[i]
+        let y = events[k]
+        if x.is_whole() != y.is_whole() { return if x.is_whole() { std.Ordering.Less } else { std.Ordering.Greater } }
+        if x.is_whole() { if x.from != y.from { return x.from.cmp(y.from) }; if x.to != y.to { return y.to.cmp(x.to) } } else { if x.from != y.from { return x.from.cmp(y.from) }; if x.start != y.start { return x.start.cmp(y.start) } }
+        x.title.cmp(y.title)
+    })
+    let out: Vec<Bar> = []
+    for i in sorted {
+        let e = events[i]
+        let a = std.num.max(e.from - monday, 0)
+        let b = std.num.min(e.last() - monday, 6)
+        if a > 6 || b < 0 { continue }
+        let bar = Bar { event: i, a: a.to_u64(), b: b.to_u64(), lane: 0 }
+        loop {
+            let is_free = true
+            for o in out { if o.lane == bar.lane && o.a <= bar.b && o.b >= bar.a { is_free = false } }
+            if is_free { break }
+            bar.lane += 1
+        }
+        out.push(bar)
+    }
+    out
+}

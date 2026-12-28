@@ -1,0 +1,154 @@
+namespace tang.calendar
+
+priv const AREA: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1400.0, h: 800.0 }
+/// Monday, the 28th of December 2026.
+priv const TODAY_N: i64 = 20_815
+priv const PAGE: str = "{\"kind\":\"x\",\"items\":[{\"id\":\"a\",\"summary\":\"Ferry\",\"colorId\":\"11\",\"start\":{\"dateTime\":\"2026-12-28T09:05:00+01:00\",\"timeZone\":\"Europe/Madrid\"},\"end\":{\"dateTime\":\"2026-12-28T10:00:00+01:00\"},\"recurringEventId\":\"r\"},{\"id\":\"b\",\"start\":{\"date\":\"2026-12-29\"},\"end\":{\"date\":\"2027-01-02\"},\"description\":\"far\"},{\"id\":\"c\",\"status\":\"cancelled\"}],\"nextPageToken\":\"n/1\"}"
+
+priv fn press(mut s: State, text: str) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 }, AREA) }
+priv fn enter(mut s: State) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Key { key: .Enter, repeat: false }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 }, AREA) }
+
+priv fn filled() -> State {
+    let s = State.new()
+    s.wall = 1_000_000
+    s.is_loaded = true
+    s.set_day(TODAY_N)
+    s.look()
+    s.jobs.clear()
+    // Each year has some days of the ones beside it.
+    let _ = s.hear(.Year { year: 2027, events: [] })
+    let _ = s.hear(.Year { year: 2026, events: (page_of(PAGE) ?? ([], "")).0 })
+    let _ = s.tick(0.016, AREA)
+    s
+}
+
+test "what Google answers" {
+    let (all, next) = page_of(PAGE) ?? ([], "")
+    assert tang.days.iso(TODAY_N) == "2026-12-28" && next == "n/1" && all.len() == 2
+    assert all[0].from == TODAY_N && all[0].start == 545 && all[0].end == 600 && all[0].color == 0xC10007 && all[0].series == "r"
+    // Their last day is the one after it.
+    assert all[1].title == "No title" && all[1].from == TODAY_N + 1 && all[1].to == TODAY_N + 4 && all[1].is_whole()
+    assert page_of("<html>") is .None
+    assert token_of("{\"access_token\":\"t\",\"expires_in\":3599,\"scope\":\"x\"}") == .Some(("t", 3599)) && token_of("{}") is .None
+    assert problem_of("{\"error\":{\"code\":403,\"message\":\"Rate Limit\"}}", "HTTP 403") == "Rate Limit" && problem_of("x", "HTTP 500") == "HTTP 500"
+}
+
+test "what is sent" {
+    let e = Event { id: "", title: "A \"b\"", from: TODAY_N, to: TODAY_N, start: 545, end: 600 }
+    assert body_of(e, "Europe/Madrid") == "{\"summary\":\"A \\\"b\\\"\",\"description\":\"\",\"start\":{\"date\":null,\"dateTime\":\"2026-12-28T09:05:00\",\"timeZone\":\"Europe/Madrid\"},\"end\":{\"date\":null,\"dateTime\":\"2026-12-28T10:00:00\",\"timeZone\":\"Europe/Madrid\"}}"
+    assert body_of(Event { id: "", from: TODAY_N, to: TODAY_N + 1 }, "UTC").contains("\"end\":{\"date\":\"2026-12-30\",\"dateTime\":null")
+    assert event_url("a b/c").ends_with("/events/a%20b%2Fc")
+    let l = login_of("{\"client_id\":\"i\",\"client_secret\":\"s/\",\"refresh_token\":\"1//x\"}") ?? Login {}
+    assert l.body() == "grant_type=refresh_token&client_id=i&client_secret=s%2F&refresh_token=1%2F%2Fx"
+    assert login_of("{\"client_id\":\"i\"}") is .None
+}
+
+test "a series ends before one of its events" {
+    let series = "{\"id\":\"r\",\"start\":{\"dateTime\":\"2026-12-01T09:00:00+01:00\"},\"end\":{},\"recurrence\":[\"EXDATE:x\",\"RRULE:FREQ=WEEKLY;COUNT=9;BYDAY=TU\"]}"
+    let .Rules { body } = cut_of(series, "{\"id\":\"a\",\"originalStartTime\":{\"dateTime\":\"2026-12-29T09:00:00+01:00\"}}") else { assert false; return }
+    assert body == "{\"recurrence\":[\"EXDATE:x\",\"RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261229T075959Z\"]}"
+    assert cut_of(series, "{\"id\":\"a\",\"originalStartTime\":{\"dateTime\":\"2026-12-01T08:00:00Z\"}}") is .Whole
+    let .Rules { body: days } = cut_of("{\"start\":{\"date\":\"2026-12-01\"},\"recurrence\":[\"RRULE:FREQ=DAILY\"]}", "{\"originalStartTime\":{\"date\":\"2027-01-01\"}}") else { assert false; return }
+    assert days.contains("UNTIL=20261231\"")
+    assert cut_of("{}", "{}") is .Broken
+}
+
+test "times which are typed" {
+    assert time_of("9") == .Some(540) && time_of("915") == .Some(555) && time_of("21:30") == .Some(1290) && time_of("21.30") == .Some(1290)
+    assert time_of("25") is .None && time_of("960") is .None && time_of("x") is .None && time_of("") is .None
+}
+
+test "public holidays" {
+    let all = holidays(2027, "de-nw")
+    assert all.len() == 11 && holidays(2027, "de").len() == 9 && holidays(2027, "").is_empty()
+    // Easter was on the 28th of March.
+    assert [tang.days.iso(e.from) for e in all if e.title == "Karfreitag" || e.title == "Fronleichnam"] == ["2027-03-26", "2027-05-27"]
+}
+
+test "longer events are above, one with a time takes the first free line" {
+    let e: Vec<Event> = [
+        Event { id: "t", title: "t", from: 1, to: 1, start: 60, end: 90 }
+        Event { id: "short", title: "s", from: 0, to: 1 }
+        Event { id: "long", title: "l", from: -3, to: 3 }
+        Event { id: "late", title: "z", from: 3, to: 9, start: 0, end: 5 }
+    ]
+    let bars = lanes(e, [0, 1, 2, 3], 0)
+    assert [(b.event, b.a, b.b, b.lane) for b in bars] == [(2, 0, 3, 0), (1, 0, 1, 1), (0, 1, 1, 2), (3, 3, 3, 1)]
+}
+
+test "through the days and their events" {
+    let s = filled()
+    assert enter(mut s).is_empty() && s.in_side && s.of_day(s.day).len() == 1
+    assert enter(mut s)[0] is .Form { .. }
+    let _ = press(mut s, "n")
+    assert !s.in_side && s.day == TODAY_N + 1
+    let _ = press(mut s, "tc")
+    let _ = press(mut s, "m")
+    assert s.day == TODAY_N + 22
+    // Another year is laid out with it.
+    let _ = press(mut s, "m")
+    assert s.middle == 2027 && s.monday < s.day && s.tops.len() > 150
+    let _ = press(mut s, "d")
+    assert s.day == TODAY_N
+    let _ = press(mut s, "nh")
+    assert press(mut s, "j")[0] == tang.frame.Ask.Copy { text: "28.12.2026" }
+}
+
+test "a change is there at once and goes back when Google refuses it" {
+    let s = filled()
+    let .Form { form } = press(mut s, "o")[0] else { assert false; return }
+    let f = form.clone()
+    f.put("title", "New")
+    f.put("whole", "")
+    f.put("start", "2300")
+    s.form_changed(mut f)
+    assert s.formed(f).1.is_empty()
+    assert s.kept.events.len() == 3 && s.kept.events[2].is_waiting() && s.kept.events[2].to == TODAY_N + 1 && s.kept.events[2].end == 0
+    assert s.jobs.len() == 1 && s.waits()
+    // Not loaded meanwhile, and an answer from before it is not taken.
+    s.wall += 10_000
+    s.look()
+    assert s.jobs.len() == 1
+    let _ = s.hear(.Year { year: 2026, events: [] })
+    assert s.kept.events.len() == 3
+    let _ = s.hear(.Changed { key: s.keys, event: .Some(Event { id: "new", title: "New", from: TODAY_N, to: TODAY_N }) })
+    assert !s.waits() && [e.id.clone() for e in s.kept.events] == ["a", "b", "new"]
+    assert s.formed(tang.form.Form { title: "", tag: "delete a", program: .Calendar, rows: [tang.form.Row { id: "what", title: "", value: "All events, also the past ones" }] }).1.is_empty()
+    assert s.kept.events.len() == 2 && s.jobs[1] is .Change { change: .Delete { id: "r" }, .. }
+    assert s.hear(.Refused { key: s.keys, why: "no" }).len() == 1
+    assert s.kept.events.len() == 3
+}
+
+test "the end moves with the start" {
+    let s = filled()
+    let _ = enter(mut s)
+    let .Form { form } = press(mut s, "e")[0] else { assert false; return }
+    let f = form.clone()
+    s.form_changed(mut f)
+    f.put("start", "11")
+    s.form_changed(mut f)
+    assert f.value("end") == "11:55"
+    f.put("from", "2026-12-30")
+    s.form_changed(mut f)
+    assert f.value("to") == "2026-12-30"
+    f.put("to", "2026-12-29")
+    s.form_changed(mut f)
+    assert s.formed(f).1 == "The end is before the start"
+}
+
+test "a holiday can not be changed" {
+    let s = filled()
+    s.place = "de"
+    s.is_new = true
+    s.day = tang.days.of(2026, 12, 25) ?? 0
+    let _ = s.tick(0.016, AREA)
+    let _ = enter(mut s)
+    assert s.in_side && enter(mut s)[0] is .Say { is_error: true, .. } && press(mut s, "d")[0] is .Say { is_error: true, .. }
+}
+
+test "what is kept is read again" {
+    let k = filled().kept.clone()
+    assert (std.json.decode<Kept>(std.json.encode(k)) catch { _ => Kept {} }) == k && k.loaded.len() == 2
+}
+
+test "each key is there once" { assert tang.keys.twice(KEYS).is_empty() }

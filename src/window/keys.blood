@@ -50,11 +50,11 @@ fn is_window_key(key: ui.KeyIn, mods: ui.Mods) -> bool { !(find_key(WINDOW, key,
 
 @derive(Copy, Eq)
 enum AfterSpace {
-    Notices, Residence, HackerNews, Feeds, Agents, Chess, Mail, Clipboard, Processes, Git, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Missing
+    Notices, Residence, HackerNews, Feeds, Calendar, Agents, Chess, Mail, Clipboard, Processes, Git, Restart, Settings, Home, Downloads, Desktop, Browser, Last, Top, Bottom, Sound, Hush, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Missing
 }
 
 /// They switch the app.
-const APPS: [tang.keys.Key<AfterSpace>; 10] = [
+const APPS: [tang.keys.Key<AfterSpace>; 11] = [
     tang.keys.Key { on: "␣ a", text: "Switch to Agents App, terminals of projects with their uncommitted changes", does: .Agents },
     tang.keys.Key { on: "␣ k", text: "Switch to Chess App", does: .Chess },
     tang.keys.Key { on: "␣ t e", text: "Switch to Email App", does: .Mail },
@@ -65,9 +65,10 @@ const APPS: [tang.keys.Key<AfterSpace>; 10] = [
     tang.keys.Key { on: "␣ t y", text: "Switch to Residence Tracker App, days in each country", does: .Residence },
     tang.keys.Key { on: "␣ y", text: "Switch to Hacker News App", does: .HackerNews },
     tang.keys.Key { on: "␣ t f", text: "Switch to Feeds App", does: .Feeds },
+    tang.keys.Key { on: "␣ t c", text: "Switch to Calendar App", does: .Calendar },
 ]
 
-const LEADER: [tang.keys.Key<AfterSpace>; 31] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 30] = [
     tang.keys.Key { on: "␣ -", text: "Open audio player dialog", does: .Sound },
     tang.keys.Key { on: "␣ b", text: "Scroll to bottom", does: .Bottom },
     tang.keys.Key { on: "␣ c", text: "Git operations: commit and push, pull or push", does: .Git },
@@ -92,7 +93,6 @@ const LEADER: [tang.keys.Key<AfterSpace>; 31] = [
     tang.keys.Key { on: "␣ p", text: "", does: .Missing },
     tang.keys.Key { on: "␣ f", text: "Open the last web site, there o or ⎋ picks another one", does: .Sites },
     tang.keys.Key { on: "␣ r", text: "", does: .Missing },
-    tang.keys.Key { on: "␣ t c", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t k", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t d", text: "", does: .Missing },
     tang.keys.Key { on: "␣ t j", text: "", does: .Missing },
@@ -126,6 +126,7 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         .Residence => s.switch_to(.Residence)
         .HackerNews => s.switch_to(.HackerNews)
         .Feeds => s.switch_to(.Feeds)
+        .Calendar => s.switch_to(.Calendar)
         .Notices => { s.apps.notices.open(); s.switch_to(.Notices) }
         .Clipboard => s.apps.editor.open_copy("")
         .Restart => if s.is_building { s.say("The restart is already being built", true) } else if s.root.is_empty() { s.say("Start it with dekit in its repository to restart it here", true) } else { s.open(.Restart) }

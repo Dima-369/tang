@@ -1,0 +1,482 @@
+/// The calendar app like in Kotlin Explorer: the weeks at the left, the events of the selected day at the right. Pure.
+namespace tang.calendar
+
+/// A year is loaded again when it is older and seen.
+const FRESH: i64 = 300
+/// The weeks of so many years around the selected one are there to scroll.
+const YEARS: i64 = 1
+const HEAD: f32 = 62.0
+const BAND: f32 = 14.0
+const NUMBER: f32 = 44.0
+const DAY_H: f32 = 27.0
+const LINE: f32 = 20.0
+const WEEK_H: f32 = 118.0
+const GAP: f32 = 8.0
+const WAIT_AFTER_ERROR: i64 = 60
+
+/// A change is shown at once and taken back when the server refuses it.
+@derive(Eq)
+pub enum Change { Create { event: Event }, Edit { event: Event }, Delete { id: str }, DeleteFrom { id: str, series: str } }
+pub enum Job { Year { year: i64 }, Change { key: u64, change: Change } }
+pub enum Done { Year { year: i64, events: Vec<Event> }, Failed { year: i64, why: str }, Changed { key: u64, event: Option<Event> }, Refused { key: u64, why: str } }
+
+@derive(std.Json, Eq)
+pub struct Loaded { year: i64, at: i64 }
+@derive(std.Json, Eq)
+pub struct Kept { pub loaded: Vec<Loaded> = [], pub events: Vec<Event> = [] }
+
+priv struct Waiting { key: u64, before: Vec<Event>, id: str }
+
+pub struct State {
+    pub kept: Kept = Kept {}
+    /// Has to be written.
+    pub is_changed: bool = false
+    pub is_loaded: bool = false
+    /// Who is logged in, for the head and the page of Google.
+    pub account: str = ""
+    pub place: str = ""
+    /// Why nothing can be loaded, shown at the top.
+    pub error: str = ""
+    failed: i64 = 0
+    pub jobs: Vec<Job> = []
+    loading: Vec<i64> = []
+    waiting: Vec<Waiting> = []
+    keys: u64 = 0
+    pub wall: i64 = 0
+    pub today: i64 = 0
+    day: i64 = 0
+    /// The keys are for the events at the right.
+    in_side: bool = false
+    event: u64 = 0
+    // What is laid out, `all` has the holidays too.
+    all: Vec<Event> = []
+    middle: i64 = 0
+    monday: i64 = 0
+    bars: Vec<Vec<Bar>> = []
+    tops: Vec<f32> = []
+    tall: f32 = 0.0
+    is_new: bool = true
+    must_center: bool = true
+    /// How long the event in the dialog is, in minutes.
+    long: Option<i64> = .None
+    was: str = ""
+    list: tang.scroll.Scroll = tang.scroll.Scroll {}
+    side: tang.scroll.Scroll = tang.scroll.Scroll {}
+}
+
+pub fn State.new() -> State { State {} }
+
+pub fn State.set_day(mut s: State, today: i64) {
+    if s.today == today { return }
+    if s.day == s.today || s.today == 0 { s.day = today; s.must_center = true }
+    s.today = today
+    s.is_new = true
+}
+
+priv fn year_of(day: i64) -> i64 { tang.days.parts(day).year }
+
+/// The events of a day, the ones with a time below.
+fn State.of_day(s: State, day: i64) -> Vec<Event> {
+    let out = [e.clone() for e in s.all if e.is_on(day)]
+    out.sort_by({ a, b => if a.start != b.start { a.start.cmp(b.start) } else if a.from != b.from { a.from.cmp(b.from) } else { a.title.cmp(b.title) } })
+    out
+}
+
+fn State.selected(s: State) -> Option<Event> {
+    if !s.in_side { return .None }
+    let all = s.of_day(s.day)
+    if s.event < all.len() { .Some(all[s.event].clone()) } else { .None }
+}
+
+// Loading and changing.
+
+/// When the app is seen: the years around the selected day which are old. Never while a change is on its way, the answer
+/// could be from before it.
+pub fn State.look(mut s: State) {
+    if s.wall == 0 || !s.is_loaded || !s.waiting.is_empty() || s.wall - s.failed < WAIT_AFTER_ERROR { return }
+    let years: Vec<i64> = [year_of(s.day)]
+    for near in [year_of(s.day - 42), year_of(s.day + 42)] { if !years.contains(near) { years.push(near) } }
+    for year in years {
+        if s.loading.contains(year) { continue }
+        let at: i64 = 0
+        for l in s.kept.loaded { if l.year == year { at = l.at } }
+        if s.wall - at < FRESH && at <= s.wall { continue }
+        s.loading.push(year)
+        s.jobs.push(.Year { year })
+    }
+}
+
+priv fn State.reload(mut s: State) { s.failed = 0; s.error = ""; for i in 0..s.kept.loaded.len() { s.kept.loaded[i].at = 0 }; s.look() }
+
+pub fn State.is_loading(s: State) -> bool { !s.loading.is_empty() || !s.waiting.is_empty() }
+
+pub fn State.hear(mut s: State, move done: Done) -> Vec<tang.frame.Ask> {
+    s.is_new = true
+    match move done {
+        .Year { year, events } => {
+            s.loading = [y for y in s.loading if y != year]
+            s.error = ""
+            // Asked for before a change which is not done, so it is loaded once more afterwards.
+            if !s.waiting.is_empty() { return [] }
+            let (a, b) = window(year)
+            let fresh = [e.clone() for e in events if e.to >= a && e.from <= b]
+            let ids = std.Set.new<str>()
+            for e in fresh { ids.insert(e.id.clone()) }
+            for e in s.kept.events { if (e.to < a || e.from > b) && !ids.contains(e.id) { fresh.push(e.clone()) } }
+            s.kept.events = fresh
+            s.kept.loaded = [l.clone() for l in s.kept.loaded if l.year != year]
+            s.kept.loaded.push(Loaded { year, at: s.wall })
+            s.is_changed = true
+        }
+        .Failed { year, why } => {
+            s.loading = [y for y in s.loading if y != year]
+            s.failed = s.wall
+            let is_same = s.error == why
+            s.error = why.clone()
+            if !is_same { return [tang.frame.fail("Calendar\n$why")] }
+        }
+        .Changed { key, event } => {
+            for i in 0..s.waiting.len() {
+                if s.waiting[i].key != key { continue }
+                let id = s.waiting[i].id.clone()
+                if !id.is_empty() { s.kept.events = [e.clone() for e in s.kept.events if e.id != id] }
+                if event is .Some(e) { s.kept.events.push(e.clone()) }
+                let _ = s.waiting.try_remove(i)
+                break
+            }
+            s.is_changed = true
+        }
+        .Refused { key, why } => {
+            for i in 0..s.waiting.len() {
+                if s.waiting[i].key != key { continue }
+                let id = s.waiting[i].id.clone()
+                s.kept.events = [e.clone() for e in s.kept.events if id.is_empty() || e.id != id]
+                s.kept.events.append_move([e.clone() for e in s.waiting[i].before])
+                let _ = s.waiting.try_remove(i)
+                break
+            }
+            return [tang.frame.fail("Google did not take the change\n$why")]
+        }
+    }
+    []
+}
+
+/// Shows it and sends it.
+priv fn State.change(mut s: State, change: Change) {
+    s.keys += 1
+    let w = Waiting { key: s.keys, before: [], id: "" }
+    match change {
+        .Create { event } => { let e = event.clone(); e.id = "$WAITING${s.keys}"; w.id = e.id.clone(); s.kept.events.push(e) }
+        .Edit { event } => {
+            let e = event.clone()
+            w.before = [x.clone() for x in s.kept.events if x.id == e.id]
+            s.kept.events = [x.clone() for x in s.kept.events if x.id != e.id]
+            e.id = "changed-${s.keys}"
+            w.id = e.id.clone()
+            s.kept.events.push(e)
+        }
+        .Delete { id } => { w.before = [x.clone() for x in s.kept.events if x.id == id || x.series == id]; s.kept.events = [x.clone() for x in s.kept.events if x.id != id && x.series != id] }
+        .DeleteFrom { id, series } => {
+            let from: i64 = 0
+            for x in s.kept.events { if x.id == id { from = x.from } }
+            w.before = [x.clone() for x in s.kept.events if x.series == series && x.from >= from]
+            s.kept.events = [x.clone() for x in s.kept.events if x.series != series || x.from < from]
+        }
+    }
+    s.jobs.push(.Change { key: s.keys, change: change.clone() })
+    s.waiting.push(w)
+    s.is_new = true
+}
+
+// The places.
+
+struct Places { list: ui.Rect, side: ui.Rect, cell: f32 }
+
+fn places(area: ui.Rect) -> Places {
+    let side = std.f32.clamp(area.w * 0.2, 210.0, 340.0)
+    let list = ui.Rect.new(area.x + 6.0, area.y + HEAD, std.f32.max(area.w - side - 14.0, 100.0), std.f32.max(area.h - HEAD, 0.0))
+    Places { list, side: ui.Rect.new(list.x + list.w + GAP, area.y + 10.0, side - 6.0, std.f32.max(area.h - 14.0, 0.0)), cell: (list.w - BAND - NUMBER) / 7.0 }
+}
+
+fn State.week_of(s: State, day: i64) -> u64 { std.num.clamp((day - s.monday) / 7, 0, std.num.max(s.tops.len().to_i64() - 1, 0)).to_u64() }
+fn State.week_h(s: State, k: u64) -> f32 { (if k + 1 < s.tops.len() { s.tops[k + 1] } else { s.tall }) - s.tops[k] }
+
+priv fn State.lay_out(mut s: State, area: ui.Rect) -> bool {
+    let year = year_of(s.day)
+    if !s.is_new && year == s.middle { return false }
+    // Where the selected week is stays the same, also when other years are laid out.
+    let before = if s.tops.is_empty() { 0.0f32 } else { s.tops[s.week_of(s.day)] - s.list.y }
+    let is_other = s.middle != 0 && year != s.middle
+    s.is_new = false
+    s.middle = year
+    let first = tang.days.of(year - YEARS, 1, 1) ?? 0
+    s.monday = first - tang.days.weekday(first).to_i64()
+    let last = tang.days.of(year + YEARS, 12, 31) ?? 0
+    s.all = [e.clone() for e in s.kept.events]
+    let seen = std.Set.new<str>()
+    for e in s.all { if e.is_whole() { seen.insert("${e.from} ${e.title}") } }
+    for y in year - YEARS..year + YEARS + 1 { for h in holidays(y, s.place) { if !seen.contains("${h.from} ${h.title}") { s.all.push(h.clone()) } } }
+    let n = ((last - s.monday) / 7 + 1).to_u64()
+    let weeks: Vec<Vec<u64>> = [[] for _ in 0..n]
+    for i in 0..s.all.len() {
+        let a = s.all[i].from
+        let b = s.all[i].last()
+        if b < s.monday || a > last { continue }
+        let to = std.num.min((b - s.monday) / 7, n.to_i64() - 1)
+        for k in std.num.max((a - s.monday) / 7, 0)..to + 1 { weeks[k.to_u64()].push(i) }
+    }
+    s.bars = []
+    s.tops = []
+    let y: f32 = 0.0
+    for k in 0..n {
+        let bars = lanes(s.all, weeks[k], s.monday + k.to_i64() * 7)
+        let most: u64 = 0
+        for b in bars { most = std.num.max(most, b.lane + 1) }
+        s.tops.push(y)
+        s.bars.push(bars)
+        y += std.f32.max(WEEK_H, DAY_H + most.to_f32() * LINE + 6.0)
+    }
+    s.tall = y
+    if s.must_center { s.must_center = false; s.center(area); let to = s.list.goal; s.list.jump(to) } else if is_other { let to = s.tops[s.week_of(s.day)] - before; s.list.jump(to); s.center(area) }
+    true
+}
+
+priv fn State.center(mut s: State, area: ui.Rect) {
+    if s.tops.is_empty() { return }
+    let k = s.week_of(s.day)
+    let (top, h) = (s.tops[k], s.week_h(k))
+    s.list.center(top, h, places(area).list.h)
+}
+
+pub fn State.tick(mut s: State, dt: f32, area: ui.Rect) -> bool {
+    let any = s.lay_out(area)
+    let most = s.tall - places(area).list.h
+    s.list.tick(dt, most) || any
+}
+
+pub fn State.rest(s: State) -> u64 { if s.list.moves() { 8 } else if s.is_loading() { 30 } else { tang.app.LONG } }
+
+// The dialogs.
+
+priv fn form(title: str, tag: str, move rows: Vec<tang.form.Row>) -> tang.frame.Ask { .Form { form: tang.form.Form { title: title.clone(), tag: tag.clone(), program: .Calendar, rows: move rows } } }
+
+priv fn State.event_form(mut s: State, title: str, e: Event) -> tang.frame.Ask {
+    let whole = e.is_whole()
+    s.was = ""
+    s.long = .Some(length(e))
+    .Form { form: tang.form.Form { title: title.clone(), tag: "event ${e.id}", program: .Calendar, types: e.title.is_empty(), rows: [
+        tang.form.Row { id: "title", title: "Name", is_needed: true, value: e.title.clone() }
+        tang.form.Row { id: "note", title: "Description", value: e.note.clone() }
+        tang.form.Row { id: "whole", title: "All day", kind: .Check, value: if whole { "1" } else { "" } }
+        tang.form.Row { id: "from", title: "Start date", kind: .Day, is_needed: true, value: tang.days.iso(e.from) }
+        tang.form.Row { id: "start", title: "Start time, like 9, 915 or 9:15", is_off: whole, value: if whole { "" } else { clock(e.start) } }
+        tang.form.Row { id: "to", title: "End date", kind: .Day, is_needed: true, value: tang.days.iso(e.to) }
+        tang.form.Row { id: "end", title: "End time", is_off: whole, value: if whole { "" } else { clock(e.end) } }
+        tang.form.Row { id: "save", title: if e.id.is_empty() { "Create" } else { "Save" }, kind: .Button }
+    ] } }
+}
+
+/// In minutes, a whole day has 1440 for each day after the first.
+priv fn length(e: Event) -> i64 { (e.to - e.from) * 1440 + (if e.is_whole() { 0 } else { e.end - e.start }) }
+
+/// What is filled in, or why it is not enough.
+priv fn read_form(f: tang.form.Form) -> (Event, str) {
+    let e = Event { id: if f.tag.len() > 6 { f.tag[6..f.tag.len()].clone() } else { "" }, title: f.value("title").trim().clone(), note: f.value("note").trim().clone(), from: 0, to: 0 }
+    let (Some(from), Some(to)) = (f.day("from"), f.day("to")) else { return (e, "The dates are missing") }
+    e.from = from
+    e.to = to
+    if !f.is_on("whole") {
+        let .Some(start) = time_of(f.value("start")) else { return (e, "The start time is missing, like 9, 915 or 9:15") }
+        e.start = start
+        if f.value("end").trim().is_empty() {
+            e.end = start + 60
+            if e.end >= 1440 { e.end -= 1440; e.to = e.from + 1 }
+        } else {
+            let .Some(end) = time_of(f.value("end")) else { return (e, "The end time is like 9, 915 or 9:15") }
+            e.end = end
+        }
+    }
+    (e, if length(e) < 0 { "The end is before the start" } else { "" })
+}
+
+/// The end moves with the start, so that the event stays as long as it is.
+pub fn State.form_changed(mut s: State, mut f: tang.form.Form) {
+    if !f.tag.starts_with("event") { return }
+    let whole = f.is_on("whole")
+    f.turn("start", whole)
+    f.turn("end", whole)
+    let begin = "${f.value("from")} ${f.value("start")} $whole"
+    let is_moved = !s.was.is_empty() && s.was != begin
+    s.was = begin
+    let (e, why) = read_form(f)
+    if is_moved {
+        let .Some(long) = s.long else { return }
+        if whole { if e.from != 0 { f.put("to", tang.days.iso(e.from + long / 1440)) }; return }
+        if e.start < 0 { return }
+        let end = e.from * 1440 + e.start + (if long == 0 { 60 } else { long })
+        f.put("to", tang.days.iso(end / 1440))
+        f.put("end", clock(end % 1440))
+    } else if why.is_empty() { s.long = .Some(length(e)) }
+}
+
+/// The text is why it stays open.
+pub fn State.formed(mut s: State, f: tang.form.Form) -> (Vec<tang.frame.Ask>, str) {
+    if f.tag == "jump" { if f.day("day") is .Some(d) { s.day = d; s.in_side = false; s.must_center = true; s.is_new = true }; return ([], "") }
+    if f.tag == "search" {
+        for e in s.found() { if line_of(e) == f.value("event") { s.day = e.from; s.in_side = true; s.must_center = true; s.is_new = true; s.pick(e.id); break } }
+        return ([], "")
+    }
+    if f.tag.starts_with("delete ") {
+        let id = f.tag[7..f.tag.len()].clone()
+        let series = ""
+        for e in s.kept.events { if e.id == id { series = e.series.clone() } }
+        let what = f.value("what")
+        s.change(if what.starts_with("All") { Change.Delete { id: series } } else if what.starts_with("This and") { Change.DeleteFrom { id, series } } else { Change.Delete { id } })
+        s.event = 0
+        if s.kept.events.is_empty() { s.in_side = false }
+        return ([], "")
+    }
+    let (e, why) = read_form(f)
+    if !why.is_empty() { return ([], why) }
+    let day = e.from
+    if e.id.is_empty() { s.change(.Create { event: e }) } else {
+        for x in s.kept.events { if x.id == e.id { e.color = x.color; e.series = x.series.clone() } }
+        s.change(.Edit { event: e })
+    }
+    s.day = day
+    s.must_center = false
+    ([], "")
+}
+
+priv fn State.pick(mut s: State, id: str) {
+    let y = year_of(s.day)
+    if y != s.middle { s.all = [e.clone() for e in s.kept.events] }
+    let all = s.of_day(s.day)
+    s.event = 0
+    for i in 0..all.len() { if all[i].id == id { s.event = i } }
+}
+
+/// From the selected day on, then the past ones, the newest first.
+priv fn State.found(s: State) -> Vec<Event> {
+    let next = [e.clone() for e in s.kept.events if e.from >= s.day]
+    next.sort_by({ a, b => if a.from != b.from { a.from.cmp(b.from) } else { a.start.cmp(b.start) } })
+    let past = [e.clone() for e in s.kept.events if e.from < s.day]
+    past.sort_by({ a, b => if a.from != b.from { b.from.cmp(a.from) } else { b.start.cmp(a.start) } })
+    next.append_move(move past)
+    next
+}
+fn line_of(e: Event) -> str { "${tang.days.with_weekday(e.from)}  ${if e.is_whole() { "" } else { "${clock(e.start)} " }}${e.title}" }
+
+// The input.
+
+@derive(Copy, Eq)
+enum Does { Left, Right, Down, Up, More, Less, Enter, Escape, New, Edit, Today, Jump, Search, Link, Web, Reload }
+
+const KEYS: [tang.keys.Key<Does>; 16] = [
+    tang.keys.Key { on: "h", text: "Go one day back", does: .Left },
+    tang.keys.Key { on: "n", text: "Go one day on", does: .Right },
+    tang.keys.Key { on: "t", text: "Go one week down, at the right to the next event", does: .Down },
+    tang.keys.Key { on: "c", text: "Go one week up, at the right to the event before", does: .Up },
+    tang.keys.Key { on: "m", text: "Go 3 weeks down", does: .More },
+    tang.keys.Key { on: "v", text: "Go 3 weeks up", does: .Less },
+    tang.keys.Key { on: "↵", text: "Go to the events of the day, a day without one gets a new one. At the right edit the event", does: .Enter },
+    tang.keys.Key { on: "⎋", text: "Back to the weeks, there switch to the previous app like Space E", does: .Escape },
+    tang.keys.Key { on: "o", text: "New event on this day", does: .New },
+    tang.keys.Key { on: "e", text: "Edit the selected event", does: .Edit },
+    tang.keys.Key { on: "d", text: "Go to today, at the right delete the event", does: .Today },
+    tang.keys.Key { on: "u", text: "Jump to a date", does: .Jump },
+    tang.keys.Key { on: "b", text: "Search events, from the selected day on and then the past ones", does: .Search },
+    tang.keys.Key { on: "j", text: "Copy the date, at the right the event too", does: .Link },
+    tang.keys.Key { on: "f", text: "Open the month in Google Calendar in the browser app", does: .Web },
+    tang.keys.Key { on: "+", text: "Load it again", does: .Reload },
+]
+
+pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Calendar", KEYS)] }
+
+priv fn State.go(mut s: State, by: i64, area: ui.Rect) {
+    s.in_side = false
+    s.event = 0
+    s.day += by
+    let _ = s.lay_out(area)
+    s.center(area)
+}
+
+/// A holiday or one which is on its way can not be changed.
+priv fn fixed(e: Event) -> Option<tang.frame.Ask> {
+    if e.is_holiday() { .Some(tang.frame.fail("A public holiday can not be changed")) } else if e.is_waiting() { .Some(tang.frame.fail("The event is not saved at Google yet\n${e.title}")) } else { .None }
+}
+
+priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let n = s.of_day(s.day).len()
+    match does {
+        .Left => s.go(-1, area)
+        .Right => s.go(1, area)
+        .Down | .More if s.in_side => s.event = std.num.min(s.event + (if does == .Down { 1 } else { 3 }), n.saturating_sub(1))
+        .Up | .Less if s.in_side => s.event = s.event.saturating_sub(if does == .Up { 1 } else { 3 })
+        .Down => s.go(7, area)
+        .Up => s.go(-7, area)
+        .More => s.go(21, area)
+        .Less => s.go(-21, area)
+        .Escape => if s.in_side { s.in_side = false } else { return [.Leader { first: "", key: "e" }] }
+        .Enter if !s.in_side && n > 0 => { s.in_side = true; s.event = 0 }
+        .Enter if !s.in_side => return [s.event_form("New event", Event { id: "", from: s.day, to: s.day })]
+        .New => return [s.event_form("New event", Event { id: "", from: s.day, to: s.day })]
+        .Enter | .Edit => {
+            let .Some(e) = s.selected() else { return [] }
+            if fixed(e) is .Some(ask) { return [ask] }
+            return [s.event_form("Edit event", e)]
+        }
+        .Today if s.in_side => {
+            let .Some(e) = s.selected() else { return [] }
+            if fixed(e) is .Some(ask) { return [ask] }
+            let sub = line_of(e)
+            if e.series.is_empty() { return [.Form { form: tang.form.Form { title: "Delete event?", sub, tag: "delete ${e.id}", program: .Calendar, rows: [tang.form.Row { id: "yes", title: "Delete", kind: .Button, value: "red" }] } }] }
+            return [.Form { form: tang.form.Form { title: "Delete recurring event?", sub, tag: "delete ${e.id}", program: .Calendar, is_list: true, rows: [tang.form.Row { id: "what", title: "Delete “${e.title}”", kind: .Pick, choices: ["This event", "This and all following events", "All events, also the past ones"] }] } }]
+        }
+        .Today => { let by = s.today - s.day; s.go(by, area) }
+        .Jump => return [form("Jump to a date", "jump", [tang.form.Row { id: "day", title: "Date", kind: .Day, value: tang.days.iso(s.day), is_needed: true }])]
+        .Search => {
+            let all = s.found()
+            if all.is_empty() { return [tang.frame.fail("There are no events")] }
+            return [.Form { form: tang.form.Form { title: "Search events", tag: "search", program: .Calendar, is_list: true, rows: [tang.form.Row { id: "event", title: "Search events", kind: .Pick, choices: [line_of(e) for e in all] }] } }]
+        }
+        .Link => {
+            let text = if s.selected() is .Some(e) { line_of(e) } else { tang.days.german(s.day) }
+            return [.Copy { text: text.clone() }, tang.frame.say("Copied\n$text")]
+        }
+        .Web => {
+            let d = tang.days.parts(s.day)
+            return [.Page { url: "https://calendar.google.com/calendar/r/month/${d.year}/${d.month}/1${if s.account.is_empty() { "" } else { "?authuser=${tang.browser.address.encoded(s.account)}" }}" }]
+        }
+        .Reload => s.reload()
+    }
+    []
+}
+
+pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let at = places(area)
+    match ev.kind {
+        .Text { text } => {
+            let out: Vec<tang.frame.Ask> = []
+            for c in text.chars() { if tang.keys.find(KEYS, tang.app.letter_of(.Char { ch: c })) is .Some(d) { out.append_move(s.run_key(d, area)) } }
+            return out
+        }
+        .Key { key, repeat } => {
+            let does: Option<Does> = match key { .Enter if !repeat => .Some(.Enter), .Escape if !repeat => .Some(.Escape), .Up => .Some(.Up), .Down => .Some(.Down), .Left => .Some(.Left), .Right => .Some(.Right), _ => .None }
+            if does is .Some(d) { return s.run_key(d, area) }
+        }
+        .Wheel { dy, .. } if ev.x < at.side.x => s.list.by(dy)
+        .Down { .. } if tang.app.inside(at.list, ev.x, ev.y) => {
+            let y = ev.y - at.list.y + s.list.y
+            let column = std.f32.clamp((ev.x - at.list.x - BAND - NUMBER) / at.cell, 0.0, 6.0).to_u64().to_i64()
+            for k in 0..s.tops.len() { if y >= s.tops[k] && y < s.tops[k] + s.week_h(k) { let day = s.monday + k.to_i64() * 7 + column; s.in_side = false; s.event = 0; s.day = day; break } }
+        }
+        .Down { .. } if tang.app.inside(at.side, ev.x, ev.y) => {
+            let y = at.side.y + CARDS
+            let all = s.of_day(s.day)
+            for i in 0..all.len() { if ev.y >= y && ev.y < y + CARD { s.in_side = true; s.event = i }; y += CARD + 4.0 }
+        }
+        _ => {}
+    }
+    []
+}

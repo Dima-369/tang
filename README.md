@@ -92,6 +92,7 @@ Settings are in `~/.config/tang/settings.toml`. `Space H S` opens them with an e
 | `Space T O` | What runs in the background |
 | `Space H E` | The last 100 notifications |
 | `Space T F` | Feeds: what is new in blogs and on channels of YouTube |
+| `Space T C` | Google Calendar: the weeks and the events of the day, to add, edit and delete them |
 | `Space Y` | Hacker News with its comments, `B` searches |
 | `Space T Y` | Your trips and the days which are left in each country, for the 183 day rule |
 | `Space H T` | Wrap long lines or not, in the editor and the changes of the agents |

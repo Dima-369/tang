@@ -290,6 +290,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let trips = tang.residence.Files {}
     let news = tang.hackernews.Links.new()
     let feeds = tang.feeds.Links.new()
+    let dates = tang.calendar.Links.new()
     d.app.apps.chess.offset = d.offset
     let web = tang.browser.Pages.new()
     let kept_at: u64 = 0
@@ -359,7 +360,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if !start.is_test { changed = tray.serve(mut d.app, settings.has_menu_bar) || changed }
         if settings.has_menu_bar { d.app.apps.mail.is_open = true }
         changed = follow_sun(mut d, mut sh, settings) || changed
-        changed = serve(mut d, settings, mut sh, mut chess, mut links, mut trips, mut news, mut feeds) || changed
+        changed = serve(mut d, settings, mut sh, mut chess, mut links, mut trips, mut news, mut feeds, mut dates) || changed
         changed = serve_browser(mut d.app, mut web, mut sh, now) || changed
         changed = tang.agents.serve(mut d.app.apps.agents, mut agents, settings.agents, sh, now) || changed
         // What has just come is not drawn unwrapped for a frame.
@@ -419,6 +420,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     news.stop()
     feeds.save(mut d.app.apps.feeds, d.app.home)
     feeds.stop()
+    dates.stop()
     makers.stop()
     // What still runs goes on without the app, like a push.
     if !d.app.flows.is_empty() || pdfs.converts() { tools.leave(code) } else { tools.stop() }
@@ -441,7 +443,7 @@ priv fn follow_sun(mut d: tang.paint.Desk, mut sh: ui.Window, settings: tang.set
 }
 
 /// What the apps need from the system, in every round. It must never wait. True when something has to be drawn.
-priv fn serve(mut d: tang.paint.Desk, settings: tang.settings.Settings, mut sh: ui.Window, mut chess: tang.chess.serve.Chess, mut links: tang.mail.run.Links, mut trips: tang.residence.Files, mut news: tang.hackernews.Links, mut feeds: tang.feeds.Links) -> bool needs { std.sys.Host, std.sys.Threads, tang.mail.net.Post, tang.net.Net, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.editor.disk.Native, tang.chess.native.Chess } {
+priv fn serve(mut d: tang.paint.Desk, settings: tang.settings.Settings, mut sh: ui.Window, mut chess: tang.chess.serve.Chess, mut links: tang.mail.run.Links, mut trips: tang.residence.Files, mut news: tang.hackernews.Links, mut feeds: tang.feeds.Links, mut dates: tang.calendar.Links) -> bool needs { std.sys.Host, std.sys.Threads, tang.mail.net.Post, tang.net.Net, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.editor.disk.Native, tang.chess.native.Chess } {
     let changed = chess.serve(mut d.app.apps.chess, mut sh, areas_of(d.app, .Chess), settings.engine, d.app.now)
     for ask in std.mem.replace(mut d.app.apps.chess.asks, []) { d.app.do_ask(ask) }
     let (has_mail, asks) = tang.mail.run.serve(mut links, mut d.app.apps.mail, settings.email, mut sh)
@@ -454,6 +456,11 @@ priv fn serve(mut d: tang.paint.Desk, settings: tang.settings.Settings, mut sh: 
     }
     if !areas_of(d.app, .HackerNews).is_empty() {
         let (is_new, said) = news.serve(mut d.app.apps.hackernews, d.app.home, d.app.wall, sh)
+        for ask in said { d.app.do_ask(ask) }
+        changed = changed || is_new
+    }
+    if !areas_of(d.app, .Calendar).is_empty() || d.app.apps.calendar.waits() {
+        let (is_new, said) = dates.serve(mut d.app.apps.calendar, settings.calendar, d.app.home, d.app.wall, d.app.today)
         for ask in said { d.app.do_ask(ask) }
         changed = changed || is_new
     }

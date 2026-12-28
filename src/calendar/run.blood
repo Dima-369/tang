@@ -1,0 +1,119 @@
+/// Speaks with Google Calendar on one thread, so that changes arrive in their order, and keeps the events in a file.
+namespace tang.calendar
+
+pub linear struct Links { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done>, is_started: bool = false }
+
+pub fn Links.new() -> Links { Links { lane: tang.worker.Lane.new<Job>(), done: std.sync.Channel.unbounded<Done>() } }
+
+pub fn Links.stop(move l: Links) {
+    let Links { lane, done, .. } = move l
+    lane.stop()
+    std.sync.Channel.release(move done)
+}
+
+/// The token is only here, it is never written or said.
+struct Talk { login: Option<Login>, is_set: bool, zone: str, token: str = "", until: u64 = 0 }
+
+/// A new token when the old one is over. The text is why there is none.
+priv fn Talk.enter(mut t: Talk) -> str needs { tang.net.Net, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if !t.token.is_empty() && now < t.until { return "" }
+    let .Some(login) = t.login.clone() else { return if t.is_set { "The login of the settings is not in the keychain, or it is no login" } else { "There is no login yet: calendar.login in the settings, Space H S" } }
+    let a = tang.net.fetch(tang.net.Request { url: TOKEN_API.clone(), method: "POST", headers: ["Content-Type: application/x-www-form-urlencoded"], body: login.body() })
+    if !a.is_ok() { return if a.text().contains("invalid_grant") { "The login of Google has expired, tools/google-login.py makes a new one" } else { a.why() } }
+    let .Some((token, seconds)) = token_of(a.text()) else { return "Unexpected answer of Google" }
+    t.token = token
+    t.until = now + std.num.max(seconds - 120, 0).to_u64() * 1_000_000_000
+    ""
+}
+
+priv fn Talk.ask(mut t: Talk, method: str, url: str, body: str) -> (str, str) needs { tang.net.Net, std.sys.Clock } {
+    let why = t.enter()
+    if !why.is_empty() { return ("", why) }
+    let a = tang.net.fetch(tang.net.Request { url: url.clone(), method: method.clone(), headers: ["Authorization: Bearer ${t.token}", "Content-Type: application/json"], body: body.clone() })
+    if a.status == 401 { t.token = "" }
+    if a.is_ok() { (a.text(), "") } else { ("", problem_of(a.text(), a.why())) }
+}
+
+priv fn Talk.year(mut t: Talk, year: i64) -> Done needs { tang.net.Net, std.sys.Clock } {
+    let all: Vec<Event> = []
+    let page = ""
+    for _ in 0..10 {
+        let (text, why) = t.ask("GET", year_url(year, t.zone, page), "")
+        if !why.is_empty() { return .Failed { year, why } }
+        let .Some((events, next)) = page_of(text) else { return .Failed { year, why: "Unexpected answer of Google" } }
+        for e in events { all.push(e.clone()) }
+        page = next
+        if page.is_empty() { break }
+    }
+    .Year { year, events: all }
+}
+
+priv fn Talk.change(mut t: Talk, key: u64, change: Change) -> Done needs { tang.net.Net, std.sys.Clock } {
+    let (text, why) = match change {
+        .Create { event } => t.ask("POST", event_url(""), body_of(event, t.zone))
+        .Edit { event } => t.ask("PATCH", "${event_url(event.id)}?timeZone=${tang.browser.address.encoded(t.zone)}", body_of(event, t.zone))
+        .Delete { id } => { let (_, why) = t.ask("DELETE", event_url(id), ""); ("", why) }
+        .DeleteFrom { id, series } => {
+            let (whole, no) = t.ask("GET", event_url(series), "")
+            let (one, not) = if no.is_empty() { t.ask("GET", event_url(id), "") } else { ("", no.clone()) }
+            if !not.is_empty() { ("", not) } else {
+                let (_, why) = match cut_of(whole, one) {
+                    .Whole => t.ask("DELETE", event_url(series), "")
+                    .Rules { body } => t.ask("PATCH", event_url(series), body)
+                    .Broken => ("", "The series has no rule to end")
+                }
+                ("", why)
+            }
+        }
+    }
+    if !why.is_empty() { return .Refused { key, why } }
+    .Changed { key, event: if text.is_empty() { .None } else { single_of(text) } }
+}
+
+priv fn work(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, login: str, zone: str) needs { tang.net.Net, std.sys.Clock } {
+    let t = Talk { login: login_of(login), is_set: !login.is_empty(), zone: zone.clone() }
+    loop {
+        let job: Job = jobs.recv() catch { _ => return }
+        let done: Done = match job { .Year { year } => t.year(year), .Change { key, change } => t.change(key, change) }
+        if out.send(move done) is .Err(_) { return }
+    }
+}
+
+/// The name of the time zone here, like Europe/Madrid.
+priv fn zone() -> str needs { std.sys.Fs } {
+    let to = std.sys.Fs.read_link("/etc/localtime") catch { _ => return "UTC" }
+    let at = std.text.find(to, "zoneinfo/") catch { _ => return "UTC" }
+    to[at + 9..to.len()].clone()
+}
+
+/// In every round while the app is seen, and as long as a change is on its way.
+pub fn Links.serve(mut l: Links, mut s: State, set: tang.settings.Calendar, home: str, wall: i64, today: i64) -> (bool, Vec<tang.frame.Ask>) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.net.Net, tang.mac.Mac } {
+    let asks: Vec<tang.frame.Ask> = []
+    let changed = s.today != today
+    s.wall = wall
+    s.set_day(today)
+    if s.place != set.holidays { s.place = set.holidays.clone(); s.is_new = true }
+    s.account = set.account.clone()
+    let file = "${tang.store.dir(home)}/calendar.json"
+    if !s.is_loaded {
+        s.is_loaded = true
+        if std.sys.Fs.exists(file) catch { _ => true } { if (try std.json.decode<Kept>(std.text.join(tang.store.lines(file), "\n"))) is .Ok(kept) { s.kept = kept.clone() } }
+        s.is_new = true
+        changed = true
+    }
+    if !l.is_started {
+        l.is_started = true
+        // The keychain is only for the main thread. What is not there is said when it is needed.
+        let secret = tang.settings.secret(set.login)
+        let ends = (if secret.is_empty() { set.login.clone() } else { secret }, zone())
+        l.lane.add(std.sys.Thread.spawn(l.lane.ends(l.done, move ends), { move e => work(e.jobs, e.done, e.with.0, e.with.1); e.close() }))
+    }
+    while move l.done.try_recv() is .Ok(x) { asks.append_move(s.hear(move x)); changed = true }
+    s.look()
+    for job in move std.mem.replace(mut s.jobs, []) { l.lane.ask(move job); changed = true }
+    // What is only shown and not saved at Google is not written.
+    if s.is_changed && s.waiting.is_empty() { s.is_changed = false; let _ = tang.store.save(file, std.json.encode(s.kept)) }
+    (changed, asks)
+}
+pub fn State.waits(s: State) -> bool { !s.waiting.is_empty() }
