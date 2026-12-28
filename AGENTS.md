@@ -1,6 +1,6 @@
 # tang
 
-A port of Kotlin Explorer (`~/Developer/kotlin-emacs`) to Blood 0.0.25. Look, keys, texts and behavior are copied from there.
+A port of Kotlin Explorer (`~/Developer/kotlin-emacs`) to Blood 0.0.26. Look, keys, texts and behavior are copied from there.
 Read the Kotlin code of a feature first. Never read or change its `CustomSettings.kt`, never restart that app.
 
 ## Rules
