@@ -56,10 +56,10 @@ pub enum Wish {
     SeekRandom
     StopPlay
     Volume
-    /// The nearest directory above the path, filtered by the name below it, for `side`.
-    SideList { path: str }
-    /// Only this path in `side`, for its preview.
-    SideEntry { path: str }
+    /// The nearest directory above the path, filtered by the name below it, for the list of a dialog.
+    SideList { depth: u64, path: str, only_dirs: bool, is_jump: bool }
+    /// Only this path, for the preview of a dialog.
+    SideEntry { depth: u64, path: str }
     /// Looks for files or texts below a directory.
     Find { job: tang.finder.Job }
     Transfer { sources: Vec<str>, target: str, is_copy: bool, overwrites: bool }
@@ -70,32 +70,6 @@ pub enum Wish {
     /// Builds the new code and starts it.
     Restart
     Quit
-}
-
-/// What a dialog does when it is confirmed.
-@derive(Eq)
-pub struct Choice { pub key: str, pub label: str, pub value: str }
-
-@derive(Eq)
-pub enum Dialog {
-    Nothing
-    Trash { paths: Vec<str> }
-    Copy { choices: Vec<Choice> }
-    Menu
-    Rename { from: str }
-    Help
-    /// The keys which can follow Space or Space `first`, the leader waits below it.
-    Keys { first: str }
-    Sound
-    Transfer { sources: Vec<str>, is_copy: bool }
-    /// These `names` are there already.
-    Overwrite { sources: Vec<str>, target: str, is_copy: bool, names: Vec<str> }
-    Restart
-    /// The new code does not compile.
-    Failed { lines: Vec<str> }
-    Pick { use: PickUse }
-    /// The path of a file, with its directory below.
-    Jump
 }
 
 /// One line of text with a cursor.
@@ -278,27 +252,15 @@ pub struct App {
     pub panes: Vec<Pane>
     pub active: u64 = 0
     pub marked: Vec<str> = []
-    pub dialog: Dialog = .Nothing
-    /// The text in the dialog.
-    pub line: Line = Line {}
-    /// The list and the preview in a dialog.
-    pub side: Pane = Pane { files: Files.new("/", "") }
-    /// The list has the keys, not the text.
-    pub side_selected: bool = false
-    /// What the picker shows, with the search in `line`.
-    pub picker: tang.pick.List = tang.pick.List {}
-    spare: tang.pick.List = tang.pick.List {}
-    pub pick_title: str = ""
-    pub hunt: Hunt = Hunt {}
-    /// The matches of a search for a text, without the names of the files.
-    pub hits: u64 = 0
-    found_hits: Vec<tang.pick.Hit> = []
+    /// The dialog which has the keys, and those it was opened from, the nearest one last.
+    pub top: Layer = Layer {}
+    pub below: Vec<Layer> = []
+    /// The search for a text looks for exactly what was typed.
+    is_exact: bool = false
+    /// So many searches were started.
+    pub asked: u64 = 0
     /// The last searches for a text, the newest first.
     pub searches: Vec<str> = []
-    /// The line which the preview of the picker shows, 0 is none.
-    pub side_line: u64 = 0
-    pub help_scroll: f32 = 0.0
-    help_to: f32 = 0.0
     /// The last used paths, the newest first.
     pub recent: Vec<str> = []
     /// The history or the selected entries have to be saved.
@@ -572,7 +534,7 @@ fn App.single_pane(mut s: App) {
 // The leader key.
 
 pub fn App.leader_text(s: App) -> str {
-    if s.dialog is .Keys { first } { return if first.is_empty() { "SPC-" } else { "SPC $first-" } }
+    if s.top.dialog is .Keys { first } { return if first.is_empty() { "SPC-" } else { "SPC $first-" } }
     match s.leader { .Off => s.edit_leader(), .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
 }
 
@@ -597,7 +559,7 @@ fn App.ask_trash(mut s: App) {
     let paths: Vec<str> = []
     for p in s.marked { if (tang.files.parent(p) ?? "") == f.dir { paths.push(p.clone()) } }
     if paths.is_empty() && !f.path().is_empty() { paths.push(f.path()) }
-    if paths.is_empty() { s.say("No file selected to trash", true) } else { s.dialog = .Trash { paths } }
+    if paths.is_empty() { s.say("No file selected to trash", true) } else { s.open(.Trash { paths }) }
 }
 
 fn App.ask_copy(mut s: App) {
@@ -618,7 +580,7 @@ fn App.ask_copy(mut s: App) {
     choices.push(Choice { key: "f", label: "Full", value: path.clone() })
     if path.contains(" ") || path.contains("'") { choices.push(Choice { key: "u", label: "Full quoted", value: tang.files.quoted(path) }) }
     if kind == .Text { choices.push(Choice { key: "o", label: "Contents", value: "" }) }
-    s.dialog = .Copy { choices }
+    s.open(.Copy { choices })
 }
 
 fn App.in_menu(mut s: App, does: InMenu) {
@@ -651,7 +613,7 @@ fn App.in_menu(mut s: App, does: InMenu) {
         .Reveal => { let path = s.panes[i].files.path(); if !path.is_empty() { s.wishes.push(.Reveal { path }) } }
         .Trashed => { let dir = "${s.home}/.Trash"; s.go(dir, "") }
     }
-    s.dialog = .Nothing
+    s.close()
 }
 
 // The player.
@@ -675,7 +637,7 @@ fn App.seek_by(mut s: App, ms: i64) {
 
 /// The directory of the track, with the track selected.
 fn App.show_track(mut s: App) {
-    s.dialog = .Nothing
+    s.close()
     if s.sound.path.is_empty() { return }
     let path = s.sound.path.clone()
     s.show_dir(tang.files.parent(path) ?? "/", tang.files.last(path))
@@ -693,7 +655,7 @@ fn App.sound_key(mut s: App, key: str) {
         "-" | "=" => s.wishes.push(.SeekRandom)
         "0" => {
             s.wishes.push(.Seek { ms: 0 })
-            s.dialog = .Nothing
+            s.close()
         }
         "9" => s.wishes.push(.Seek { ms: s.sound.all })
         "h" => s.seek_by(-5_000)
@@ -710,11 +672,11 @@ fn App.sound_key(mut s: App, key: str) {
         "x" | "q" => {
             s.wishes.push(.StopPlay)
             s.forget_track()
-            if key == "q" { s.dialog = .Nothing }
+            if key == "q" { s.close() }
         }
         "r" => {
             s.wishes.push(.PlayRandom)
-            s.dialog = .Nothing
+            s.close()
         }
         "z" => s.show_track()
         "o" => {
@@ -861,8 +823,9 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
         s.panes[i].inner.scroll = s.panes[i].files.line * LINE
     }
     any = s.edit_tick(now, dt) || any
-    if s.has_side() { any = s.settle_side(dt) || any }
-    if s.has_help() { any = s.settle_help(dt) || any }
+    if s.top.has_side() { let at = s.side_areas(s.top); any = s.top.settle(at, dt) || any }
+    if s.sees_below() { let k = s.below.len() - 1; let at = s.side_areas(s.below[k]); any = s.below[k].settle(at, dt) || any }
+    if s.top.has_help() { any = s.settle_help(dt) || any }
     any
 }
 
@@ -870,23 +833,24 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
 
 fn App.dialog_letter(mut s: App, ch: str) {
     let copied: Option<(str, str)> = .None
-    match s.dialog {
-        .Rename { .. } => s.line.type_in(ch)
+    match s.top.dialog {
+        .Rename { .. } => s.top.line.type_in(ch)
         .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
         .Menu => { if tang.keys.find(MENU, ch) is .Some(does) { s.in_menu(does) }; return }
-        .Help | .Keys(_) => { s.line.type_in(ch); s.help_to = 0.0 }
-        .Transfer { .. } => { s.line.type_in(ch); s.target_changed() }
-        .Pick { .. } => { s.line.type_in(ch); s.query_changed() }
+        .Help | .Keys(_) => { s.top.line.type_in(ch); s.top.scroll_to = 0.0 }
+        .Transfer { .. } => { s.top.line.type_in(ch); s.target_changed() }
+        .Pick { .. } => { s.top.line.type_in(ch); s.query_changed() }
+        .Filter { .. } => { s.top.line.type_in(ch); s.filtered_by() }
         .Jump => {
             // A pasted path is a new one.
-            if ch.len() > 1 && (ch.starts_with("/") || ch.starts_with("~/")) { s.line = Line.of(ch) } else { s.line.type_in(ch) }
+            if ch.len() > 1 && (ch.starts_with("/") || ch.starts_with("~/")) { s.top.line = Line.of(ch) } else { s.top.line.type_in(ch) }
             s.target_changed()
         }
         .Sound => { let key = ch.clone(); s.sound_key(key); return }
         _ => {}
     }
     if copied is .Some((label, value)) {
-        s.dialog = .Nothing
+        s.close()
         if label == "Contents" { s.wishes.push(.CopyContents { path: s.panes[s.active].files.path() }) } else {
             s.say("Copied $value")
             s.wishes.push(.Copy { text: value })
@@ -896,35 +860,36 @@ fn App.dialog_letter(mut s: App, ch: str) {
 
 fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     // Like in the file explorer, these move the preview.
-    if s.has_side() && mods.ctrl {
-        if s.hunts() && s.finds_text() && (letter_of(key) == "c" || letter_of(key) == "t") { s.past_search(letter_of(key) == "c"); return }
-        s.side.files.line += match letter_of(key) { "c" => -3.0, "t" => 3.0, "v" => -15.0, "m" => 15.0, _ => 0.0 }
+    if s.top.has_side() && mods.ctrl {
+        if s.top.hunts() && s.top.finds_text() && (letter_of(key) == "c" || letter_of(key) == "t") { s.past_search(letter_of(key) == "c"); return }
+        s.top.side.files.line += match letter_of(key) { "c" => -3.0, "t" => 3.0, "v" => -15.0, "m" => 15.0, _ => 0.0 }
         return
     }
-    if s.dialog is .Transfer { .. } { s.transfer_key(key, mods); return }
-    if s.dialog is .Jump { s.jump_key(key, mods); return }
-    if s.dialog is .Pick { .. } { s.picker_key(key, mods); return }
-    if s.has_help() { s.help_key(key, mods); return }
-    if s.dialog is .Overwrite { sources, target, is_copy, .. } {
+    if s.top.dialog is .Transfer { .. } { s.transfer_key(key, mods); return }
+    if s.top.dialog is .Jump { s.jump_key(key, mods); return }
+    if s.top.dialog is .Pick { .. } { s.picker_key(key, mods); return }
+    if s.top.dialog is .Filter { .. } { s.filter_key(key, mods); return }
+    if s.top.has_help() { s.help_key(key, mods); return }
+    if s.top.dialog is .Overwrite { sources, target, is_copy, .. } {
         let (from, to, copies) = (sources.clone(), target.clone(), is_copy)
         if key is .Enter {
-            s.dialog = .Nothing
+            s.close()
             s.wishes.push(.Transfer { sources: from, target: to, is_copy: copies, overwrites: true })
-        } else if key is .Escape { s.open_transfer(from, copies, tang.files.parent(to) ?? "/") }
+        } else if key is .Escape { s.close() }
         return
     }
     if key is .Escape {
-        s.dialog = .Nothing
+        s.close()
         return
     }
     if key is .Enter {
-        if s.dialog is .Sound { return }
-        let was = std.mem.replace(mut s.dialog, Dialog.Nothing)
-        match was {
+        if s.top.dialog is .Sound { return }
+        let was = s.uncover()
+        match was.dialog {
             .Trash { paths } => s.wishes.push(.Trash { paths })
             .Restart => s.wishes.push(.Restart)
             .Rename { from } => {
-                let to = s.line.text.trim().clone()
+                let to = was.line.text.trim().clone()
                 if to.is_empty() || to.contains("/") { s.say("This is no name", true) } else if to != tang.files.last(from) {
                     s.wishes.push(.Rename { to: tang.files.join(tang.files.parent(from) ?? "/", to), from })
                 }
@@ -933,15 +898,15 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         }
         return
     }
-    if key is .Space && s.dialog is .Sound {
+    if key is .Space && s.top.dialog is .Sound {
         s.toggle_play()
         return
     }
-    if key is .Tab && s.dialog is .Menu {
+    if key is .Tab && s.top.dialog is .Menu {
         s.in_menu(.Thumbs)
         return
     }
-    if s.dialog is .Rename { .. } { s.line.key(key, mods) }
+    if s.top.dialog is .Rename { .. } { s.top.line.key(key, mods) }
 }
 
 fn App.letter(mut s: App, ch: str) {
@@ -949,14 +914,13 @@ fn App.letter(mut s: App, ch: str) {
         let before = first.clone()
         if ch == "?" {
             s.leader = .Off
-            s.open_help()
-            s.dialog = .Keys { first: before }
+            s.open(.Keys { first: before })
             return
         }
         s.leader_key(before, ch)
         return
     }
-    if !(s.dialog is .Nothing) {
+    if !(s.top.dialog is .Nothing) {
         s.dialog_letter(ch)
         return
     }
@@ -969,14 +933,7 @@ fn App.letter(mut s: App, ch: str) {
     if tang.keys.find(WINDOW, ch) is .Some(does) { s.in_window(does) } else if s.program() == .Files { s.files_letter(ch) }
 }
 
-pub fn App.has_help(s: App) -> bool { s.dialog is .Help || s.dialog is .Keys(_) }
-
-fn App.open_help(mut s: App) {
-    s.line = Line {}
-    s.help_to = 0.0
-    s.help_scroll = 0.0
-    s.dialog = .Help
-}
+fn App.open_help(mut s: App) { s.open(.Help) }
 
 fn App.searched(mut s: App) {
     let i = s.active
@@ -1006,22 +963,21 @@ priv fn letter_of(key: ui.KeyIn) -> str {
 /// With Cmd.
 fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     let ch = std.text.lower(letter_of(key))
-    if s.dialog is .Transfer { sources, is_copy } {
-        let (from, copies) = (sources.clone(), is_copy)
+    if s.top.dialog is .Transfer { .. } {
         match ch {
-            "d" => s.wishes.push(.Recent { use: .Target { sources: from, is_copy: copies } })
+            "d" => s.wishes.push(.Recent { use: .Target })
             "v" => s.wishes.push(.PasteLine)
             "q" => s.wishes.push(.Quit)
             _ => {}
         }
         return
     }
-    if s.dialog is .Pick { .. } || s.dialog is .Jump || s.dialog is .Rename { .. } || s.has_help() {
+    if s.top.dialog is .Pick { .. } || s.top.dialog is .Jump || s.top.dialog is .Rename { .. } || s.top.dialog is .Filter { .. } || s.top.has_help() {
         match ch {
-            "e" if s.dialog is .Jump => { let text = s.side.files.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
+            "e" if s.top.dialog is .Jump => { let text = s.top.side.files.path(); if !text.is_empty() { s.wishes.push(.Copy { text }); s.say("Copied") } }
             "v" => s.wishes.push(.PasteLine)
             "q" => s.wishes.push(.Quit)
-            _ => if s.dialog is .Pick { .. } { s.picker_command(ch) }
+            _ => if s.top.dialog is .Pick { .. } { s.picker_command(ch) }
         }
         return
     }
@@ -1037,7 +993,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
         if key is .Escape { s.leader = .Off }
         return
     }
-    if !(s.dialog is .Nothing) {
+    if !(s.top.dialog is .Nothing) {
         s.dialog_key(key, mods)
         return
     }
@@ -1111,12 +1067,12 @@ fn App.move_bar(mut s: App, i: u64, is_text: bool, top: f32) {
 }
 
 fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
-    if !(s.dialog is .Nothing) {
+    if !(s.top.dialog is .Nothing) {
         s.dialog_down(x, y, clicks)
         return
     }
     if tang.bar.hit(x, y, s.w, s.h) is .Some(item) {
-        match item { .Sound => s.dialog = .Sound, .Agents => s.switch_to(.Agents), .Chess => s.switch_to(.Chess), .Help => s.open_help(), .Moon => {} }
+        match item { .Sound => s.open(.Sound), .Agents => s.switch_to(.Agents), .Chess => s.switch_to(.Chess), .Help => s.open_help(), .Moon => {} }
         return
     }
     if y >= s.h - tang.bar.H { return }
@@ -1154,9 +1110,9 @@ fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
 }
 
 fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
-    if s.has_help() { s.help_to += dy; s.help_scroll += dy; return }
-    if s.has_side() { s.side_wheel(x, y, dy); return }
-    if !(s.dialog is .Nothing) { return }
+    if s.top.has_help() { s.top.scroll_to += dy; s.top.scroll += dy; return }
+    if s.top.has_side() { s.side_wheel(x, y, dy); return }
+    if !(s.top.dialog is .Nothing) { return }
     let still_swings = s.mutes_wheel && s.now.saturating_sub(s.wheel_at) < SWING_NS
     s.wheel_at = s.now
     if still_swings { return }
@@ -1180,9 +1136,9 @@ fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13 }
+    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy(_) => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14 }
     // The edited text of a pane and each vim dialog are places of their own.
-    (dialog + (if s.edits() { 20 } else { 0 }) + s.apps.editor.pages.len() * 40, s.leader is .Off, s.program(), s.active)
+    (dialog + (if s.edits() { 20 } else { 0 }) + s.apps.editor.pages.len() * 40 + s.below.len() * 4_000, s.leader is .Off, s.program(), s.active)
 }
 
 /// The release names the key without Shift, so for a sign like the question mark any release has to do.
@@ -1224,7 +1180,7 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
 
 fn App.route(mut s: App, ev: ui.InputEvent) {
     if s.edit_input(ev) { return }
-    let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.dialog is .Nothing && s.leader is .Off
+    let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.top.dialog is .Nothing && s.leader is .Off
     if in_terminal {
         match ev.kind {
             .Key { key, .. } => {
@@ -1244,7 +1200,7 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
         }
     }
     let i = s.active
-    if s.has_app(i) && s.dialog is .Nothing && s.leader is .Off {
+    if s.has_app(i) && s.top.dialog is .Nothing && s.leader is .Off {
         // The keys of the window stay, the app gets all others.
         let is_mine = match ev.kind {
             .Key { key, .. } => (ev.mods.cmd && is_window_key(key, ev.mods)) || key is .F { n: 3 } || (key is .Space && !s.apps.takes_text(s.program()))

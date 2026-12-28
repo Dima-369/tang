@@ -138,8 +138,9 @@ fn App.in_files(mut s: App, does: InFiles) {
         .Rename => {
             let from = s.panes[i].files.path()
             if from.is_empty() { s.say("No file selected to rename", true) } else {
-                s.line = Line.of(tang.files.last(from))
-                s.dialog = .Rename { from }
+                let name = Line.of(tang.files.last(from))
+                s.open(.Rename { from })
+                s.top.line = move name
             }
         }
         .Open => { let path = s.panes[i].files.path(); if !path.is_empty() { s.wishes.push(.Open { path }) } }
@@ -152,7 +153,7 @@ fn App.in_files(mut s: App, does: InFiles) {
             }
             s.panes[i].files.measure()
         }
-        .Menu => s.dialog = .Menu
+        .Menu => s.open(.Menu)
         .Jump => s.open_jump()
         .Paste => s.wishes.push(.GoToClipboard)
         .Missing => s.say("This key is only in Kotlin Explorer")

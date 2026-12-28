@@ -507,45 +507,44 @@ fn draw_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.pick.Li
 }
 
 /// The directory of the path in the field, and the preview of its entry.
-priv fn draw_path(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, has_keys: bool, has_preview: bool) {
-    let s = d.app
-    let at = s.side_areas()
+priv fn draw_path(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tang.app.Layer, has_keys: bool, has_preview: bool) {
+    let at = d.app.side_areas(l)
     // Paints have to come before all children.
-    draw_bar(mut v, look, tang.app.list_bar(s.side.files, ui.Rect.new(at.list.x + at.list.w + 12.0, at.list.y, 0.0, at.list.h)))
-    let shows = s.side.files.entry() is .Some(_) && has_preview
-    if shows { draw_preview(mut v, look, d, s.side, at.preview, false) }
-    cut(mut v, "side", at.list) { mut v => if !s.side.files.shown.is_empty() { draw_list(mut v, look, d, s.side.files, ui.Rect.new(0.0, 0.0, at.list.w, at.list.h), has_keys, false) } }
-    draw_thumbs(mut v, look, d, s.side.files, "side", at.list, false)
-    if shows { draw_inside(mut v, look, d, s.side, "side", at.preview) }
+    draw_bar(mut v, look, tang.app.list_bar(l.side.files, ui.Rect.new(at.list.x + at.list.w + 12.0, at.list.y, 0.0, at.list.h)))
+    let shows = l.side.files.entry() is .Some(_) && has_preview
+    if shows { draw_preview(mut v, look, d, l.side, at.preview, false) }
+    cut(mut v, "side", at.list) { mut v => if !l.side.files.shown.is_empty() { draw_list(mut v, look, d, l.side.files, ui.Rect.new(0.0, 0.0, at.list.w, at.list.h), has_keys, false) } }
+    draw_thumbs(mut v, look, d, l.side.files, "side", at.list, false)
+    if shows { draw_inside(mut v, look, d, l.side, "side", at.preview) }
 }
 
-fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk) {
-    let s = d.app
-    let at = s.side_areas()
+/// A dialog with a list and a preview. Without `has_keys` another one is above it.
+fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tang.app.Layer, has_keys: bool) {
+    let at = d.app.side_areas(l)
     over_all(mut v, look, at.box) { mut v =>
-        if s.dialog is .Jump {
-            draw_field(mut v, look, at.field, "Find File", s.line, "${if s.side.files.shown.is_empty() { 0 } else { s.side.files.at + 1 }}/${s.side.files.shown.len()}", true)
+        if l.dialog is .Jump {
+            draw_field(mut v, look, at.field, "Find File", l.line, "${if l.side.files.shown.is_empty() { 0 } else { l.side.files.at + 1 }}/${l.side.files.shown.len()}", has_keys)
             draw_foot(mut v, look, at.box, [("⇥", "into the directory"), ("↵", "show"), ("⌘ e", "copy path")])
-            if s.side.files.shown.is_empty() { write(mut v, look, "No files found", ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), 0xFF6467, ui.Font { size_pt: 14.0, align: .Center }) }
-            draw_path(mut v, look, d, true, true)
-        } else if s.dialog is .Transfer { sources, is_copy } {
+            if l.side.files.shown.is_empty() { write(mut v, look, "No files found", ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), 0xFF6467, ui.Font { size_pt: 14.0, align: .Center }) }
+            draw_path(mut v, look, d, l, true, true)
+        } else if l.dialog is .Transfer { sources, is_copy } {
             let what = if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }
             let verb = if is_copy { "Copy" } else if sources.len() == 1 { "Rename" } else { "Move" }
-            draw_field(mut v, look, at.field, "$verb $what to:", s.line, if s.side.files.shown.is_empty() { "" } else { "${s.side.files.shown.len()}" }, !s.side_selected)
+            draw_field(mut v, look, at.field, "$verb $what to:", l.line, if l.side.files.shown.is_empty() { "" } else { "${l.side.files.shown.len()}" }, has_keys && !l.side_selected)
             draw_foot(mut v, look, at.box, [("⌘ d", "Pick directory from history")])
             // With several files only a directory is a target, so only it is shown.
-            draw_path(mut v, look, d, s.side_selected, !(sources.len() > 1 && s.side.files.kind() != .Directory))
+            draw_path(mut v, look, d, l, l.side_selected, !(sources.len() > 1 && l.side.files.kind() != .Directory))
         } else {
-            draw_field(mut v, look, at.field, s.pick_label(), s.line, s.pick_count(), true)
-            draw_foot(mut v, look, at.box, s.pick_keys())
-            write(mut v, look, s.pick_note(), ui.Rect.new(at.list.x, at.box.y + at.box.h - 30.0, at.list.w * 0.6, 18.0), AMBER)
-            let nothing = s.pick_empty()
-            if !nothing.is_empty() { write(mut v, look, nothing, ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), if s.hunt.is_busy { DIM } else { 0xFF6467 }, ui.Font { size_pt: 14.0, align: .Center }) }
-            draw_bar(mut v, look, tang.app.picker_bar(s))
-            let shows = s.side.files.entry() is .Some(_)
-            if shows { draw_preview(mut v, look, d, s.side, at.preview, false) }
-            cut(mut v, "side", at.list) { mut v => draw_rows(mut v, look, s.picker, ui.Size { w: at.list.w - 8.0, h: at.list.h }) }
-            if shows { draw_inside(mut v, look, d, s.side, "side", at.preview) }
+            draw_field(mut v, look, at.field, l.title, l.line, l.pick_count(), has_keys)
+            draw_foot(mut v, look, at.box, l.pick_keys())
+            write(mut v, look, l.pick_note(), ui.Rect.new(at.list.x, at.box.y + at.box.h - 30.0, at.list.w * 0.6, 18.0), AMBER)
+            let nothing = l.pick_empty()
+            if !nothing.is_empty() { write(mut v, look, nothing, ui.Rect.new(at.list.x, at.list.y + 30.0, at.list.w, 20.0), if l.hunt.is_busy { DIM } else { 0xFF6467 }, ui.Font { size_pt: 14.0, align: .Center }) }
+            draw_bar(mut v, look, tang.app.picker_bar(l, at.list))
+            let shows = l.side.files.entry() is .Some(_)
+            if shows { draw_preview(mut v, look, d, l.side, at.preview, false) }
+            cut(mut v, "side", at.list) { mut v => draw_rows(mut v, look, l.picker, ui.Size { w: at.list.w - 8.0, h: at.list.h }) }
+            if shows { draw_inside(mut v, look, d, l.side, "side", at.preview) }
         }
     }
 }
@@ -591,21 +590,21 @@ fn draw_help(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
     let view = s.help_view()
     let h = s.help()
     over_all(mut v, look, box) { mut v =>
-        let is_small = s.dialog is .Keys(_)
+        let is_small = s.top.dialog is .Keys(_)
         // One letter is a key.
-        let query = if s.line.text.trim().len() < 2 { "" } else { s.line.text.clone() }
+        let query = if s.top.line.text.trim().len() < 2 { "" } else { s.top.line.text.clone() }
         let wide = box.w * (if is_small { 0.6 } else { 0.5 })
-        draw_field(mut v, look, ui.Rect.new(box.x + (box.w - wide) / 2.0, box.y + 12.0, wide, 48.0), if is_small { "Leader" } else { "Query" }, s.line, "", true)
+        draw_field(mut v, look, ui.Rect.new(box.x + (box.w - wide) / 2.0, box.y + 12.0, wide, 48.0), if is_small { "Leader" } else { "Query" }, s.top.line, "", true)
         if !is_small { draw_foot(mut v, look, box, [("↓", "scroll down"), ("↑", "scroll up")]) }
         let whole = tang.app.help_h(h)
         if whole > view.h + 1.0 {
             let part = view.h / whole
-            draw_bar(mut v, look, .Some(tang.app.Bar { track: ui.Rect.new(view.x + view.w - 2.0, view.y, 6.0, view.h), thumb: ui.Rect.new(view.x + view.w - 2.0, view.y + s.help_scroll * part, 6.0, view.h * part), most: whole - view.h }))
+            draw_bar(mut v, look, .Some(tang.app.Bar { track: ui.Rect.new(view.x + view.w - 2.0, view.y, 6.0, view.h), thumb: ui.Rect.new(view.x + view.w - 2.0, view.y + s.top.scroll * part, 6.0, view.h * part), most: whole - view.h }))
         }
         cut(mut v, "help", view) { mut v =>
             let half = if is_small { view.w - 12.0 } else { (view.w - 28.0) / 2.0 }
-            let _ = draw_help_rows(mut v, look, 0.0, -s.help_scroll, half, h.left, query)
-            let y = draw_help_rows(mut v, look, half + 16.0, -s.help_scroll, half, h.right, query)
+            let _ = draw_help_rows(mut v, look, 0.0, -s.top.scroll, half, h.left, query)
+            let y = draw_help_rows(mut v, look, half + 16.0, -s.top.scroll, half, h.right, query)
             if !h.unbound.is_empty() {
                 write(mut v, look, h.unbound_title, ui.Rect.new(half + 16.0, y + 8.0, half, 20.0), WHITE, ui.Font { size_pt: 14.0, face: ui.FACE_BOLD })
                 let x = half + 16.0
@@ -636,7 +635,7 @@ fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App,
             y += 24.0
         }
         for (key, text) in rows {
-            if s.dialog is .Failed { .. } { write(mut v, look, text, ui.Rect.new(x, y, w - 40.0, 18.0), INK, ui.Font { size_pt: 11.5, face: MONO }) } else {
+            if s.top.dialog is .Failed { .. } { write(mut v, look, text, ui.Rect.new(x, y, w - 40.0, 18.0), INK, ui.Font { size_pt: 11.5, face: MONO }) } else {
                 write(mut v, look, key, ui.Rect.new(x, y, 92.0, 18.0), AMBER, ui.Font { size_pt: 13.0, face: MONO })
                 write(mut v, look, text, ui.Rect.new(x + 98.0, y, w - 138.0, 18.0), INK)
             }
@@ -655,7 +654,7 @@ fn draw_button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, 
 }
 
 fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
-    match s.dialog {
+    match s.top.dialog {
         .Nothing | .Sound | .Transfer { .. } | .Pick { .. } | .Jump => {}
         .Overwrite { names, is_copy, .. } => {
             let rows: Vec<(str, str)> = []
@@ -681,7 +680,8 @@ fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.A
             for l in lines { rows.push(("", l.clone())) }
             draw_box(mut v, look, s, "Not restarted, the code does not compile", "", rows, "esc dismisses")
         }
-        .Rename { .. } => draw_box(mut v, look, s, "Rename", with_cursor(s.line), [], "enter renames, esc dismisses")
+        .Rename { .. } => draw_box(mut v, look, s, "Rename", with_cursor(s.top.line), [], "enter renames, esc dismisses")
+        .Filter { is_name } => draw_box(mut v, look, s, tang.app.filter_title(is_name), with_cursor(s.top.line), [], "")
         .Help | .Keys(_) => draw_help(mut v, look, s)
     }
 }
@@ -742,7 +742,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 if s.edited(i) is .Some((path, area)) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.panes[i], "$i", preview) }
             } else if s.has_app(i) {
                 // In its own group, else what it paints is lost behind the children before it.
-                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.dialog is .Nothing, "app$i") }
+                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i") }
             } else {
                 let at = term_box(s, i)
                 v.col("term", ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
@@ -757,7 +757,10 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 if s.panes.len() == 2 { fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } else { frame(mut v, look, ui.Rect.new(1.0, 1.0, at.w - 2.0, at.h - 2.0), MARK, 3.0) }
             }
         }
-        if s.dialog is .Sound { draw_sound(mut v, look, d) } else if s.has_side() { draw_side(mut v, look, d) } else { draw_dialog(mut v, look, s) }
+        if s.top.dialog is .Sound { draw_sound(mut v, look, d) } else if s.top.has_side() { draw_side(mut v, look, d, s.top, true) } else {
+            if s.sees_below() { cut(mut v, "below", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_side(mut v, look, d, s.below[s.below.len() - 1], false) } }
+            draw_dialog(mut v, look, s)
+        }
         tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h)
         draw_pill(mut v, look, s)
     }

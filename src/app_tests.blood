@@ -122,7 +122,7 @@ test "panes: 2 opens, w switches, 1 leaves one" {
 test "nothing goes to the trash without Enter" {
     let s = start()
     text(mut s, "td")
-    assert s.dialog is .Trash(_)
+    assert s.top.dialog is .Trash(_)
     text(mut s, "d")
     key(mut s, .Escape)
     assert s.wishes.is_empty()
@@ -299,9 +299,9 @@ test "a held key which closed a dialog does nothing below it" {
     let s = start()
     text(mut s, "?")
     text(mut s, "?")
-    assert s.dialog is .Help && s.line.text.is_empty()
+    assert s.top.dialog is .Help && s.top.line.text.is_empty()
     key(mut s, .Escape)
-    assert s.dialog is .Nothing
+    assert s.top.dialog is .Nothing
     s.panes[0].files.in_preview = true
     send(mut s, .Key { key: .Escape, repeat: true })
     assert s.panes[0].files.in_preview
@@ -322,14 +322,14 @@ test "a question mark after space lists the next keys, and the leader key goes o
     key(mut s, .Space)
     text(mut s, "t")
     text(mut s, "?")
-    assert s.dialog is .Keys(_) && s.leader_text() == "SPC t-"
+    assert s.top.dialog is .Keys(_) && s.leader_text() == "SPC t-"
     let rows = s.help().left
     assert rows.len() > 2
     for r in rows { assert r.keys.len() == 1 }
     text(mut s, "z")
     assert s.help().left.len() == 1
     key(mut s, .Escape)
-    assert s.dialog is .Nothing && s.leader_text() == "SPC t-"
+    assert s.top.dialog is .Nothing && s.leader_text() == "SPC t-"
     text(mut s, "z")
     assert s.panes[0].files.dir == "/home/Downloads" && s.leader_text() == ""
 }

@@ -110,16 +110,27 @@ pub fn Host.show_glances(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
         let line = app.panes[i].files.line
         if app.panes[i].program == .Files { changed = h.show_glance(mut app.panes[i].glance, mut s, preview, line, (0, []), mut none, mut now, mut sh) || changed }
     }
-    if app.has_side() {
-        let line = app.side.files.line
-        let aim = (app.side_line, app.words())
-        let to: Option<f32> = .None
-        changed = h.show_glance(mut app.side.glance, mut s, app.side_areas().preview, line, aim, mut to, mut now, mut sh) || changed
-        if to is .Some(y) { app.side.files.line = y; changed = true }
+    if app.top.has_side() {
+        let at = app.side_areas(app.top).preview
+        changed = h.show_layer(mut app.top, mut s, at, mut now, mut sh) || changed
+    } else if app.sees_below() {
+        let k = app.below.len() - 1
+        let at = app.side_areas(app.below[k]).preview
+        changed = h.show_layer(mut app.below[k], mut s, at, mut now, mut sh) || changed
     }
     for id in h.glances { if !now.contains(id) { Syntax.close(id) } }
     h.glances = move now
     app.apps.editor = move s
+    changed
+}
+
+/// The preview of a dialog, at the line which was found.
+priv fn Host.show_layer(mut h: Host, mut l: tang.app.Layer, mut s: tang.editor.State, preview: ui.Rect, mut now: Vec<u64>, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
+    let line = l.side.files.line
+    let aim = (l.side_line, l.words())
+    let to: Option<f32> = .None
+    let changed = h.show_glance(mut l.side.glance, mut s, preview, line, aim, mut to, mut now, mut sh)
+    if to is .Some(y) { l.side.files.line = y; changed = true }
     changed
 }
 

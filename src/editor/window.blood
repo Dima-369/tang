@@ -55,12 +55,13 @@ fn App.saved(mut s: App, path: str) {
 
 /// The field which has the cursor.
 fn App.field(s: App) -> Option<(str, Line)> {
-    match s.dialog {
-        .Rename { .. } => .Some(("Rename", s.line.clone()))
-        .Transfer { .. } => .Some(("Path", s.line.clone()))
-        .Pick { .. } => .Some((s.pick_label(), s.line.clone()))
-        .Help => .Some(("Query", s.line.clone()))
-        .Keys(_) => .Some(("Leader", s.line.clone()))
+    match s.top.dialog {
+        .Rename { .. } => .Some(("Rename", s.top.line.clone()))
+        .Transfer { .. } => .Some(("Path", s.top.line.clone()))
+        .Pick { .. } => .Some((s.top.title.clone(), s.top.line.clone()))
+        .Filter { is_name } => .Some((filter_title(is_name), s.top.line.clone()))
+        .Help => .Some(("Query", s.top.line.clone()))
+        .Keys(_) => .Some(("Leader", s.top.line.clone()))
         .Nothing => if s.program() == .Files && s.panes[s.active].files.is_searching { .Some(("Search", s.panes[s.active].files.search.clone())) } else { .None }
         _ => .None
     }
@@ -69,12 +70,13 @@ fn App.field(s: App) -> Option<(str, Line)> {
 /// From the vim dialog back into the field.
 fn App.typed(mut s: App, text: str, at: u64) {
     let line = Line { text: text.clone(), at }
-    match s.dialog {
+    match s.top.dialog {
         .Nothing => { s.panes[s.active].files.search = move line; s.searched() }
         _ => {
-            s.line = move line
-            if s.dialog is .Transfer { .. } { s.target_changed() }
-            if s.dialog is .Pick { .. } { s.query_changed() } else if s.dialog is .Jump { s.target_changed() }
+            s.top.line = move line
+            if s.top.dialog is .Transfer { .. } { s.target_changed() }
+            if s.top.dialog is .Filter { .. } { s.filtered_by() }
+            if s.top.dialog is .Pick { .. } { s.query_changed() } else if s.top.dialog is .Jump { s.target_changed() }
         }
     }
 }
@@ -95,7 +97,7 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
         s.apps.editor.open_field(title, line.text, line.at)
         return true
     }
-    if !(s.dialog is .Nothing) || !(s.leader is .Off) { return false }
+    if !(s.top.dialog is .Nothing) || !(s.leader is .Off) { return false }
     match ev.kind {
         .Wheel { .. } => {
             for i in 0..s.panes.len() {
