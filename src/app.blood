@@ -465,6 +465,16 @@ pub fn App.switch_to(mut s: App, to: Program) {
 /// One of the apps of `bfiles.frame` is in the pane.
 pub fn App.has_app(s: App, i: u64) -> bool { s.panes[i].program != .Files && s.panes[i].program != .Terminal }
 
+/// An app has one state, so only one of the panes with it moves it on: the one with the keys, else the first one.
+fn App.leads_app(s: App, i: u64) -> bool {
+    if !s.has_app(i) { return false }
+    if i == s.active { return true }
+    let p = s.panes[i].program
+    if s.panes[s.active].program == p { return false }
+    for j in 0..i { if s.panes[j].program == p { return false } }
+    true
+}
+
 /// Below the title of the pane.
 pub fn App.app_area(s: App, i: u64) -> ui.Rect {
     let all = s.pane_rect(i)
@@ -527,6 +537,10 @@ pub fn App.leader_text(s: App) -> str {
 fn App.leader_key(mut s: App, first: str, key: str) {
     s.leader = .Off
     let keys = if first.is_empty() { key.clone() } else { "$first $key" }
+    if s.apps.leader(s.program(), keys) is .Some(asks) {
+        for ask in asks { s.do_ask(ask) }
+        return
+    }
     match keys {
         "n" | "t" | "w" | "h" => s.leader = .Waits { first: key.clone() }
         "a" => s.switch_to(.Agents)
@@ -904,7 +918,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
         any = true
     }
     for i in 0..s.panes.len() {
-        if s.has_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
+        if s.leads_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
         if s.panes[i].program != .Files { continue }
         let (list, preview) = s.areas(i)
         let preview_h = s.panes[i].preview_h()
@@ -1184,7 +1198,7 @@ fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
         return
     }
     if bfiles.bar.hit(x, y, s.w) is .Some(item) {
-        match item { .Sound => s.dialog = .Sound, .Chess => s.switch_to(.Chess), .Help => s.open_help(), .Moon => {} }
+        match item { .Sound => s.dialog = .Sound, .Agents => s.switch_to(.Agents), .Chess => s.switch_to(.Chess), .Help => s.open_help(), .Moon => {} }
         return
     }
     if y < bfiles.bar.H { return }
@@ -1322,7 +1336,7 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
             .Down { .. } => !inside(s.pane_rect(i), ev.x, ev.y)
             _ => false
         }
-        if !is_mine {
+        if !is_mine || s.apps.takes_key(s.program(), ev) {
             for ask in s.apps.input(s.program(), ev, s.app_area(i)) { s.do_ask(ask) }
             return
         }

@@ -28,6 +28,14 @@ pub fn Apps.takes_text(a: Apps, p: bfiles.app.Program) -> bool {
     match p { .Chess => a.chess.takes_text(), .Mail => a.mail.takes_text(), .Agents => a.agents.takes_text(), .Editor => a.editor.takes_text(), _ => false }
 }
 
+/// Keys with Cmd and F3 which the window leaves to the app.
+pub fn Apps.takes_key(a: Apps, p: bfiles.app.Program, ev: ui.InputEvent) -> bool { match p { .Agents => a.agents.takes_key(ev), _ => false } }
+
+/// The keys after Space, like "t i". None when the app has nothing for them.
+pub fn Apps.leader(mut a: Apps, p: bfiles.app.Program, keys: str) -> Option<Vec<Ask>> {
+    if p == .Agents && a.agents.leader(keys) { .Some(std.mem.replace(mut a.agents.asks, [])) } else { .None }
+}
+
 pub fn Apps.input(mut a: Apps, p: bfiles.app.Program, ev: ui.InputEvent, area: ui.Rect) -> Vec<Ask> {
     match p {
         .Chess => a.chess.input(ev, area)

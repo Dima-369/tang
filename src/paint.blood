@@ -622,7 +622,8 @@ pub fn draw(d: Desk, mut v: ui.View<bfiles.app.Msg>) {
                 draw_thumbs(mut v, look, d, f, "$i", list, false)
                 draw_inside(mut v, look, d, s.panes[i], "$i", preview)
             } else if s.has_app(i) {
-                bfiles.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.dialog is .Nothing, "app$i")
+                // In its own group, else what it paints is lost behind the children before it.
+                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => bfiles.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.dialog is .Nothing, "app$i") }
             } else {
                 let at = term_box(s, i)
                 v.col("term", ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>

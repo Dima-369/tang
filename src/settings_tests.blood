@@ -11,3 +11,24 @@ test "a wrong file says in which line" {
     let r = try bfiles.settings.parse("a = 1\nb = \n", "/home")
     if r is .Err(e) { assert e.line == 2 } else { assert false }
 }
+
+/// The line and the message, 0 when the text is right.
+priv fn wrong(text: str) -> (u64, str) {
+    match try bfiles.settings.parse(text, "/home") { .Ok(_) => (0, ""), .Err(e) => (e.line, e.msg.clone()) }
+}
+
+test "a wrong type, a wrong range and a typing mistake are told with their line" {
+    assert wrong("[editor]\ntab_width = \"4\"") == (2, "tab_width must be a whole number from 1 to 16")
+    assert wrong("[editor]\ntab_width = 99").0 == 2
+    assert wrong("[look]\n\nmode = \"drak\"") == (3, "mode must be one of auto, light, dark")
+    assert wrong("[look]\nlatitude = \"Madrid\"").0 == 2 && wrong("[look]\nlatitude = 40").0 == 0
+    assert wrong("[email]\nadress = \"a\"") == (2, "adress is unknown, there is address, password, imap, smtp")
+    assert wrong("[agents]\nprojects = [1]").0 == 2 && wrong("[agents]\nprojects = \"a\"").0 == 2
+    assert wrong("[editr]\ntab_width = 4").0 == 1
+    assert wrong("look = 1").0 == 1
+    assert wrong("[api_keys]\nanything = \"x\"").0 == 0 && wrong("[api_keys]\nanything = 1").0 == 2
+}
+
+test "a password is never in a message" {
+    assert !wrong("[email]\npassword = 12345").1.contains("12345")
+}
