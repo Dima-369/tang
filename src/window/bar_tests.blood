@@ -41,3 +41,13 @@ test "the threads which work, wait or have something new" {
     s.threads = [s.threads[2].clone()]
     assert tang.bar.signs(s) == [(tang.bar.Sign.Done, 0u64)]
 }
+
+test "the feeds are as far from their neighbour with and without agents" {
+    let s = tang.app.App.new("/home", "/home", "")
+    let knight = tang.bar.place(.Chess, s)
+    let gap = tang.bar.place(.Help, s).x - knight.x
+    assert knight.x - tang.bar.place(.Feeds, s).x == gap
+    s.apps.agents.threads.push(tang.agents.threads.Thread { id: "agent-1", dir: "/a", mark: .Works, glyph: "" })
+    let agents = tang.bar.place(.Agents, s)
+    assert agents.w > 0.0 && agents.x - tang.bar.place(.Feeds, s).x == gap
+}

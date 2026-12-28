@@ -23,8 +23,8 @@ pub fn place(item: Item, s: tang.app.App) -> ui.Rect {
         .Help => ui.Rect.new(w - 28.0 - GAP - ICON, y, ICON, H)
         .Chess => ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0, y, ICON, H)
         .Agents => { let all = agents_w(s.apps.agents); ui.Rect.new(w - 28.0 - (GAP + ICON) * 2.0 - GAP - all, y, all, H) }
-        // Only while there is something new.
-        .Feeds => { let left = place(.Agents, s).x - GAP; ui.Rect.new(left - ICON, y, if s.apps.feeds.has_new() { ICON } else { 0.0 }, H) }
+        // Only while there is something new. Without agents it is right beside the knight.
+        .Feeds => { let left = (if agents_w(s.apps.agents) > 0.0 { place(.Agents, s) } else { place(.Chess, s) }).x - GAP; ui.Rect.new(left - ICON, y, if s.apps.feeds.has_new() { ICON } else { 0.0 }, H) }
         .Sound => ui.Rect.new(8.0, y, sound, H)
         .Spotify => ui.Rect.new(8.0 + sound + (if sound > 0.0 { GAP } else { 0.0 }), y, if s.spotify.track() is .None { 0.0 } else { std.f32.max(w * 0.6 - sound - 40.0, 1.0) }, H)
     }
