@@ -297,6 +297,11 @@ uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap
 
 static __weak NSWindow *borderless;
 
+// Made of icon.svg: rsvg-convert -w 512 native/icon.svg -o native/icon.png
+static const uint8_t icon[] = {
+#embed "icon.png"
+};
+
 // A window without a frame gets no keys unless it says so. The class of the window can not be changed, AppKit observes it.
 static void allow_keys(SEL name) {
     Method method = class_getInstanceMethod(NSWindow.class, name);
@@ -318,6 +323,11 @@ void fx_place_window(int32_t is_half) {
             borderless.hasShadow = NO;
             [borderless makeFirstResponder:had_keys];
             if (borderless.visible) [borderless makeKeyAndOrderFront:nil];
+            // The program has no bundle which could have it.
+            NSApp.applicationIconImage = [[NSImage alloc] initWithData:[NSData dataWithBytesNoCopy:(void *)icon length:sizeof icon freeWhenDone:NO]];
+            // Edit, View and Window: the app has its own keys for all of it.
+            NSApp.windowsMenu = nil;
+            while (NSApp.mainMenu.numberOfItems > 1) [NSApp.mainMenu removeItemAtIndex:1];
         }
         NSRect at = (borderless.screen ?: NSScreen.mainScreen).visibleFrame;
         if (is_half) at.size.width = floor(at.size.width / 2);

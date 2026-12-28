@@ -1,3 +1,5 @@
+<img src="native/icon.png" width="128" alt="">
+
 # tang
 
 A prototype of a file explorer in [Blood](https://blood-lang.org) with the keys of Kotlin Explorer,
