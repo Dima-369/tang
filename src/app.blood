@@ -545,7 +545,7 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         "n" | "t" | "w" | "h" => s.leader = .Waits { first: key.clone() }
         "a" => s.switch_to(.Agents)
         "k" => s.switch_to(.Chess)
-        "t e" => s.switch_to(.Mail)
+        "t e" => if s.program() == .Mail { s.apps.mail.to_new() } else { s.switch_to(.Mail) }
         "t n" => s.switch_to(.Editor)
         "h s" => { let path = bfiles.settings.path(s.home); s.do_ask(.Show { path }) }
         "m" => { let home = s.home.clone(); s.show_dir(home, "") }
@@ -566,6 +566,12 @@ fn App.leader_key(mut s: App, first: str, key: str) {
 
 fn App.to_edge(mut s: App, end: bool) {
     let i = s.active
+    if s.has_app(i) {
+        let key: ui.KeyIn = if end { .End } else { .Home }
+        let ev = ui.InputEvent { kind: .Key { key, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }
+        for ask in s.apps.input(s.program(), ev, s.app_area(i)) { s.do_ask(ask) }
+        return
+    }
     if s.panes[i].files.in_preview { s.panes[i].files.line = if end { 1.0e9 } else { 0.0 } } else {
         let n = s.panes[i].files.shown.len()
         s.panes[i].files.pick(if end { n.saturating_sub(1) } else { 0 })

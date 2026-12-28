@@ -13,7 +13,20 @@ pub const TEMPLATE: str = r#"# Settings of bfiles, with passwords and API keys: 
 address = ""
 password = ""
 imap = ""            # like "imap.gmail.com"
-smtp = ""            # like "smtp.gmail.com", only to send
+smtp = ""            # like "smtp.gmail.com", only to send. It has to speak TLS from the start (port 465), not STARTTLS (587)
+# user = ""          # when the login is not the address
+# name = ""          # your name in the mails you send
+# imap_port = 993
+# smtp_port = 465
+# thread_senders = [] # mails of these addresses are marked with their whole thread
+# Without folders here all folders of the server are listed. "kind" is inbox, trash, sent, all or folder.
+# [[email.folder]]
+# name = "Inbox"
+# kind = "inbox"
+# server = ["INBOX"] # more than one are shown as one list
+# sync = true        # every 2 minutes, else only while it is shown
+# new = true         # shown by pressing Space T E again
+# pill = ""          # a short text at each mail of this folder
 
 [agents]
 projects = []        # directories, like ["~/Developer/bfiles"]
@@ -34,7 +47,15 @@ tab_width = 4
 # anthropic = "keychain:anthropic"
 "#
 
-pub struct Email { pub address: str = "", pub password: str = "", pub imap: str = "", pub smtp: str = "" }
+/// `kind` is inbox, trash, sent, all or folder.
+@derive(Eq)
+pub struct EmailFolder { pub name: str, pub kind: str = "folder", pub server: Vec<str> = [], pub is_synced: bool = false, pub is_new: bool = false, pub pill: str = "" }
+@derive(Eq)
+pub struct Email {
+    pub address: str = "", pub password: str = "", pub imap: str = "", pub smtp: str = "", pub user: str = "", pub name: str = "", pub imap_port: u32 = 993, pub smtp_port: u32 = 465
+    pub thread_senders: Vec<str> = []
+    pub folders: Vec<EmailFolder> = []
+}
 pub struct Agents { pub projects: Vec<str> = [], pub command: str = "claude" }
 pub struct Settings {
     pub email: Email = Email {}
@@ -120,6 +141,25 @@ fn Reader.texts(mut r: Reader, key: str) -> Vec<str> {
     []
 }
 
+fn Reader.flag(mut r: Reader, key: str) -> bool {
+    let .Some(v) = r.at(key) else { return false }
+    if v is .Bool(b) { return b }
+    r.fault(key, "$key must be true or false")
+    false
+}
+
+/// The tables written as [[table.key]].
+fn Reader.tables(mut r: Reader, key: str) -> Vec<toml.Value> {
+    let out: Vec<toml.Value> = []
+    let .Some(v) = r.at(key) else { return out }
+    if v is .Array(items) {
+        for x in items { if x is .Table(_) { out.push(x.clone()) } }
+        if out.len() == items.len() { return out }
+    }
+    r.fault(key, "$key must be written as [[${r.table}.$key]]")
+    []
+}
+
 /// The line of a key, for the message.
 priv fn line_of(source: str, table: str, key: str) -> u64 {
     let inside = table.is_empty()
@@ -129,7 +169,7 @@ priv fn line_of(source: str, table: str, key: str) -> u64 {
         n += 1
         let line = l.trim()
         if line.starts_with("[") {
-            inside = line.starts_with("[$table]")
+            inside = line.starts_with("[$table]") || line.starts_with("[[$table]]")
             if inside { head = n }
         }
         if !key.is_empty() && inside && (line.starts_with("$key ") || line.starts_with("$key=") || line.starts_with("\"$key\"")) { return n }
@@ -155,8 +195,25 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     }
     let s = Settings {}
     r.open("email")
-    s.email = Email { address: r.text("address", ""), password: r.text("password", ""), imap: r.text("imap", ""), smtp: r.text("smtp", "") }
+    s.email = Email {
+        address: r.text("address", ""), password: r.text("password", ""), imap: r.text("imap", ""), smtp: r.text("smtp", ""), user: r.text("user", ""), name: r.text("name", "")
+        imap_port: r.whole("imap_port", 993, 1, 65_535).to_u32(), smtp_port: r.whole("smtp_port", 465, 1, 65_535).to_u32(), thread_senders: r.texts("thread_senders")
+    }
+    let folders = r.tables("folder")
     r.close()
+    for t in folders {
+        // Each one is read like a table of its own.
+        let one = Reader { doc: .Table { entries: [toml.Entry { key: "email.folder", value: t.clone() }] } }
+        one.open("email.folder")
+        let server = one.texts("server")
+        if server.is_empty() { one.fault("server", "server must name at least one folder, like [\"INBOX\"]") }
+        s.email.folders.push(EmailFolder {
+            name: one.text("name", if server.is_empty() { "" } else { server[0].clone() }), kind: one.one_of("kind", ["folder", "inbox", "trash", "sent", "all"])
+            is_synced: one.flag("sync"), is_new: one.flag("new"), pill: one.text("pill", ""), server
+        })
+        one.close()
+        if !one.wrong.is_empty() { r.table = "email.folder"; r.fault(one.wrong_key, "${one.wrong} in [[email.folder]] ${s.email.folders.len()}") }
+    }
     r.open("agents")
     for dir in r.texts("projects") { s.agents.projects.push(if dir.starts_with("~/") { "$home${dir[1..dir.len()]}" } else { dir.clone() }) }
     s.agents.command = r.text("command", "claude")

@@ -22,7 +22,7 @@ test "a wrong type, a wrong range and a typing mistake are told with their line"
     assert wrong("[editor]\ntab_width = 99").0 == 2
     assert wrong("[look]\n\nmode = \"drak\"") == (3, "mode must be one of auto, light, dark")
     assert wrong("[look]\nlatitude = \"Madrid\"").0 == 2 && wrong("[look]\nlatitude = 40").0 == 0
-    assert wrong("[email]\nadress = \"a\"") == (2, "adress is unknown, there is address, password, imap, smtp")
+    assert wrong("[email]\nadress = \"a\"") == (2, "adress is unknown, there is address, password, imap, smtp, user, name, imap_port, smtp_port, thread_senders, folder")
     assert wrong("[agents]\nprojects = [1]").0 == 2 && wrong("[agents]\nprojects = \"a\"").0 == 2
     assert wrong("[editr]\ntab_width = 4").0 == 1
     assert wrong("look = 1").0 == 1
@@ -31,4 +31,20 @@ test "a wrong type, a wrong range and a typing mistake are told with their line"
 
 test "a password is never in a message" {
     assert !wrong("[email]\npassword = 12345").1.contains("12345")
+}
+
+test "folders of the mails" {
+    let source = "[email]\naddress = \"a@example.org\"\nimap = \"i\"\nsmtp_port = 2465\nthread_senders = [\"x@example.org\"]\n[[email.folder]]\nname = \"Alle\"\nkind = \"all\"\nserver = [\"INBOX\", \"Sent\"]\nsync = true"
+    let s = try bfiles.settings.parse(source, "/home")
+    let .Ok(x) = s else { assert false; return }
+    assert x.email.imap_port == 993 && x.email.smtp_port == 2465
+    assert x.email.folders.len() == 1
+    assert x.email.folders[0].server.len() == 2 && x.email.folders[0].is_synced && !x.email.folders[0].is_new
+}
+
+test "wrong folders of the mails" {
+    assert wrong("[email]\nimap_port = 0").0 == 2 && wrong("[email]\nfolder = 1").0 == 2
+    assert wrong("[email]\n[[email.folder]]\nname = \"x\"").1.starts_with("server must name")
+    assert wrong("[[email.folder]]\nserver = [\"a\"]\nkind = \"spam\"").0 == 3
+    assert wrong("[[email.folder]]\nserver = [\"a\"]\nsync = \"yes\"") == (3, "sync must be true or false in [[email.folder]] 1")
 }

@@ -1,0 +1,374 @@
+/// HTML as plain blocks of text with links, like the Markdown preview of Kotlin Explorer. Pure.
+///
+/// No script, no style and nothing from the internet can get through: only texts, bold, lists, links and the names of pictures.
+namespace bfiles.mail_html
+
+@derive(Eq, Show)
+pub struct Run {
+    pub text: str
+    pub is_bold: bool = false
+    /// The place in `links` plus one, 0 is no link.
+    pub link: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Text, Heading { level: u32 }, Item, Code, Rule, Image }
+
+pub struct Block {
+    pub kind: Kind = .Text
+    pub runs: Vec<Run> = []
+    /// How deep in lists and quotes.
+    pub indent: u32 = 0
+    pub quote: u32 = 0
+    /// Directly below the block before, without a space.
+    pub is_close: bool = false
+    /// The address of a picture.
+    pub src: str = ""
+}
+
+pub struct Doc { pub blocks: Vec<Block> = [], pub links: Vec<str> = [] }
+
+const MAX_BLOCKS: u64 = 20_000
+
+priv struct Open { name: str, is_bold: bool, link: u64, is_hidden: bool, is_code: bool, indent: u32, quote: u32 }
+
+priv struct Maker {
+    doc: Doc = Doc {}
+    block: Block = Block {}
+    stack: Vec<Open> = []
+    needs_space: bool = false
+    /// The next cell of a row stays on the line.
+    in_row: bool = false
+    is_close: bool = false
+}
+
+priv fn is_void(name: str) -> bool { match name { "br" | "img" | "hr" | "meta" | "link" | "input" | "col" | "area" | "base" | "embed" | "source" | "wbr" | "track" => true, _ => false } }
+priv fn is_block(name: str) -> bool {
+    match name { "p" | "div" | "ul" | "ol" | "table" | "tr" | "blockquote" | "header" | "footer" | "section" | "article" | "aside" | "nav" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "pre" | "hr" | "center" | "dl" | "dt" | "dd" | "form" | "fieldset" | "address" | "main" | "figure" | "body" => true, _ => false }
+}
+/// What is between these tags is no text of the mail.
+priv fn is_dropped(name: str) -> bool { match name { "script" | "style" | "title" | "head" | "svg" | "noscript" | "template" | "iframe" | "object" | "select" | "textarea" | "canvas" | "video" | "audio" => true, _ => false } }
+
+priv fn Maker.top(m: Maker) -> Open {
+    if m.stack.is_empty() { return Open { name: "", is_bold: false, link: 0, is_hidden: false, is_code: false, indent: 0, quote: 0 } }
+    let t = m.stack[m.stack.len() - 1]
+    Open { name: t.name.clone(), is_bold: t.is_bold, link: t.link, is_hidden: t.is_hidden, is_code: t.is_code, indent: t.indent, quote: t.quote }
+}
+
+/// Ends the block, the next text begins another one.
+priv fn Maker.finish(mut m: Maker) {
+    m.needs_space = false
+    if m.block.runs.is_empty() && m.block.kind != .Rule { return }
+    let done = std.mem.replace(mut m.block, Block {})
+    if m.doc.blocks.len() < MAX_BLOCKS { m.doc.blocks.push(move done) }
+    m.is_close = false
+}
+
+priv fn Maker.write(mut m: Maker, text: str) {
+    let t = m.top()
+    if t.is_hidden || text.is_empty() { return }
+    if m.block.runs.is_empty() {
+        m.block.indent = t.indent
+        m.block.quote = t.quote
+        m.block.is_close = m.is_close
+        if t.is_code { m.block.kind = .Code }
+    }
+    let n = m.block.runs.len()
+    if n > 0 && m.block.runs[n - 1].is_bold == t.is_bold && m.block.runs[n - 1].link == t.link { m.block.runs[n - 1].text.push(text) } else { m.block.runs.push(Run { text: text.clone(), is_bold: t.is_bold, link: t.link }) }
+}
+
+/// Letters which are not seen, senders use them to fill the preview of a mail.
+priv fn is_unseen(c: u32) -> bool { c == 0xAD || c == 0x34F || (c >= 0x200B && c <= 0x200F) || c == 0x2060 || c == 0xFEFF || (c >= 0x202A && c <= 0x202E) || (c < 32 && c != 10 && c != 9) }
+
+priv fn Maker.text(mut m: Maker, raw: str) {
+    if m.top().is_hidden { return }
+    if m.top().is_code {
+        let lines = raw.split("\n")
+        for i in 0..lines.len() {
+            if i > 0 { m.finish(); m.is_close = true }
+            m.write(lines[i].replace("\t", "    ").replace("\r", ""))
+        }
+        return
+    }
+    let word = ""
+    for c in raw.chars() {
+        if c == ' ' || c == 9 || c == 10 || c == 13 || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x3000 {
+            if !word.is_empty() { m.word(word); word = "" }
+            m.needs_space = true
+        } else if !is_unseen(c) { std.text.push_scalar(mut word, c) }
+    }
+    if !word.is_empty() { m.word(word) }
+}
+
+priv fn Maker.word(mut m: Maker, word: str) {
+    if m.needs_space && !m.block.runs.is_empty() {
+        let last = m.block.runs.len() - 1
+        // The space belongs to the text before, so a link begins with its first letter.
+        if !m.block.runs[last].text.ends_with(" ") {
+            if m.block.runs[last].link > 0 && m.top().link != m.block.runs[last].link {
+                m.block.runs.push(Run { text: " " })
+            } else { m.block.runs[last].text.push(" ") }
+        }
+    }
+    m.needs_space = false
+    m.write(word)
+}
+
+priv struct Tag { name: str, is_end: bool, closes_itself: bool, attributes: Vec<(str, str)>, end: u64 }
+
+priv fn Tag.get(t: Tag, name: str) -> str {
+    for (k, v) in t.attributes { if k == name { return v.clone() } }
+    ""
+}
+
+/// The tag at `at`, which is a "<".
+priv fn tag(source: str, at: u64) -> Option<Tag> {
+    let n = source.len()
+    let i = at + 1
+    let is_end = i < n && source.byte(i) == '/'
+    if is_end { i += 1 }
+    let start = i
+    while i < n && (std.text.is_ascii_alnum(source.byte(i)) || source.byte(i) == ':' || source.byte(i) == '-') { i += 1 }
+    if i == start || !std.text.is_ascii_alpha(source.byte(start)) { return .None }
+    let name = std.text.ascii_lower_str(source[start..i].clone())
+    let attributes: Vec<(str, str)> = []
+    let closes_itself = false
+    while i < n && source.byte(i) != '>' {
+        let c = source.byte(i)
+        if std.text.is_ascii_space(c) { i += 1; continue }
+        if c == '/' { closes_itself = true; i += 1; continue }
+        closes_itself = false
+        let from = i
+        while i < n && source.byte(i) != '=' && source.byte(i) != '>' && source.byte(i) != '/' && !std.text.is_ascii_space(source.byte(i)) { i += 1 }
+        let key = std.text.ascii_lower_str(source[from..i].clone())
+        while i < n && std.text.is_ascii_space(source.byte(i)) { i += 1 }
+        let value = ""
+        if i < n && source.byte(i) == '=' {
+            i += 1
+            while i < n && std.text.is_ascii_space(source.byte(i)) { i += 1 }
+            if i < n && (source.byte(i) == '"' || source.byte(i) == '\'') {
+                let quote = source[i..i + 1].clone()
+                let stop = std.text.find_from(source, quote, i + 1) catch { _ => n }
+                value = source[i + 1..stop].clone()
+                i = std.num.min(stop + 1, n)
+            } else {
+                let v = i
+                while i < n && source.byte(i) != '>' && !std.text.is_ascii_space(source.byte(i)) { i += 1 }
+                value = source[v..i].clone()
+            }
+        } else if i == from { i += 1 }
+        if !key.is_empty() { attributes.push((key, html.decode_entities_in(value, .Attribute))) }
+    }
+    .Some(Tag { name, is_end, closes_itself, attributes, end: std.num.min(i + 1, n) })
+}
+
+priv fn hides(t: Tag) -> bool {
+    let style = std.text.ascii_lower_str(t.get("style")).replace(" ", "")
+    if style.is_empty() { return false }
+    style.contains("display:none") || style.contains("visibility:hidden") || style.contains("font-size:0;") || style.contains("font-size:0px") || style.ends_with("font-size:0") || style.contains("mso-hide:all")
+}
+
+priv fn is_bold_style(t: Tag) -> bool {
+    let style = std.text.ascii_lower_str(t.get("style")).replace(" ", "")
+    style.contains("font-weight:bold") || style.contains("font-weight:6") || style.contains("font-weight:7") || style.contains("font-weight:8") || style.contains("font-weight:9")
+}
+
+priv fn Maker.close(mut m: Maker, name: str) {
+    let at: Option<u64> = .None
+    for k in 0..m.stack.len() { if m.stack[k].name == name { at = .Some(k) } }
+    if at is .Some(k) { while m.stack.len() > k { let _ = try m.stack.pop() } }
+}
+
+/// `<li>` ends the item before it, but not the one its list is in.
+priv fn Maker.close_near(mut m: Maker, name: str) {
+    let k = m.stack.len()
+    while k > 0 {
+        k -= 1
+        if m.stack[k].name == name { m.close(name); return }
+        if m.stack[k].name == "ul" || m.stack[k].name == "ol" || m.stack[k].name == "table" { return }
+    }
+}
+
+priv fn Maker.link(mut m: Maker, href: str) -> u64 {
+    let to = href.trim()
+    if to.is_empty() || to.starts_with("#") { return 0 }
+    m.doc.links.push(to)
+    m.doc.links.len()
+}
+
+priv fn size_of(t: Tag, name: str) -> u64 {
+    let digits = t.get(name).replace("px", "").trim()
+    std.text.parse_u64(digits) catch { _ => 1000 }
+}
+
+priv fn Maker.image(mut m: Maker, t: Tag) {
+    let o = m.top()
+    if o.is_hidden || hides(t) || size_of(t, "width") <= 3 || size_of(t, "height") <= 3 { return }
+    let alt = ""
+    for w in t.get("alt").replace("\n", " ").split(" ") { if !w.trim().is_empty() { if !alt.is_empty() { alt.push(" ") }; alt.push(w.trim()) } }
+    let src = t.get("src").trim()
+    // Small ones without a name are only drawings of the page.
+    if alt.is_empty() && !src.starts_with("cid:") && (o.link == 0 || size_of(t, "width") < 60) { return }
+    m.finish()
+    m.write(if alt.is_empty() { "Image" } else { alt })
+    m.block.kind = .Image
+    m.block.src = src
+    m.finish()
+}
+
+priv fn Maker.start(mut m: Maker, t: Tag) {
+    match t.name {
+        "br" => {
+            let had = !m.block.runs.is_empty()
+            let quote = m.block.quote
+            m.finish()
+            // Two of them are an empty line.
+            m.is_close = had
+            if had { m.block.quote = quote }
+            return
+        }
+        "img" => { m.image(t); return }
+        "hr" => {
+            if m.top().is_hidden { return }
+            m.finish()
+            m.block.kind = .Rule
+            m.finish()
+            return
+        }
+        "td" | "th" => {
+            m.close_near("td")
+            m.close_near("th")
+            if m.in_row && !m.block.runs.is_empty() && m.block.kind == .Text { m.write("   "); m.needs_space = false }
+            m.in_row = true
+        }
+        "li" => m.close_near("li")
+        "p" => m.close_near("p")
+        "a" => m.close_near("a")
+        _ => {}
+    }
+    if t.name == "tr" { m.in_row = false }
+    if is_void(t.name) { return }
+    if is_block(t.name) { m.finish() }
+    let o = m.top()
+    o.name = t.name.clone()
+    o.is_hidden = o.is_hidden || hides(t)
+    match t.name {
+        "b" | "strong" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th" => o.is_bold = true
+        "a" => { if !o.is_hidden { o.link = m.link(t.get("href")) } }
+        "ul" | "ol" => o.indent = std.num.min(o.indent + 1, 8)
+        "blockquote" => o.quote = std.num.min(o.quote + 1, 8)
+        "pre" => o.is_code = true
+        _ => if is_bold_style(t) { o.is_bold = true }
+    }
+    if m.stack.len() < 2_000 { m.stack.push(move o) }
+    if t.name.len() == 2 && t.name.byte(0) == 'h' && t.name.byte(1) >= '1' && t.name.byte(1) <= '6' { m.block.kind = .Heading { level: (t.name.byte(1) - '0').to_u32() } }
+    if t.name == "li" { m.block.kind = .Item; m.is_close = true }
+}
+
+pub fn read(source: str) -> Doc {
+    let m = Maker {}
+    let at: u64 = 0
+    let n = source.len()
+    while at < n {
+        let open = std.text.find_from(source, "<", at) catch { _ => n }
+        if open > at { m.text(html.decode_entities(source[at..open].clone())) }
+        if open >= n { break }
+        if std.text.matches_at(source, open, "<!--") {
+            at = (std.text.find_from(source, "-->", open + 4) catch { _ => n.saturating_sub(3) }) + 3
+            if at < open + 4 { at = n }
+            continue
+        }
+        if open + 1 < n && (source.byte(open + 1) == '!' || source.byte(open + 1) == '?') {
+            at = (std.text.find_from(source, ">", open) catch { _ => n - 1 }) + 1
+            continue
+        }
+        let .Some(t) = tag(source, open) else {
+            m.text("<")
+            at = open + 1
+            continue
+        }
+        at = t.end
+        if t.is_end {
+            if is_block(t.name) { m.finish() }
+            m.close(t.name)
+            if t.name == "tr" || t.name == "table" { m.in_row = false }
+            continue
+        }
+        if is_dropped(t.name) {
+            if t.closes_itself { continue }
+            // Their end is the first tag with their name, whatever is in between.
+            let stop = std.text.find_fold_from(source, "</${t.name}", at) catch { _ => if t.name == "head" { at } else { n } }
+            at = stop
+            continue
+        }
+        m.start(t)
+    }
+    m.finish()
+    std.mem.replace(mut m.doc, Doc {})
+}
+
+priv fn is_link_end(c: u8) -> bool { std.text.is_ascii_space(c) || c == '<' || c == '>' || c == '"' || c == '|' }
+
+/// A plain text, its addresses are links too.
+pub fn plain(text: str) -> Doc {
+    let doc = Doc {}
+    let is_first = true
+    let was_empty = false
+    for line in text.replace("\t", "    ").split("\n") {
+        if doc.blocks.len() >= MAX_BLOCKS { break }
+        let rest = line.trim_end()
+        if rest.is_empty() { was_empty = true; continue }
+        let b = Block { is_close: !was_empty && !is_first }
+        is_first = false
+        was_empty = false
+        while rest.starts_with(">") {
+            b.quote = std.num.min(b.quote + 1, 8)
+            rest = rest[1..rest.len()].clone()
+            if rest.starts_with(" ") { rest = rest[1..rest.len()].clone() }
+        }
+        let at: u64 = 0
+        while at < rest.len() {
+            let start = rest.len()
+            for scheme in ["https://", "http://", "mailto:"] { start = std.num.min(start, std.text.find_from(rest, scheme, at) catch { _ => rest.len() }) }
+            if start > at { b.runs.push(Run { text: rest[at..start].clone() }) }
+            if start == rest.len() { break }
+            let stop = start
+            while stop < rest.len() && !is_link_end(rest.byte(stop)) { stop += 1 }
+            // What ends the sentence does not belong to the address.
+            while stop > start + 8 && match rest.byte(stop - 1) { '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '\'' => true, _ => false } { stop -= 1 }
+            doc.links.push(rest[start..stop].clone())
+            b.runs.push(Run { text: rest[start..stop].clone(), link: doc.links.len() })
+            at = stop
+        }
+        if b.runs.is_empty() { b.runs.push(Run { text: " " }) }
+        doc.blocks.push(move b)
+    }
+    doc
+}
+
+/// To copy: as Markdown, or without its signs.
+pub fn Doc.written(d: Doc, is_markdown: bool) -> str {
+    let out = ""
+    for b in d.blocks {
+        if b.kind == .Image { continue }
+        if !out.is_empty() { out.push(if b.is_close { "\n" } else { "\n\n" }) }
+        for _ in 0..b.quote { out.push("> ") }
+        match b.kind {
+            .Heading { level } => if is_markdown { out.push(std.text.repeat("#", level.to_u64())); out.push(" ") }
+            .Item => { for _ in 1..std.num.max(b.indent, 1) { out.push("  ") }; out.push("- ") }
+            .Rule => { out.push("---"); continue }
+            _ => {}
+        }
+        let is_heading = b.kind is .Heading { .. }
+        for r in b.runs {
+            let text = r.text.trim_end()
+            let space = r.text.len() > text.len()
+            if r.link > 0 && !text.is_empty() {
+                let to = d.links[r.link - 1].clone()
+                if is_markdown { out.push("[$text]($to)") } else if to == text || to == "mailto:$text" { out.push(text) } else { out.push("$text ($to)") }
+            } else if is_markdown && r.is_bold && !is_heading && !text.is_empty() { out.push("**$text**") } else { out.push(text) }
+            if space { out.push(" ") }
+        }
+    }
+    out
+}
