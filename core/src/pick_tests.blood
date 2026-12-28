@@ -28,6 +28,17 @@ test "titles are never taken, neither by the keys nor by the mouse" {
     assert tang.pick.List.of([]).row() is .None
 }
 
+test "an ending leaves the other files out, exact words need their case" {
+    let l = tang.pick.List.of([row("a.kt"), row("b.KT"), row("kt.md")])
+    l.ending = ".kt"
+    l.search("")
+    assert l.shown.len() == 2
+    let out = "a\u{0}1:Two words\nb\u{0}2:two  words\nb\u{0}3:two words"
+    assert tang.pick.hits(out, ["Two words"], true).len() == 1
+    let files = tang.pick.files_of(tang.pick.hits(out, ["two", "words"]))
+    assert files.len() == 2 && files[0].detail == "1 match" && files[1].detail == "2 matches"
+}
+
 test "a long line is shown where the word is" {
     let long = "${"x".repeat(5000)} needle ${"y".repeat(5000)}"
     let all = tang.pick.hits("a\u{0}1:$long", ["needle"])

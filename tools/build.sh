@@ -3,7 +3,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 blood="${BLOOD:-$HOME/.blood/bin/blood}"
+# Blood links again even when nothing changed, which takes seconds. So the state of the sources is kept in tang.stamp.
+stamp() {
+    git ls-files -co --exclude-standard -z -- ':!*.md' ':!*_tests.blood' | xargs -0 shasum 2>/dev/null || true
+    stat -L -f '%m %z %N' "$blood"
+}
+now="$(stamp | shasum)"
+if [ -x tang ] && [ "$(cat tang.stamp 2>/dev/null)" = "$now" ]; then
+    echo "nothing changed"
+    exit 0
+fi
 # Errors come after a second, also those in code which nothing calls.
 "$blood" check
 "$blood" build --release -o tang.new
 mv tang.new tang
+# From before the build, so what changed meanwhile is built the next time.
+echo "$now" > tang.stamp

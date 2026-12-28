@@ -365,3 +365,32 @@ test "Enter finds the hit in a large text which is not searched to its end yet" 
     keys(mut v, "<n>")
     assert v.cursor == last
 }
+
+priv fn mouse(mut v: tang.editor.vim.Vim, kind: ui.InputKind, y: f32) {
+    v.input(faces(), ui.InputEvent { kind: kind.clone(), x: v.area.x + v.area.w + 4.0, y, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+}
+
+test "the scrollbar goes from edge to edge, and the mouse can hold it" {
+    let v = of("short")
+    v.set_area(faces(), ui.Rect.new(0.0, 0.0, 600.0, 400.0))
+    assert v.bar(faces()) is .None
+    let all = ""
+    for i in 0..1000 { all.push("line $i\n") }
+    v = of(all)
+    v.set_area(faces(), ui.Rect.new(0.0, 0.0, 600.0, 400.0))
+    let .Some(top) = v.bar(faces()) else { assert false; return }
+    assert top.thumb.y == top.track.y
+    v.show(faces(), v.text.len())
+    let .Some(end) = v.bar(faces()) else { assert false; return }
+    assert std.f32.abs(end.thumb.y + end.thumb.h - end.track.y - end.track.h) < 0.5
+    let cursor = v.cursor
+    mouse(mut v, .Down { clicks: 1, button: .Left }, end.thumb.y + 4.0)
+    assert v.is_dragging()
+    mouse(mut v, .Move, end.track.y + end.track.h / 2.0)
+    let line = v.text.line_of(v.top)
+    assert line > 430 && line < 570
+    mouse(mut v, .Move, -50.0)
+    assert v.top == 0 && v.cursor == cursor
+    mouse(mut v, .Up { button: .Left }, 0.0)
+    assert !v.is_dragging()
+}

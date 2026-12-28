@@ -629,6 +629,7 @@ priv fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, t
 priv fn load(mut s: tang.app.App) needs { std.sys.Fs } {
     let dir = tang.store.dir(s.home)
     s.recent = tang.store.lines("$dir/recent")
+    s.searches = tang.store.lines("$dir/searches")
     for l in tang.store.lines("$dir/selected") {
         let at = std.text.find(l, "\t") catch { _ => continue }
         s.remembered.insert(l[0..at].clone(), l[at + 1..l.len()].clone())
@@ -640,6 +641,7 @@ priv fn keep(mut s: tang.app.App) needs { std.sys.Fs, tang.mac.Mac } {
     s.is_dirty = false
     let dir = tang.store.dir(s.home)
     let _ = tang.store.save("$dir/recent", std.text.join(s.recent, "\n"))
+    let _ = tang.store.save("$dir/searches", std.text.join(s.searches, "\n"))
     let lines: Vec<str> = []
     for (k, v) in s.remembered.entries() { if !k.contains("\t") && !k.contains("\n") && !v.contains("\n") { lines.push("$k\t$v") } }
     let _ = tang.store.save("$dir/selected", std.text.join(lines, "\n"))

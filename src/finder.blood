@@ -1,11 +1,15 @@
 /// Finds files and texts below a directory with ripgrep, on a thread of its own.
 namespace tang.finder
 
+/// What is searched too.
+@derive(Copy, Eq)
+pub struct Shows { pub hidden: bool = false, pub ignored: bool = false }
+
 @derive(Eq)
 pub enum Job {
-    Files { id: u64, dir: str, all: bool, is_home: bool }
-    /// `words` are in lower case, all of them have to be in the line.
-    Text { id: u64, dir: str, words: Vec<str>, all: bool, is_home: bool }
+    Files { id: u64, dir: str, shows: Shows, is_home: bool }
+    /// All `words` have to be in the line. They are in lower case, but not with `is_exact`.
+    Text { id: u64, dir: str, words: Vec<str>, is_exact: bool, shows: Shows, is_home: bool }
 }
 
 pub enum Done {
@@ -71,11 +75,12 @@ priv fn program() -> str needs { std.sys.Fs } {
 }
 
 /// What ripgrep prints. It says 1 for no match and 2 when it could not read some of the files, both are no failure.
-priv fn run(args: Vec<str>, dir: str, all: bool, is_home: bool) -> std.Result<str, str> needs { std.sys.Process, std.sys.Fs } {
+priv fn run(args: Vec<str>, dir: str, shows: Shows, is_home: bool) -> std.Result<str, str> needs { std.sys.Process, std.sys.Fs } {
     let cmd = std.sys.command(program())
     for a in args { std.sys.arg(mut cmd, a) }
     std.sys.arg(mut cmd, "--no-messages")
-    if all { for a in ["--no-ignore", "--hidden", "--glob", "!.git"] { std.sys.arg(mut cmd, a) } }
+    if shows.ignored { std.sys.arg(mut cmd, "--no-ignore") }
+    if shows.hidden { for a in ["--hidden", "--glob", "!.git"] { std.sys.arg(mut cmd, a) } }
     if is_home { for name in NOT_AT_HOME { std.sys.arg(mut cmd, "--glob"); std.sys.arg(mut cmd, "!$name") } }
     // Else it would read its input.
     std.sys.arg(mut cmd, ".")
@@ -85,8 +90,8 @@ priv fn run(args: Vec<str>, dir: str, all: bool, is_home: bool) -> std.Result<st
     .Ok(out.stdout)
 }
 
-pub fn files(dir: str, all: bool, is_home: bool) -> std.Result<Vec<str>, str> needs { std.sys.Process, std.sys.Fs } {
-    match run(["--files"], dir, all, is_home) {
+pub fn files(dir: str, shows: Shows, is_home: bool) -> std.Result<Vec<str>, str> needs { std.sys.Process, std.sys.Fs } {
+    match run(["--files"], dir, shows, is_home) {
         .Err(e) => .Err(e)
         .Ok(out) => {
             let paths: Vec<str> = []
@@ -101,15 +106,15 @@ pub fn files(dir: str, all: bool, is_home: bool) -> std.Result<Vec<str>, str> ne
     }
 }
 
-pub fn text(dir: str, words: Vec<str>, all: bool, is_home: bool) -> std.Result<Vec<tang.pick.Hit>, str> needs { std.sys.Process, std.sys.Fs } {
+pub fn text(dir: str, words: Vec<str>, is_exact: bool, shows: Shows, is_home: bool) -> std.Result<Vec<tang.pick.Hit>, str> needs { std.sys.Process, std.sys.Fs } {
     // The longest is in the fewest lines.
     let longest = ""
     for w in words { if w.len() > longest.len() { longest = w.clone() } }
     if longest.is_empty() { return .Ok([]) }
-    match run(["--line-number", "--no-heading", "--with-filename", "--null", "--ignore-case", "--fixed-strings", "--color=never", "--max-count=500", "--max-columns=2000", "--max-columns-preview", "--max-filesize=20M", "-e", longest], dir, all, is_home) {
+    match run(["--line-number", "--no-heading", "--with-filename", "--null", if is_exact { "--case-sensitive" } else { "--ignore-case" }, "--fixed-strings", "--color=never", "--max-count=500", "--max-columns=2000", "--max-columns-preview", "--max-filesize=20M", "-e", longest], dir, shows, is_home) {
         .Err(e) => .Err(e)
         .Ok(out) => {
-            let found = tang.pick.hits(out, words)
+            let found = tang.pick.hits(out, words, is_exact)
             found.truncate(HITS_MAX)
             .Ok(found)
         }
@@ -125,11 +130,11 @@ priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { s
             if move next is .Ok(x) { job = move x } else { break }
         }
         let done: Done = match job {
-            .Files { id, dir, all, is_home } => match files(dir, all, is_home) {
+            .Files { id, dir, shows, is_home } => match files(dir, shows, is_home) {
                 .Ok(paths) => .Files { id, paths, error: "" }
                 .Err(error) => .Files { id, paths: [], error }
             }
-            .Text { id, dir, words, all, is_home } => match text(dir, words, all, is_home) {
+            .Text { id, dir, words, is_exact, shows, is_home } => match text(dir, words, is_exact, shows, is_home) {
                 .Ok(hits) => .Text { id, hits, error: "" }
                 .Err(error) => .Text { id, hits: [], error }
             }

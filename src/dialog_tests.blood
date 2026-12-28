@@ -95,7 +95,7 @@ test "a moved directory moves in the history too" {
 }
 
 priv fn asked(s: tang.app.App) -> tang.finder.Job {
-    let last = tang.finder.Job.Files { id: 0, dir: "", all: false, is_home: false }
+    let last = tang.finder.Job.Files { id: 0, dir: "", shows: tang.finder.Shows {}, is_home: false }
     for w in s.wishes { if w is .Find { job } { last = job.clone() } }
     last
 }
@@ -105,7 +105,7 @@ test "space t g finds files below the directory, the last used ones first" {
     s.recent = ["/home/a/src/z.txt", "/home/b/other"]
     key(mut s, .Space)
     text(mut s, "tg")
-    assert asked(s) == .Files { id: 1, dir: "/home/a", all: false, is_home: false }
+    assert asked(s) == .Files { id: 1, dir: "/home/a", shows: tang.finder.Shows {}, is_home: false }
     // An old answer changes nothing.
     s.found(.Files { id: 0, paths: ["old"], error: "" })
     assert s.picker.rows.is_empty() && s.hunt.is_busy
@@ -124,7 +124,7 @@ test "without a match also the ignored files are searched, once" {
     text(mut s, "tg")
     s.found(.Files { id: 1, paths: ["b.txt"], error: "" })
     text(mut s, "q")
-    assert asked(s) == .Files { id: 2, dir: "/home/a", all: true, is_home: false }
+    assert asked(s) == .Files { id: 2, dir: "/home/a", shows: tang.finder.Shows { hidden: true, ignored: true }, is_home: false }
     s.found(.Files { id: 2, paths: ["b.txt", ".q"], error: "" })
     assert s.picked_path() == "/home/a/.q" && s.hunt.shows_spare
     // They go as soon as another file matches.
@@ -144,7 +144,7 @@ test "space w f asks for lines with all words and opens the editor at the line" 
     text(mut s, "p")
     key(mut s, .Space)
     text(mut s, "Fo")
-    assert asked(s) == .Text { id: s.hunt.id, dir: "/home/a", words: ["ap", "fo"], all: false, is_home: false }
+    assert asked(s) == .Text { id: s.hunt.id, dir: "/home/a", words: ["ap", "fo"], is_exact: false, shows: tang.finder.Shows {}, is_home: false }
     s.found(.Text { id: s.hunt.id, hits: [tang.pick.Hit { path: "x/b.txt", line: 7, text: "ap fo" }, tang.pick.Hit { path: "x/b.txt", line: 9, text: "fo ap" }], error: "" })
     assert s.pick_count() == "2 in 1" && s.side_line == 7
     key(mut s, .Down)
@@ -179,11 +179,62 @@ test "ripgrep finds files and lines, hidden ones only when asked" {
         std.test.with_temp_dir("tang-find-") { dir =>
             std.sys.Fs.write("$dir/a.txt", std.bytes.of_str("one\nAn Apple, a pear\nonly apple\n"))?
             std.sys.Fs.write("$dir/.b", std.bytes.of_str("apple pear"))?
-            if tang.finder.files(dir, false, false) is .Ok(all) { assert all == ["a.txt"] } else { assert false }
-            if tang.finder.files(dir, true, false) is .Ok(all) { assert all == [".b", "a.txt"] } else { assert false }
-            if tang.finder.text(dir, ["pear", "apple"], false, false) is .Ok(all) { assert all == [tang.pick.Hit { path: "a.txt", line: 2, text: "An Apple, a pear" }] } else { assert false }
+            if tang.finder.files(dir, tang.finder.Shows {}, false) is .Ok(all) { assert all == ["a.txt"] } else { assert false }
+            if tang.finder.files(dir, tang.finder.Shows { hidden: true, ignored: true }, false) is .Ok(all) { assert all == [".b", "a.txt"] } else { assert false }
+            if tang.finder.text(dir, ["pear", "apple"], false, tang.finder.Shows {}, false) is .Ok(all) { assert all == [tang.pick.Hit { path: "a.txt", line: 2, text: "An Apple, a pear" }] } else { assert false }
             // A word which looks like an option is only a word.
-            if tang.finder.text(dir, ["--files"], false, false) is .Ok(all) { assert all.is_empty() } else { assert false }
+            if tang.finder.text(dir, ["--files"], false, tang.finder.Shows {}, false) is .Ok(all) { assert all.is_empty() } else { assert false }
         }?
     }
+}
+
+priv fn command(mut s: tang.app.App, ch: u32, mods: ui.Mods = ui.Mods { cmd: true }) { s.input(ui.InputEvent { kind: .Key { key: .Char { ch }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods, time_ns: 0 }) }
+
+test "cmd e leaves only one extension, escape takes the filter away" {
+    let s = app()
+    key(mut s, .Space)
+    text(mut s, "tg")
+    s.found(.Files { id: 1, paths: ["a.kt", "b.md", "kt.txt"], error: "" })
+    command(mut s, 'e')
+    assert s.pick_label() == "Filter by extension"
+    text(mut s, ".kt")
+    assert s.picker.shown.len() == 1 && s.pick_note() == "Only .kt"
+    key(mut s, .Enter)
+    text(mut s, "b")
+    // The filter also counts for the hidden ones, which are asked for now.
+    assert s.picker.shown.is_empty() && s.dialog is .Pick { .. }
+    key(mut s, .Backspace)
+    command(mut s, 'e')
+    key(mut s, .Escape)
+    assert s.picker.shown.len() == 3 && s.pick_note().is_empty() && s.dialog is .Pick { .. }
+}
+
+priv fn hit(path: str, line: u64) -> tang.pick.Hit { tang.pick.Hit { path: path.clone(), line, text: "newest" } }
+
+test "the search in texts: filter by file, jump to a file, exact text and the last searches" {
+    let s = app()
+    s.searches = ["newest", "older"]
+    key(mut s, .Space)
+    text(mut s, "wf")
+    command(mut s, 'c', ui.Mods { ctrl: true })
+    command(mut s, 'c', ui.Mods { ctrl: true })
+    assert s.line.text == "older"
+    command(mut s, 't', ui.Mods { ctrl: true })
+    assert s.line.text == "newest"
+    s.found(.Text { id: s.hunt.id, hits: [hit("a.kt", 1), hit("a.kt", 2), hit("b.md", 5)], error: "" })
+    command(mut s, 't')
+    assert s.pick_label() == "Select file" && s.picker.rows[0].detail == "2 matches"
+    text(mut s, "md")
+    key(mut s, .Enter)
+    assert s.line.text == "newest" && s.picked_path() == "/home/a/b.md" && s.side_line == 5
+    command(mut s, 'f')
+    text(mut s, "KT")
+    key(mut s, .Enter)
+    assert s.pick_count() == "2 in 1" && s.picked_path() == "/home/a/a.kt"
+    command(mut s, 'm')
+    if asked(s) is .Text { words, is_exact, .. } { assert is_exact && words == ["newest"] } else { assert false }
+    s.found(.Text { id: s.hunt.id, hits: [hit("a.kt", 1)], error: "" })
+    s.searches = ["other"]
+    key(mut s, .Enter)
+    assert s.searches == ["newest", "other"]
 }

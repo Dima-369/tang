@@ -10,6 +10,8 @@ const MANY_LINES: u64 = 6
 const MAX_STEPS: u64 = 1_000
 const MAX_PLACES: u64 = 100
 /// Three letters.
+/// The width of a digit in the numbers of the lines.
+const DIGIT: f32 = 9.0
 const HINT_GAP: f32 = 24.0
 const HINTS: str = "cdeghjkmnopqrtuvx"
 /// So much is searched per frame.
@@ -108,6 +110,8 @@ pub struct Vim {
     grown: Vec<(u64, u64)> = []
     pastes_over: bool = false
     is_dragging: bool = false
+    /// Where in the thumb of the scrollbar the mouse holds it.
+    grab: Option<f32> = .None
     /// The row at the top, how much of it is hidden and how far the rest of the way to there is.
     pub top: u64 = 0
     pub hidden: f32 = 0.0
@@ -147,7 +151,7 @@ pub fn Vim.is_visual(v: Vim) -> bool { v.mode == .Visual || v.mode == .VisualLin
 pub fn Vim.is_busy(v: Vim) -> bool { v.mode != .Normal || !(v.leader is .Off) || !(v.jump is .Off) || v.search.is_open }
 pub fn Vim.face(v: Vim, f: Faces) -> view tang.editor.face.Face { if v.is_mono { f.mono } else { f.text } }
 
-pub fn Vim.is_dragging(v: Vim) -> bool { v.is_dragging }
+pub fn Vim.is_dragging(v: Vim) -> bool { v.is_dragging || !(v.grab is .None) }
 
 pub fn Vim.leader_text(v: Vim) -> str {
     match v.leader { .Off => "", .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
@@ -410,7 +414,70 @@ pub fn Vim.gutter(v: Vim, faces: Faces) -> f32 {
         digits += 1
         n /= 10
     }
-    digits.to_f32() * faces.mono.width(tang.editor.face.Glyph { code: '0', len: 1 }, 0.0) + PAD
+    // All digits of the font are as wide as each other.
+    digits.to_f32() * DIGIT + PAD
+}
+
+// The scrollbar. How many rows a text has is only known where it was wrapped, so it counts lines and their parts.
+
+/// The line of this place with how far it is in the line.
+priv fn Vim.line_part(v: Vim, at: u64) -> f64 {
+    let from = v.text.line_begin(at)
+    v.text.line_of(at).to_f64() + (at - from).to_f64() / (v.text.line_end(at) - from + 1).to_f64()
+}
+
+/// The lines above the screen, on it and all.
+priv fn Vim.spans(v: Vim, faces: Faces) -> (f64, f64, f64) {
+    let (rows, first) = v.seen(faces)
+    let all = v.text.lines().to_f64()
+    let top = v.line_part(rows[0].from)
+    let next = if rows.len() > 1 { v.line_part(rows[1].from) } else { all }
+    let above = top + (next - top) * std.f32.max(-first / ROW, 0.0).to_f64()
+    let k = (std.f32.max(v.area.h - first, 0.0) / ROW).to_u64()
+    let end = if k < rows.len() { v.line_part(rows[k].from) } else { all }
+    (above, std.f64.max(end - above, 0.0), all)
+}
+
+/// `area` is that of the text with its room. None when all of it is on the screen.
+pub fn Vim.bar(v: Vim, faces: Faces) -> Option<tang.app.Bar> {
+    if v.is_glance || v.is_one_line || v.area.h < 60.0 { return .None }
+    let (above, seen, all) = v.spans(faces)
+    let left = all - above - seen
+    if above <= 0.0 && left <= 0.001 { return .None }
+    let track = ui.Rect.new(v.area.x + v.area.w + (PAD - 6.0) / 2.0, v.area.y, 6.0, v.area.h)
+    // As many letters as fit into a row. It does not depend on what is seen, so the thumb keeps its size.
+    let rows = std.f32.max(v.text.lines().to_f32(), v.text.len().to_f32() * 8.0 / v.area.w)
+    let h = std.f32.min(std.f32.max(track.h * track.h / (rows * ROW), 32.0), track.h * 0.95)
+    let y = track.y + (track.h - h) * (above / (above + std.f64.max(left, 0.0))).to_f32()
+    .Some(tang.app.Bar { track, thumb: ui.Rect.new(track.x, y, track.w, h), most: track.h - h })
+}
+
+/// The mouse on the bar. Beside the thumb, the thumb jumps there.
+priv fn Vim.take_bar(mut v: Vim, faces: Faces, x: f32, y: f32) -> bool {
+    if x < v.area.x + v.area.w { return false }
+    let .Some(b) = v.bar(faces) else { return false }
+    v.grab = .Some(if y >= b.thumb.y && y < b.thumb.y + b.thumb.h { y - b.thumb.y } else { b.thumb.h / 2.0 })
+    v.drag_bar(faces, y)
+    true
+}
+
+priv fn Vim.drag_bar(mut v: Vim, faces: Faces, y: f32) {
+    let .Some(grab) = v.grab else { return }
+    let .Some(b) = v.bar(faces) else { return }
+    let part = std.f32.max(std.f32.min((y - grab - b.track.y) / std.f32.max(b.most, 1.0), 1.0), 0.0)
+    v.slide = 0.0
+    v.is_free = true
+    v.hidden = 0.0
+    if part >= 1.0 { v.top = v.text.len() } else {
+        let (_, seen, all) = v.spans(faces)
+        let to = std.f64.max(all - seen, 0.0) * part.to_f64()
+        let line = std.f64.floor(to)
+        let from = v.text.start_of(line.to_u64())
+        v.top = from + ((v.text.line_end(from) - from).to_f64() * (to - line)).to_u64()
+    }
+    v.top = tang.editor.rows.near(v.text, v.face(faces), v.w(), v.top, 0, 0).rows[0].from
+    // The last row stays at the bottom.
+    v.scroll(faces, 0.0)
 }
 
 /// True when it has to be drawn again.
@@ -450,6 +517,7 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
         .Down { clicks, .. } => {
             v.leader = .Off
             v.jump = .Off
+            if v.take_bar(faces, ev.x, ev.y) { return }
             let at = v.place_of(faces, ev.x, ev.y)
             if v.is_visual() { v.to_normal() }
             v.go(at)
@@ -464,6 +532,7 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
             return
         }
         .Move => {
+            if !(v.grab is .None) { v.drag_bar(faces, ev.y); return }
             if !v.is_dragging { return }
             if ev.y < v.area.y { v.scroll(faces, -ROW) } else if ev.y > v.area.y + v.area.h { v.scroll(faces, ROW) }
             let at = v.place_of(faces, ev.x, ev.y)
@@ -471,7 +540,7 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
             v.go(at)
             return
         }
-        .Up { .. } | .Cancel | .Blur => { v.is_dragging = false; return }
+        .Up { .. } | .Cancel | .Blur => { v.is_dragging = false; v.grab = .None; return }
         .Wheel { dy, .. } => { v.scroll(faces, dy); return }
         _ => return
     }

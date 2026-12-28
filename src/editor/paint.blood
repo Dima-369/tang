@@ -125,7 +125,7 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
                 }
             }
             if vim.has_numbers && r.begins_line {
-                let font = ui.Font { size_pt: 14.0, face: faces.mono.slot, explicit_face: true, align: .Right }
+                let font = ui.Font { size_pt: 14.0, align: .Right }
                 tang.paint.write(mut v, DARK, "${line + 1}", ui.Rect.new(0.0, y + 1.0, left - tang.editor.vim.PAD, row_h), if line == own && !vim.is_glance { AMBER } else { NUMBER }, font)
             }
             if r.ends_line { line += 1 }
@@ -136,6 +136,13 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
     // Texts are above all paints of their group, so what covers them is another one.
     tang.paint.cut(mut v, "$key over", box) { mut v =>
         let left = tang.editor.vim.PAD + vim.gutter(faces)
+        if vim.bar(faces) is .Some(b) {
+            // The area is in the window, this here in the box.
+            let x = box.w - tang.editor.vim.PAD + (b.track.x - vim.area.x - vim.area.w)
+            let y = tang.editor.vim.PAD + vim.search.height() - vim.area.y
+            tang.paint.fill(mut v, DARK, ui.Rect.new(x, b.track.y + y, b.track.w, b.track.h), 0x3A3A3A, 3.0)
+            tang.paint.fill(mut v, DARK, ui.Rect.new(x, b.thumb.y + y, b.thumb.w, b.thumb.h), 0x7A7A7A, 3.0)
+        }
         if vim.jump is .Hint { typed } {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, box.w, box.h), fill: ui.Color.from_rgb(0x000000, 0.3) })
             let tags: Vec<tang.paint.Tag> = []
