@@ -12,6 +12,11 @@ pub extern service Native {
     fn stop() = "fx_spotify_stop"
 }
 
+/// Safe on every thread.
+pub shareable extern service Covers {
+    fn load(url: [u8], path: [u8]) -> i32 = "fx_spotify_cover"
+}
+
 /// Also in `spicetify/tang-bridge.js`.
 const PORT: u32 = 5077
 const MS: u64 = 1_000_000
@@ -41,6 +46,8 @@ pub linear struct Runner {
     read_at: u64
     /// When to read again, 0 is not planned.
     next: u64
+    /// Another time after a command, should Spotify not tell of its change. 0 is not planned.
+    check: u64
     /// The covers which were asked for.
     asked: Vec<str>
     link: u32
@@ -49,7 +56,7 @@ pub linear struct Runner {
 
 /// For tests: `TANG_OSASCRIPT` is another program, `TANG_SPOTIFY_PORT` another port. Without a window nobody listens
 /// else, so that a test does not take the extension away from the app of the user.
-pub fn Runner.start(mut s: tang.app.App, sh: ui.Window, is_test: bool) -> Runner needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Env, ui.WindowHost, Native } {
+pub fn Runner.start(mut s: tang.app.App, sh: ui.Window, is_test: bool) -> Runner needs { Covers, std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Env, ui.WindowHost, Native } {
     let done = std.sync.Channel.unbounded<Done>()
     let tool = std.sys.Env.var("TANG_OSASCRIPT") ?? "/usr/bin/osascript"
     let jobs = tang.worker.Lane.new<Job>()
@@ -63,11 +70,13 @@ pub fn Runner.start(mut s: tang.app.App, sh: ui.Window, is_test: bool) -> Runner
     let dir = "${tang.store.dir(s.home)}/spotify"
     let data: Vec<u8> = std.sys.Fs.read("$dir/history.json") catch { _ => [] }
     s.spotify.history = tang.spotify.history_of(std.text.from_utf8_lossy(data))
-    Runner { jobs: move jobs, pictures: move pictures, done: move done, dir, wake: if fd >= 0 { sh.watch_fd(fd) } else { Option<ui.FdWake>.None }, open: 0, is_reading: false, read_at: 0, next: 1, asked: [], link: 0, room: Vec.filled(65_536, 0u8) }
+    Runner { jobs: move jobs, pictures: move pictures, done: move done, dir, wake: if fd >= 0 { sh.watch_fd(fd) } else { Option<ui.FdWake>.None }, open: 0, is_reading: false, read_at: 0, next: 1, check: 0, asked: [], link: 0, room: Vec.filled(65_536, 0u8) }
 }
 
-pub fn Runner.stop(move r: Runner) needs { ui.WindowHost, Native } {
+/// `covers` is where they are. Every track which is played has one, so the old ones go.
+pub fn Runner.stop(move r: Runner, covers: str) needs { ui.WindowHost, Native, std.sys.Process } {
     Native.stop()
+    let _ = run("/usr/bin/find", [covers.clone(), "-type", "f", "-name", "i_scdn_co_*", "-mtime", "+30", "-delete"])
     let Runner { jobs, pictures, done, wake, .. } = move r
     if wake is .Some(x) { let last = x; last.close() }
     jobs.close()
@@ -101,19 +110,23 @@ pub fn Runner.serve(mut r: Runner, mut s: tang.app.App) -> bool needs { std.sys.
                 }
             }
             .Told { error } => {
-                r.next = now + AFTER
+                // Not `next`, the news of the change come earlier.
+                r.check = now + AFTER
                 if !error.is_empty() { s.say("Spotify command failed: $error", true) }
             }
             .Cover { path } => if !path.is_empty() { s.spotify.covers.push(path.clone()) }
         }
     }
     let again = if s.sees_spotify() && r.link == 0 { OPEN_AGAIN } else { AGAIN }
+    if r.check != 0 && now >= r.check { r.check = 0; if r.next == 0 { r.next = now } }
     if r.next == 0 && now - r.read_at > again { r.next = now }
     if r.next != 0 && now >= r.next && !r.is_reading {
         r.next = 0
         r.is_reading = true
         r.ask(.Read)
     }
+    // Also while the dialog is closed, so that it opens with its cover.
+    if s.spotify.track() is .Some(t) { r.want_cover(mut s, t.art) }
     for url in s.spotify_covers() { r.want_cover(mut s, url) }
     any
 }
@@ -191,7 +204,8 @@ priv fn Runner.want_cover(mut r: Runner, mut s: tang.app.App, url: str) needs { 
 /// The longest pause in ms until `serve` has to be called.
 pub fn Runner.rest(r: Runner, s: tang.app.App) -> u64 {
     let ms = if r.open > 0 { 16 } else { s.spotify.rest(s.now) ?? 2_000 }
-    if r.next > 0 && !r.is_reading { std.num.min(ms, r.next.saturating_sub(s.now) / MS + 1) } else { ms }
+    for at in [r.next, r.check] { if at > 0 && !r.is_reading { ms = std.num.min(ms, at.saturating_sub(s.now) / MS + 1) } }
+    ms
 }
 
 priv fn run(tool: str, args: Vec<str>) -> std.Result<str, str> needs { std.sys.Process } {
@@ -202,7 +216,7 @@ priv fn run(tool: str, args: Vec<str>) -> std.Result<str, str> needs { std.sys.P
     if out.status is .Code { code } && code == 0 { .Ok(out.stdout) } else { .Err(out.stderr.trim().clone()) }
 }
 
-priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tool: str) needs { std.sys.Process, std.sys.Fs } {
+priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tool: str) needs { std.sys.Process, Covers } {
     let waiting: Option<Job> = .None
     loop {
         let job: Job = if std.mem.replace(mut waiting, .None) is .Some(j) { j } else { jobs.recv() catch { _ => return } }
@@ -223,9 +237,7 @@ priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tool: str
                 .Err(error) => .Told { error }
             }
             .Cover { url, path } => {
-                let part = "$path.part"
-                let got = run("/usr/bin/curl", ["-sf", "--proto", "=https", "--max-time", "8", "--max-filesize", "5000000", "--create-dirs", "-o", part.clone(), url])
-                let ok = got is .Ok(_) && (try std.sys.Fs.rename(part, path)) is .Ok(_)
+                let ok = Covers.load(url[0..url.len()], path[0..path.len()]) != 0
                 .Cover { path: if ok { path.clone() } else { "" } }
             }
         }

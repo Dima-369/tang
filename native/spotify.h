@@ -15,3 +15,6 @@ void fx_spotify_send(const uint8_t *text, uint64_t len);
 // The length of the next message, 0 without one. It is only taken away when it fits.
 uint64_t fx_spotify_take(uint8_t *out, uint64_t cap);
 void fx_spotify_stop(void);
+
+// Loads a cover into a file and waits for it, 1 when it is there. The connection stays open for the next one. Safe on every thread.
+int32_t fx_spotify_cover(const uint8_t *url, uint64_t url_len, const uint8_t *path, uint64_t path_len);

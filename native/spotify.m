@@ -173,3 +173,39 @@ void fx_spotify_stop(void) {
         wire = nil;
     });
 }
+
+/// Follows no address to another place.
+@interface FxCovers : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation FxCovers
+- (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t willPerformHTTPRedirection:(NSHTTPURLResponse *)r newRequest:(NSURLRequest *)n completionHandler:(void (^)(NSURLRequest *))go {
+    (void)s, (void)t, (void)r, (void)n;
+    go(nil);
+}
+@end
+
+int32_t fx_spotify_cover(const uint8_t *url, uint64_t url_len, const uint8_t *path, uint64_t path_len) {
+    static NSURLSession *session;
+    static dispatch_once_t once;
+    // A program for each cover would shake hands with the server each time, that takes longer than the picture.
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *c = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        c.timeoutIntervalForResource = 8;
+        session = [NSURLSession sessionWithConfiguration:c delegate:[FxCovers new] delegateQueue:nil];
+    });
+    @autoreleasepool {
+        NSURL *from = [NSURL URLWithString:[[NSString alloc] initWithBytes:url length:url_len encoding:NSUTF8StringEncoding] ?: @""];
+        NSString *to = [[NSString alloc] initWithBytes:path length:path_len encoding:NSUTF8StringEncoding];
+        if (![from.scheme isEqualToString:@"https"] || !to) return 0;
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block NSData *got = nil;
+        [[session dataTaskWithURL:from completionHandler:^(NSData *data, NSURLResponse *answer, NSError *error) {
+            if (!error && ((NSHTTPURLResponse *)answer).statusCode == 200 && data.length > 0 && data.length < 5000000) got = data;
+            dispatch_semaphore_signal(done);
+        }] resume];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        if (!got) return 0;
+        [NSFileManager.defaultManager createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        return [got writeToFile:to options:NSDataWritingAtomic error:nil] ? 1 : 0;
+    }
+}
