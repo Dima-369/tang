@@ -145,7 +145,7 @@ fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: 
     frame(mut v, look, area, if has_keys { BLUE } else { 0x333333 }, if has_keys { 2.0 } else { 1.0 })
     let .Some(e) = f.entry() else { return }
     let entry = f.all[e]
-    if f.has_pages() { draw_bar(mut v, look, tang.explorer.text_bar(p, area)); return }
+    if f.has_sheet() { draw_bar(mut v, look, tang.explorer.text_bar(p, area)); return }
     if entry.kind.has_picture() {
         if d.photos.get(key_of(f, e)) is .Some(p) {
             if p.is_broken() { write(mut v, look, "No picture", ui.Rect.new(area.x, area.y + area.h / 2.0 - 10.0, area.w, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Center }) }
@@ -237,6 +237,26 @@ fn draw_pdf(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang
     }
 }
 
+/// The facts, the frames which are there already and the tags.
+fn draw_video(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.explorer.Files, video: tang.explorer.Video, id: str, area: ui.Rect) {
+    let view = tang.explorer.picture_box(area)
+    let up = f.line * tang.explorer.LINE + 1.0
+    cut(mut v, "video$id", view) { mut v =>
+        for r in video.rows {
+            let y = r.y - up
+            if y > view.h || y + r.lines.len().to_f32() * tang.explorer.VIDEO_ROW < 0.0 { continue }
+            write(mut v, look, r.name, ui.Rect.new(tang.explorer.VIDEO_LEFT, y, r.x - tang.explorer.VIDEO_LEFT - 6.0, 19.0), DIM, NAME)
+            for k in 0..r.lines.len() { write(mut v, look, r.lines[k], ui.Rect.new(r.x, y + k.to_f32() * tang.explorer.VIDEO_ROW, view.w - r.x - 14.0, 19.0), INK, NAME) }
+        }
+        for at in video.frames { if at.y - up < view.h && at.y + at.h > up { fill(mut v, look, ui.Rect.new(at.x, at.y - up, at.w, at.h), UNFOCUSED) } }
+    }
+    for k in 0..video.frames.len() {
+        let at = video.frames[k]
+        let .Some(p) = d.stills.get(tang.videos.still_key(video.key, k)) else { continue }
+        if !p.is_broken() { picture(mut v, "still$id-$k", view, ui.Rect.new(view.x + at.x, view.y + at.y - up, at.w, at.h), p.image) }
+    }
+}
+
 /// The picture of a page, until it is there the one from before the file has changed.
 fn page_of(d: Desk, pdf: tang.explorer.Pdf, i: u64) -> Option<tang.shelf.Picture> {
     let now = d.pages.get(tang.pdfs.page_key(pdf.key, i))
@@ -252,6 +272,7 @@ fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: t
         if p.pdf.is_office && p.pdf.pages.is_empty() { draw_picture(mut v, look, d, f, i, ui.Rect.new(preview.x, preview.y + 60.0, preview.w, std.f32.max(preview.h - 60.0, 1.0))) }
         return
     }
+    if p.video.is_on() { draw_video(mut v, look, d, f, p.video, i, preview); return }
     if f.kind() == .Directory {
         let text = tang.explorer.text_box(preview)
         cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, "", ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }

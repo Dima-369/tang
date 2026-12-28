@@ -11,6 +11,8 @@ pub shareable extern service Pictures {
     fn video_length(path: [u8]) -> u64 = "fx_video_length"
     fn video_frame(path: [u8], ms: u64, edge: u32, is_playing: i32, mut w: u32, mut h: u32) -> u64 = "fx_video_frame"
     fn video_done() = "fx_video_done"
+    fn video_facts(path: [u8], mut out: [u8]) -> u64 = "fx_video_facts"
+    fn video_still(path: [u8], ms: u64, slack: u64, edge: u32, mut w: u32, mut h: u32) -> u64 = "fx_video_still"
     fn take(picture: u64, mut out: [u8]) -> i32 = "fx_picture_take"
 }
 
@@ -61,6 +63,20 @@ pub fn frame_of(path: str, ms: u64, edge: u32, is_playing: i32) -> Option<image.
     let w: u32 = 0
     let h: u32 = 0
     let handle = Pictures.video_frame(path[0..path.len()], ms, edge, is_playing, mut w, mut h)
+    taken(handle, w, h)
+}
+
+/// For `tang.explorer.video_facts_of`, empty when it is no video.
+pub fn video_facts(path: str) -> str needs { Pictures } {
+    let room: Vec<u8> = Vec.filled(65_536, 0u8)
+    let n = { let out: [u8] = room.slice_mut(0, 65_536); Pictures.video_facts(path[0..path.len()], mut out) }
+    std.text.from_utf8_lossy(room[0..n])
+}
+
+/// The frame of a video at most `slack` ms beside this time. Any thread may ask.
+pub fn still_of(path: str, ms: u64, slack: u64, edge: u32) -> Option<image.Image> needs { Pictures } {
+    let (w, h) = (0u32, 0u32)
+    let handle = Pictures.video_still(path[0..path.len()], ms, slack, edge, mut w, mut h)
     taken(handle, w, h)
 }
 

@@ -89,7 +89,7 @@ test "space switches apps and goes to places" {
     assert s.leader_text() == "SPC t-"
     text(mut s, "z")
     assert s.apps.files.all[s.shown(0)].files.dir == "/home/Downloads" && s.leader_text() == ""
-    key(mut s, .F { n: 3 })
+    key(mut s, .Char { ch: 'f' }, ui.Mods { cmd: true })
     assert s.program() == .Terminal && s.types_in_terminal
     // Keys go to the shell, also Space.
     text(mut s, "w")
@@ -332,4 +332,14 @@ test "a question mark after space lists the next keys, and the leader key goes o
     assert s.top.dialog is .Nothing && s.leader_text() == "SPC t-"
     text(mut s, "z")
     assert s.apps.files.all[s.shown(0)].files.dir == "/home/Downloads" && s.leader_text() == ""
+}
+
+test "F3 goes into the project of the files, from elsewhere into the downloads" {
+    let s = start()
+    let dir = s.apps.files.all[s.shown(0)].files.dir.clone()
+    key(mut s, .F { n: 3 })
+    assert s.program() == .Agents && s.apps.agents.goes_to == dir
+    s.switch_to(.Chess)
+    key(mut s, .F { n: 3 })
+    assert s.program() == .Agents && s.apps.agents.goes_to == "/home/Downloads"
 }

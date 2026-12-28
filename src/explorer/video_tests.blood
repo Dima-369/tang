@@ -1,0 +1,47 @@
+namespace tang.explorer.video_tests
+
+priv fn face() -> tang.editor.face.Face { tang.editor.face.Face.fixed(0, 8.0) }
+
+test "the facts of a video are read, broken ones are none" {
+    let f = tang.explorer.video_facts_of("6996\u{1e}1920\u{1e}1080\u{1e}encoder\u{1e}Lavf\u{1e}title\u{1e}The ferry")
+    assert (f.ms, f.w, f.h) == (6_996u64, 1_920u32, 1_080u32) && f.tags.len() == 2 && f.tags[1] == ("title", "The ferry")
+    assert tang.explorer.video_facts_of("").ms == 0
+    assert tang.explorer.video_length(6_996) == "0:07" && tang.explorer.video_length(765_000) == "12:45" && tang.explorer.video_length(3_750_000) == "1:02:30"
+    assert f.stills().len() == 8 && f.stills()[3] == 3_498 && tang.explorer.VideoFacts {}.stills() == [0]
+}
+
+test "eight frames are two in a row, the tags are below them" {
+    let v = tang.explorer.Video.new("/a/b.mp4", "k")
+    assert !v.lay(432.0, face())
+    v.learn(tang.explorer.video_facts_of("10000\u{1e}1080\u{1e}1920\u{1e}comment\u{1e}one two three four five six seven eight nine ten eleven twelve\u{1e}title\u{1e}x"))
+    assert v.lay(432.0, face()) && !v.lay(432.0, face())
+    assert v.frames.len() == 8 && v.frames[0].w == 200.0 && v.frames[1].x == 212.0 && v.frames[1].y == v.frames[0].y
+    // Upright, so all of them are much higher than a window.
+    assert (v.frames[0].h - 355.55).abs() < 0.1 && v.tall > 1_400.0
+    assert [r.name.clone() for r in v.rows] == ["Duration", "Dimensions", "Title", "comment", "title"]
+    // A long value goes on in the next line.
+    assert v.rows[3].y > v.frames[7].y + v.frames[7].h && v.rows[3].lines.len() > 1 && v.rows[4].y > v.rows[3].y + 38.0
+    let tall = v.tall
+    assert v.lay(832.0, face()) && v.tall > tall
+}
+
+test "a video scrolls with the keys and does not zoom" {
+    let s = tang.explorer.State.new("/h")
+    let k: u64 = 0
+    let f = tang.explorer.Files.new("/h", "")
+    f.show("/h", [tang.files.Entry { name: "a.mp4", kind: .Document }])
+    s.all.push(tang.explorer.Explorer { id: "a", files: move f })
+    s.all[k].video = tang.explorer.Video.new("/h/a.mp4", "k")
+    s.enter(k)
+    assert s.all[k].files.in_preview
+    s.hold(k, "t", 0.1)
+    assert s.all[k].files.line > 0.0 && s.all[k].files.zoom == 1.0
+    s.with_ctrl = true
+    s.hold(k, "m", 0.1)
+    assert s.all[k].files.zoom == 1.0
+    // Enter again plays it.
+    s.enter(k)
+    let plays = false
+    for a in s.asks { if a is .Flow { plan } { plays = plan.steps[0].contains("/h/a.mp4") } }
+    assert plays
+}

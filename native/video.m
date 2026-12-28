@@ -157,6 +157,81 @@ uint64_t fx_video_frame(const uint8_t *path, uint64_t len, uint64_t ms, uint32_t
     }
 }
 
+// 90 or 270 degrees, so that the width is the height.
+static BOOL lies_down(NSDictionary *stream) {
+    int turn = [stream[@"tags"][@"rotate"] intValue];
+    for (NSDictionary *side in stream[@"side_data_list"])
+        if (side[@"rotation"]) turn = [side[@"rotation"] intValue];
+    return abs(turn) % 180 == 90;
+}
+
+uint64_t fx_video_facts(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap) {
+    @autoreleasepool {
+        NSString *file = text_of(path, len);
+        NSData *data = output_of(@[ @"ffprobe", @"-v", @"error", @"-select_streams", @"v:0", @"-show_entries",
+                                    @"format=duration:format_tags:stream=width,height:stream_tags=rotate:stream_side_data=rotation",
+                                    @"-of", @"json=c=1", file ]);
+        NSDictionary *all = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSMutableArray<NSString *> *parts = [NSMutableArray new];
+        NSArray *streams = [all isKindOfClass:NSDictionary.class] ? all[@"streams"] : nil;
+        if (streams.count > 0) {
+            NSDictionary *one = streams[0], *format = all[@"format"], *tags = format[@"tags"];
+            int w = [one[@"width"] intValue], h = [one[@"height"] intValue];
+            if (lies_down(one)) { int old = w; w = h; h = old; }
+            [parts addObject:[NSString stringWithFormat:@"%llu", (uint64_t)(MAX([format[@"duration"] doubleValue], 0) * 1000)]];
+            [parts addObject:[NSString stringWithFormat:@"%d", w]];
+            [parts addObject:[NSString stringWithFormat:@"%d", h]];
+            for (NSString *name in [tags.allKeys sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]) {
+                [parts addObject:name];
+                [parts addObject:[tags[name] description]];
+            }
+        } else {
+            // Without ffmpeg at least what macOS knows.
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:nil];
+            if (!macos_reads(asset)) return 0;
+            AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo][0];
+            CGSize size = CGSizeApplyAffineTransform(track.naturalSize, track.preferredTransform);
+            double seconds = CMTimeGetSeconds(asset.duration);
+            [parts addObject:[NSString stringWithFormat:@"%llu", seconds > 0 ? (uint64_t)(seconds * 1000) : 0]];
+            [parts addObject:[NSString stringWithFormat:@"%.0f", fabs(size.width)]];
+            [parts addObject:[NSString stringWithFormat:@"%.0f", fabs(size.height)]];
+        }
+        // A tag can be a whole book, the rest is left out.
+        while (parts.count > 3 && [[parts componentsJoinedByString:@"\x1e"] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > cap)
+            [parts removeObjectsInRange:NSMakeRange(parts.count - 2, 2)];
+        NSData *text = [[parts componentsJoinedByString:@"\x1e"] dataUsingEncoding:NSUTF8StringEncoding];
+        if (text.length > cap) return 0;
+        memcpy(out, text.bytes, text.length);
+        return text.length;
+    }
+}
+
+uint64_t fx_video_still(const uint8_t *path, uint64_t len, uint64_t ms, uint64_t slack, uint32_t edge, uint32_t *w, uint32_t *h) {
+    @autoreleasepool {
+        NSString *file = text_of(path, len);
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:nil];
+        CGImageRef image = NULL;
+        if (macos_reads(asset)) {
+            AVAssetImageGenerator *maker = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+            maker.appliesPreferredTrackTransform = YES;
+            maker.maximumSize = CGSizeMake(edge, edge);
+            maker.requestedTimeToleranceBefore = maker.requestedTimeToleranceAfter = CMTimeMake((int64_t)slack, 1000);
+            CMTime at = CMTimeMake((int64_t)ms, 1000);
+            image = [maker copyCGImageAtTime:at actualTime:NULL error:nil];
+            // The sound can be longer than the pictures.
+            if (!image) {
+                maker.requestedTimeToleranceBefore = kCMTimePositiveInfinity;
+                image = [maker copyCGImageAtTime:at actualTime:NULL error:nil];
+            }
+        }
+        if (!image) image = copy_with_ffmpeg(file, ms, edge);
+        if (!image) return 0;
+        *w = (uint32_t)CGImageGetWidth(image);
+        *h = (uint32_t)CGImageGetHeight(image);
+        return (uint64_t)(uintptr_t)image;
+    }
+}
+
 #pragma clang diagnostic pop
 
 void fx_video_done(void) {

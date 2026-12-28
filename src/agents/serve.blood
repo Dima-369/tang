@@ -34,6 +34,18 @@ pub fn Engine.open(home: str) -> Engine needs { std.sys.Threads, std.sys.Process
 priv fn file(home: str) -> str { "${tang.store.dir(home)}/agents" }
 priv fn conf(home: str) -> str { "${tang.store.dir(home)}/tmux.conf" }
 
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// The repository around `dir`. One of the home directory, like for dotfiles, does not make all in it one project.
+priv fn repository(dir: str, home: str) -> Option<str> needs { std.sys.Fs } {
+    let at = dir.clone()
+    while at.len() > 1 && at != home {
+        if there("$at/.git") { return .Some(at) }
+        at = tang.files.parent(at) ?? "/"
+    }
+    .None
+}
+
 priv fn load(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui.Window) needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac, ui.WindowHost } {
     let _ = tang.store.save(conf(e.home), tang.agents.work.TMUX_CONF)
     let base = ui.terminal.CellMetrics.default_mono()
@@ -138,6 +150,15 @@ pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui
     if !s.is_loaded { load(mut s, mut e, settings, sh); any = true }
     let wanted = std.text.join(settings.projects, "\n")
     if wanted != e.wanted { e.wanted = wanted; s.want(settings.projects); any = true }
+
+    if !s.goes_to.is_empty() {
+        let dir = std.mem.replace(mut s.goes_to, "")
+        // One which is gone meanwhile would be a project without a terminal.
+        if !there(dir) { dir = "${e.home}/Downloads" }
+        let project = project_around(dir, [p.dir.clone() for p in s.projects], repository(dir, e.home))
+        s.open_terminal(project)
+        any = true
+    }
 
     let flags: Vec<u8> = Vec.filled(256, 0u8)
     let n = {

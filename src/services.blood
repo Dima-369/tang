@@ -13,6 +13,7 @@ pub bundle System = {
 
 pub struct Services {
     pub pdfs: tang.pdfs.Reader
+    pub videos: tang.videos.Reader
     pub editor: tang.editor.host.Host
     pub finder: tang.finder.Finder
     pub tools: tang.tools.Runner
@@ -34,6 +35,7 @@ pub struct Services {
 pub fn Services.start(mut s: tang.app.App, sh: ui.Window, home: str, is_test: bool) -> Services needs { System } {
     Services {
         pdfs: tang.pdfs.Reader.start(home)
+        videos: tang.videos.Reader.start()
         editor: tang.editor.host.Host.start()
         finder: tang.finder.Finder.start()
         tools: tang.tools.Runner.start()
@@ -139,4 +141,5 @@ pub fn Services.stop(move all: Services, mut s: tang.app.App, code: u8) needs { 
     // What still runs goes on without the app, like a push.
     if !s.flows.is_empty() || all.pdfs.converts() { all.tools.leave(code) } else { all.tools.stop() }
     all.pdfs.stop()
+    all.videos.stop()
 }

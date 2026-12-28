@@ -261,7 +261,7 @@ fn State.enter(mut s: State, k: u64) {
         .Audio => s.asks.push(.Play { path })
         .Text => s.asks.push(.EditPreview { path })
         _ => {
-            if s.all[k].files.in_preview {
+            if s.all[k].files.in_preview && s.all[k].files.is_video() { s.play_video(k) } else if s.all[k].files.in_preview {
                 let line = if s.all[k].files.has_pages() { s.all[k].files.line } else { 0.0 }
                 s.all[k].files.reset_view()
                 s.all[k].files.line = line
@@ -271,8 +271,16 @@ fn State.enter(mut s: State, k: u64) {
     }
 }
 
+/// mpv has its own window and stays when tang is started again. What it says is only seen when it fails at once.
+const MPV: str = "log=$$(mktemp) && { nohup mpv --screenshot-dir=\"$$1\" --autofit-larger=90%x90% --geometry=50%:50% -- \"$$2\" > \"$$log\" 2>&1 < /dev/null & p=$$!; sleep 1; if kill -0 $$p 2> /dev/null; then exit 0; fi; wait $$p && exit 0; tail -n 5 \"$$log\" >&2; exit 1; }"
+
+fn State.play_video(mut s: State, k: u64) {
+    let (dir, path, name) = (s.all[k].files.dir.clone(), s.all[k].files.path(), s.all[k].files.name())
+    s.asks.push(.Flow { plan: tang.app.Plan { what: "Open $name in mpv", dir: dir.clone(), title: "", steps: [["/bin/sh", "-c", MPV.clone(), "mpv", dir, path]] } })
+}
+
 fn State.hold(mut s: State, k: u64, ch: str, dt: f32) {
-    if s.all[k].files.kind().has_picture() && (s.with_ctrl || !s.all[k].files.has_pages()) {
+    if s.all[k].files.kind().has_picture() && !s.all[k].files.is_video() && (s.with_ctrl || !s.all[k].files.has_pages()) {
         let zoom = s.all[k].files.zoom
         match ch {
             "m" => s.all[k].files.zoom = std.f32.min(zoom + ZOOM_PER_S * dt, MAX_ZOOM)

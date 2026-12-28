@@ -281,6 +281,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         thumbs: tang.shelf.Shelf.new(200)
         pages: tang.shelf.Shelf.new(100)
         frames: tang.shelf.Shelf.new(24)
+        stills: tang.shelf.Shelf.new(48)
         term: fresh_term(sh)
         offset: seconds(here) - seconds(std.time.utc(wall))
         art: tang.paint.Art { tile: drawn(mut sh, 0, 300, 300), small_tile: drawn(mut sh, 0, 128, 128), play: drawn(mut sh, 1, 104, 104), pause: drawn(mut sh, 2, 104, 104), bar: drawn(mut sh, 3, 600, 12) }
@@ -349,6 +350,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
             changed = true
             if rebuilt(mut d.app, moving.is_on()) { code = tang.rebuild.AGAIN; break }
         }
+        if std.mem.replace(mut d.app.has_saved, false) { live.look_again() }
         if live.serve(d.app.home, now) is .Some(error) { d.app.say(error, true) }
         let settings = live.now
         if d.app.apps.sites.sites != settings.sites { d.app.apps.sites.sites = settings.sites.clone(); changed = true }
@@ -376,6 +378,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         changed = peek_all(mut d.app) || changed
         changed = services.editor.show_glances(mut d.app, mut sh) || changed
         changed = services.pdfs.serve(mut d, mut sh) || changed
+        changed = services.videos.serve(mut d, mut sh) || changed
         makers.serve(mut busy, mut d, mut sh)
         changed = shell.serve(mut d, sh) || changed
         changed = list_news(mut d.app, mut services.folders) || changed
@@ -385,7 +388,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, tang.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
         let wait = if lively > 0 || w.wants_frame() { tang.app.FRAME } else { d.app.rest() }
-        for ms in [busy.rest(), services.pdfs.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
+        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
         rested = wait > tang.app.SOON
         if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {

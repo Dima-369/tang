@@ -590,3 +590,44 @@ test "arrow left after a paste goes to where the cursor was before it, also on t
     keys(mut w, "<l>")
     assert w.cursor == 0
 }
+
+test "the search has a window of its own in a large text, and all of a small one" {
+    let box = ui.Rect.new(10.0, 20.0, 1000.0, 800.0)
+    let at = tang.editor.vim.modal(box)
+    assert (at.w, at.h) == (950.0f32, 640.0f32) && (at.x, at.y) == (35.0f32, 100.0f32)
+    let small = ui.Rect.new(0.0, 0.0, 400.0, 800.0)
+    assert tang.editor.vim.modal(small) == small
+    let v = of("one\ntwo\nthree")
+    v.set_area(faces(), box)
+    let area = v.area
+    keys(mut v, "bt")
+    v.set_area(faces(), box)
+    // The list keeps its height, so the text stays where it is while someone types.
+    let y = v.area.y
+    assert y > at.y + v.panel() && v.area.y + v.area.h < at.y + at.h
+    keys(mut v, "hree")
+    v.set_area(faces(), box)
+    assert v.search.hits.len() == 1 && v.area.y == y
+    hit(mut v, .Escape)
+    v.set_area(faces(), box)
+    assert v.area == area && v.cursor == 0
+}
+
+test "Ctrl R lists each place with exactly this text" {
+    let v = of("a b a\nb a\na b a b")
+    keys(mut v, "ba b")
+    assert v.search.hits.len() == 3
+    v.input(faces(), ui.InputEvent { kind: .Key { key: .Char { ch: 'r' }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods { ctrl: true }, time_ns: 0 })
+    assert !v.search.by_line && [(h.from, h.to, h.line) for h in v.search.hits] == [(0u64, 3u64, 0u64), (10u64, 13u64, 2u64), (14u64, 17u64, 2u64)]
+}
+
+test "b looks for what is selected, a letter replaces it" {
+    let v = of("red fish\nblue bird\nred bird")
+    v.mode = .Visual
+    v.anchor = 0
+    v.cursor = 2
+    keys(mut v, "b")
+    assert v.search.query.text == "red" && v.search.hits.len() == 2 && v.mode == .Normal
+    keys(mut v, "blue")
+    assert v.search.query.text == "blue" && v.search.hits.len() == 1
+}

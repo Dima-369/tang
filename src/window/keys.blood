@@ -10,7 +10,7 @@ const WINDOW: [tang.keys.Key<InWindow>; 15] = [
     tang.keys.Key { on: "1", text: "Make single pane", does: .Single },
     tang.keys.Key { on: "2", text: "Open new pane", does: .Open },
     tang.keys.Key { on: "w", text: "Go to next pane", does: .Next },
-    tang.keys.Key { on: "F3", text: "Terminal, and back to the files, in a field the vim dialog", does: .Terminal },
+    tang.keys.Key { on: "F3", text: "Terminal of the project in the agents app, in a field the vim dialog", does: .Terminal },
     tang.keys.Key { on: "4", text: "Window over the left half of the screen, and back", does: .Half },
     tang.keys.Key { on: "?", text: "Open help dialog or restore focus", does: .Help },
     tang.keys.Key { on: "⌘ t", text: "Open new pane with same app", does: .Open },
@@ -29,7 +29,11 @@ fn App.in_window(mut s: App, does: InWindow) {
         .Single => s.single_pane()
         .Open => s.open_pane()
         .Next => s.next_pane()
-        .Terminal => s.switch_to(if s.program() == .Terminal { .Files } else { .Terminal })
+        .Terminal => {
+            // Only the files have a directory.
+            s.apps.agents.goes_to = if s.program() == .Files { s.apps.files.all[s.shown(s.active)].files.dir.clone() } else { "${s.home}/Downloads" }
+            s.show_app(.Agents)
+        }
         .Half => { s.is_half = !s.is_half; s.wishes.push(.Place { is_half: s.is_half }) }
         .Help => s.open_help()
         .Close => s.close_pane()

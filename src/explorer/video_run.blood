@@ -1,0 +1,128 @@
+/// Reads the videos in the previews on threads: their facts and frames from all of them.
+namespace tang.videos
+
+/// So sharp is the longer side of a frame, the shorter one is never wider than this.
+const EDGE: f32 = 720.0
+const MAX_EDGE: f32 = 1_280.0
+/// Who goes through many videos does not wait for those which are gone already, so never more questions than these.
+const MOST: u64 = 4
+const THREADS: u64 = 3
+/// How far beside its place a frame may be, in thousandths of the length. Less than half of the way to the next one.
+const SLACK: u64 = 20
+
+enum What { Facts, Still { i: u64, ms: u64, slack: u64, edge: u32 } }
+struct Job { key: str, path: str, what: What }
+enum Got { Facts { facts: tang.explorer.VideoFacts }, Still { done: tang.photo.Done } }
+pub struct Done { key: str, name: str, got: Got }
+
+pub fn still_key(key: str, i: u64) -> str { "$key\nstill $i" }
+
+pub linear struct Reader { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done>, waits: Vec<str>, known: std.Map<str, tang.explorer.VideoFacts> }
+
+pub fn Reader.start() -> Reader needs { std.sys.Threads, tang.mac.Pictures } {
+    let done = std.sync.Channel.unbounded<Done>()
+    let lane = tang.worker.Lane.new<Job>()
+    for _ in 0..THREADS { lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e => worker(e.jobs, e.done); e.close() })) }
+    Reader { lane: move lane, done: move done, waits: [], known: std.Map.new<str, tang.explorer.VideoFacts>() }
+}
+
+pub fn Reader.stop(move r: Reader) {
+    let Reader { lane, done, .. } = move r
+    std.sync.Channel.close(done)
+    lane.stop()
+    std.sync.Channel.release(move done)
+}
+
+pub fn Reader.rest(r: Reader) -> u64 { if r.waits.is_empty() { tang.app.LONG } else { tang.app.SOON } }
+
+priv fn name_of(key: str, what: What) -> str { match what { .Facts => "$key\nfacts", .Still { i, .. } => still_key(key, i) } }
+
+priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { tang.mac.Pictures } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        let name = name_of(job.key, job.what)
+        let got: Got = match job.what {
+            .Facts => .Facts { facts: tang.explorer.video_facts_of(tang.mac.video_facts(job.path)) }
+            .Still { ms, slack, edge, .. } => {
+                let done = tang.photo.Done { key: name.clone(), is_thumb: false }
+                if tang.mac.still_of(job.path, ms, slack, edge) is .Some(m) {
+                    done.w = m.w
+                    done.h = m.h
+                    done.made = .Some(m)
+                }
+                .Still { done }
+            }
+        }
+        if out.send(Done { key: job.key.clone(), name, got }) is .Err(_) { return }
+    }
+}
+
+priv fn Reader.ask(mut r: Reader, v: tang.explorer.Video, move what: What) {
+    let name = name_of(v.key, what)
+    if r.waits.len() >= MOST || r.waits.contains(name) { return }
+    r.waits.push(name)
+    r.lane.ask(Job { key: v.key.clone(), path: v.path.clone(), what: move what })
+}
+
+/// The preview shows this file, `key` changes with it.
+priv fn Reader.follow(r: Reader, mut p: tang.explorer.Explorer) {
+    let is_on = p.files.is_video()
+    if !is_on { if p.video.is_on() { p.video = tang.explorer.Video {} }; return }
+    let .Some(e) = p.files.entry() else { return }
+    let key = tang.paint.key_of(p.files, e)
+    if p.video.key != key { p.video = tang.explorer.Video.new(p.files.path(), key) }
+    if p.video.facts is .None { if (try r.known.get(key)) is .Ok(f) { p.video.learn(f) } }
+}
+
+/// The frames from the first to the last, all of them, so that they are there when someone scrolls.
+priv fn Reader.plan(mut r: Reader, mut p: tang.explorer.Explorer, area: ui.Rect, face: tang.editor.face.Face, mut stills: tang.shelf.Shelf) -> bool {
+    r.follow(mut p)
+    if !p.video.is_on() { return false }
+    let moved = p.video.lay(area.w, face)
+    // From the last start, now that it is known how long all is.
+    if moved && p.files.want_line > 0.0 { p.files.line = p.files.want_line; p.files.want_line = 0.0 }
+    let .Some(f) = p.video.facts else { r.ask(p.video, .Facts); return moved }
+    let by = if f.w > 0 && f.h > 0 { std.num.max(f.w, f.h).to_f32() / std.num.min(f.w, f.h).to_f32() } else { 1.0f32 }
+    let edge = std.f32.min(if f.h > f.w { EDGE * by } else { EDGE }, MAX_EDGE).to_u32()
+    let all = f.stills()
+    for i in 0..all.len() {
+        let ms = all[i]
+        let key = still_key(p.video.key, i)
+        if stills.get(key) is .Some(_) { stills.touch(key) } else { r.ask(p.video, .Still { i, ms, slack: f.ms * SLACK / 1_000, edge }) }
+    }
+    moved
+}
+
+/// In every round, never waits. True when there is something new to see.
+pub fn Reader.serve(mut r: Reader, mut d: tang.paint.Desk, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let changed = false
+    loop {
+        let next = r.done.try_recv()
+        let .Ok(x) = move next else { break }
+        changed = true
+        r.waits = [w.clone() for w in r.waits if w != x.name]
+        match x.got {
+            .Facts { facts } => {
+                if r.known.len() > 500 { r.known = std.Map.new<str, tang.explorer.VideoFacts>() }
+                r.known.insert(x.key.clone(), tang.explorer.VideoFacts { ms: facts.ms, w: facts.w, h: facts.h, tags: facts.tags.clone() })
+            }
+            .Still { done } => d.stills.put(mut sh, done.key, done)
+        }
+    }
+    if d.app.top.has_side() {
+        let at = d.app.side_areas(d.app.top).preview
+        changed = r.plan(mut d.app.top.side, at, d.app.apps.editor.small, mut d.stills) || changed
+    } else if d.app.sees_below() {
+        let k = d.app.below.len() - 1
+        let at = d.app.side_areas(d.app.below[k]).preview
+        changed = r.plan(mut d.app.below[k].side, at, d.app.apps.editor.small, mut d.stills) || changed
+    }
+    for step in 0..d.app.panes.len() {
+        let i = (d.app.active + step) % d.app.panes.len()
+        if !d.app.has_files(i) { continue }
+        let (_, at) = d.app.areas(i)
+        let k = d.app.shown(i)
+        changed = r.plan(mut d.app.apps.files.all[k], at, d.app.apps.editor.small, mut d.stills) || changed
+    }
+    changed
+}

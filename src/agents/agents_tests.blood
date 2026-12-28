@@ -317,3 +317,31 @@ test "long lines of a file go on in the next rows until space h t" {
     let _ = s.tick(20_100_000_000, 0.016, area(), code)
     assert s.desks[d].tabs[k].tall(1) == 1 && s.desks[d].tabs[k].top(2) == 2
 }
+
+test "a directory belongs to the innermost project or repository" {
+    let all: Vec<str> = ["/h/Downloads", "/h/dev/app", "/h/dev/app/core"]
+    let none: Option<str> = .None
+    assert tang.agents.project_around("/h/dev/app/src", all, none) == "/h/dev/app"
+    assert tang.agents.project_around("/h/dev/app/core/x", all, none) == "/h/dev/app/core"
+    assert tang.agents.project_around("/h/dev/app/core/x", all, .Some("/h/dev/app")) == "/h/dev/app/core"
+    assert tang.agents.project_around("/h/dev/apple", all, none) == "/h/dev/apple"
+    // A clone in the downloads.
+    assert tang.agents.project_around("/h/Downloads/clone/src", all, .Some("/h/Downloads/clone")) == "/h/Downloads/clone"
+    assert tang.agents.project_around("/h/new/src", all, .Some("/h/new")) == "/h/new"
+}
+
+test "F3 of another app takes the last terminal of the project or starts one" {
+    let s = start()
+    let n = s.threads.len()
+    s.open_terminal("/a")
+    assert s.thread_at(s.pick) is .Some(i) && s.threads[i].dir == "/a" && s.threads.len() == n && s.focus == .Terminal
+    s.open_terminal("/new")
+    assert s.project_at("/new") is .Some(_) && s.threads.len() == n + 1 && s.dir() == "/new" && s.focus == .Terminal
+    let id = s.pick.clone()
+    // A held key does nothing more.
+    let _ = send(mut s, .Key { key: .F { n: 3 }, repeat: true })
+    assert s.wishes.is_empty() || s.threads.len() == n + 1
+    s.open_terminal("/a")
+    s.open_terminal("/new")
+    assert s.pick == id && s.threads.len() == n + 1
+}

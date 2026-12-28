@@ -135,6 +135,8 @@ pub struct State {
     pub stamp: u64 = 0
     pub command: str = "claude"
     pub is_open: bool = false
+    /// F3 of another app: the directory whose terminal is shown as soon as the threads are loaded.
+    pub goes_to: str = ""
     pub is_loaded: bool = false
     pub is_dirty: bool = false
     pub shown_at: u64 = 0
@@ -355,6 +357,33 @@ pub fn State.add_project(mut s: State, dir: str) {
     s.closed = [c.clone() for c in s.closed if c != path]
     s.is_dirty = true
     s.wishes.push(.Watch)
+}
+
+priv fn is_below(dir: str, top: str) -> bool { dir == top || dir.starts_with("$top/") }
+
+/// The innermost project around `dir`. A git repository inside of it is one of its own, like a clone in ~/Downloads.
+/// Without any it is the directory itself.
+pub fn project_around(dir: str, projects: Vec<str>, repository: Option<str>) -> str {
+    let best: Option<str> = .None
+    for p in projects {
+        if !is_below(dir, p) { continue }
+        if best is .Some(b) { if b.len() >= p.len() { continue } }
+        best = .Some(p.clone())
+    }
+    let .Some(r) = repository else { return best ?? dir.clone() }
+    if best is .Some(p) { if is_below(p, r) { return p.clone() } }
+    r.clone()
+}
+
+/// Into the terminal of a project: the selected one, else the one used last, else a new one.
+pub fn State.open_terminal(mut s: State, dir: str) {
+    s.dialog = .Nothing
+    s.hints = false
+    if s.project_at(dir) is .None { s.add_project(dir) }
+    if s.thread_at(s.pick) is .Some(i) { if s.threads[i].dir == dir { let id = s.pick.clone(); s.enter(id); return } }
+    for i in s.by_use() { if s.threads[i].dir == dir { let id = s.threads[i].id.clone(); s.enter(id); return } }
+    s.select(dir)
+    s.new_thread()
 }
 
 /// What is saved, and the projects of the settings which nobody has closed.

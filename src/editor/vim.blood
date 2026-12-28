@@ -82,6 +82,11 @@ pub struct Search {
     is_chosen: bool = false
     /// Which of the last searches is in the field.
     past: Option<u64> = .None
+    /// A row for each line with all words in any order, else one for each place with exactly this text.
+    pub by_line: bool = true
+    /// What was at the top before, it is still seen around the window of the search.
+    pub top: u64 = 0
+    pub hidden: f32 = 0.0
 }
 
 pub struct Vim {
@@ -171,19 +176,35 @@ pub struct Vim {
 }
 
 /// The field of the search, above its list.
-pub const SEARCH_HEAD: f32 = 34.0
+pub const SEARCH_HEAD: f32 = 38.0
+/// The list keeps its height, so that the text below it stays while someone types.
+const SEARCH_ROWS: u64 = 8
+
+/// The window of the search in the middle of `box`, with its list above the text. In a small one it has all of it.
+pub fn modal(box: ui.Rect) -> ui.Rect {
+    if box.w < 420.0 || box.h < 420.0 { return box }
+    let (w, h) = (std.f32.floor(box.w * 0.95), std.f32.floor(box.h * 0.8))
+    ui.Rect.new(box.x + std.f32.floor((box.w - w) / 2.0), box.y + std.f32.floor((box.h - h) / 2.0), w, h)
+}
+
+/// Where the text and its panel are.
+pub fn Vim.frame(v: Vim, box: ui.Rect) -> ui.Rect { if v.search.is_open { modal(box) } else { box } }
+
+/// So many rows fit into the list of the search.
+pub fn Vim.search_rows(v: Vim) -> u64 { std.num.min(SEARCH_ROWS, (std.f32.max(v.frame(v.box).h * 0.5 - SEARCH_HEAD - 8.0, 0.0) / ROW).to_u64()) }
 
 /// The panel above the text.
 pub fn Vim.panel(v: Vim) -> f32 {
-    let head = if v.replace.is_open { REPLACE_HEAD } else if v.search.is_open { SEARCH_HEAD } else { return 0.0 }
+    if v.search.is_open { return SEARCH_HEAD + v.search_rows().to_f32() * ROW + 8.0 }
+    let head = if v.replace.is_open { REPLACE_HEAD } else { return 0.0 }
     let n = v.listed()
     head + (if n > 0 { n.to_f32() * ROW + 6.0 } else { 0.0 })
 }
 
 /// So many rows of the list are on the screen.
 pub fn Vim.listed(v: Vim) -> u64 {
-    let (all, head, part) = if v.replace.is_open { (v.replace.rows.len(), REPLACE_HEAD, 0.75f32) } else { (v.search.hits.len(), SEARCH_HEAD, 0.45f32) }
-    std.num.min(all, (std.f32.max(v.box.h * part - head - 6.0, 0.0) / ROW).to_u64())
+    if v.search.is_open { return std.num.min(v.search.hits.len(), v.search_rows()) }
+    std.num.min(v.replace.rows.len(), (std.f32.max(v.box.h * 0.75 - REPLACE_HEAD - 6.0, 0.0) / ROW).to_u64())
 }
 
 /// So much of a line a list measures, more does not fit.
@@ -572,8 +593,11 @@ pub fn Vim.set_area(mut v: Vim, faces: Faces, box: ui.Rect) {
     let left = PAD + v.gutter(faces)
     v.box = box
     let top = PAD + v.panel()
-    let area = ui.Rect.new(box.x + left, box.y + top, std.f32.max(box.w - left - PAD, 1.0), std.f32.max(box.h - top - PAD, 1.0))
+    let at = v.frame(box)
+    let area = ui.Rect.new(at.x + left, at.y + top, std.f32.max(at.w - left - PAD, 1.0), std.f32.max(at.h - top - PAD, 1.0))
     if area == v.area { return }
+    // Into the window of the search or out of it, the cursor does not fly there.
+    if area.y != v.area.y { v.smear.rest() }
     v.area = area
     if !v.is_free { v.follow(faces); v.slide = 0.0 }
 }
@@ -722,7 +746,7 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
         .Down { clicks, .. } => {
             v.leader = .Off
             v.jump = .Off
-            if v.click_over(faces, ev.y) { return }
+            if v.click_over(faces, ev.x, ev.y) { return }
             if v.take_bar(faces, ev.x, ev.y) { return }
             let at = v.place_of(faces, ev.x, ev.y)
             // A click ends the selection, with Shift it takes its end there.
@@ -764,7 +788,7 @@ fn Vim.settled(mut v: Vim, faces: Faces, rev: u64, cursor: u64, _mode: Mode) {
 }
 
 /// A row of the panel or of a small list, or beside them, which closes them. True when it was for them.
-priv fn Vim.click_over(mut v: Vim, faces: Faces, y: f32) -> bool {
+priv fn Vim.click_over(mut v: Vim, faces: Faces, x: f32, y: f32) -> bool {
     if v.menu is .Some(m) {
         let i = ((y - v.box.y - MENU_TOP - MENU_HEAD) / MENU_ROW)
         let is_row = i >= 0.0 && i.to_u64() < std.num.min(m.shown.len(), v.menu_rows())
@@ -772,11 +796,14 @@ priv fn Vim.click_over(mut v: Vim, faces: Faces, y: f32) -> bool {
         return true
     }
     if !v.search.is_open && !v.replace.is_open { return false }
-    if y >= v.box.y + v.panel() {
-        if v.search.is_open { v.search_key(faces, .Escape, ui.Mods {}) } else { v.replace_key(faces, .Escape, ui.Mods {}) }
-        return true
-    }
-    let i = (y - v.box.y - (if v.replace.is_open { REPLACE_HEAD } else { SEARCH_HEAD })) / ROW
+    let at = v.frame(v.box)
+    if v.search.is_open {
+        if x < at.x || x >= at.x + at.w || y < at.y || y >= at.y + at.h { v.search_key(faces, .Escape, ui.Mods {}); return true }
+        if y < at.y + SEARCH_HEAD && x >= at.x + at.w - 40.0 { v.switch_lines(faces); return true }
+        // The text below is only to look at.
+        if y >= at.y + v.panel() { return true }
+    } else if y >= at.y + v.panel() { v.replace_key(faces, .Escape, ui.Mods {}); return true }
+    let i = (y - at.y - (if v.replace.is_open { REPLACE_HEAD } else { SEARCH_HEAD + 4.0 })) / ROW
     if i < 0.0 || i.to_u64() >= v.listed() { return true }
     let row = v.list_from() + i.to_u64()
     if v.search.is_open {
@@ -788,7 +815,7 @@ priv fn Vim.click_over(mut v: Vim, faces: Faces, y: f32) -> bool {
     true
 }
 
-priv fn Vim.is_same_line(v: Vim, a: u64, z: u64) -> bool {
+fn Vim.is_same_line(v: Vim, a: u64, z: u64) -> bool {
     let from = std.num.min(a, z)
     v.text.line_end(from) >= std.num.max(a, z)
 }
@@ -1002,7 +1029,7 @@ priv fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
         .RowStart => { let r = tang.editor.rows.near(v.text, v.face(faces), v.w(), v.cursor, 0, 0).rows[0]; v.go(r.from) }
         .RowEnd => { let r = tang.editor.rows.near(v.text, v.face(faces), v.w(), v.cursor, 0, 0).rows[0]; v.go(tang.editor.rows.last_place(v.text, r)) }
         .Jump => v.jump = .Letter
-        .Search => { v.search = Search { is_open: true, cursor: v.cursor }; let _ = v.search_on(faces) }
+        .Search => v.open_search(faces)
         .Visual => if v.is_visual() {
             let to = v.anchor
             v.anchor = v.cursor

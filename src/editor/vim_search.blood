@@ -7,6 +7,31 @@ const MAX_HITS: u64 = 100_000
 /// Shorter searches are not remembered.
 const LEAST_KEPT: u64 = 3
 
+/// What is selected in one line is what it looks for, a letter replaces it.
+fn Vim.open_search(mut v: Vim, faces: Faces) {
+    let wanted = ""
+    if v.selection() is .Some((a, z)) {
+        if v.mode == .Visual && z - a <= 200 && v.is_same_line(a, z) { wanted = v.text.text(a, z).trim().clone() }
+        if !wanted.is_empty() { v.end_selection(); v.cursor = a }
+    }
+    v.search = Search { is_open: true, cursor: v.cursor, query: tang.app.Line.of(wanted), top: v.top, hidden: v.hidden }
+    v.search.query.select_all()
+    let _ = v.search_on(faces)
+}
+
+fn Vim.switch_lines(mut v: Vim, faces: Faces) {
+    v.search.by_line = !v.search.by_line
+    v.search_again(faces)
+}
+
+/// The words of the query in small letters, or all of it as one.
+pub fn Search.words(s: Search) -> Vec<Vec<u8>> {
+    let all: Vec<Vec<u8>> = []
+    let parts: Vec<str> = if s.by_line { [w.clone() for w in s.query.text.split(" ")] } else { [s.query.text.clone()] }
+    for w in parts { if !w.trim().is_empty() { all.push(tang.replace.lowered(w[0..w.len()])) } }
+    all
+}
+
 /// From the start again, after the query changed.
 fn Search.restart(mut s: Search) {
     s.hits.clear()
@@ -76,7 +101,7 @@ fn Vim.search_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
             if ch == 'x' { v.search.past = .None; v.search_again(faces) }
         }
         .Char { ch } if mods.cmd && (ch == 'u' || ch == '9') => v.switch_font()
-        .Char { ch } if mods.ctrl && !mods.cmd => if ch == 'c' || ch == 't' { v.wants.push(.Past { older: ch == 'c' }) }
+        .Char { ch } if mods.ctrl && !mods.cmd => if ch == 'c' || ch == 't' { v.wants.push(.Past { older: ch == 'c' }) } else if ch == 'r' { v.switch_lines(faces) }
         _ => {
             let before = v.search.query.text.clone()
             v.search.query.key(key, mods)
@@ -98,8 +123,7 @@ fn Vim.search_on(mut v: Vim, faces: Faces) -> bool {
     let from = v.search.done
     let stop = if from + SEARCH_BYTES >= end { end } else { std.num.min(v.text.line_end(from + SEARCH_BYTES) + 1, end) }
     let raw = v.text.slice(from, stop)
-    let words: Vec<Vec<u8>> = []
-    for w in v.search.query.text.split(" ") { if !w.is_empty() { words.push(tang.replace.lowered(w[0..w.len()])) } }
+    let words = v.search.words()
     if words.is_empty() { v.all_lines(raw, from, stop); return true }
     let data = tang.replace.lowered(raw)
     // The rarest would be best, the longest is mostly that.
@@ -123,8 +147,10 @@ fn Vim.search_on(mut v: Vim, faces: Faces) -> bool {
                 if is_before { place = .Some((k, k + w.len())) }
             } else { has_all = false }
         }
+        if !v.search.by_line { place = .Some((hit - begin, hit - begin + words[first].len())) }
         if has_all && place is .Some((a, z)) { v.search.hits.push(Hit { from: from + begin + a, to: from + begin + z, line, begin: from + begin }) }
-        i = stop_line
+        // Else the next place may be in the same line.
+        i = if v.search.by_line { stop_line } else { hit + words[first].len() }
     }
     v.search.line = line + std.bytes.count_byte(data.view_of()[counted..], '\n')
     v.search.done = stop
