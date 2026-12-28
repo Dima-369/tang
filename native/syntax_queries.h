@@ -6,6 +6,9 @@ static const char q_bash[] = {
 static const char q_blood[] = {
 #embed "tree-sitter/queries/blood.scm"
 };
+static const char q_c[] = {
+#embed "tree-sitter/queries/c.scm"
+};
 static const char q_css[] = {
 #embed "tree-sitter/queries/css.scm"
 };

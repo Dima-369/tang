@@ -153,6 +153,11 @@ pub struct Vim {
     pub waits_for_colors: bool = false
     /// What was on the screen when the colors were asked for.
     pub asked: Option<(u64, u64, u64)> = .None
+    /// And from and to of the lines in the open list.
+    pub asked_lines: Vec<u64> = []
+    /// Behind the cursor, see `tang.editor.smear`.
+    pub smear: tang.editor.smear.Smear = tang.editor.smear.Smear {}
+    pub has_smear: bool = true
 }
 
 /// The field of the search, above its list.
@@ -174,9 +179,9 @@ pub fn Vim.listed(v: Vim) -> u64 {
 /// So much of a line a list measures, more does not fit.
 const LISTED_BYTES: u64 = 1_000
 
-/// The texts of the lines in the open list, of each only as much as can be seen.
-pub fn Vim.listed_texts(v: Vim) -> Vec<Vec<u8>> {
-    let out: Vec<Vec<u8>> = []
+/// From and to of the lines in the open list, of each only as much as can be seen.
+pub fn Vim.listed_parts(v: Vim) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
     if !v.search.is_open && !v.replace.is_open { return out }
     let first = v.list_from()
     for k in first..first + v.listed() {
@@ -185,18 +190,30 @@ pub fn Vim.listed_texts(v: Vim) -> Vec<Vec<u8>> {
             match v.replace.rows[k] {
                 .Gap => continue
                 .Around { line } => from = v.text.start_of(line)
-                .Hit { line, from: i, .. } => {
-                    let m = v.replace.found.matches[i]
-                    // The list begins up to 40 bytes before the match.
-                    from = std.num.max(v.text.start_of(line), m.from.saturating_sub(44))
-                    out.push(std.bytes.of_str(std.text.from_utf8_lossy(m.with[0..m.with.len()])))
-                }
+                // The list begins up to 40 bytes before the match.
+                .Hit { line, from: i, .. } => from = std.num.max(v.text.start_of(line), v.replace.found.matches[i].from.saturating_sub(44))
             }
         } else { from = v.search.hits[k].begin }
         while from > 0 && from < v.text.len() && (v.text.byte(from) & 0xC0) == 0x80 { from -= 1 }
         let to = std.num.max(std.num.min(v.text.line_end(from), from + LISTED_BYTES), from)
         while to > from && to < v.text.len() && (v.text.byte(to) & 0xC0) == 0x80 { to -= 1 }
-        out.push(v.text.slice(from, to))
+        out.push((from, to))
+    }
+    out
+}
+
+/// All texts in the open list, also what replaces the matches.
+pub fn Vim.listed_texts(v: Vim) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for (from, to) in v.listed_parts() { out.push(v.text.slice(from, to)) }
+    if v.replace.is_open {
+        let first = v.list_from()
+        for k in first..first + v.listed() {
+            if v.replace.rows[k] is .Hit { from: i, .. } {
+                let m = v.replace.found.matches[i]
+                out.push(std.bytes.of_str(std.text.from_utf8_lossy(m.with[0..m.with.len()])))
+            }
+        }
     }
     out
 }
@@ -609,14 +626,40 @@ pub fn Vim.tick(mut v: Vim, faces: Faces, dt: f32) -> bool {
         if v.slide.abs() < 0.3 { v.slide = 0.0 }
         any = true
     }
-    any
+    v.smear_on(faces, dt) || any
+}
+
+/// Where the cursor is drawn in the area of the text. None when it is not on the screen.
+pub fn Vim.cursor_box(v: Vim, faces: Faces, rows: Vec<tang.editor.rows.Row>, first: f32) -> Option<ui.Rect> {
+    for k in 0..rows.len() {
+        let r = rows[k]
+        if v.cursor < r.from || !(v.cursor < r.to || (r.ends_line && v.cursor == r.to)) { continue }
+        let d = v.text.slice(r.from, r.to)
+        let i = v.cursor - r.from
+        let x = v.face(faces).x_of(d, i)
+        let y = first + k.to_f32() * ROW
+        if v.mode == .Insert { return .Some(ui.Rect.new(x - 1.0, y, 3.0, ROW)) }
+        let g = if i < d.len() { tang.editor.face.glyph_at(d, i) } else { tang.editor.face.Glyph { code: ' ', len: 0 } }
+        return .Some(ui.Rect.new(x, y, std.f32.max(v.face(faces).width(g, x), 4.0), ROW))
+    }
+    .None
+}
+
+priv fn Vim.smear_on(mut v: Vim, faces: Faces, dt: f32) -> bool {
+    if v.is_glance { return false }
+    if !v.has_smear { v.smear.rest(); return false }
+    let (rows, first) = v.seen(faces)
+    let .Some(box) = v.cursor_box(faces, rows, first) else { return v.smear.is_moving }
+    let places: Vec<u64> = []
+    for r in rows { places.push(r.from) }
+    v.smear.step(box, places, first, ROW, dt)
 }
 
 /// Nothing moves and nothing is still searched.
 pub fn Vim.is_still(v: Vim) -> bool {
     if v.search.is_open && v.search.done < v.text.len() && v.search.hits.len() < MAX_HITS { return false }
     if v.replaces_soon() { return false }
-    v.slide == 0.0
+    v.slide == 0.0 && !v.smear.is_moving
 }
 
 // The keys.

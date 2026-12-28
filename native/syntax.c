@@ -12,7 +12,7 @@
 #include "syntax_queries.h"
 
 #define PARSERS(X)                                                                                                     \
-    X(bash) X(blood) X(css) X(dockerfile) X(fish) X(html) X(java) X(javascript) X(json) X(just) X(kotlin) X(lua)       \
+    X(bash) X(blood) X(c) X(css) X(dockerfile) X(fish) X(html) X(java) X(javascript) X(json) X(just) X(kotlin) X(lua)       \
     X(markdown) X(markdown_inline) X(php) X(python) X(rust) X(svelte) X(toml) X(tsx) X(typescript) X(typst) X(yaml)
 
 #define DECLARE(name) const TSLanguage *tree_sitter_##name(void);
@@ -48,6 +48,7 @@ typedef struct {
 typedef struct {
     const char *name;
     const TSLanguage *(*parser)(void);
+    char separator;
     Piece queries[4];
     // Made by the thread at the first use.
     TSQuery *query;
@@ -64,7 +65,10 @@ typedef struct {
 static Language languages[] = {
     {.name = "bash", .parser = tree_sitter_bash, .queries = {OF(q_bash)}},
     {.name = "blood", .parser = tree_sitter_blood, .queries = {OF(q_blood)}},
+    {.name = "c", .parser = tree_sitter_c, .queries = {OF(q_c)}},
     {.name = "css", .parser = tree_sitter_css, .queries = {OF(q_css)}},
+    // These two have no parser: their columns are counted.
+    {.name = "csv", .separator = ','},
     {.name = "dockerfile", .parser = tree_sitter_dockerfile, .queries = {OF(q_dockerfile)}},
     {.name = "fish", .parser = tree_sitter_fish, .queries = {OF(q_fish)}},
     {.name = "html", .parser = tree_sitter_html, .queries = {OF(q_html)}},
@@ -81,6 +85,7 @@ static Language languages[] = {
     {.name = "rust", .parser = tree_sitter_rust, .queries = {OF(q_rust)}},
     {.name = "svelte", .parser = tree_sitter_svelte, .queries = {OF(q_html), OF(q_svelte), STR(q_svelte_parts)}},
     {.name = "toml", .parser = tree_sitter_toml, .queries = {OF(q_toml)}},
+    {.name = "tsv", .separator = '\t'},
     {.name = "tsx", .parser = tree_sitter_tsx, .queries = {OF(q_typescript), OF(q_javascript), OF(q_jsx)}},
     {.name = "typescript", .parser = tree_sitter_typescript, .queries = {OF(q_typescript), OF(q_javascript)}},
     {.name = "typst", .parser = tree_sitter_typst, .queries = {OF(q_typst)}},
@@ -321,18 +326,26 @@ typedef struct {
 } Kept;
 enum { KEPT = 8 };
 
+enum { LINES = 128 };
+
+typedef struct {
+    uint64_t from, to;
+} Range;
+
 typedef struct Doc {
     struct Doc *next;
     uint64_t id;
     Language *language;
     // Shared with the main thread, under the lock.
     Edit *first, **last;
-    uint64_t posted, want_from, want_to;
+    uint64_t posted, asked, want_from, want_to;
+    Range lines[LINES];
+    size_t line_count;
     bool is_wanted, is_closed;
     TSTree *shared;
     FxSpan *spans;
     size_t span_count;
-    uint64_t shown_edits, shown_from, shown_to;
+    uint64_t shown_edits, shown_ask;
     bool is_new;
     // Of the thread.
     Text text;
@@ -661,42 +674,79 @@ static void color_inline(Doc *d, TSNode node, uint32_t from, uint32_t to, Marks 
     ts_tree_delete(tree);
 }
 
-static FxSpan *flatten(const Marks *all, uint32_t from, uint32_t to, size_t *count) {
+static void flatten(const Marks *all, uint32_t from, uint32_t to, FxSpan **out, size_t *cap, size_t *count) {
     uint8_t *styles = calloc(to - from + 1, 1);
     for (size_t i = 0; i < all->len; i++) {
         const Mark *m = &all->at[i];
         uint32_t a = m->from < from ? from : m->from, b = m->to > to ? to : m->to;
         for (uint32_t k = a; k < b; k++) styles[k - from] = (styles[k - from] & (BOLD | ITALIC)) | m->style;
     }
-    FxSpan *out = nullptr;
-    size_t n = 0, cap = 0;
+    size_t n = *count;
     for (uint32_t i = 0; i < to - from;) {
         uint32_t start = i;
         while (i < to - from && styles[i] == styles[start]) i++;
         if (!styles[start] || styles[start] == TEXT) continue;
-        if (n == cap) {
-            cap = cap * 2 + 256;
-            out = realloc(out, cap * sizeof *out);
+        if (n == *cap) {
+            *cap = *cap * 2 + 256;
+            *out = realloc(*out, *cap * sizeof **out);
         }
-        out[n++] = (uint64_t)(from + start) | (uint64_t)(i - start) << 32 | (uint64_t)styles[start] << 56;
+        (*out)[n++] = (uint64_t)(from + start) | (uint64_t)(i - start) << 32 | (uint64_t)styles[start] << 56;
     }
     free(styles);
     *count = n;
-    return out;
 }
 
-static FxSpan *color_all(Doc *d, uint32_t from, uint32_t to, size_t *count) {
-    Marks all = {};
+/// Each column has its color. Quotes can hold the separator, but no line break: a lone quote would color all the rest.
+static void color_columns(const Text *text, char separator, uint32_t from, uint32_t to, Marks *all) {
+    static const uint8_t colors[] = {CYAN, YELLOW, GREEN, LAVENDER, ORANGE, BRIGHT_GREEN};
+    uint32_t at = from;
+    while (at > 0 && byte_at(text, at - 1) != '\n') at--;
+    uint32_t start = at, column = 0;
+    bool is_quoted = false;
+    for (; at <= to; at++) {
+        uint8_t c = at < to ? byte_at(text, at) : '\n';
+        if (c == '"' && separator == ',') is_quoted = !is_quoted;
+        if (c != '\n' && (c != separator || is_quoted)) continue;
+        if (at > start) add_mark(all, start, at, colors[column % sizeof colors]);
+        start = at + 1;
+        column = c == '\n' ? 0 : column + 1;
+        if (c == '\n') is_quoted = false;
+    }
+}
+
+static void color_part_of(Doc *d, uint32_t from, uint32_t to, Marks *all) {
+    if (from >= to) return;
+    if (d->language->separator) {
+        color_columns(&d->text, d->language->separator, from, to, all);
+        return;
+    }
     Parts parts = {};
-    query(d->language, &d->text, d->tree, from, to, 0, &all, &parts, -1);
-    if (!strcmp(d->language->name, "markdown")) color_inline(d, ts_tree_root_node(d->tree), from, to, &all);
+    query(d->language, &d->text, d->tree, from, to, 0, all, &parts, -1);
+    if (!strcmp(d->language->name, "markdown")) color_inline(d, ts_tree_root_node(d->tree), from, to, all);
     for (size_t i = 0; i < parts.len; i++) {
         Part p = parts.at[i];
-        if (p.capture == d->language->recipe) color_recipe(d, p, &parts, from, to, &all);
-        else if (p.capture != d->language->interpolation) color_code(d, p, from, to, &all);
+        if (p.capture == d->language->recipe) color_recipe(d, p, &parts, from, to, all);
+        else if (p.capture != d->language->interpolation) color_code(d, p, from, to, all);
     }
-    FxSpan *out = flatten(&all, from, to, count);
-    free(all.at);
+}
+
+/// What is on the screen, and the lines of a list above it which are somewhere else.
+static FxSpan *color_all(Doc *d, uint32_t from, uint32_t to, const Range *lines, size_t line_count, size_t *count) {
+    FxSpan *out = nullptr;
+    size_t cap = 0;
+    *count = 0;
+    for (size_t i = 0; i <= line_count; i++) {
+        uint32_t a = from, b = to;
+        if (i) {
+            a = (uint32_t)(lines[i - 1].from < d->text.len ? lines[i - 1].from : d->text.len);
+            b = (uint32_t)(lines[i - 1].to < d->text.len ? lines[i - 1].to : d->text.len);
+            if (a >= b || (a >= from && b <= to)) continue;
+        }
+        Marks all = {};
+        color_part_of(d, a, b, &all);
+        flatten(&all, a, b, &out, &cap, count);
+        free(all.at);
+    }
     return out;
 }
 
@@ -721,9 +771,13 @@ static void work_on(Doc *d) {
     Edit *edits = d->first;
     d->first = nullptr;
     d->last = &d->first;
-    uint64_t from = d->want_from, to = d->want_to;
+    uint64_t from = d->want_from, to = d->want_to, ask = d->asked;
+    Range lines[LINES];
+    size_t line_count = d->line_count;
+    memcpy(lines, d->lines, line_count * sizeof *lines);
     d->is_wanted = false;
     pthread_mutex_unlock(&lock);
+    bool has_parser = d->language->parser;
     bool is_changed = !d->tree;
     while (edits) {
         Edit *next = edits->next;
@@ -733,7 +787,7 @@ static void work_on(Doc *d) {
         edits = next;
         is_changed = true;
     }
-    if (is_changed) {
+    if (is_changed && has_parser) {
         TSTree *tree = parse(d->language, &d->text, d->tree, &d->is_closed, nullptr, 0);
         if (tree) {
             if (d->tree) ts_tree_delete(d->tree);
@@ -743,7 +797,7 @@ static void work_on(Doc *d) {
     if (to > d->text.len) to = d->text.len;
     if (from > to) from = to;
     size_t count = 0;
-    FxSpan *spans = d->tree ? color_all(d, (uint32_t)from, (uint32_t)to, &count) : nullptr;
+    FxSpan *spans = d->tree || !has_parser ? color_all(d, (uint32_t)from, (uint32_t)to, lines, line_count, &count) : nullptr;
     TSTree *copy = d->tree ? ts_tree_copy(d->tree) : nullptr;
     pthread_mutex_lock(&lock);
     free(d->spans);
@@ -752,8 +806,7 @@ static void work_on(Doc *d) {
     d->spans = spans;
     d->span_count = count;
     d->shown_edits = d->applied;
-    d->shown_from = from;
-    d->shown_to = to;
+    d->shown_ask = ask;
     d->is_new = true;
     pthread_cond_broadcast(&has_spans);
     if (old) {
@@ -833,22 +886,25 @@ void fx_syntax_edit(uint64_t id, uint64_t from, uint64_t to, const uint8_t *text
     if (!d) free(e);
 }
 
-/// Asks for the colors of this part, with all edits up to now.
-void fx_syntax_show(uint64_t id, uint64_t from, uint64_t to) {
+/// Asks for the colors of this part, with all edits up to now. `lines` are from and to of others which are also seen.
+void fx_syntax_show(uint64_t id, uint64_t from, uint64_t to, const uint64_t *lines, size_t len) {
     pthread_mutex_lock(&lock);
     Doc *d = doc_of(id);
     if (d) {
         d->want_from = from;
         d->want_to = to;
+        d->asked++;
+        d->line_count = len / 2 < LINES ? len / 2 : LINES;
+        if (d->line_count) memcpy(d->lines, lines, d->line_count * sizeof *d->lines);
         d->is_wanted = true;
         pthread_cond_signal(&has_work);
     }
     pthread_mutex_unlock(&lock);
 }
 
-/// The new colors with how many edits they know, or 0 edits when there are none after `wait_us`. The rest of the spans
-/// behind `cap` is lost.
-uint64_t fx_syntax_take(uint64_t id, uint32_t wait_us, uint64_t *edits, uint64_t *from, uint64_t *to, uint64_t *out, size_t cap) {
+/// The new colors with how many edits they know, or 0 edits when there are none after `wait_us`. `is_last` when they are
+/// those of the last question. The rest of the spans behind `cap` is lost.
+uint64_t fx_syntax_take(uint64_t id, uint32_t wait_us, uint64_t *edits, uint64_t *is_last, uint64_t *out, size_t cap) {
     *edits = 0;
     struct timespec end;
     clock_gettime(CLOCK_REALTIME, &end);
@@ -857,17 +913,16 @@ uint64_t fx_syntax_take(uint64_t id, uint32_t wait_us, uint64_t *edits, uint64_t
     end.tv_nsec %= 1000000000;
     pthread_mutex_lock(&lock);
     Doc *d = doc_of(id);
-    while (d && !(d->is_new && d->shown_edits == d->posted) && wait_us) {
+    while (d && !(d->is_new && d->shown_edits == d->posted && d->shown_ask == d->asked) && wait_us) {
         if (pthread_cond_timedwait(&has_spans, &lock, &end)) break;
         d = doc_of(id);
     }
     size_t n = 0;
     if (d && d->is_new) {
         n = d->span_count < cap ? d->span_count : cap;
-        memcpy(out, d->spans, n * sizeof *out);
+        if (n) memcpy(out, d->spans, n * sizeof *out);
         *edits = d->shown_edits;
-        *from = d->shown_from;
-        *to = d->shown_to;
+        *is_last = d->shown_ask == d->asked;
         d->is_new = false;
     }
     pthread_mutex_unlock(&lock);

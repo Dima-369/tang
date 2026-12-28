@@ -91,6 +91,8 @@ pub struct State {
     pub faces: tang.editor.vim.Faces
     /// For code and outputs in the other apps, at `SMALL`.
     pub small: tang.editor.face.Face
+    /// The cursors draw a trail.
+    pub has_smear: bool = true
     /// Asks what to do with the edits before the program ends.
     pub quits: bool = false
     leaves: bool = false
@@ -122,6 +124,13 @@ pub fn State.set_tab(mut s: State, n: f32) -> bool {
     true
 }
 
+/// Whether the cursor draws a trail. True when that is new.
+pub fn State.set_smear(mut s: State, is_on: bool) -> bool {
+    if s.has_smear == is_on { return false }
+    s.has_smear = is_on
+    true
+}
+
 pub fn language_of(path: str) -> str {
     let name = std.text.ascii_lower_str(tang.files.last(path))
     match name { "dockerfile" => return "dockerfile", "justfile" | ".justfile" => return "just", _ => {} }
@@ -139,6 +148,9 @@ pub fn language_of(path: str) -> str {
         "rs" => "rust"
         "toml" => "toml"
         "css" => "css"
+        "c" | "h" | "m" | "mm" => "c"
+        "csv" => "csv"
+        "tsv" => "tsv"
         "js" | "mjs" => "javascript"
         "ts" | "mts" | "cts" => "typescript"
         "tsx" => "tsx"
@@ -685,6 +697,7 @@ pub fn State.place(mut s: State, path: str, area: ui.Rect) {
 pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
     let any = false
     for i in 0..s.docs.len() {
+        s.docs[i].vim.has_smear = s.has_smear
         any = s.docs[i].vim.tick(s.faces, dt) || any
         if !s.docs[i].is_ready(now) {
             if !s.docs[i].is_loading && s.docs[i].since == 0 { s.docs[i].since = now }
@@ -693,6 +706,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
     }
     for i in 0..s.pages.len() {
         s.pages[i].vim.set_area(s.faces, page_text(page_box(i, s.pages[i].purpose, w, h), s.pages[i].purpose))
+        s.pages[i].vim.has_smear = s.has_smear
         any = s.pages[i].vim.tick(s.faces, dt) || any
     }
     if now - s.looked_at > LOOK_NS {

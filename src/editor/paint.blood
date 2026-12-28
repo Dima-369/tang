@@ -26,19 +26,21 @@ const COLORS: [u32; 16] = [
 /// The texts are dark in both modes, as in Kotlin Explorer.
 const DARK: tang.look.Look = tang.look.Look {}
 
-priv fn looks(vim: tang.editor.vim.Vim, r: tang.editor.rows.Row, d: [u8]) -> Vec<Dress> {
+/// The colors of the bytes `d` which begin at `from`.
+priv fn looks(vim: tang.editor.vim.Vim, from: u64, d: [u8]) -> Vec<Dress> {
     let out: Vec<Dress> = Vec.filled(d.len, Dress { ink: INK, is_bold: false, is_link: false })
+    let end = from + d.len
     for s in vim.spans {
-        if s.to <= r.from || s.from >= r.to { continue }
+        if s.to <= from || s.from >= end { continue }
         let ink = COLORS[(s.style & 15).to_u64()]
-        for i in std.num.max(s.from, r.from) - r.from..std.num.min(s.to, r.to) - r.from { out[i] = Dress { ink, is_bold: s.style & BOLD != 0, is_link: false } }
+        for i in std.num.max(s.from, from) - from..std.num.min(s.to, end) - from { out[i] = Dress { ink, is_bold: s.style & BOLD != 0, is_link: false } }
     }
     let i: u64 = 0
     while i + 7 < d.len {
         i = std.bytes.find_byte(d, i, d.len, ':')
         if i + 2 >= d.len { break }
-        if i >= 4 && d[i + 1] == '/' && d[i + 2] == '/' && tang.editor.words.link_at(vim.text, r.from + i) is .Some((a, z)) {
-            for k in std.num.max(a, r.from) - r.from..std.num.min(z, r.to) - r.from { out[k] = Dress { ink: LINK, is_bold: false, is_link: true } }
+        if i >= 4 && d[i + 1] == '/' && d[i + 2] == '/' && tang.editor.words.link_at(vim.text, from + i) is .Some((a, z)) {
+            for k in std.num.max(a, from) - from..std.num.min(z, end) - from { out[k] = Dress { ink: LINK, is_bold: false, is_link: true } }
         }
         i += 1
     }
@@ -73,6 +75,8 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: tang.
         }
     }
 }
+
+priv fn corner(p: tang.editor.smear.Point, left: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: left + p.x, y: tang.editor.vim.PAD + p.y } }
 
 /// The rows of a text in `box`. They are cut at its edges.
 pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool) {
@@ -111,7 +115,7 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
                 let end = vim.face(faces).x_of(d, std.num.min(h.to, r.to) - r.from)
                 tang.paint.fill(mut v, DARK, ui.Rect.new(left + x, y, end - x, row_h), FOUND)
             }
-            let dress = looks(vim, r, d)
+            let dress = looks(vim, r.from, d)
             if is_own && !vim.is_glance {
                 let i = vim.cursor - r.from
                 let x = vim.face(faces).x_of(d, i)
@@ -133,6 +137,17 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
             draw_row(mut v, DARK, vim.face(faces), d, dress, left, y)
         }
         if here is .Some((x, y, _, _)) { tang.paint.fill(mut v, DARK, ui.Rect.new(x - 1.0, y, 3.0, row_h), if has_keys { 0xFFFFFF } else { NUMBER }) }
+    }
+    if has_keys && vim.smear.alpha > 0.0 {
+        let text = ui.Rect.new(box.x, box.y + vim.panel(), box.w, std.f32.max(box.h - vim.panel(), 0.0))
+        tang.paint.cut(mut v, "$key trail", text) { mut v =>
+            v.canvas("trail", ui.Size { w: text.w, h: text.h }) { mut c, _ =>
+                let left = tang.editor.vim.PAD + vim.gutter(faces)
+                let ink = ui.Color.from_rgb(if vim.mode == .Insert { 0xFFFFFF } else { CURSOR }, vim.smear.alpha)
+                // They meet at the edge from the last to the first point.
+                for h in vim.smear.halves() { c.tri_solid(corner(h[0], left), corner(h[1], left), corner(h[2], left), ink, ui.engine.TRI_SHARP_CA) }
+            }
+        }
     }
     // Texts are above all paints of their group, so what covers them is another one.
     tang.paint.cut(mut v, "$key over", box) { mut v =>
@@ -163,11 +178,15 @@ pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim
             tang.paint.fill(mut v, DARK, ui.Rect.new(box.w - w - 4.0, 4.0, w, 24.0), tang.paint.BLUE, 4.0)
             tang.paint.write(mut v, DARK, text, ui.Rect.new(box.w - w - 4.0, 7.0, w, 18.0), tang.look.ON, ui.Font { size_pt: 13.0, align: .Center })
         }
-        if vim.panel() > 0.0 {
-            tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, 0.0, box.w, vim.panel()), 0x18181B)
+    }
+    if vim.panel() > 0.0 {
+        // On its own ground, else the letters are drawn thicker than those of the text.
+        tang.paint.cut_on(mut v, "$key panel", ui.Rect.new(box.x, box.y, box.w, std.f32.min(vim.panel() + 1.0, box.h)), .Some(0x18181B)) { mut v =>
             tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, vim.panel(), box.w, 1.0), tang.paint.RIM)
             if vim.replace.is_open { draw_replace(mut v, DARK, vim, faces, box.w) } else { draw_search(mut v, DARK, vim, faces, box.w) }
         }
+    }
+    tang.paint.cut(mut v, "$key top", box) { mut v =>
         draw_menu(mut v, DARK, vim, box.w)
         let is_jump = !(vim.jump is .Off)
         let is_leader = !(vim.leader is .Off)
@@ -183,7 +202,7 @@ priv fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, w: f32, y
 }
 
 /// A piece of a row in a list, `back` is behind it.
-priv struct Piece { text: str, ink: u32, back: Option<u32> = .None, is_struck: bool = false, is_bold: bool = false }
+priv struct Piece { text: str, ink: u32, back: Option<u32> = .None, is_struck: bool = false, is_bold: bool = false, is_link: bool = false }
 
 /// Line breaks and tabs are seen, else nobody knows why a space finds nothing.
 priv fn one_line(d: [u8]) -> str { std.text.from_utf8_lossy(d).replace("\n", "⏎").replace("\t", "→") }
@@ -204,7 +223,7 @@ priv fn draw_pieces(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: ta
         }
         if n == 0 && !d.is_empty() { return }
         if p.back is .Some(color) { tang.paint.fill(mut v, look, ui.Rect.new(at, y + 1.0, w, tang.editor.vim.ROW - 2.0), color, 2.0) }
-        run(mut v, look, p.text[0..n].clone(), at, y, w, Dress { ink: p.ink, is_bold: p.is_bold, is_link: false }, face.slot)
+        run(mut v, look, p.text[0..n].clone(), at, y, w, Dress { ink: p.ink, is_bold: p.is_bold, is_link: p.is_link }, face.slot)
         if p.is_struck { tang.paint.fill(mut v, look, ui.Rect.new(at, y + tang.editor.vim.ROW / 2.0, w, 1.0), p.ink) }
         at += w
     }
@@ -216,6 +235,21 @@ priv fn line_span(text: tang.editor.buffer.Buffer, begin: u64) -> (u64, u64) {
     let end = std.num.min(text.line_end(begin), begin + 4_000)
     while from < end && (text.byte(from) == ' ' || text.byte(from) == '\t') { from += 1 }
     (from, end)
+}
+
+priv fn piece(d: [u8], dress: Dress, back: Option<u32>) -> Piece { Piece { text: one_line(d), ink: dress.ink, back, is_bold: dress.is_bold, is_link: dress.is_link } }
+
+/// This part of the text in its colors.
+priv fn push_colored(mut all: Vec<Piece>, vim: tang.editor.vim.Vim, from: u64, to: u64) {
+    let d = vim.text.slice(from, to)
+    let dress = looks(vim, from, d)
+    let i: u64 = 0
+    while i < d.len() {
+        let end = i + 1
+        while end < d.len() && dress[end] == dress[i] { end += 1 }
+        all.push(piece(d.view_of()[i..end], dress[i], .None))
+        i = end
+    }
 }
 
 const LIST_LEFT: f32 = 64.0
@@ -248,11 +282,12 @@ priv fn draw_search(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tan
             while tang.replace.find_in(low, t.text[0..t.text.len()], at) is .Some(i) { for n in i..i + t.text.len() { found[n] = true }; at = i + t.text.len() }
         }
         let all: Vec<Piece> = []
+        let dress = looks(vim, from, d)
         let i: u64 = 0
         while i < d.len() {
             let to = i + 1
-            while to < d.len() && found[to] == found[i] { to += 1 }
-            all.push(Piece { text: one_line(d.view_of()[i..to]), ink: INK, back: if found[i] { Option<u32>.Some(FOUND) } else { .None } })
+            while to < d.len() && found[to] == found[i] && dress[to] == dress[i] { to += 1 }
+            all.push(piece(d.view_of()[i..to], dress[i], if found[i] { Option<u32>.Some(FOUND) } else { .None }))
             i = to
         }
         draw_pieces(mut v, look, vim.face(faces), all, LIST_LEFT, y, w - 24.0)
@@ -308,12 +343,12 @@ priv fn draw_replace(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: ta
                     let start = std.num.max(m.from, at)
                     let is_out = r.excluded.contains(m.from)
                     let is_it = to - from > 1 && i == r.at
-                    all.push(Piece { text: one_line(vim.text.slice(at, start)), ink: INK })
+                    push_colored(mut all, vim, at, start)
                     all.push(Piece { text: one_line(vim.text.slice(start, std.num.min(m.to, start + 200))), ink: GONE, back: .Some(GONE_BACK), is_struck: !is_out, is_bold: is_it })
                     if !is_out { all.push(Piece { text: one_line(m.with[0..m.with.len()]), ink: COMES, back: .Some(COMES_BACK), is_bold: is_it }) }
                     at = m.to
                 }
-                all.push(Piece { text: one_line(vim.text.slice(at, std.num.min(std.num.max(vim.text.line_end(at), at), at + 400))), ink: INK })
+                push_colored(mut all, vim, at, std.num.min(std.num.max(vim.text.line_end(at), at), at + 400))
                 draw_pieces(mut v, look, vim.face(faces), all, LIST_LEFT, y, w - 24.0)
             }
         }

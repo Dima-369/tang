@@ -1,0 +1,32 @@
+/// The trail behind the cursor.
+namespace tang.editor.smear_tests
+
+priv fn at(x: f32, y: f32) -> ui.Rect { ui.Rect.new(x, y, 10.0, 20.0) }
+
+test "the trail begins at the old place, its front is faster and it ends at the cursor" {
+    let s = tang.editor.smear.Smear {}
+    let rows: Vec<u64> = [0, 10, 20]
+    assert !s.step(at(0.0, 0.0), rows, 0.0, 20.0, 0.008) && s.alpha == 0.0
+    assert s.step(at(300.0, 0.0), rows, 0.0, 20.0, 0.008) && s.alpha > 0.15
+    // The right corners are in front.
+    assert s.corners[1].x - 10.0 > s.corners[0].x && s.corners[0].x > 0.0 && s.corners[1].x < 310.0
+    let n: u64 = 0
+    while s.is_moving && n < 100 { let _ = s.step(at(300.0, 0.0), rows, 0.0, 20.0, 0.008); n += 1 }
+    assert n < 50 && s.alpha == 0.0 && s.corners[0].x == 300.0
+}
+
+test "a scrolled text takes the cursor with it without a trail" {
+    let s = tang.editor.smear.Smear {}
+    let _ = s.step(at(0.0, 40.0), [0, 10, 20], 0.0, 20.0, 0.008)
+    assert !s.step(at(0.0, 10.0), [10, 20, 30], -10.0, 20.0, 0.008) && !s.is_moving
+    // Far away the trail comes from beyond the edge.
+    assert s.step(at(0.0, 10.0), [900, 910, 920], -10.0, 20.0, 0.008) && s.corners[0].y < 10.0
+}
+
+test "two triangles are the whole trail, also a bent one" {
+    let s = tang.editor.smear.Smear {}
+    let _ = s.step(at(0.0, 0.0), [0], 0.0, 20.0, 0.008)
+    s.corners[2] = tang.editor.smear.Point { x: 2.0, y: 2.0 }
+    let h = s.halves()
+    assert h[0][0] == s.corners[1] || h[0][0] == s.corners[0]
+}

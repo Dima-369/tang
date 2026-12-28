@@ -13,6 +13,7 @@ compare.
 | runtime | tree-sitter/tree-sitter 0.26.9 | 7f534862c3ec939c3a6ee147f7600ef5c1bf900f |
 | bash | tree-sitter/tree-sitter-bash | 0c46d792d54c536be5ff7eb18eb95c70fccdb232 |
 | blood | anomalyco/blood, `editors/tree-sitter`, `parser.c` generated with tree-sitter 0.26.9 | 427981f4d5a53da52eaa1f70b75170bd23c2de46 |
+| c | tree-sitter/tree-sitter-c | d15369af3cb6031badc69eb02c809f5894bd6234 |
 | css | tree-sitter/tree-sitter-css | 6e327db434fec0ee90f006697782e43ec855adf5 |
 | dockerfile | camdencheek/tree-sitter-dockerfile | 971acdd908568b4531b0ba28a445bf0bb720aba5 |
 | fish | ram02z/tree-sitter-fish | aa074a0bacde8b5823c592574d7138f156a95776 |

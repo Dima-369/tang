@@ -66,6 +66,8 @@ static const Rule rules[] = {
     {"blood", IGNORED, " punctuation.bracket punctuation.delimiter operator variable variable.parameter type constructor function.call "},
     {"blood", ORANGE, " string.escape string.special string.special.symbol variable.special "},
     {"blood", LAVENDER, " constant variant "},
+    {"c", IGNORED, " variable delimiter operator type "},
+    {"c", OLIVE, " preproc function.special "},
     {"", LAVENDER, " string.special.key constant property "},
     {"", STRING, " string string.regex string.special "},
     {"", DARK_CYAN, " number float "},

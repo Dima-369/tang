@@ -22,8 +22,8 @@ pub extern service Syntax {
     fn language(name: [u8]) -> u32 = "fx_syntax_language"
     fn open(language: u32) -> u64 = "fx_syntax_open"
     fn edit(id: u64, from: u64, to: u64, text: [u8]) = "fx_syntax_edit"
-    fn show(id: u64, from: u64, to: u64) = "fx_syntax_show"
-    fn take(id: u64, wait_us: u32, mut edits: u64, mut from: u64, mut to: u64, mut out: [u64]) -> u64 = "fx_syntax_take"
+    fn show(id: u64, from: u64, to: u64, lines: [u64]) = "fx_syntax_show"
+    fn take(id: u64, wait_us: u32, mut edits: u64, mut is_last: u64, mut out: [u64]) -> u64 = "fx_syntax_take"
     fn around(id: u64, from: u64, to: u64, mut a: u64, mut b: u64) -> u64 = "fx_syntax_around"
     fn close(id: u64) = "fx_syntax_close"
 }
@@ -358,18 +358,20 @@ priv fn Host.color(mut h: Host, mut v: tang.editor.vim.Vim, faces: tang.editor.v
     }
     let (rows, _) = v.seen(faces)
     let asks: Option<(u64, u64, u64)> = .Some((rows[0].from, rows[rows.len() - 1].to, v.sent))
-    if asks != v.asked {
+    let lines: Vec<u64> = []
+    for (from, to) in v.listed_parts() { lines.push(from); lines.push(to) }
+    if asks != v.asked || lines != v.asked_lines {
         v.asked = asks
         v.waits_for_colors = true
-        Syntax.show(v.syntax, rows[0].from, rows[rows.len() - 1].to)
+        Syntax.show(v.syntax, rows[0].from, rows[rows.len() - 1].to, lines)
+        v.asked_lines = move lines
     } else { wait = 0 }
     if !v.waits_for_colors { return false }
     let known: u64 = 0
-    let from: u64 = 0
-    let to: u64 = 0
+    let is_last: u64 = 0
     let n = {
         let out: [u64] = h.room.slice_mut(0, MAX_SPANS)
-        Syntax.take(v.syntax, wait, mut known, mut from, mut to, mut out)
+        Syntax.take(v.syntax, wait, mut known, mut is_last, mut out)
     }
     if known == 0 { return false }
     let spans: Vec<tang.editor.vim.Span> = Vec.with_capacity(n)
@@ -379,7 +381,7 @@ priv fn Host.color(mut h: Host, mut v: tang.editor.vim.Vim, faces: tang.editor.v
         spans.push(tang.editor.vim.Span { from: start, to: start + ((s >> 32) & 0xFF_FFFF), style: (s >> 56).to_u8() })
     }
     v.set_colors(move spans, known)
-    v.waits_for_colors = known < v.sent || from > rows[0].from || to < rows[rows.len() - 1].to
+    v.waits_for_colors = known < v.sent || is_last == 0
     true
 }
 
