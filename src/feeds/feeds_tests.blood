@@ -7,6 +7,8 @@ priv const ATOM: str = "<feed xmlns:media='x'><title>C</title><entry><id>yt:vide
 
 priv fn text(t: str) -> ui.InputEvent { ui.InputEvent { kind: .Text { text: t.clone() }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 } }
 
+priv fn enter() -> ui.InputEvent { ui.InputEvent { kind: .Key { key: .Enter, repeat: false }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 } }
+
 priv fn filled() -> State {
     let s = State.new("/home")
     s.wall = NOW
@@ -84,13 +86,28 @@ test "when it loads" {
     s.set_channels([Channel { name: "R", url: "https://www.reddit.com/r/x/.rss" }, Channel { name: "B", url: "https://b.example/" }])
     s.look()
     assert s.jobs.len() == 2 && s.is_loading()
+    let _ = s.hear(.Started { run: s.run, url: "https://b.example/" })
+    let _ = s.hear(.Started { run: s.run - 1, url: "https://www.reddit.com/r/x/.rss" })
+    assert s.progress() == "0 of 2   B"
+    s.now = TURN_NS * 3
+    assert s.step() == 3
     assert s.hear(.Failed { run: s.run, channel: s.channels[0].clone(), status: 429, why: "" }).len() == 1
     assert s.hear(.Failed { run: s.run, channel: s.channels[0].clone(), status: 429, why: "" }).is_empty()
-    assert !s.is_loading()
+    assert !s.is_loading() && s.progress() == "" && s.step() == 0
     // Reddit is left alone for a while.
     s.jobs.clear()
     s.load(true)
     assert s.jobs.len() == 1
+}
+
+test "an entry opens outside, but only a page of the web" {
+    let s = filled()
+    assert s.input(text("t"), AREA).is_empty()
+    assert s.input(enter(), AREA) == [tang.frame.Ask.Open { path: "https://b.example/a" }]
+    let _ = s.hear(.Loaded { run: 0, url: "https://b.example/", feed: "", entries: [Entry { link: "/System/Applications/Calculator.app", title: "C", at: NOW }] })
+    let _ = s.tick(0.016, AREA)
+    s.kept.selected = "/System/Applications/Calculator.app"
+    assert s.input(enter(), AREA)[0] is .Say { is_error: true, .. }
 }
 
 test "a video is downloaded, anything else is not" {

@@ -16,9 +16,14 @@ const PAD: f32 = 12.0
 const LINE: f32 = 22.0
 const HEAD_H: f32 = 78.0
 const LETTERS: u64 = 900
+/// Around once in a second.
+const TURNS: u64 = 12
+const TURN_NS: u64 = 83_000_000
+/// So many names are said, then comes how many more.
+const NAMES: u64 = 3
 
 pub enum Job { Load { run: u64, channel: Channel, feed: str, wall: i64 }, Picture { url: str } }
-pub enum Done { Loaded { run: u64, url: str, feed: str, entries: Vec<Entry> }, Failed { run: u64, channel: Channel, status: u32, why: str }, Picture { url: str, made: tang.photo.Done } }
+pub enum Done { Started { run: u64, url: str }, Loaded { run: u64, url: str, feed: str, entries: Vec<Entry> }, Failed { run: u64, channel: Channel, status: u32, why: str }, Picture { url: str, made: tang.photo.Done } }
 
 pub struct State {
     home: str
@@ -31,6 +36,11 @@ pub struct State {
     run: u64 = 0
     left: u64 = 0
     all: u64 = 0
+    /// The addresses of those which the threads load right now.
+    works: Vec<str> = []
+    /// The steps of the turning icon.
+    pub icons: Vec<ui.ImageId> = []
+    pub now: u64 = 0
     /// Someone waits for it, so errors are said.
     is_asked: bool = false
     /// When Reddit has answered, by the address, and when it was said that it refuses.
@@ -60,6 +70,23 @@ pub fn State.new(home: str) -> State { State { home: home.clone(), widths: tang.
 pub fn State.has_new(s: State) -> bool { for e in s.kept.entries { if !e.is_read { return true } }; false }
 pub fn State.is_loading(s: State) -> bool { s.left > 0 }
 
+fn State.step(s: State) -> u64 { if s.left > 0 { s.now / TURN_NS % TURNS } else { 0 } }
+
+/// What is loaded right now, like "3 of 12   Blog, Films +4".
+fn State.progress(s: State) -> str {
+    if s.left == 0 { return "" }
+    let names = [c.name.clone() for c in s.channels if s.works.contains(c.url)]
+    let more = if names.len() > NAMES { " +${names.len() - NAMES}" } else { "" }
+    "${s.all - s.left} of ${s.all}   ${std.text.join([names[i].clone() for i in 0..std.num.min(names.len(), NAMES)], ", ")}$more"
+}
+
+/// One of the feeds is done.
+priv fn State.one_less(mut s: State, run: u64, url: str) {
+    if run != s.run { return }
+    s.left = s.left.saturating_sub(1)
+    s.works = [u.clone() for u in s.works if u != url]
+}
+
 fn State.at(s: State) -> u64 {
     for k in 0..s.rows.len() { if s.kept.entries[s.rows[k]].link == s.kept.selected { return k } }
     0
@@ -77,6 +104,7 @@ pub fn State.load(mut s: State, is_asked: bool) {
     s.kept.loaded = s.wall
     s.is_changed = true
     s.left = 0
+    s.works = []
     for c in s.channels {
         if is_reddit(c.url) { if s.asked_reddit(c.url) is .Some(t) { if s.wall - t < REDDIT_PAUSE { continue } } }
         let feed = feed_of(c.url)
@@ -103,15 +131,16 @@ pub fn State.set_channels(mut s: State, channels: Vec<Channel>) { if s.channels 
 pub fn State.hear(mut s: State, move done: Done) -> Vec<tang.frame.Ask> {
     match move done {
         .Picture { .. } => {}
+        .Started { run, url } => if run == s.run { s.works.push(url.clone()) }
         .Loaded { run, url, feed, entries } => {
             if is_reddit(url) { s.reddit = [r.clone() for r in s.reddit if r.0 != url]; s.reddit.push((url.clone(), s.wall)) }
             let is_first = ![k.url.clone() for k in s.kept.known].contains(url)
             if is_first { s.kept.known.push(Known { url: url.clone(), feed }) }
             s.add(entries, is_first)
-            if run == s.run { s.left = s.left.saturating_sub(1) }
+            s.one_less(run, url)
         }
         .Failed { run, channel, status, why } => {
-            if run == s.run { s.left = s.left.saturating_sub(1) }
+            s.one_less(run, channel.url)
             s.is_new = true
             if is_reddit(channel.url) {
                 s.reddit = [r.clone() for r in s.reddit if r.0 != channel.url]
@@ -230,7 +259,7 @@ pub fn State.pictures(s: State, area: ui.Rect) -> Vec<str> {
 enum Does { Leave, All, Link, Open, Download, Transcript, Save, Read, Filter, Down, Up, More, Less, Top, Bottom, Reload }
 
 const KEYS: [tang.keys.Key<Does>; 16] = [
-    tang.keys.Key { on: "↵", text: "Open in the browser app and mark as read", does: .Open },
+    tang.keys.Key { on: "↵", text: "Open in the browser of macOS and mark as read", does: .Open },
     tang.keys.Key { on: "d", text: "Mark as read, after the last new one back to the previous app", does: .Read },
     tang.keys.Key { on: "f", text: "Toggle new only", does: .Filter },
     tang.keys.Key { on: "j", text: "Copy link", does: .Link },
@@ -310,7 +339,12 @@ priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame
             let video = video_of(e.link)
             match does {
                 .Link => return [.Copy { text: e.link.clone() }, tang.frame.say("Copied\n${e.link}")]
-                .Open => { s.read(area); return [.Page { url: e.link.clone() }] }
+                .Open => {
+                    // It comes from the net, so it is never a file or a program.
+                    if !e.link.starts_with("https://") && !e.link.starts_with("http://") { return [tang.frame.fail("Not a page of the web\n${e.link}")] }
+                    s.read(area)
+                    return [.Open { path: e.link.clone() }]
+                }
                 .Read => {
                     s.read(area)
                     if s.rows.is_empty() && !s.kept.shows_all { return [.Leader { first: "", key: "e" }] }

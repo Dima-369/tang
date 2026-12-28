@@ -22,6 +22,7 @@ pub fn Links.stop(move l: Links) {
 priv fn work(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, dir: str) needs { tang.net.Net, std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
     loop {
         let job: Job = jobs.recv() catch { _ => return }
+        if job is .Load { run, channel, .. } { let _ = out.send(.Started { run, url: channel.url.clone() }) }
         let done: Done = match job {
             .Load { run, channel, feed, wall } => load(run, channel, feed, wall)
             .Picture { url } => .Picture { url: url.clone(), made: picture(url, dir) }
@@ -66,6 +67,10 @@ pub fn Links.serve(mut l: Links, mut s: State, areas: Vec<ui.Rect>, home: str, w
     let asks: Vec<tang.frame.Ask> = []
     let changed = !areas.is_empty() && s.wall / 60 != wall / 60
     s.wall = wall
+    let step = s.step()
+    s.now = now
+    // It turns.
+    changed = changed || !areas.is_empty() && step != s.step()
     // Nothing at all for someone without feeds.
     if s.channels.is_empty() && areas.is_empty() { return (changed, asks) }
     let file = "${tang.store.dir(home)}/feeds.json"
@@ -76,6 +81,13 @@ pub fn Links.serve(mut l: Links, mut s: State, areas: Vec<ui.Rect>, home: str, w
             if (try std.json.decode<Kept>(text)) is .Ok(kept) { s.kept = kept.clone() } else { asks.push(tang.frame.fail("feeds.json has a mistake, the feeds begin again")) }
         }
         s.is_new = true
+        changed = true
+    }
+    if s.icons.is_empty() && !areas.is_empty() {
+        for k in 0..TURNS {
+            let made = tang.mac.svg(turn_svg(k), 48)
+            s.icons.push(if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() })
+        }
         changed = true
     }
     s.look()
@@ -89,6 +101,7 @@ pub fn Links.serve(mut l: Links, mut s: State, areas: Vec<ui.Rect>, home: str, w
         changed = true
         match move x {
             .Picture { url, made } => { l.asked = [u.clone() for u in l.asked if u != url]; s.shelf.put(mut sh, url, made) }
+            .Started { run, url } => asks.append_move(s.hear(.Started { run, url }))
             .Loaded { run, url, feed, entries } => asks.append_move(s.hear(.Loaded { run, url, feed, entries: move entries }))
             .Failed { run, channel, status, why } => asks.append_move(s.hear(.Failed { run, channel, status, why }))
         }
