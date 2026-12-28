@@ -241,7 +241,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     }
     let makers = Makers.start()
     let busy = Busy {}
-    let pdfs = tang.pdfs.Reader.start()
+    let pdfs = tang.pdfs.Reader.start(home)
     let editor = tang.editor.host.Host.start()
     let moving = Moving {}
     let finder = tang.finder.Finder.start()
@@ -366,9 +366,9 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     shell.stop()
     links.stop()
     makers.stop()
-    pdfs.stop()
     // What still runs goes on without the app, like a push.
-    if d.app.flows.is_empty() { tools.stop() } else { tools.leave(code) }
+    if !d.app.flows.is_empty() || pdfs.converts() { tools.leave(code) } else { tools.stop() }
+    pdfs.stop()
     code
 }
 

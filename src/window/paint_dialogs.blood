@@ -153,6 +153,29 @@ fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.A
     if s.top.has_help() { draw_help(mut v, look, s) } else if s.message_box() is .Some(b) { draw_box(mut v, look, s, b) }
 }
 
+/// The pages of a PDF beside each other.
+fn draw_page_choice(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tang.app.Layer) {
+    let s = d.app
+    let .Some((k, chosen)) = s.paging(l) else { return }
+    let (box, view) = (s.pages_box(), s.pages_view())
+    let places = s.page_places(l)
+    over_all(mut v, look, box) { mut v =>
+        write(mut v, look, s.pages_title(l), ui.Rect.new(box.x + 12.0, box.y + 12.0, box.w - 24.0, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center })
+        cut(mut v, "choice", view) { mut v =>
+            for (i, place, at) in places {
+                let (x, y) = (place.x - view.x, place.y - view.y)
+                if i == chosen { frame(mut v, look, ui.Rect.new(x + 1.0, y + 1.0, place.w - 2.0, place.h - 2.0), MARK, 2.0) }
+                write(mut v, look, "Page ${i + 1}", ui.Rect.new(x, y + 8.0, place.w, 20.0), INK, ui.Font { size_pt: 14.0, align: .Center })
+                // It shows where a white page ends.
+                frame(mut v, look, ui.Rect.new(at.x - view.x - 1.0, at.y - view.y - 1.0, at.w + 2.0, at.h + 2.0), UNFOCUSED, 1.0)
+            }
+        }
+        for (i, _, at) in places {
+            if page_of(d, s.apps.files.all[k].pdf, i) is .Some(p) { if !p.is_broken() { picture(mut v, "choice-$i", view, at, p.image) } }
+        }
+    }
+}
+
 /// The question mark of all dialogs which have keys, in the corner of their box.
 fn draw_help_sign(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect) {
     let at = tang.app.help_place(box)

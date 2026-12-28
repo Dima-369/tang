@@ -18,10 +18,12 @@ const OPEN: u64 = 4
 const MAX_EDGE: f32 = 6_144.0
 const SCALE: f32 = 2.0
 
-pub enum What { Pages, Picture { page: u64, w: u32 }, Text { page: u64 } }
+pub enum What { Convert, Pages, Picture { page: u64, w: u32 }, Text { page: u64 } }
 pub struct Job { pub key: str, pub path: str, pub what: What }
 
 pub enum Got {
+    /// The PDF of an office file.
+    Made { file: str, error: str }
     Pages { sizes: Vec<(f32, f32)>, error: str }
     Picture { page: u64, done: tang.photo.Done }
     Text { page: u64, text: tang.pdf.Text }
@@ -30,23 +32,59 @@ pub struct Done { pub key: str, pub got: Got }
 
 pub fn page_key(key: str, page: u64) -> str { "$key\npage $page" }
 
-pub linear struct Reader { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done>, waits: Vec<str> }
+/// Makes a PDF in the directory $1 with the name $2 of the file $3, which stays there. LibreOffice has a profile of its own, so
+/// it also works while its window is open.
+const CONVERT: str = "[ -s \"$1/$2.pdf\" ] && exit 0; mkdir -p \"$1/$2\" && soffice \"-env:UserInstallation=file://$1/profile\" --headless --convert-to pdf --outdir \"$1/$2\" \"$3\" && mv \"$1/$2/\"*.pdf \"$1/$2.pdf\" && rmdir \"$1/$2\""
+const CONVERT_NS: u64 = 180_000_000_000
 
-pub fn Reader.start() -> Reader needs { std.sys.Threads, Native, tang.mac.Pictures } {
+/// A short name for the file and its state.
+fn name_in_cache(key: str) -> str {
+    let n: u64 = 14_695_981_039_346_656_037
+    for i in 0..key.len() { n = (n ^ key.byte(i).to_u64()).wrapping_mul(1_099_511_628_211) }
+    "$n"
+}
+
+priv fn convert(job: Job, home: str) -> Got needs { std.sys.Process } {
+    let (dir, name) = ("$home/.cache/tang/office", name_in_cache(job.key))
+    let cmd = std.sys.command("/bin/sh")
+    for a in ["-c", CONVERT, "convert", dir.clone(), name.clone(), job.path.clone()] { std.sys.arg(mut cmd, a) }
+    cmd.timeout_ns = CONVERT_NS
+    let out = std.sys.Process.run_status(cmd) catch { _ => return .Made { file: "", error: "LibreOffice took too long for this document" } }
+    let is_good = if out.status is .Code { code } { code.to_i32() == 0 } else { false }
+    let why = out.stderr.trim().split("\n")[0].clone()
+    if is_good { .Made { file: "$dir/$name.pdf", error: "" } } else { .Made { file: "", error: "LibreOffice can not convert this document${if why.is_empty() { "" } else { ": $why" }}" } }
+}
+
+priv fn converter(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, home: str) needs { std.sys.Process } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        if out.send(Done { key: job.key.clone(), got: convert(job, home) }) is .Err(_) { return }
+    }
+}
+
+/// `makes` is for the office files, which take seconds.
+pub linear struct Reader { makes: tang.worker.Lane<Job>, converting: str, lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done>, waits: Vec<str> }
+
+pub fn Reader.start(home: str) -> Reader needs { std.sys.Threads, std.sys.Process, Native, tang.mac.Pictures } {
     let done = std.sync.Channel.unbounded<Done>()
     let lane = tang.worker.Lane.new<Job>()
     lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e => worker(e.jobs, e.done); e.close() }))
-    Reader { lane: move lane, done: move done, waits: [] }
+    let makes = tang.worker.Lane.new<Job>()
+    makes.add(std.sys.Thread.spawn(makes.ends(done, home.clone()), { move e => converter(e.jobs, e.done, e.with); e.close() }))
+    Reader { makes: move makes, converting: "", lane: move lane, done: move done, waits: [] }
 }
 
 pub fn Reader.stop(move r: Reader) {
-    let Reader { lane, done, .. } = move r
+    let Reader { makes, lane, done, .. } = move r
     std.sync.Channel.close(done)
+    makes.stop()
     lane.stop()
     std.sync.Channel.release(move done)
 }
 
-pub fn Reader.rest(r: Reader) -> u64 { if r.waits.is_empty() { tang.app.LONG } else { tang.app.SOON } }
+pub fn Reader.converts(r: Reader) -> bool { !r.converting.is_empty() }
+
+pub fn Reader.rest(r: Reader) -> u64 { if r.waits.is_empty() && !r.converts() { tang.app.LONG } else { tang.app.SOON } }
 
 priv struct Opened { key: str, pdf: u64, pages: u32, locked: bool }
 
@@ -71,6 +109,8 @@ priv fn opened(job: Job, mut open: Vec<Opened>) -> u64 needs { Native } {
 priv fn work(job: Job, mut open: Vec<Opened>) -> Done needs { Native, tang.mac.Pictures } {
     let o = open[opened(job, mut open)]
     let got: Got = match job.what {
+        // Not here, `converter` does it.
+        .Convert => .Made { file: "", error: "" }
         .Pages => {
             let sizes: Vec<(f32, f32)> = []
             for i in 0..o.pages {
@@ -102,19 +142,26 @@ priv fn work(job: Job, mut open: Vec<Opened>) -> Done needs { Native, tang.mac.P
     Done { key: job.key.clone(), got }
 }
 
-priv fn name_of(key: str, what: What) -> str { match what { .Pages => "$key\npages", .Picture { page, .. } => page_key(key, page), .Text { page } => "$key\ntext $page" } }
+priv fn name_of(key: str, what: What) -> str { match what { .Convert => "$key\nmade", .Pages => "$key\npages", .Picture { page, .. } => page_key(key, page), .Text { page } => "$key\ntext $page" } }
 
 priv fn Reader.ask(mut r: Reader, pdf: tang.explorer.Pdf, move what: What) {
     let name = name_of(pdf.key, what)
     if r.waits.len() >= MOST || r.waits.contains(name) { return }
     r.waits.push(name)
-    r.lane.ask(Job { key: pdf.key.clone(), path: pdf.path.clone(), what: move what })
+    r.lane.ask(Job { key: pdf.key.clone(), path: pdf.file.clone(), what: move what })
+}
+
+/// One after the other. Who has gone on meanwhile does not wait for those he only passed.
+priv fn Reader.make(mut r: Reader, pdf: tang.explorer.Pdf) {
+    if r.converts() { return }
+    r.converting = pdf.key.clone()
+    r.makes.ask(Job { key: pdf.key.clone(), path: pdf.path.clone(), what: .Convert })
 }
 
 /// The preview shows this file, `key` changes with it.
 priv fn follow(mut p: tang.explorer.Explorer) {
     let .Some(e) = p.files.entry() else { p.pdf = tang.explorer.Pdf {}; return }
-    if !p.files.is_pdf() { if p.pdf.is_on() { p.pdf = tang.explorer.Pdf {} }; return }
+    if !p.files.has_pages() { if p.pdf.is_on() { p.pdf = tang.explorer.Pdf {} }; return }
     let (path, key) = (p.files.path(), tang.paint.key_of(p.files, e))
     if p.pdf.path != path { p.pdf = tang.explorer.Pdf.new(path, key) } else if p.pdf.key != key { p.pdf.changed(key) }
 }
@@ -123,6 +170,7 @@ priv fn take(mut p: tang.explorer.Explorer, key: str, got: Got) {
     let at = p.files.want_line
     if p.pdf.key != key { return }
     match got {
+        .Made { file, error } => if error.is_empty() { p.pdf.file = file.clone() } else { p.pdf.opened([], error) }
         .Pages { sizes, error } => {
             p.pdf.opened(sizes.clone(), error)
             // From the last start.
@@ -146,7 +194,7 @@ priv fn wanted(frame: ui.Rect, zoom: f32) -> u32 {
 priv fn Reader.plan(mut r: Reader, p: tang.explorer.Explorer, area: ui.Rect, pages: tang.shelf.Shelf) -> Vec<str> {
     if !p.pdf.is_on() { return [] }
     let pdf = p.pdf
-    if !pdf.is_read { r.ask(pdf, .Pages) }
+    if !pdf.is_read { if pdf.file.is_empty() { r.make(pdf) } else { r.ask(pdf, .Pages) } }
     let seen = pdf.in_sight(area, p.files.line * tang.explorer.LINE)
     let stay: Vec<str> = []
     for (i, _) in seen { for key in [pdf.key.clone(), pdf.was.clone()] { if !key.is_empty() { stay.push(page_key(key, i)) } } }
@@ -179,7 +227,8 @@ pub fn Reader.serve(mut r: Reader, mut d: tang.paint.Desk, mut sh: ui.Window) ->
     let below = d.app.below.len()
     for x in news {
         changed = true
-        let name = match x.got { .Pages { .. } => "${x.key}\npages", .Picture { page, .. } => page_key(x.key, page), .Text { page, .. } => "${x.key}\ntext $page" }
+        if x.got is .Made { .. } { r.converting = "" }
+        let name = match x.got { .Made { .. } => "", .Pages { .. } => "${x.key}\npages", .Picture { page, .. } => page_key(x.key, page), .Text { page, .. } => "${x.key}\ntext $page" }
         let left: Vec<str> = []
         for w in r.waits { if w != name { left.push(w.clone()) } }
         r.waits = left
@@ -189,6 +238,15 @@ pub fn Reader.serve(mut r: Reader, mut d: tang.paint.Desk, mut sh: ui.Window) ->
         if below > 0 { take(mut d.app.below[below - 1].side, x.key, x.got) }
     }
     let stay: Vec<str> = []
+    if d.app.pages_layer() is .Some(l) && d.app.paging(l) is .Some((k, _)) {
+        for (i, _, at) in d.app.page_places(l) {
+            let pdf = d.app.apps.files.all[k].pdf
+            let w = wanted(at, 1.0)
+            let has = if d.pages.get(page_key(pdf.key, i)) is .Some(x) { if x.is_broken() { w } else { x.w } } else { 0 }
+            if has < w { r.ask(pdf, .Picture { page: i, w }) }
+            stay.push(page_key(pdf.key, i))
+        }
+    }
     if d.app.top.has_side() {
         let at = d.app.side_areas(d.app.top).preview
         follow(mut d.app.top.side)

@@ -144,7 +144,7 @@ fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: 
     frame(mut v, look, area, if has_keys { BLUE } else { 0x333333 }, if has_keys { 2.0 } else { 1.0 })
     let .Some(e) = f.entry() else { return }
     let entry = f.all[e]
-    if f.is_pdf() { draw_bar(mut v, look, tang.explorer.text_bar(p, area)); return }
+    if f.has_pages() { draw_bar(mut v, look, tang.explorer.text_bar(p, area)); return }
     if entry.kind.has_picture() {
         if d.photos.get(key_of(f, e)) is .Some(p) {
             if p.is_broken() { write(mut v, look, "No picture", ui.Rect.new(area.x, area.y + area.h / 2.0 - 10.0, area.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center }) }
@@ -211,7 +211,7 @@ fn draw_pdf(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang
         if !pdf.error.is_empty() {
             fill(mut v, look, ui.Rect.new(12.0, 8.0, area.w - 24.0, 50.0), MARKED, 6.0)
             write(mut v, look, pdf.error, ui.Rect.new(28.0, 23.0, area.w - 56.0, 20.0), INK, NAME)
-        } else if pdf.pages.is_empty() { write(mut v, look, "Loading PDF preview...", ui.Rect.new(0.0, 40.0, area.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center }) }
+        } else if pdf.pages.is_empty() { write(mut v, look, if pdf.is_office { "Converting Office document to PDF..." } else { "Loading PDF preview..." }, ui.Rect.new(0.0, 20.0, area.w, 20.0), DIM, ui.Font { size_pt: 14.0, align: .Center }) }
         if has_label { write(mut v, look, "Total pages: ${pdf.pages.len()}", ui.Rect.new(0.0, 11.0, area.w, 20.0), INK, ui.Font { size_pt: 14.0, align: .Center }) }
     }
     cut(mut v, "sheets$id", view) { mut v =>
@@ -237,7 +237,7 @@ fn draw_pdf(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang
 }
 
 /// The picture of a page, until it is there the one from before the file has changed.
-priv fn page_of(d: Desk, pdf: tang.explorer.Pdf, i: u64) -> Option<tang.shelf.Picture> {
+fn page_of(d: Desk, pdf: tang.explorer.Pdf, i: u64) -> Option<tang.shelf.Picture> {
     let now = d.pages.get(tang.pdfs.page_key(pdf.key, i))
     if now is .None && !pdf.was.is_empty() { d.pages.get(tang.pdfs.page_key(pdf.was, i)) } else { now }
 }
@@ -245,7 +245,12 @@ priv fn page_of(d: Desk, pdf: tang.explorer.Pdf, i: u64) -> Option<tang.shelf.Pi
 /// What is in the preview: a text, a directory or a picture.
 fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.explorer.Explorer, i: str, preview: ui.Rect) {
     let f = p.files
-    if p.pdf.is_on() { draw_pdf(mut v, look, d, f, p.pdf, i, preview); return }
+    if p.pdf.is_on() {
+        draw_pdf(mut v, look, d, f, p.pdf, i, preview)
+        // The first page of an office file is there at once.
+        if p.pdf.is_office && p.pdf.pages.is_empty() { draw_picture(mut v, look, d, f, i, ui.Rect.new(preview.x, preview.y + 60.0, preview.w, std.f32.max(preview.h - 60.0, 1.0))) }
+        return
+    }
     if f.kind() == .Directory {
         let text = tang.explorer.text_box(preview)
         cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }

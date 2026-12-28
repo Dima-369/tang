@@ -44,6 +44,7 @@ pub fn App.message_box(s: App) -> Option<Box> {
             for (a, b) in renames { lines.push("Rename:  \"$a\"  →  \"$b\"") }
             .Some(message(if lines.len() == 1 { "Confirm 1 file change" } else { "Confirm ${lines.len()} file changes" }, "The following changes will be applied:", lines, "Apply"))
         }
+        .PageNumber { count } => .Some(message("Select page (1 to $count)", tang.paint.with_cursor(s.top.line), [], "Select"))
         .MiniHelp { title, rows } => .Some(Box { title: title.clone(), rows: rows.clone() })
         .Rename { .. } => .Some(message("Rename", tang.paint.with_cursor(s.top.line), [], "Rename"))
         .Filter { is_name } => .Some(message(filter_title(is_name), tang.paint.with_cursor(s.top.line), [], "Filter"))
@@ -76,8 +77,8 @@ fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .Ov
 /// here, so that a new one can not be forgotten.
 fn Layer.has_field(l: Layer) -> bool {
     match l.dialog {
-        .Rename { .. } | .MarkKind | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Help | .Keys(_) => true
-        .Nothing | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Kill { .. } | .Failed { .. } | .Copy(_) | .Git { .. } | .Menu | .Sound | .Spotify | .MiniHelp { .. } => false
+        .Rename { .. } | .MarkKind | .PageNumber { .. } | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Help | .Keys(_) => true
+        .Nothing | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy(_) | .Git { .. } | .Menu | .Sound | .Spotify | .MiniHelp { .. } => false
     }
 }
 
@@ -101,7 +102,8 @@ pub fn App.dialog_keys(s: App) -> Option<Dialog> {
         .Names { .. } => ("Names of a directory", [("↵", "Ask for the changes and apply them"), ("?", "All keys of the text")])
         .Sound => ("Audio Player Dialog", s.sound_help())
         .Spotify => ("Spotify Dialog", spotify_help())
-        .Rename { .. } | .MarkKind | .Filter { .. } => ("Text Dialog", [("↵", "Confirm dialog")])
+        .Pages { .. } => ("PDF Page Selection", page_help())
+        .Rename { .. } | .MarkKind | .PageNumber { .. } | .Filter { .. } => ("Text Dialog", [("↵", "Confirm dialog")])
         .Jump => ("Find File Dialog", [("⇥", "Go into the directory"), ("↵", "Show the file"), ("⌘ e", "Copy the path")])
         .Transfer { .. } => ("Path Dialog", [("↵", "Move or copy there"), ("⇥", "Switch between the field and the list"), ("⌘ d", "Pick directory from history")])
         .Pick { .. } => ("Picker Dialog", l.pick_keys())

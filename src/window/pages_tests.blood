@@ -1,0 +1,63 @@
+namespace tang.pages_tests
+
+priv fn send(mut s: tang.app.App, kind: ui.InputKind) { s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }) }
+priv fn text(mut s: tang.app.App, t: str) { send(mut s, .Text { text: t.clone() }); send(mut s, .KeyUp { key: .Char { ch: t.byte(0).to_u32() } }) }
+priv fn key(mut s: tang.app.App, k: ui.KeyIn) { send(mut s, .Key { key: k, repeat: false }); send(mut s, .KeyUp { key: k }) }
+
+priv fn with_pages(n: u64) -> tang.app.App {
+    let s = tang.app.App.new("/home", "/home/a", "")
+    s.w = 1400.0; s.h = 900.0
+    let k = s.shown(0)
+    s.apps.files.all[k].files.fill([tang.files.Entry { name: "x.pdf", kind: .Document }])
+    let pdf = tang.explorer.Pdf.new("/home/a/x.pdf", "1")
+    let sizes: Vec<(f32, f32)> = []
+    for _ in 0..n { sizes.push((100.0, 140.0)) }
+    pdf.opened(move sizes, "")
+    s.apps.files.all[k].pdf = move pdf
+    s
+}
+
+test "g selects a page and enter jumps to it, from there g begins again" {
+    let s = with_pages(20)
+    text(mut s, "g")
+    assert s.pages_title(s.top) == "Jump to page in x.pdf · Page 1 of 20 · 5%"
+    text(mut s, "n")
+    text(mut s, "m")
+    text(mut s, "h")
+    assert s.top.dialog is .Pages { at, .. } && at == 6
+    // The selected page is in the middle.
+    s.top.scroll = s.top.scroll_to
+    let middle: f32 = 0.0
+    for (i, place, _) in s.page_places(s.top) { if i == 6 { middle = place.x + place.w / 2.0 } }
+    assert (middle - 700.0).abs() < 2.0
+    key(mut s, .Enter)
+    assert s.top.dialog is .Nothing && s.apps.files.all[s.shown(0)].files.line > 0.0
+    text(mut s, "g")
+    assert s.top.dialog is .Pages { at, .. } && at == 6
+    text(mut s, "b")
+    assert s.top.dialog is .Pages { at, .. } && at == 19
+    text(mut s, "d")
+    text(mut s, "v")
+    assert s.top.dialog is .Pages { at, .. } && at == 0
+}
+
+test "u takes the number of a page, a wrong one stays open" {
+    let s = with_pages(20)
+    text(mut s, "g")
+    text(mut s, "u")
+    text(mut s, "2")
+    text(mut s, "1")
+    key(mut s, .Enter)
+    assert s.top.dialog is .PageNumber { .. } && s.notes[0].is_error
+    key(mut s, .Backspace)
+    key(mut s, .Enter)
+    assert s.top.dialog is .Pages { at, .. } && at == 1
+    key(mut s, .Escape)
+    assert s.top.dialog is .Nothing
+}
+
+test "g needs a PDF" {
+    let s = with_pages(0)
+    text(mut s, "g")
+    assert s.top.dialog is .Nothing && s.notes[0].is_error
+}

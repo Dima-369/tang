@@ -1,0 +1,157 @@
+/// G: all pages of the PDF in the preview beside each other, to jump to one of them like in Kotlin Explorer.
+namespace tang.app
+
+/// So many pages further with V and M.
+const PAGES_STEP: u64 = 6
+const PAGE_LANDSCAPE_W: f32 = 600.0
+/// The number above a page.
+pub const PAGE_HEAD: f32 = 36.0
+
+fn page_help() -> Vec<(str, str)> {
+    [("h", "Select previous page"), ("n", "Select next page"), ("v", "Jump $PAGES_STEP pages backward"), ("m", "Jump $PAGES_STEP pages forward"), ("d", "Select first page"), ("b", "Select last page")
+        ("u", "Enter a page number to select"), ("↵", "Confirm selection and jump to selected page")]
+}
+
+/// The file explorer whose PDF is shown, and the selected page.
+pub fn App.paging(s: App, l: Layer) -> Option<(u64, u64)> {
+    let .Pages { id, at } = l.dialog else { return .None }
+    let .Some(k) = s.apps.files.find(id) else { return .None }
+    let n = s.apps.files.all[k].pdf.pages.len()
+    if n == 0 { .None } else { .Some((k, std.num.min(at, n - 1))) }
+}
+
+/// The layer with the pages: the top one, or the one below a small box. None when no pages are seen.
+pub fn App.pages_layer(s: App) -> Option<Layer> {
+    if s.top.dialog is .Pages { .. } { return .Some(s.top.clone()) }
+    if s.top.has_side() || s.below.is_empty() || !(s.below[s.below.len() - 1].dialog is .Pages { .. }) { return .None }
+    .Some(s.below[s.below.len() - 1].clone())
+}
+
+fn App.open_pages(mut s: App) {
+    let k = s.shown(s.active)
+    if !s.apps.files.all[k].files.has_pages() { s.say("Selected file is not a PDF", true); return }
+    if s.apps.files.all[k].pdf.pages.is_empty() { s.say("The pages are not there yet", true); return }
+    let (_, area) = s.areas(s.active)
+    let at = s.apps.files.all[k].pdf.page_at(area, s.apps.files.all[k].files.line * tang.explorer.LINE)
+    let id = s.apps.files.all[k].id.clone()
+    s.open(.Pages { id, at })
+    // At once at its place.
+    s.top.scroll_to = s.page_scroll(s.top)
+    s.top.scroll = s.top.scroll_to
+}
+
+pub fn App.pages_box(s: App) -> ui.Rect { ui.Rect.new(6.0, 6.0, std.f32.max(s.w - 12.0, 100.0), std.f32.max(s.h - 12.0, 100.0)) }
+
+/// Where the pages are, without the title.
+pub fn App.pages_view(s: App) -> ui.Rect {
+    let box = s.pages_box()
+    ui.Rect.new(box.x + 2.0, box.y + 44.0, box.w - 4.0, std.f32.max(box.h - 72.0, 50.0))
+}
+
+/// Three portrait pages fit beside each other.
+priv fn App.page_step(s: App, k: u64) -> f32 {
+    let (w, h) = s.apps.files.all[k].pdf.pages[0]
+    if w > h { PAGE_LANDSCAPE_W } else { std.f32.max(std.f32.floor(s.pages_view().w / 3.0), 60.0) }
+}
+
+priv fn App.most_scroll(s: App, k: u64) -> f32 { std.f32.max(s.apps.files.all[k].pdf.pages.len().to_f32() * s.page_step(k) - s.pages_view().w, 0.0) }
+
+/// The selected page is in the middle.
+priv fn App.page_scroll(s: App, l: Layer) -> f32 {
+    let .Some((k, at)) = s.paging(l) else { return 0.0 }
+    let step = s.page_step(k)
+    std.f32.max(std.f32.min(at.to_f32() * step - (s.pages_view().w - step) / 2.0, s.most_scroll(k)), 0.0)
+}
+
+/// The pages which are seen: the whole place of each, and in it the page itself.
+pub fn App.page_places(s: App, l: Layer) -> Vec<(u64, ui.Rect, ui.Rect)> {
+    let .Some((k, _)) = s.paging(l) else { return [] }
+    let (view, step) = (s.pages_view(), s.page_step(k))
+    let out: Vec<(u64, ui.Rect, ui.Rect)> = []
+    for i in 0..s.apps.files.all[k].pdf.pages.len() {
+        let x = view.x + i.to_f32() * step - l.scroll
+        if x + step <= view.x { continue }
+        if x >= view.x + view.w { break }
+        let (w, h) = s.apps.files.all[k].pdf.pages[i]
+        let by = std.f32.min((step - 8.0) / w, (view.h - PAGE_HEAD - 8.0) / h)
+        out.push((i, ui.Rect.new(x, view.y, step, view.h), ui.Rect.new(x + (step - w * by) / 2.0, view.y + PAGE_HEAD, w * by, h * by)))
+    }
+    out
+}
+
+pub fn App.pages_title(s: App, l: Layer) -> str {
+    let .Some((k, at)) = s.paging(l) else { return "" }
+    let n = s.apps.files.all[k].pdf.pages.len()
+    "Jump to page in ${s.apps.files.all[k].files.name()} · Page ${at + 1} of $n · ${(at + 1) * 100 / n}%"
+}
+
+fn App.select_page(mut s: App, to: u64) {
+    let .Some((k, was)) = s.paging(s.top) else { return }
+    let at = std.num.min(to, s.apps.files.all[k].pdf.pages.len() - 1)
+    let id = s.apps.files.all[k].id.clone()
+    s.top.dialog = .Pages { id, at }
+    s.top.scroll_to = s.page_scroll(s.top)
+    // Far away it does not fly over all pages between.
+    if (if at > was { at - was } else { was - at }) > PAGES_STEP + 1 { s.top.scroll = s.top.scroll_to }
+}
+
+fn App.pages_letter(mut s: App, ch: str) {
+    let .Some((k, at)) = s.paging(s.top) else { return }
+    let n = s.apps.files.all[k].pdf.pages.len()
+    match ch {
+        "h" => s.select_page(at.saturating_sub(1))
+        "n" => s.select_page(at + 1)
+        "v" => s.select_page(at.saturating_sub(PAGES_STEP))
+        "m" => s.select_page(at + PAGES_STEP)
+        "d" => s.select_page(0)
+        "b" => s.select_page(n - 1)
+        "u" => s.open(.PageNumber { count: n })
+        _ => {}
+    }
+}
+
+/// Enter: the preview goes to the selected page.
+fn App.go_to_page(mut s: App) {
+    let found = s.paging(s.top)
+    s.close()
+    let .Some((k, at)) = found else { return }
+    let (_, area) = s.areas(s.active)
+    s.apps.files.all[k].files.line = s.apps.files.all[k].pdf.page_top(area, at) / tang.explorer.LINE
+}
+
+fn App.pages_down(mut s: App, x: f32, y: f32, clicks: u32) {
+    for (i, place, _) in s.page_places(s.top) {
+        if inside(place, x, y) { s.select_page(i); if clicks == 2 { s.go_to_page() }; return }
+    }
+}
+
+fn App.settle_pages(mut s: App, dt: f32) -> bool {
+    let .Some((k, _)) = s.paging(s.top) else { return false }
+    s.top.scroll_to = std.f32.max(std.f32.min(s.top.scroll_to, s.most_scroll(k)), 0.0)
+    if s.top.scroll_to == s.top.scroll { return false }
+    s.top.scroll = tang.pick.glide(s.top.scroll, s.top.scroll_to, dt)
+    true
+}
+
+/// The page with this number, counted from 0. None when there is no such page.
+fn page_number(text: str, count: u64) -> Option<u64> {
+    let digits = text.trim()
+    if digits.is_empty() || digits.len() > 9 { return .None }
+    let n: u64 = 0
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    if n >= 1 && n <= count { .Some(n - 1) } else { .None }
+}
+
+fn wrong_page(count: u64) -> str { "Enter a page number from 1 to $count" }
+
+fn App.take_page_number(mut s: App) {
+    let .PageNumber { count } = s.top.dialog else { return }
+    let n = count
+    let .Some(at) = page_number(s.top.line.text, n) else { s.say(wrong_page(n), true); return }
+    s.close()
+    s.select_page(at)
+}

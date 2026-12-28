@@ -159,6 +159,7 @@ pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.top.dialog is .Spotify { return s.spotify_box() }
     if s.top.dialog is .Play { return s.play_place().box }
     if s.top.has_help() { return s.help_box() }
+    if s.top.dialog is .Pages { .. } { return s.pages_box() }
     if s.top.has_side() { return s.side_areas(s.top).box }
     // The messages of the compiler are long.
     let w = std.f32.min(if s.top.dialog is .Failed { .. } { 1300.0 } else { 560.0 }, s.w - 40.0)
@@ -186,6 +187,7 @@ fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
         s.side_down(x, y, clicks)
         return
     }
+    if s.top.dialog is .Pages { .. } { s.pages_down(x, y, clicks); return }
     if s.buttons() is .Some((no, yes, _)) {
         if inside(no, x, y) { s.dialog_key(.Escape, ui.Mods {}) } else if inside(yes, x, y) { s.dialog_key(.Enter, ui.Mods {}) }
         return
@@ -218,7 +220,8 @@ fn App.dialog_letter(mut s: App, ch: str) {
     if s.dialog_extra(ch) { return }
     let copied: Option<(str, str)> = .None
     match s.top.dialog {
-        .Rename { .. } | .MarkKind => s.top.line.type_in(ch)
+        .Rename { .. } | .MarkKind | .PageNumber { .. } => s.top.line.type_in(ch)
+        .Pages { .. } => { s.pages_letter(ch); return }
         .Copy { choices } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
         .Menu => { s.menu_letter(ch); return }
         .OpenWith { path } => {
@@ -278,6 +281,8 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     }
     if key is .Enter {
         if s.top.dialog is .Sound || s.top.dialog is .Spotify { return }
+        if s.top.dialog is .Pages { .. } { s.go_to_page(); return }
+        if s.top.dialog is .PageNumber { .. } { s.take_page_number(); return }
         let was = s.uncover()
         match was.dialog {
             .Trash { paths } => s.wishes.push(.Trash { paths })
@@ -311,7 +316,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         s.menu_letter(match key { .Tab => "⇥", .Left => "←", .Right => "→", _ => "" })
         return
     }
-    if s.top.dialog is .Rename { .. } || s.top.dialog is .MarkKind { s.top.line.key(key, mods) }
+    if s.top.dialog is .Rename { .. } || s.top.dialog is .MarkKind || s.top.dialog is .PageNumber { .. } { s.top.line.key(key, mods) }
 }
 
 /// The keys of Z.

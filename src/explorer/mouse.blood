@@ -62,7 +62,7 @@ fn State.move_bar(mut s: State, k: u64, all: ui.Rect, faces: tang.editor.vim.Fac
 fn State.down(mut s: State, k: u64, all: ui.Rect, faces: tang.editor.vim.Faces, x: f32, y: f32, clicks: u32) {
     if s.take_bar(k, all, faces, x, y) { return }
     let (list, preview) = s.all[k].files.areas(all)
-    if tang.app.inside(preview, x, y) && s.all[k].files.is_pdf() {
+    if tang.app.inside(preview, x, y) && s.all[k].files.has_pages() {
         s.all[k].files.in_preview = true
         if s.all[k].press_pdf(preview, x, y, clicks) is .Some((page, anchor)) { s.mouse.drag = .Letters { id: s.all[k].id.clone(), page, anchor } }
         s.mouse.from_x = x
@@ -105,7 +105,7 @@ fn State.wheel(mut s: State, k: u64, all: ui.Rect, x: f32, y: f32, dy: f32) {
         return
     }
     if !tang.app.inside(preview, x, y) { return }
-    if s.all[k].files.kind().has_picture() && !s.all[k].files.is_pdf() {
+    if s.all[k].files.kind().has_picture() && !s.all[k].files.has_pages() {
         // By a part of the size, so that it feels the same when far in.
         let zoom = s.all[k].files.zoom * std.f32.exp(-dy * 0.01)
         s.all[k].files.zoom = std.f32.max(std.f32.min(zoom, MAX_ZOOM), MIN_ZOOM)

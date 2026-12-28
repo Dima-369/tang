@@ -14,6 +14,8 @@ pub enum After {
     Look
     /// This file is new or changed, so it is selected.
     Select { path: str }
+    /// This file is somewhere else, it is shown there.
+    Show { path: str }
     /// The first word of the output goes to the clipboard.
     CopyWord
     /// The output in a dialog.
@@ -91,6 +93,7 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str) {
             if s.apps.files.all[s.shown(i)].files.dir == plan.dir { s.apps.files.all[s.shown(i)].files.want = tang.files.last(path) }
             s.wishes.push(.ListAll)
         }
+        .Show { path } => s.wishes.push(.Show { path: path.clone() })
         .CopyWord => {
             let word = out.trim().split(" ")[0].clone()
             s.wishes.push(.Copy { text: word.clone() })

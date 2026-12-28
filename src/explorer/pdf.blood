@@ -18,6 +18,10 @@ pub struct Selected { pub page: u64, pub range: tang.pdf.Range }
 /// Without a `path` there is none.
 pub struct Pdf {
     pub path: str = ""
+    /// LibreOffice makes a PDF of it first.
+    pub is_office: bool = false
+    /// Where the pages are read, empty until an office file is converted.
+    pub file: str = ""
     /// Changes with the file.
     pub key: str = ""
     /// The pictures of the pages before the file has changed, they are seen until the new ones are there.
@@ -30,7 +34,10 @@ pub struct Pdf {
     pub selected: Option<Selected> = .None
 }
 
-pub fn Pdf.new(path: str, key: str) -> Pdf { Pdf { path: path.clone(), key: key.clone() } }
+pub fn Pdf.new(path: str, key: str) -> Pdf {
+    let is_office = is_office(path)
+    Pdf { path: path.clone(), key: key.clone(), is_office, file: if is_office { "" } else { path.clone() } }
+}
 
 pub fn Pdf.is_on(p: Pdf) -> bool { !p.path.is_empty() }
 
@@ -39,6 +46,7 @@ pub fn Pdf.changed(mut p: Pdf, key: str) {
     p.was = p.key.clone()
     p.key = key.clone()
     p.is_read = false
+    if p.is_office { p.file = "" }
     p.texts.clear()
     p.selected = .None
 }
@@ -81,6 +89,22 @@ pub fn Pdf.in_sight(p: Pdf, area: ui.Rect, scroll: f32) -> Vec<(u64, ui.Rect)> {
     out
 }
 
+/// How far down a page begins.
+pub fn Pdf.page_top(p: Pdf, area: ui.Rect, page: u64) -> f32 {
+    let view = p.view(area)
+    let y: f32 = 0.0
+    for i in 0..std.num.min(page, p.pages.len()) { y += p.page_h(view, i) + PAGE_GAP }
+    y
+}
+
+/// The last page which begins above this place.
+pub fn Pdf.page_at(p: Pdf, area: ui.Rect, scroll: f32) -> u64 {
+    let at: u64 = 0
+    // Half a point, else the place of a page is not always in it.
+    for i in 0..p.pages.len() { if p.page_top(area, i) <= scroll + 0.5 { at = i } }
+    at
+}
+
 /// The whole page when it is zoomed and moved, only the part in `frame` is seen of it.
 pub fn Files.zoomed(f: Files, frame: ui.Rect) -> ui.Rect {
     let (w, h) = (frame.w * f.zoom, frame.h * f.zoom)
@@ -88,6 +112,9 @@ pub fn Files.zoomed(f: Files, frame: ui.Rect) -> ui.Rect {
 }
 
 pub fn Files.is_pdf(f: Files) -> bool { f.kind() == .Document && tang.files.extension(f.name()) == "pdf" }
+fn is_office(name: str) -> bool { match tang.files.extension(name) { "doc" | "docx" | "ppt" | "pptx" | "xls" | "xlsx" | "odt" | "ods" | "odp" | "rtf" => true, _ => false } }
+/// A PDF, or an office file which becomes one.
+pub fn Files.has_pages(f: Files) -> bool { f.is_pdf() || (f.kind() == .Document && is_office(f.name())) }
 
 /// A place in points of the page.
 priv fn Explorer.point(p: Explorer, pdf: Pdf, i: u64, frame: ui.Rect, x: f32, y: f32) -> (f32, f32) {
