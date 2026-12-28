@@ -32,3 +32,22 @@ test "it glides to a goal, also to one behind the end" {
     s.center(500.0, 20.0, 100.0)
     assert s.goal == 460.0
 }
+
+test "rows of different heights are found, seen and centered" {
+    let r = tang.scroll.Rows.at_top(10.0)
+    for h in [20.0f32, 40.0, 30.0] { r.add(h, 5.0) }
+    assert r.len() == 3 && r.top(0) == 10.0 && r.top(1) == 35.0 && r.top(2) == 80.0 && r.h(1) == 40.0
+    // Nothing is free below the last one.
+    assert r.tall == 110.0
+    assert r.at(9.0) is .None && r.at(10.0) == .Some(0) && r.at(32.0) is .None && r.at(35.0) == .Some(1) && r.at(109.0) == .Some(2) && r.at(110.0) is .None
+    assert r.seen(0.0, 20.0) == [(0, 10.0)]
+    assert r.seen(31.0, 30.0) == [(1, 4.0)]
+    assert r.seen(60.0, 100.0) == [(1, -25.0), (2, 20.0)]
+    let s = tang.scroll.Scroll {}
+    s.show(r, 1, 20.0)
+    assert s.goal == 45.0
+    s.show(r, 7, 20.0)
+    assert s.goal == 0.0
+    let none = tang.scroll.Rows {}
+    assert none.is_empty() && none.tall == 0.0 && none.at(0.0) is .None && none.seen(0.0, 9.0).is_empty()
+}

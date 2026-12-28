@@ -89,11 +89,10 @@ fn State.places(s: State, area: ui.Rect) -> Places {
 
 fn State.row_h(s: State, i: u64) -> f32 { (2 + (if i < s.notes.len() { s.notes[i].len() + s.warns[i].len() } else { 0 })).to_f32() * LINE + PAD * 2.0 }
 
-fn State.tops(s: State) -> (Vec<f32>, f32) {
-    let out: Vec<f32> = []
-    let y: f32 = 0.0
-    for i in 0..s.trips.len() { out.push(y); y += s.row_h(i) + GAP }
-    (out, y)
+fn State.rows(s: State) -> tang.scroll.Rows {
+    let out = tang.scroll.Rows {}
+    for i in 0..s.trips.len() { out.add(s.row_h(i), GAP) }
+    out
 }
 
 const CARD: f32 = 62.0
@@ -136,18 +135,16 @@ priv fn overlap_text(days: Vec<i64>) -> Vec<str> {
 
 fn State.show_picked(mut s: State, area: ui.Rect, at_once: bool = false) {
     if s.picked >= s.trips.len() { return }
-    let (tops, _) = s.tops()
     let room = s.places(area).rows.h
-    let (top, h) = (tops[s.picked], s.row_h(s.picked))
-    s.list.center(top, h, room)
-    if at_once { let y = s.list.goal; s.list.jump(y) }
+    let (rows, k) = (s.rows(), s.picked)
+    s.list.show(rows, k, room)
+    if at_once { s.list.land() }
 }
 
 pub fn State.tick(mut s: State, dt: f32, area: ui.Rect, face: tang.editor.face.Face) -> bool {
     let any = s.fit(face, area)
     let at = s.places(area)
-    let (_, whole) = s.tops()
-    let cards = s.cards_h()
+    let (whole, cards) = (s.rows().tall, s.cards_h())
     let a = s.list.tick(dt, whole - at.rows.h)
     let b = s.side.tick(dt, cards - at.cards.h)
     any || a || b
@@ -288,9 +285,7 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
         }
         .Wheel { dy, .. } => if tang.app.inside(at.list, ev.x, ev.y) { s.list.by(dy) } else { s.side.by(dy) }
         .Down { clicks, .. } if tang.app.inside(at.rows, ev.x, ev.y) => {
-            let y = ev.y - at.rows.y + s.list.y
-            let (tops, _) = s.tops()
-            for i in 0..s.trips.len() { if y >= tops[i] && y < tops[i] + s.row_h(i) { s.picked = i; if clicks == 2 { return s.run(.Edit, area) } } }
+            if s.rows().at(ev.y - at.rows.y + s.list.y) is .Some(i) { s.picked = i; if clicks == 2 { return s.run(.Edit, area) } }
         }
         _ => {}
     }

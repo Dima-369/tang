@@ -53,8 +53,7 @@ pub struct State {
     middle: i64 = 0
     monday: i64 = 0
     bars: Vec<Vec<Bar>> = []
-    tops: Vec<f32> = []
-    tall: f32 = 0.0
+    weeks: tang.scroll.Rows = tang.scroll.Rows {}
     is_new: bool = true
     must_center: bool = true
     /// How long the event in the dialog is, in minutes.
@@ -198,14 +197,13 @@ fn places(area: ui.Rect) -> Places {
     Places { list, side: ui.Rect.new(list.x + list.w + GAP, area.y + 10.0, side - 6.0, std.f32.max(area.h - 14.0, 0.0)), cell: (list.w - BAND - NUMBER) / 7.0 }
 }
 
-fn State.week_of(s: State, day: i64) -> u64 { std.num.clamp((day - s.monday) / 7, 0, std.num.max(s.tops.len().to_i64() - 1, 0)).to_u64() }
-fn State.week_h(s: State, k: u64) -> f32 { (if k + 1 < s.tops.len() { s.tops[k + 1] } else { s.tall }) - s.tops[k] }
+fn State.week_of(s: State, day: i64) -> u64 { std.num.clamp((day - s.monday) / 7, 0, std.num.max(s.weeks.len().to_i64() - 1, 0)).to_u64() }
 
 priv fn State.lay_out(mut s: State, area: ui.Rect) -> bool {
     let year = year_of(s.day)
     if !s.is_new && year == s.middle { return false }
     // Where the selected week is stays the same, also when other years are laid out.
-    let before = if s.tops.is_empty() { 0.0f32 } else { s.tops[s.week_of(s.day)] - s.list.y }
+    let before = if s.weeks.is_empty() { 0.0f32 } else { s.weeks.top(s.week_of(s.day)) - s.list.y }
     let is_other = s.middle != 0 && year != s.middle
     s.is_new = false
     s.middle = year
@@ -226,32 +224,27 @@ priv fn State.lay_out(mut s: State, area: ui.Rect) -> bool {
         for k in std.num.max((a - s.monday) / 7, 0)..to + 1 { weeks[k.to_u64()].push(i) }
     }
     s.bars = []
-    s.tops = []
-    let y: f32 = 0.0
+    s.weeks = tang.scroll.Rows {}
     for k in 0..n {
         let bars = lanes(s.all, weeks[k], s.monday + k.to_i64() * 7)
         let most: u64 = 0
         for b in bars { most = std.num.max(most, b.lane + 1) }
-        s.tops.push(y)
         s.bars.push(bars)
-        y += std.f32.max(WEEK_H, DAY_H + most.to_f32() * LINE + 6.0)
+        s.weeks.add(std.f32.max(WEEK_H, DAY_H + most.to_f32() * LINE + 6.0))
     }
-    s.tall = y
-    if s.must_center { s.must_center = false; s.center(area); let to = s.list.goal; s.list.jump(to) } else if is_other { let to = s.tops[s.week_of(s.day)] - before; s.list.jump(to); s.center(area) }
+    if s.must_center { s.must_center = false; s.center(area); s.list.land() } else if is_other { let to = s.weeks.top(s.week_of(s.day)) - before; s.list.jump(to); s.center(area) }
     true
 }
 
 priv fn State.center(mut s: State, area: ui.Rect) {
-    if s.tops.is_empty() { return }
+    if s.weeks.is_empty() { return }
     let k = s.week_of(s.day)
-    let (top, h) = (s.tops[k], s.week_h(k))
-    s.list.center(top, h, places(area).list.h)
+    s.list.show(s.weeks, k, places(area).list.h)
 }
 
 pub fn State.tick(mut s: State, dt: f32, area: ui.Rect) -> bool {
     let any = s.lay_out(area)
-    let most = s.tall - places(area).list.h
-    s.list.tick(dt, most) || any
+    s.list.tick(dt, s.weeks.tall - places(area).list.h) || any
 }
 
 pub fn State.rest(s: State) -> u64 { if s.list.moves() { 8 } else if s.is_loading() { 30 } else { tang.app.LONG } }
@@ -467,9 +460,8 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
         }
         .Wheel { dy, .. } if ev.x < at.side.x => s.list.by(dy)
         .Down { .. } if tang.app.inside(at.list, ev.x, ev.y) => {
-            let y = ev.y - at.list.y + s.list.y
             let column = std.f32.clamp((ev.x - at.list.x - BAND - NUMBER) / at.cell, 0.0, 6.0).to_u64().to_i64()
-            for k in 0..s.tops.len() { if y >= s.tops[k] && y < s.tops[k] + s.week_h(k) { let day = s.monday + k.to_i64() * 7 + column; s.in_side = false; s.event = 0; s.day = day; break } }
+            if s.weeks.at(ev.y - at.list.y + s.list.y) is .Some(k) { s.in_side = false; s.event = 0; s.day = s.monday + k.to_i64() * 7 + column }
         }
         .Down { .. } if tang.app.inside(at.side, ev.x, ev.y) => {
             let y = at.side.y + CARDS

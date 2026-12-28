@@ -71,11 +71,10 @@ pub fn State.at(s: State) -> Option<u64> {
     .None
 }
 
-fn State.tops(s: State) -> (Vec<f32>, f32) {
-    let out: Vec<f32> = []
-    let y: f32 = 0.0
-    for r in s.rows { out.push(y); y += r.h() + GAP }
-    (out, std.f32.max(y - GAP, 0.0))
+fn State.places(s: State) -> tang.scroll.Rows {
+    let out = tang.scroll.Rows {}
+    for r in s.rows { out.add(r.h(), GAP) }
+    out
 }
 
 fn State.text_h(s: State) -> f32 { (s.title.len() + s.lines.len()).to_f32() * LINE + (if s.lines.is_empty() { 0.0f32 } else { LINE }) + PAD * 2.0 }
@@ -127,14 +126,14 @@ fn State.pick(mut s: State, i: i64, area: ui.Rect) {
     if s.rows.is_empty() { return }
     let k = std.num.max(std.num.min(i, s.rows.len().to_i64() - 1), 0).to_u64()
     s.picked = s.rows[k].id
-    let (tops, _) = s.tops()
-    s.list.center(tops[k], s.rows[k].h(), tang.processes.places(area).list.h)
+    let rows = s.places()
+    s.list.show(rows, k, tang.processes.places(area).list.h)
 }
 
 pub fn State.tick(mut s: State, dt: f32, area: ui.Rect, face: tang.editor.face.Face) -> bool {
     let any = s.fit(face, area)
     let at = tang.processes.places(area)
-    let (_, whole) = s.tops()
+    let whole = s.places().tall
     let a = s.list.tick(dt, whole - at.list.h)
     let b = s.side.tick(dt, s.text_h() - at.output.h)
     any || a || b
@@ -203,7 +202,7 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             // Space D and Space B come as these.
             let does: Option<Does> = match key { .Enter => .Some(.Text), .Escape => .Some(.Leave), .Home => .Some(.Top), .End => .Some(.Bottom), .Up => .Some(.Up), .Down => .Some(.Down), _ => .None }
             if does is .Some(x) {
-                if s.in_text && (x == .Up || x == .Down) { let y = s.side.goal + (if x == .Up { -LINE * 3.0 } else { LINE * 3.0 }); s.side.to(y); return [] }
+                if s.in_text && (x == .Up || x == .Down) { s.side.further(if x == .Up { -LINE * 3.0 } else { LINE * 3.0 }); return [] }
                 return s.run(x, "", area)
             }
         }
@@ -214,9 +213,7 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             if tang.app.inside(at.output, ev.x, ev.y) { s.in_text = !(s.at() is .None); return [] }
             if !tang.app.inside(at.list, ev.x, ev.y) { return [] }
             s.in_text = false
-            let y = ev.y - at.list.y + s.list.y
-            let (tops, _) = s.tops()
-            for i in 0..s.rows.len() { if y >= tops[i] && y < tops[i] + s.rows[i].h() { s.picked = s.rows[i].id } }
+            if s.places().at(ev.y - at.list.y + s.list.y) is .Some(i) { s.picked = s.rows[i].id }
         }
         _ => {}
     }

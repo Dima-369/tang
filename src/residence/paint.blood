@@ -25,17 +25,14 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
         return
     }
     if s.stays.is_empty() { tang.paint.write(mut v, look, "Keine Reisen im aktuellen Zeitraum.", ui.Rect.new(at.cards.x, at.cards.y + 40.0, at.cards.w, 20.0), tang.paint.DIM, gray) }
-    let (tops, whole) = s.tops()
-    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.rows.x + at.rows.w + 2.0, at.rows.y, 6.0, at.rows.h), whole, s.list.y))
+    let rows = s.rows()
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.rows.x + at.rows.w + 2.0, at.rows.y, 6.0, at.rows.h), rows.tall, s.list.y))
     tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.cards.x + at.cards.w + 3.0, at.cards.y, 6.0, at.cards.h), s.cards_h(), s.side.y))
     tang.paint.cut(mut v, "${id}trips", at.rows) { mut v =>
-        for i in 0..s.trips.len() {
-            let row = ui.Rect.new(0.0, tops[i] - s.list.y, at.rows.w, s.row_h(i))
-            if row.y < at.rows.h && row.y + row.h > 0.0 { draw_trip(mut v, look, s, i, row) }
-        }
+        for (i, y) in rows.seen(s.list.y, at.rows.h) { draw_trip(mut v, look, s, i, ui.Rect.new(0.0, y, at.rows.w, rows.h(i))) }
         for i in 0..s.trips.len() {
             let k: Option<u64> = if rule_of(s.trips[i].country) is .Some((n, _)) { .Some(n) } else { .None }
-            flag(mut v, s, "flag$i", k, 0.0, tops[i] - s.list.y + (s.row_h(i) - 28.0) / 2.0, 28.0, at.rows)
+            flag(mut v, s, "flag$i", k, 0.0, rows.top(i) - s.list.y + (rows.h(i) - 28.0) / 2.0, 28.0, at.rows)
         }
     }
     let wide = std.f32.min(at.cards.w, 680.0)

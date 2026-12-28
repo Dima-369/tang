@@ -35,7 +35,7 @@ pub struct State {
     /// The places in `rows` which are seen.
     pub shown: Vec<u64> = []
     /// Where each one begins, and the end of the last.
-    pub tops: Vec<f32> = []
+    pub places: tang.scroll.Rows = tang.scroll.Rows {}
     pub at: u64 = 0
     /// What is trashed or moved, the server may not know it yet.
     pub hidden: std.Set<str> = std.Set.new<str>()
@@ -198,13 +198,10 @@ fn State.filter(mut s: State, wanted: Vec<str>) {
         next.push(i)
     }
     s.shown = next
-    let tops: Vec<f32> = [0.0]
-    let y: f32 = 0.0
+    s.places = tang.scroll.Rows {}
     for k in 0..s.shown.len() {
-        y += card_h(s.row(k), s.pills(s.boxes[s.row(k).box].mails[s.row(k).at]).len() > 0)
-        tops.push(y)
+        s.places.add(card_h(s.row(k), s.pills(s.boxes[s.row(k).box].mails[s.row(k).at]).len() > 0))
     }
-    s.tops = tops
     s.at = std.num.min(s.at, s.shown.len().saturating_sub(1))
     if !wanted.is_empty() {
         let places = std.Map.new<str, u64>()
@@ -260,8 +257,8 @@ fn State.selected(mut s: State) {
 fn State.center(mut s: State) {
     if s.at >= s.shown.len() { s.goal = 0.0; return }
     let h = s.list_box(s.area).h
-    let most = std.f32.max(s.tops[s.shown.len()] - h, 0.0)
-    s.goal = std.f32.max(std.f32.min((s.tops[s.at] + s.tops[s.at + 1]) / 2.0 - h / 2.0, most), 0.0)
+    let most = std.f32.max(s.places.tall - h, 0.0)
+    s.goal = std.f32.max(std.f32.min(s.places.top(s.at) + s.places.h(s.at) / 2.0 - h / 2.0, most), 0.0)
     s.glides = true
 }
 
@@ -493,7 +490,7 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
         .Down { .. } => { s.click(ev.x, ev.y, area); [] }
         .Wheel { dy, .. } => {
             if !(s.dialog is .Nothing) {} else if inside(s.list_box(area), ev.x, ev.y) {
-                let most = std.f32.max((if s.tops.is_empty() { 0.0 } else { s.tops[s.tops.len() - 1] }) - s.list_box(area).h, 0.0)
+                let most = std.f32.max(s.places.tall - s.list_box(area).h, 0.0)
                 s.glides = false
                 s.scroll = std.f32.max(std.f32.min(s.scroll + dy, most), 0.0)
             } else if inside(s.preview_box(area), ev.x, ev.y) {
@@ -514,7 +511,7 @@ fn State.click(mut s: State, x: f32, y: f32, area: ui.Rect) {
     s.is_searching = false
     if inside(list, x, y) {
         let at = y - list.y + s.scroll
-        for k in 0..s.shown.len() { if at >= s.tops[k] && at < s.tops[k + 1] { s.in_preview = false; s.go(k); return } }
+        if s.places.at(at) is .Some(k) { s.in_preview = false; s.go(k); return }
     } else if inside(s.preview_box(area), x, y) {
         if !s.shown.is_empty() { s.in_preview = true }
     } else if y >= area.y + 38.0 && y < list.y {

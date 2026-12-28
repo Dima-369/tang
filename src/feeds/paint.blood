@@ -25,17 +25,15 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
         draw_turn(mut v, s, reload, id)
         return
     }
-    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.x + at.w + 4.0, at.y, 6.0, at.h), s.tall, s.list.y))
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.x + at.w + 4.0, at.y, 6.0, at.h), s.places.tall, s.list.y))
     draw_turn(mut v, s, reload, id)
     tang.paint.cut(mut v, "${id}feeds", at) { mut v =>
         let clip = ui.Rect.new(0.0, 0.0, at.w, at.h)
         let picked = s.at()
         let title = tang.mail.layout.FONTS[tang.mail.layout.SUBTITLE.to_u64()]
-        for k in 0..s.tops.len() {
-            let y = s.tops[k] - s.list.y
-            let h = s.row_h(k)
-            if y > at.h { break }
-            if y + h < 0.0 { continue }
+        let seen = s.places.seen(s.list.y, at.h)
+        for (k, y) in seen {
+            let h = s.places.h(k)
             if k == picked { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, at.w, h), tang.paint.SELECTED, 5.0) }
             let e = s.kept.entries[s.rows[k]]
             let left = if e.image.is_empty() { PAD } else { PICTURE + PAD * 2.0 }
@@ -47,17 +45,14 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
             for i in 0..s.titles[k].len() { tang.paint.write(mut v, look, s.titles[k][i], ui.Rect.new(left, top + 28.0 + i.to_f32() * LINE, at.w - left - PAD, LINE), ink, title) }
         }
         // Groups are the last ones.
-        for k in 0..s.tops.len() {
-            let y = s.tops[k] - s.list.y
-            if y > at.h { break }
-            if y + s.row_h(k) < 0.0 { continue }
+        for (k, y) in seen {
             let e = s.kept.entries[s.rows[k]]
             if e.image.is_empty() { continue }
             let .Some(p) = s.shelf.get(e.image) else { continue }
             if p.is_broken() { continue }
             let by = std.f32.min(PICTURE / p.w.to_f32(), PICTURE_H / p.h.to_f32())
             let (w, h) = (p.w.to_f32() * by, p.h.to_f32() * by)
-            tang.paint.picture(mut v, "feed$k", clip, ui.Rect.new(PAD + (PICTURE - w) / 2.0, y + PAD + (s.row_h(k) - PAD * 2.0 - h) / 2.0, w, h), p.image)
+            tang.paint.picture(mut v, "feed$k", clip, ui.Rect.new(PAD + (PICTURE - w) / 2.0, y + PAD + (s.places.h(k) - PAD * 2.0 - h) / 2.0, w, h), p.image)
         }
     }
 }

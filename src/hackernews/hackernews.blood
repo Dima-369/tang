@@ -54,8 +54,7 @@ pub struct State {
     pages: Vec<tang.mail.layout.Page> = []
     /// The places of the comments which are shown.
     rows: Vec<u64> = []
-    tops: Vec<f32> = []
-    tall: f32 = 0.0
+    places: tang.scroll.Rows = tang.scroll.Rows {}
     width: f32 = 0.0
     is_new: bool = true
     must_center: bool = true
@@ -227,21 +226,19 @@ priv fn State.lay_out(mut s: State, area: ui.Rect) -> bool {
     s.width = w
     s.is_new = false
     s.titles = []
-    s.tops = []
+    s.places = tang.scroll.Rows {}
     s.rows = []
-    let y: f32 = 0.0
     if s.open is .Some(x) {
         s.titles.push(s.wrapped(titled(x), w - 12.0))
         let doc = tang.mail.html.read(x.text)
         tang.mail.layout.add_missing(doc, s.widths, mut s.letters)
         s.text = tang.mail.layout.page(doc, w - 12.0, s.widths)
-        y = 28.0 + (if s.text.h > 0.0 { s.text.h + 10.0 } else { 0.0 })
+        s.places = tang.scroll.Rows.at_top(28.0 + (if s.text.h > 0.0 { s.text.h + 10.0 } else { 0.0 }))
         if s.pages.len() != s.comments.len() { s.pages = [tang.mail.layout.Page {} for _ in s.comments] }
         let k: u64 = 0
         while k < s.comments.len() {
             let folded = s.is_folded(s.comments[k].id)
             s.rows.push(k)
-            s.tops.push(y)
             let h = if folded { 30.0 } else {
                 let doc = s.comments[k].doc
                 tang.mail.layout.add_missing(doc, s.widths, mut s.letters)
@@ -249,20 +246,18 @@ priv fn State.lay_out(mut s: State, area: ui.Rect) -> bool {
                 s.pages[k] = tang.mail.layout.page(doc, room, s.widths)
                 s.pages[k].h + FOOT + 14.0
             }
-            y += h + GAP
+            s.places.add(h, GAP)
             k += 1 + (if folded { s.comments[k].below } else { 0 })
         }
     } else {
         for i in 0..s.many_stories() {
             let x = s.story(i)
             let lines = s.wrapped(titled(x), w - RANK_W - 16.0)
-            s.tops.push(y)
-            y += lines.len().to_f32() * LINE + 38.0
+            s.places.add(lines.len().to_f32() * LINE + 38.0)
             s.titles.push(lines)
         }
     }
-    s.tall = y
-    if s.must_center { s.must_center = false; s.center(area); let to = s.list.goal; s.list.jump(to) }
+    if s.must_center { s.must_center = false; s.center(area); s.list.land() }
     true
 }
 
@@ -274,22 +269,17 @@ priv fn State.wrapped(mut s: State, text: str, w: f32) -> Vec<str> {
     [text[a..b].trim().clone() for (a, b) in tang.mail.layout.wrap(text, [tang.mail.layout.Span { to: text.len(), font }], w, s.widths)]
 }
 
-fn State.row_h(s: State, k: u64) -> f32 { (if k + 1 < s.tops.len() { s.tops[k + 1] } else { s.tall }) - s.tops[k] - (if s.open is .None { 0.0f32 } else { GAP }) }
-
 priv fn State.center(mut s: State, area: ui.Rect) {
     let k = if s.open is .None { s.story_at() } else { s.comment_at() }
-    if k >= s.tops.len() { s.list.to(0.0); return }
     // Above the first comment is the text of the story.
     if k == 0 { s.list.to(0.0); return }
     let room = s.column(area).h
-    let h = s.row_h(k)
-    if h > room * 0.875 { let top = s.tops[k]; s.list.to(top - room / 16.0) } else { let top = s.tops[k]; s.list.center(top, h, room) }
+    if k < s.places.len() && s.places.h(k) > room * 0.875 { s.list.to(s.places.top(k) - room / 16.0) } else { s.list.show(s.places, k, room) }
 }
 
 pub fn State.tick(mut s: State, dt: f32, area: ui.Rect) -> bool {
     let any = s.lay_out(area)
-    let room = s.column(area).h
-    let most = s.tall - room
+    let most = s.places.tall - s.column(area).h
     s.list.tick(dt, most) || any
 }
 
@@ -356,10 +346,10 @@ priv fn State.pick_comment(mut s: State, k: i64, area: ui.Rect) {
 /// Inside of a comment which has not all room, else to the next one.
 priv fn State.step(mut s: State, is_down: bool, area: ui.Rect) {
     let k = s.comment_at()
-    if k >= s.tops.len() { return }
+    if k >= s.places.len() { return }
     let room = s.column(area).h
-    let hidden = if is_down { s.tops[k] + s.row_h(k) - s.list.goal - room } else { s.list.goal - s.tops[k] }
-    if hidden > 0.5 { let to = s.list.goal + (if is_down { 1.0f32 } else { -1.0 }) * std.f32.min(hidden, room * 0.7); s.list.to(to); return }
+    let hidden = if is_down { s.places.top(k) + s.places.h(k) - s.list.goal - room } else { s.list.goal - s.places.top(k) }
+    if hidden > 0.5 { s.list.further((if is_down { 1.0f32 } else { -1.0 }) * std.f32.min(hidden, room * 0.7)); return }
     s.pick_comment(k.to_i64() + (if is_down { 1 } else { -1 }), area)
 }
 
@@ -521,12 +511,10 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
         .Wheel { dy, .. } => s.list.by(dy)
         .Down { .. } if tang.app.inside(at, ev.x, ev.y) => {
             let y = ev.y - at.y + s.list.y
-            for k in 0..s.tops.len() {
-                if y < s.tops[k] || y >= s.tops[k] + s.row_h(k) { continue }
-                if s.open is .None { s.memory.story = s.story(k).id; s.open_story(); break }
+            if s.places.at(y) is .Some(k) {
+                if s.open is .None { s.memory.story = s.story(k).id; s.open_story(); return [] }
                 s.memory.comment = s.comments[s.rows[k]].id
-                if s.link_at(k, ev.x - at.x, y - s.tops[k]) is .Some(url) { return page(url) }
-                break
+                if s.link_at(k, ev.x - at.x, y - s.places.top(k)) is .Some(url) { return page(url) }
             }
         }
         _ => {}

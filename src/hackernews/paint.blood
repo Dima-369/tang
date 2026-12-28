@@ -24,7 +24,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
         if !has_content { tang.paint.write(mut v, look, if s.asked is .Some(q) { "Searching for “${q.text}”${q.when()}" } else if s.open is .None && s.memory.open == 0 { "Loading the stories" } else { "Loading the comments" }, middle, tang.paint.DIM, center) }
     } else if !s.error.is_empty() && !has_content { tang.paint.write(mut v, look, "${s.error}, + loads it again", middle, 0xFF6467, center) }
     if s.open is .None && !has_content { return }
-    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.x + at.w + 4.0, at.y, 6.0, at.h), s.tall, s.list.y))
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.x + at.w + 4.0, at.y, 6.0, at.h), s.places.tall, s.list.y))
     tang.paint.cut(mut v, "${id}list", at) { mut v => if s.open is .Some(x) { draw_comments(mut v, look, s, x, at) } else { draw_stories(mut v, look, s, at) } }
 }
 
@@ -44,10 +44,9 @@ priv fn write_title(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: Story
 
 priv fn draw_stories(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: ui.Rect) {
     let picked = s.story_at()
-    for i in 0..std.num.min(s.tops.len(), s.many_stories()) {
-        let y = s.tops[i] - s.list.y
-        let h = s.row_h(i)
-        if y > at.h || y + h < 0.0 { continue }
+    for (i, y) in s.places.seen(s.list.y, at.h) {
+        if i >= s.many_stories() { break }
+        let h = s.places.h(i)
         let x = s.story(i)
         if i == picked { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, at.w, h), tang.paint.SELECTED, 5.0) }
         let is_old = s.memory.visited.contains(x.id) && i != picked
@@ -84,8 +83,8 @@ priv fn draw_comments(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Sta
     for k in 0..s.rows.len() {
         let c = s.comments[s.rows[k]]
         if c.depth == 0 { starter = c.author.clone() }
-        let y = s.tops[k] + dy
-        let h = s.row_h(k)
+        let y = s.places.top(k) + dy
+        let h = s.places.h(k)
         if y > at.h { break }
         if y + h < 0.0 { continue }
         let left = c.depth.to_f32() * INDENT

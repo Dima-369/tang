@@ -138,7 +138,7 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
         }
     } else {
         if !s.sheet.words.is_empty() { tang.paint.frame(mut v, look, preview, if s.in_preview { tang.paint.BLUE } else { tang.paint.BG }, 2.0) }
-        tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(list.x - 9.0, list.y, 6.0, list.h), s.tops[s.tops.len() - 1], s.scroll))
+        tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(list.x - 9.0, list.y, 6.0, list.h), s.places.tall, s.scroll))
         tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(preview.x + preview.w - 9.0, preview.y + 4.0, 6.0, preview.h - 8.0), s.sheet.h, s.y))
     }
 
@@ -167,19 +167,10 @@ pub fn updated(s: tang.mail.State) -> str {
 
 priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, list: ui.Rect) {
     let icons: Vec<(f32, f32, f32, u64)> = []
-    let first: u64 = 0
-    let last = s.shown.len()
-    // The first card which is seen.
-    while first < last {
-        let mid = (first + last) / 2
-        if s.tops[mid + 1] <= s.scroll { first = mid + 1 } else { last = mid }
-    }
     let trash = ""
     for k in s.kinds { if k.kind == "trash" { trash = k.server[0].clone() } }
-    for k in first..s.shown.len() {
-        let y = s.tops[k] - s.scroll
-        if y >= list.h { break }
-        let h = s.tops[k + 1] - s.tops[k]
+    for (k, y) in s.places.seen(s.scroll, list.h) {
+        let h = s.places.h(k)
         let row = s.row(k)
         let m = s.mail(k)
         let is_selected = k == s.at

@@ -34,21 +34,17 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
     if !s.error.is_empty() { tang.paint.write(mut v, look, fitting(mut v, s.error, small, at.cell * 3.0), ui.Rect.new(left, area.y + 12.0, at.cell * 3.0, 18.0), 0xFF6467, small) } else if !s.waiting.is_empty() { tang.paint.write(mut v, look, "↻ ${s.waiting.len()} ${if s.waiting.len() == 1 { "change" } else { "changes" }} not saved at Google yet", ui.Rect.new(left, area.y + 12.0, at.cell * 3.0, 18.0), 0x51A2FF, small) } else if !s.loading.is_empty() { tang.paint.write(mut v, look, "Loading…", ui.Rect.new(left, area.y + 12.0, 200.0, 18.0), tang.paint.WEAK, small) }
     draw_side(mut v, look, s, at.side, has_keys)
     tang.paint.cut(mut v, "${id}weeks", at.list) { mut v =>
-        for k in 0..s.tops.len() {
-            let y = s.tops[k] - s.list.y
-            if y > at.list.h { break }
-            if y + s.week_h(k) > 0.0 { draw_week(mut v, look, s, k, y, at) }
-        }
+        for (k, y) in s.weeks.seen(s.list.y, at.list.h) { draw_week(mut v, look, s, k, y, at) }
         draw_arrow(mut v, look, s, at.list)
     }
 }
 
 /// To today when it is not seen.
 priv fn draw_arrow(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, list: ui.Rect) {
-    if s.tops.is_empty() { return }
+    if s.weeks.is_empty() { return }
     let k = s.week_of(s.today)
-    let y = s.tops[k] - s.list.y
-    let is_above = y + s.week_h(k) <= 0.0 || s.today < s.monday
+    let y = s.weeks.top(k) - s.list.y
+    let is_above = y + s.weeks.h(k) <= 0.0 || s.today < s.monday
     if !is_above && y < list.h { return }
     let at = ui.Rect.new(list.w / 2.0 - 16.0, if is_above { 8.0 } else { list.h - 40.0 }, 32.0, 32.0)
     paint(mut v, at, if look.is_light { 0x000000 } else { 0xFFFFFF }, 1.0, 16.0)
@@ -57,7 +53,7 @@ priv fn draw_arrow(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State,
 
 priv fn draw_week(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, k: u64, y: f32, at: Places) {
     let monday = s.monday + k.to_i64() * 7
-    let h = s.week_h(k)
+    let h = s.weeks.h(k)
     let left = BAND + NUMBER
     // The band of the months: a week with two of them has both.
     let (first, last) = (tang.days.parts(monday), tang.days.parts(monday + 6))

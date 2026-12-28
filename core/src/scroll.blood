@@ -23,6 +23,13 @@ pub fn Scroll.jump(mut s: Scroll, y: f32) { s.to(y); s.y = y }
 /// So that what is at `top` with the height `h` is in the middle of `room`.
 pub fn Scroll.center(mut s: Scroll, top: f32, h: f32, room: f32) { s.to(top - room / 2.0 + h / 2.0) }
 
+/// Goes on from where it glides to.
+pub fn Scroll.further(mut s: Scroll, dy: f32) { let y = s.goal + dy; s.to(y) }
+/// Is at once where it glides to.
+pub fn Scroll.land(mut s: Scroll) { let y = s.goal; s.jump(y) }
+/// So that a row is in the middle of `room`, without one at the top.
+pub fn Scroll.show(mut s: Scroll, rows: Rows, k: u64, room: f32) { if k < rows.len() { s.center(rows.top(k), rows.h(k), room) } else { s.to(0.0) } }
+
 /// Only as far as needed until all of it is in sight.
 pub fn Scroll.reveal(mut s: Scroll, top: f32, h: f32, room: f32) {
     if top < s.goal || h > room { s.to(top) } else if top + h > s.goal + room { s.to(top + h - room) }
@@ -47,3 +54,57 @@ pub fn Scroll.tick(mut s: Scroll, dt: f32, most: f32) -> bool {
 }
 
 pub fn Scroll.moves(s: Scroll) -> bool { s.speed != 0.0 || !s.held.is_empty() || s.y != s.goal }
+
+/// The places of the rows of a list, each as high as its text needs.
+pub struct Rows {
+    tops: Vec<f32> = []
+    heights: Vec<f32> = []
+    next: f32 = 0.0
+    /// Of all.
+    pub tall: f32 = 0.0
+}
+
+/// Without rows, the first one will be at `top`.
+pub fn Rows.at_top(top: f32 = 0.0) -> Rows { Rows { next: top, tall: top } }
+
+/// Below the others, `gap` is what is free before the next one.
+pub fn Rows.add(mut r: Rows, h: f32, gap: f32 = 0.0) {
+    r.tops.push(r.next)
+    r.heights.push(h)
+    r.tall = r.next + h
+    r.next = r.tall + gap
+}
+
+pub fn Rows.len(r: Rows) -> u64 { r.tops.len() }
+pub fn Rows.is_empty(r: Rows) -> bool { r.tops.is_empty() }
+pub fn Rows.top(r: Rows, k: u64) -> f32 { r.tops[k] }
+pub fn Rows.h(r: Rows, k: u64) -> f32 { r.heights[k] }
+
+/// The first row which ends at `y` or below it.
+priv fn Rows.first(r: Rows, y: f32) -> u64 {
+    let (from, to) = (0u64, r.tops.len())
+    while from < to {
+        let mid = (from + to) / 2
+        if r.tops[mid] + r.heights[mid] < y { from = mid + 1 } else { to = mid }
+    }
+    from
+}
+
+/// The row at `y`, none in a gap.
+pub fn Rows.at(r: Rows, y: f32) -> Option<u64> {
+    for k in r.first(y)..r.tops.len() {
+        if y < r.tops[k] { break }
+        if y < r.tops[k] + r.heights[k] { return .Some(k) }
+    }
+    .None
+}
+
+/// The rows which are seen in `room` when `y` is at its top, and where they are there.
+pub fn Rows.seen(r: Rows, y: f32, room: f32) -> Vec<(u64, f32)> {
+    let out: Vec<(u64, f32)> = []
+    for k in r.first(y)..r.tops.len() {
+        if r.tops[k] - y > room { break }
+        out.push((k, r.tops[k] - y))
+    }
+    out
+}
