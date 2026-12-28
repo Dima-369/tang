@@ -282,10 +282,19 @@ pub fn Host.care(mut h: Host, mut v: tang.editor.vim.Vim, mut faces: tang.editor
     h.color(mut v, faces, COLORS_US) || changed
 }
 
-/// Measures the letters on the screen which were not seen before.
+/// Measures the letters on the screen which were not seen before. True when there were some.
 priv fn learn(v: tang.editor.vim.Vim, mut faces: tang.editor.vim.Faces, sh: ui.Window) -> bool needs { ui.WindowHost } {
     let (rows, _) = v.seen(faces)
-    let d = v.text.slice(rows[0].from, rows[rows.len() - 1].to)
+    let all = v.listed_texts()
+    // What the lists show for a line break, a tab and a cut.
+    if !all.is_empty() { all.push(std.bytes.of_str("⏎→…")) }
+    all.push(v.text.slice(rows[0].from, rows[rows.len() - 1].to))
+    let any = false
+    for d in all { any = (if v.is_mono { learn_text(d, mut faces.mono, sh) } else { learn_text(d, mut faces.text, sh) }) || any }
+    any
+}
+
+priv fn learn_text(d: Vec<u8>, mut face: tang.editor.face.Face, sh: ui.Window) -> bool needs { ui.WindowHost } {
     let any = false
     let i: u64 = 0
     while i < d.len() {
@@ -294,10 +303,8 @@ priv fn learn(v: tang.editor.vim.Vim, mut faces: tang.editor.vim.Faces, sh: ui.W
             continue
         }
         let g = tang.editor.face.glyph_at(d, i)
-        let is_new = if v.is_mono { !faces.mono.knows(g.code) } else { !faces.text.knows(g.code) }
-        if is_new {
-            let text = std.text.from_utf8_lossy(d.view_of()[i..i + g.len])
-            if v.is_mono { faces.mono.set(g.code, width(sh, text, MONO_SLOT)) } else { faces.text.set(g.code, width(sh, text, TEXT_SLOT)) }
+        if !face.knows(g.code) {
+            face.set(g.code, width(sh, std.text.from_utf8_lossy(d.view_of()[i..i + g.len]), face.slot))
             any = true
         }
         i += g.len

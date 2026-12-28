@@ -505,3 +505,20 @@ test "the scrollbar goes from edge to edge, and the mouse can hold it" {
     mouse(mut v, .Up { button: .Left }, 0.0)
     assert !v.is_dragging()
 }
+
+test "Cmd U and Cmd 9 switch the font of this text, also in the panels, and the field stays" {
+    let v = of("eins übel\nzwei\ndrei übel")
+    hit(mut v, .Char { ch: 'u' }, true)
+    assert v.is_mono && v.listed_texts().is_empty()
+    hit(mut v, .Char { ch: '9' }, true)
+    assert !v.is_mono
+    keys(mut v, "bübel")
+    hit(mut v, .Char { ch: 'u' }, true)
+    assert v.is_mono && v.search.is_open && v.search.query.text == "übel"
+    let all = v.listed_texts()
+    assert all.len() == 2 && std.text.from_utf8_lossy(all[1]) == "drei übel"
+    hit(mut v, .Escape)
+    hit(mut v, .Char { ch: 'r' }, true)
+    hit(mut v, .Char { ch: '9' }, true)
+    assert !v.is_mono && v.replace.is_open
+}

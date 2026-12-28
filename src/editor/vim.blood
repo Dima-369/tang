@@ -176,6 +176,36 @@ pub fn Vim.listed(v: Vim) -> u64 {
     std.num.min(all, (std.f32.max(v.box.h * part - head - 6.0, 0.0) / ROW).to_u64())
 }
 
+/// So much of a line a list measures, more does not fit.
+const LISTED_BYTES: u64 = 1_000
+
+/// The texts of the lines in the open list, of each only as much as can be seen.
+pub fn Vim.listed_texts(v: Vim) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    if !v.search.is_open && !v.replace.is_open { return out }
+    let first = v.list_from()
+    for k in first..first + v.listed() {
+        let from: u64 = 0
+        if v.replace.is_open {
+            match v.replace.rows[k] {
+                .Gap => continue
+                .Around { line } => from = v.text.start_of(line)
+                .Hit { line, from: i, .. } => {
+                    let m = v.replace.found.matches[i]
+                    // The list begins up to 40 bytes before the match.
+                    from = std.num.max(v.text.start_of(line), m.from.saturating_sub(44))
+                    out.push(std.bytes.of_str(std.text.from_utf8_lossy(m.with[0..m.with.len()])))
+                }
+            }
+        } else { from = v.search.hits[k].begin }
+        while from > 0 && from < v.text.len() && (v.text.byte(from) & 0xC0) == 0x80 { from -= 1 }
+        let to = std.num.max(std.num.min(v.text.line_end(from), from + LISTED_BYTES), from)
+        while to > from && to < v.text.len() && (v.text.byte(to) & 0xC0) == 0x80 { to -= 1 }
+        out.push(v.text.slice(from, to))
+    }
+    out
+}
+
 /// The first of them, so that the chosen one is in the middle.
 pub fn Vim.list_from(v: Vim) -> u64 {
     let (all, at) = if v.replace.is_open { (v.replace.rows.len(), v.replace.row()) } else { (v.search.hits.len(), v.search.at) }
@@ -783,6 +813,12 @@ priv fn Vim.insert_key(mut v: Vim, faces: Faces, key: ui.KeyIn) {
     }
 }
 
+fn Vim.switch_font(mut v: Vim) {
+    v.is_mono = !v.is_mono
+    v.is_free = false
+    v.top = std.num.min(v.top, v.text.len())
+}
+
 priv fn Vim.command(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
     let was_all = v.replaces_all
     let does = tang.app.find_key(COMMAND, key, mods)
@@ -791,7 +827,7 @@ priv fn Vim.command(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
     let .Some(what) = does else { return }
     match what {
         .Replace => v.open_replace()
-        .Mono => { v.is_mono = !v.is_mono; v.is_free = false; v.top = std.num.min(v.top, v.text.len()) }
+        .Mono => v.switch_font()
         .All => {
             v.replaces_all = v.mode == .Insert
             v.mode = .Visual
@@ -1259,6 +1295,7 @@ priv fn Vim.search_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
         }
         .F { n: 3 } => v.wants.push(.Field { title: "Search", line: v.search.query.clone() })
         .Char { ch } if mods.cmd && ch == 'v' => v.wants.push(.Paste)
+        .Char { ch } if mods.cmd && (ch == 'u' || ch == '9') => v.switch_font()
         .Char { ch } if mods.ctrl && !mods.cmd => if ch == 'c' || ch == 't' { v.wants.push(.Past { older: ch == 'c' }) }
         _ => {
             let before = v.search.query.text.clone()

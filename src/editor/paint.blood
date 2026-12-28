@@ -188,8 +188,8 @@ priv struct Piece { text: str, ink: u32, back: Option<u32> = .None, is_struck: b
 /// Line breaks and tabs are seen, else nobody knows why a space finds nothing.
 priv fn one_line(d: [u8]) -> str { std.text.from_utf8_lossy(d).replace("\n", "⏎").replace("\t", "→") }
 
-/// The pieces one after the other in monospace, cut at the right.
-priv fn draw_pieces(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, faces: tang.editor.vim.Faces, all: Vec<Piece>, x: f32, y: f32, end: f32) {
+/// The pieces one after the other in the font of the text, cut at the right.
+priv fn draw_pieces(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: tang.editor.face.Face, all: Vec<Piece>, x: f32, y: f32, end: f32) {
     let at = x
     for p in all {
         let d = std.bytes.of_str(p.text)
@@ -197,14 +197,14 @@ priv fn draw_pieces(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, faces: t
         let w: f32 = 0.0
         while n < d.len() {
             let g = tang.editor.face.glyph_at(d, n)
-            let one = faces.mono.width(g, w)
+            let one = face.width(g, w)
             if at + w + one > end { break }
             w += one
             n += g.len
         }
         if n == 0 && !d.is_empty() { return }
         if p.back is .Some(color) { tang.paint.fill(mut v, look, ui.Rect.new(at, y + 1.0, w, tang.editor.vim.ROW - 2.0), color, 2.0) }
-        run(mut v, look, p.text[0..n].clone(), at, y, w, Dress { ink: p.ink, is_bold: p.is_bold, is_link: false }, faces.mono.slot)
+        run(mut v, look, p.text[0..n].clone(), at, y, w, Dress { ink: p.ink, is_bold: p.is_bold, is_link: false }, face.slot)
         if p.is_struck { tang.paint.fill(mut v, look, ui.Rect.new(at, y + tang.editor.vim.ROW / 2.0, w, 1.0), p.ink) }
         at += w
     }
@@ -255,7 +255,7 @@ priv fn draw_search(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tan
             all.push(Piece { text: one_line(d.view_of()[i..to]), ink: INK, back: if found[i] { Option<u32>.Some(FOUND) } else { .None } })
             i = to
         }
-        draw_pieces(mut v, look, faces, all, LIST_LEFT, y, w - 24.0)
+        draw_pieces(mut v, look, vim.face(faces), all, LIST_LEFT, y, w - 24.0)
     }
 }
 
@@ -289,7 +289,7 @@ priv fn draw_replace(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: ta
             .Around { line } => {
                 draw_number(mut v, look, line, y, false)
                 let (from, end) = line_span(vim.text, vim.text.start_of(line))
-                draw_pieces(mut v, look, faces, [Piece { text: one_line(vim.text.slice(from, end)), ink: 0x8A8A8A }], LIST_LEFT, y, w - 24.0)
+                draw_pieces(mut v, look, vim.face(faces), [Piece { text: one_line(vim.text.slice(from, end)), ink: 0x8A8A8A }], LIST_LEFT, y, w - 24.0)
             }
             .Hit { line, from, to } => {
                 let is_chosen = first + k == chosen
@@ -314,7 +314,7 @@ priv fn draw_replace(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: ta
                     at = m.to
                 }
                 all.push(Piece { text: one_line(vim.text.slice(at, std.num.min(std.num.max(vim.text.line_end(at), at), at + 400))), ink: INK })
-                draw_pieces(mut v, look, faces, all, LIST_LEFT, y, w - 24.0)
+                draw_pieces(mut v, look, vim.face(faces), all, LIST_LEFT, y, w - 24.0)
             }
         }
     }
