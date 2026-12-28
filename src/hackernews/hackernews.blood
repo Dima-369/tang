@@ -58,6 +58,8 @@ pub struct State {
     width: f32 = 0.0
     is_new: bool = true
     must_center: bool = true
+    /// Where the list of the stories was when one was opened.
+    left_at: Option<f32> = .None
     list: tang.scroll.Scroll = tang.scroll.Scroll {}
     side: tang.scroll.Scroll = tang.scroll.Scroll {}
 }
@@ -136,6 +138,7 @@ pub fn State.hear(mut s: State, move done: Done) -> Vec<tang.frame.Ask> {
             s.memory.story = stories[0].id
             s.found = move stories
             s.query = .Some(q)
+            s.left_at = .None
             s.shown_other()
         }
         .Comments { run, story, comments } => {
@@ -168,6 +171,7 @@ priv fn State.open_story(mut s: State) {
     let x = s.story(s.story_at())
     s.visit(x.id)
     let is_same = s.memory.open == x.id
+    s.left_at = .Some(s.list.goal)
     s.memory.story = x.id
     s.memory.open = x.id
     if !is_same { s.memory.folded = []; s.memory.comment = 0 }
@@ -199,6 +203,7 @@ priv fn State.close_search(mut s: State) {
     s.query = .None
     s.found = []
     s.memory.story = s.before
+    s.left_at = .None
     s.shown_other()
 }
 
@@ -257,7 +262,16 @@ priv fn State.lay_out(mut s: State, area: ui.Rect) -> bool {
             s.titles.push(lines)
         }
     }
-    if s.must_center { s.must_center = false; s.center(area); s.list.land() }
+    if s.must_center {
+        s.must_center = false
+        s.center(area)
+        if s.open is .None && std.mem.replace(mut s.left_at, .None) is .Some(y) {
+            s.list.to(y)
+            let k = s.story_at()
+            if k < s.places.len() { s.list.reveal(s.places.top(k), s.places.h(k), s.column(area).h) }
+        }
+        s.list.land()
+    }
     true
 }
 

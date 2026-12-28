@@ -424,17 +424,9 @@ pub fn State.tick(mut s: State, _now: u64, dt: f32, area: ui.Rect) -> bool {
         any = true
     }
     if s.dialog is .Choose { .. } { any = s.list.settle(tang.pick_view.place(area).list.h, dt) || any }
-    let steps = dt / 0.016
-    if !s.held.is_empty() && s.in_preview {
-        let most: f32 = if s.held == "t" || s.held == "c" { FASTEST / 3.0 } else { FASTEST }
-        let by: f32 = if s.held == "t" || s.held == "m" { FASTER } else { -FASTER }
-        s.speed = std.f32.max(std.f32.min(s.speed + by * steps, most), -most)
-    } else if s.speed != 0.0 {
-        s.speed *= std.f32.exp(-0.2877 * steps)
-        if s.speed.abs() < 0.3 { s.speed = 0.0 }
-    }
+    s.speed = tang.scroll.speed(s.speed, if s.in_preview { s.held } else { "" }, dt)
     if s.speed != 0.0 {
-        s.y += s.speed * steps
+        s.y += s.speed * dt
         s.keep_y()
         any = true
     }

@@ -18,6 +18,8 @@ pub struct State {
     pub is_dirty: bool = false
     /// The keys which act as long as they are held.
     pub held: Vec<str> = []
+    /// How fast a preview is scrolled by them, in points in a second.
+    speed: f32 = 0.0
     /// They were pressed with Ctrl, which zooms and moves a PDF instead of scrolling it.
     with_ctrl: bool = false
     pub asks: Vec<tang.frame.Ask> = []
@@ -125,9 +127,21 @@ pub fn State.mute(mut s: State) { s.mouse.is_muted = true }
 /// The held keys, for the one which has them.
 pub fn State.hold_on(mut s: State, k: u64, now: u64, dt: f32) -> bool {
     s.now = now
-    for ch in s.held.clone() { s.hold(k, ch, dt) }
-    !s.held.is_empty()
+    if !s.all[k].files.in_preview || s.moves_picture(k) {
+        s.speed = 0.0
+        for ch in s.held.clone() { s.hold(k, ch, dt) }
+        return !s.held.is_empty()
+    }
+    // The key which was pressed last.
+    let key = ""
+    for ch in s.held { if "ctvm".contains(ch) { key = ch.clone() } }
+    s.speed = tang.scroll.speed(s.speed, key, dt)
+    s.all[k].files.line += s.speed * dt / LINE
+    s.is_moving()
 }
+
+/// A key is held, or what it moved still rolls out.
+pub fn State.is_moving(s: State) -> bool { !s.held.is_empty() || s.speed != 0.0 }
 
 /// One which is seen in `all`. True when something has to be drawn.
 pub fn State.settle(mut s: State, k: u64, all: ui.Rect, dt: f32) -> bool {
@@ -138,4 +152,4 @@ pub fn State.settle(mut s: State, k: u64, all: ui.Rect, dt: f32) -> bool {
     any
 }
 
-pub fn State.rest(s: State) -> u64 { if s.held.is_empty() { tang.app.LONG } else { tang.app.FRAME } }
+pub fn State.rest(s: State) -> u64 { if s.is_moving() { tang.app.FRAME } else { tang.app.LONG } }

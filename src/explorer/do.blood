@@ -6,7 +6,6 @@ const MAX_ZOOM: f32 = 60.0
 /// Kotlin Explorer steps every 20 ms while a key is held: 0.05 of the zoom and 20 pixels.
 const ZOOM_PER_S: f32 = 2.5
 const MOVE_PER_S: f32 = 500.0
-const LINES_PER_S: f32 = 45.0
 
 pub fn State.is_marked(s: State, path: str) -> bool { s.marked.contains(path) }
 
@@ -279,20 +278,25 @@ fn State.play_video(mut s: State, k: u64) {
     s.asks.push(.Flow { plan: tang.app.Plan { what: "Open $name in mpv", dir: dir.clone(), title: "", steps: [["/bin/sh", "-c", MPV.clone(), "mpv", dir, path]] } })
 }
 
+/// The keys move a picture, all other previews are scrolled with them.
+fn State.moves_picture(s: State, k: u64) -> bool { s.all[k].files.kind().has_picture() && !s.all[k].files.is_video() && (s.with_ctrl || !s.all[k].files.has_pages()) }
+
+/// One step of a key, as far as it goes in `dt` when it is held.
+fn State.nudge(mut s: State, k: u64, ch: str, dt: f32) {
+    if s.moves_picture(k) { s.hold(k, ch, dt); return }
+    let speed = match ch { "t" => tang.scroll.SPEED, "c" => -tang.scroll.SPEED, "m" => tang.scroll.FAST, "v" => -tang.scroll.FAST, _ => 0.0 }
+    s.all[k].files.line += speed * dt / LINE
+}
+
 fn State.hold(mut s: State, k: u64, ch: str, dt: f32) {
-    if s.all[k].files.kind().has_picture() && !s.all[k].files.is_video() && (s.with_ctrl || !s.all[k].files.has_pages()) {
-        let zoom = s.all[k].files.zoom
-        match ch {
-            "m" => s.all[k].files.zoom = std.f32.min(zoom + ZOOM_PER_S * dt, MAX_ZOOM)
-            "v" => s.all[k].files.zoom = std.f32.max(zoom - ZOOM_PER_S * dt, MIN_ZOOM)
-            "h" => s.all[k].files.x += MOVE_PER_S * dt
-            "n" => s.all[k].files.x -= MOVE_PER_S * dt
-            "c" => s.all[k].files.y += MOVE_PER_S * dt
-            _ => s.all[k].files.y -= MOVE_PER_S * dt
-        }
-    } else {
-        let by = match ch { "t" => LINES_PER_S, "c" => -LINES_PER_S, "m" => LINES_PER_S * 4.0, "v" => -LINES_PER_S * 4.0, _ => 0.0 }
-        s.all[k].files.line += by * dt
+    let zoom = s.all[k].files.zoom
+    match ch {
+        "m" => s.all[k].files.zoom = std.f32.min(zoom + ZOOM_PER_S * dt, MAX_ZOOM)
+        "v" => s.all[k].files.zoom = std.f32.max(zoom - ZOOM_PER_S * dt, MIN_ZOOM)
+        "h" => s.all[k].files.x += MOVE_PER_S * dt
+        "n" => s.all[k].files.x -= MOVE_PER_S * dt
+        "c" => s.all[k].files.y += MOVE_PER_S * dt
+        _ => s.all[k].files.y -= MOVE_PER_S * dt
     }
 }
 

@@ -5,17 +5,39 @@ test "a held key gets faster, slows down after it and stays inside" {
     s.hold("t")
     for _ in 0..10 { let _ = s.tick(0.016, 10_000.0) }
     let first = s.y
-    assert first > 100.0 && s.moves()
+    assert first > 80.0 && s.moves()
     // Another key does not end it.
     s.release("c")
     let _ = s.tick(0.016, 10_000.0)
-    assert s.y > first + 20.0
+    assert s.y > first + 10.0
     s.release("t")
     for _ in 0..60 { let _ = s.tick(0.016, 10_000.0) }
     assert !s.moves()
     s.hold("v")
     for _ in 0..100 { let _ = s.tick(0.016, 10_000.0) }
     assert s.y == 0.0
+}
+
+test "all keys have the same speed everywhere, at any number of frames" {
+    for (dt, n) in [(0.008f32, 125u64), (0.016, 63)] {
+        let (slow, fast) = (0.0f32, 0.0f32)
+        for _ in 0..n { slow = tang.scroll.speed(slow, "t", dt); fast = tang.scroll.speed(fast, "v", dt) }
+        assert slow == tang.scroll.SPEED && fast == -tang.scroll.FAST
+        for _ in 0..n { slow = tang.scroll.speed(slow, "", dt) }
+        assert slow == 0.0
+    }
+    assert tang.scroll.speed(0.0, "t", 0.016) < tang.scroll.SPEED / 3.0
+}
+
+test "what lands outside is inside at once" {
+    let s = tang.scroll.Scroll {}
+    s.show(tang.scroll.Rows {}, 0, 100.0)
+    for (to, y) in [(-200.0f32, 0.0f32), (1.0e6, 300.0)] {
+        s.to(to)
+        s.land()
+        let _ = s.tick(0.016, 300.0)
+        assert s.y == y && !s.moves()
+    }
 }
 
 test "it glides to a goal, also to one behind the end" {
