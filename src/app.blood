@@ -59,6 +59,7 @@ pub enum Leader { Off, Waits { first: str } }
 pub struct App {
     pub panes: Vec<Pane>
     pub active: u64 = 0
+    pub guests: Vec<Guest> = []
     pub marked: Vec<str> = []
     /// The dialog which has the keys, and those it was opened from, the nearest one last.
     pub top: Layer = Layer {}
@@ -174,9 +175,10 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
         s.note = ""
         any = true
     }
+    s.settle_guests()
     for i in 0..s.panes.len() {
         if s.leads_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
-        if s.panes[i].program != .Files { continue }
+        if !s.has_files(i) { continue }
         let (list, preview) = s.areas(i)
         let preview_h = s.panes[i].preview_h()
         any = s.panes[i].files.settle(list, preview, preview_h, dt) || any
@@ -208,12 +210,12 @@ fn App.letter(mut s: App, ch: str) {
         return
     }
     let i = s.active
-    if s.panes[i].program == .Files && s.panes[i].files.is_searching {
+    if s.in_file_list() && s.panes[i].files.is_searching {
         s.panes[i].files.search.type_in(ch)
         s.searched()
         return
     }
-    if tang.keys.find(WINDOW, ch) is .Some(does) { s.in_window(does) } else if s.program() == .Files { s.files_letter(ch) }
+    if tang.keys.find(WINDOW, ch) is .Some(does) { s.in_window(does) } else if s.in_file_list() { s.files_letter(ch) }
 }
 
 fn App.open_help(mut s: App) { s.open(.Help) }
@@ -257,7 +259,7 @@ fn App.command(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         }
         return
     }
-    if ch == "v" && s.program() != .Files { s.wishes.push(.PasteToTerminal) } else if find_key(WINDOW, key, mods) is .Some(does) { s.in_window(does) } else if s.program() == .Files { s.files_key(key, mods, false) }
+    if ch == "v" && !s.in_file_list() { s.wishes.push(.PasteToTerminal) } else if find_key(WINDOW, key, mods) is .Some(does) { s.in_window(does) } else if s.in_file_list() { s.files_key(key, mods, false) }
 }
 
 fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
@@ -278,7 +280,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods, repeat: bool) {
         s.in_window(.Terminal)
         return
     }
-    if s.has_app(i) {
+    if s.has_app(i) && !s.in_file_list() {
         if key is .Space { s.leader = .Waits { first: "" } }
         return
     }
@@ -344,7 +346,13 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
         s.spent = .None
     }
     let before = s.front()
+    let was_in_list = s.in_file_list()
     s.route(ev)
+    if was_in_list != s.in_file_list() {
+        s.held.clear()
+        s.spent = pressed
+        s.spent_by_cmd = ev.mods.cmd
+    }
     if before != s.front() {
         s.spent = pressed
         s.spent_by_cmd = ev.mods.cmd
@@ -378,7 +386,7 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
         }
     }
     let i = s.active
-    if s.has_app(i) && s.top.dialog is .Nothing && s.leader is .Off {
+    if s.has_app(i) && s.top.dialog is .Nothing && s.leader is .Off && !s.is_for_guest(ev) {
         // The keys of the window stay, the app gets all others.
         let is_mine = match ev.kind {
             .Key { key, .. } => (ev.mods.cmd && is_window_key(key, ev.mods)) || key is .F { n: 3 } || (key is .Space && !s.apps.takes_text(s.program()))

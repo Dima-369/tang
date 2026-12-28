@@ -22,7 +22,7 @@ pub fn App.pane_mark(s: App) -> ui.Rect {
 
 /// The list on the left and the preview on the right.
 pub fn App.areas(s: App, i: u64) -> (ui.Rect, ui.Rect) {
-    let all = s.pane_rect(i)
+    let all = s.files_rect(i)
     let f = s.panes[i].files
     let top: f32 = all.y + (if f.is_searching || !f.search.text.is_empty() { 66.0f32 } else { 36.0f32 })
     let part: f32 = if f.is_wide { 0.25 } else { 0.5 }
@@ -37,8 +37,9 @@ pub fn App.areas(s: App, i: u64) -> (ui.Rect, ui.Rect) {
 /// Used now, so it is the first one in the history.
 pub fn App.use_path(mut s: App, path: str) { if tang.store.remember(mut s.recent, path) { s.is_dirty = true } }
 
-fn App.go(mut s: App, dir: str, want: str) {
-    let i = s.active
+fn App.go(mut s: App, dir: str, want: str) { let i = s.active; s.go_in(i, dir, want) }
+
+fn App.go_in(mut s: App, i: u64, dir: str, want: str) {
     s.use_path(dir)
     s.is_dirty = true
     let old = s.panes[i].files.dir.clone()
@@ -71,6 +72,8 @@ pub fn App.switch_to(mut s: App, to: Program) {
     let ring: Vec<Program> = [to]
     for p in s.ring { if p != to { ring.push(p) } }
     s.ring = ring
+    // Else what comes next would change the files of the tab.
+    s.settle_guests()
 }
 
 /// One of the apps of `tang.frame` is in the pane.
@@ -110,15 +113,17 @@ fn App.open_pane(mut s: App) {
     }
 }
 
-fn App.close_pane(mut s: App) {
+pub fn App.close_pane(mut s: App) {
     if s.panes.len() == 1 { s.say("Can not close the last pane", true) } else {
         s.held.clear()
+        s.part_all()
         let _ = try s.panes.remove(s.active)
         s.active = s.active.saturating_sub(1)
     }
 }
 
 fn App.single_pane(mut s: App) {
+    if s.panes.len() > 1 { s.part_all() }
     let i: u64 = 0
     while s.panes.len() > 1 {
         if i == s.active { i += 1 } else {
@@ -130,7 +135,7 @@ fn App.single_pane(mut s: App) {
 
 fn App.to_edge(mut s: App, end: bool) {
     let i = s.active
-    if s.has_app(i) {
+    if s.has_app(i) && !s.in_file_list() {
         let key: ui.KeyIn = if end { .End } else { .Home }
         let ev = ui.InputEvent { kind: .Key { key, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }
         for ask in s.apps.input(s.program(), ev, s.app_area(i)) { s.do_ask(ask) }

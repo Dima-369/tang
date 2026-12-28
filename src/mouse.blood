@@ -78,7 +78,8 @@ fn App.down(mut s: App, x: f32, y: f32, clicks: u32) {
         s.types_in_terminal = true
         return
     }
-    if s.has_app(i) { return }
+    if !s.has_files(i) || !inside(s.files_rect(i), x, y) { return }
+    if s.has_app(i) { s.apps.agents.to_tabs() }
     if s.take_bar(i, x, y) { return }
     let (list, preview) = s.areas(i)
     if inside(preview, x, y) && s.panes[i].files.kind().has_picture() {
@@ -114,7 +115,7 @@ fn App.wheel(mut s: App, x: f32, y: f32, dy: f32) {
     if still_swings { return }
     s.mouse.is_muted = false
     for i in 0..s.panes.len() {
-        if !inside(s.pane_rect(i), x, y) || s.panes[i].program != .Files { continue }
+        if !s.has_files(i) || !inside(s.files_rect(i), x, y) { continue }
         let (list, preview) = s.areas(i)
         if x < list.x + list.w + PAD * 0.5 {
             s.panes[i].files.is_free = true

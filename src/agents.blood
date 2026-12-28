@@ -48,6 +48,8 @@ pub enum TabKind {
     Changes
     File { path: str }
     Term { id: str }
+    /// The file explorer with its directory and the selected name. `tang.app` has its files, see `src/guest.blood`.
+    Files { id: str, dir: str, name: str }
 }
 
 pub struct Tab {
@@ -63,6 +65,8 @@ pub struct Tab {
     /// The line it was opened at.
     pub line: u64 = 0
     pub follows: bool = false
+    /// The files have to go to this path.
+    pub goes: str = ""
 }
 
 /// The head of a file is row -1, the gap below it -2.
@@ -338,7 +342,7 @@ pub fn State.load(mut s: State, lines: Vec<str>, wanted: Vec<str>) {
     for t in saved.threads { if s.project_at(t.dir) is .None { s.projects.push(tang.agents_threads.Project { dir: t.dir.clone() }) } }
     for k in saved.tabs {
         let d = s.need_desk(k.dir)
-        if k.kind == "file" { s.desks[d].tabs.push(Tab { kind: .File { path: k.value.clone() }, at: k.at, follows: true }) } else if tang.agents_threads.is_id(k.value) { s.desks[d].tabs.push(Tab { kind: .Term { id: k.value.clone() } }) } else { continue }
+        if k.kind == "file" { s.desks[d].tabs.push(Tab { kind: .File { path: k.value.clone() }, at: k.at, follows: true }) } else if k.kind == "files" { let id = s.fresh(); s.desks[d].tabs.push(Tab { kind: .Files { id, dir: k.value.clone(), name: k.name.clone() } }) } else if tang.agents_threads.is_id(k.value) { s.desks[d].tabs.push(Tab { kind: .Term { id: k.value.clone() } }) } else { continue }
         if k.is_shown { s.desks[d].tab = s.desks[d].tabs.len() - 1 }
     }
     s.select(saved.pick)
@@ -362,6 +366,7 @@ pub fn State.saved(s: State) -> Vec<str> {
                 .Changes => {}
                 .File { path } => tabs.push(tang.agents_threads.Kept { dir: d.dir.clone(), kind: "file", value: path.clone(), at: t.at, is_shown })
                 .Term { id } => tabs.push(tang.agents_threads.Kept { dir: d.dir.clone(), kind: "term", value: id.clone(), is_shown })
+                .Files { dir, name, .. } => tabs.push(tang.agents_threads.Kept { dir: d.dir.clone(), kind: "files", value: dir.clone(), name: name.clone(), is_shown })
             }
         }
     }
@@ -576,6 +581,7 @@ pub fn State.tab_title(s: State, dir: str, t: Tab) -> str {
             if s.desk_at(dir) is .Some(i) { for x in s.desks[i].tabs { if x.kind is .Term { id: other } { n += 1; if other == id { break } } } }
             "Terminal $n"
         }
+        .Files { dir, .. } => if dir == "/" { "/" } else { tang.files.last(dir) }
     }
 }
 
@@ -697,6 +703,66 @@ pub fn State.ended(mut s: State, id: str, by_program: bool) {
             if s.desks[d].tabs[t].kind is .Term { id: own } && own == id { s.drop_tab(d, t); break }
         }
     }
+}
+
+// The file explorer in a tab.
+
+/// The id of the open tab when it has files and is seen, else empty.
+pub fn State.shown_files(s: State) -> str {
+    let .Some(d) = s.desk() else { return "" }
+    let .Files { id, .. } = s.desks[d].tabs[s.desks[d].tab].kind else { return "" }
+    if s.places().tabs.w > 0.0 { id.clone() } else { "" }
+}
+
+/// Its directory, the selected name and the path it has to go to.
+pub fn State.files_tab(s: State, id: str) -> Option<(str, str, str)> {
+    for d in s.desks { for t in d.tabs { if t.kind is .Files { id: own, dir, name } && own == id { return .Some((dir.clone(), name.clone(), t.goes.clone())) } } }
+    .None
+}
+
+/// Where the files of the tab are now.
+pub fn State.put_files(mut s: State, id: str, dir: str, name: str) {
+    for d in 0..s.desks.len() {
+        for t in 0..s.desks[d].tabs.len() {
+            let .Files { id: own, dir: old, name: last } = s.desks[d].tabs[t].kind else { continue }
+            if own != id { continue }
+            let same = old == dir && last == name
+            s.desks[d].tabs[t].goes = ""
+            if !same { s.desks[d].tabs[t].kind = .Files { id: id.clone(), dir: dir.clone(), name: name.clone() }; s.is_dirty = true }
+        }
+    }
+}
+
+/// The first tab with files, a new one starts in the project. With the keys in it already back to the terminal.
+fn State.to_files(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    if s.focus == .Tabs && s.desks[d].tabs[s.desks[d].tab].kind is .Files { .. } { s.go_terminal(); return }
+    for t in 0..s.desks[d].tabs.len() { if s.desks[d].tabs[t].kind is .Files { .. } { s.desks[d].tab = t; s.is_dirty = true; s.go(.Tabs); return } }
+    let dir = s.desks[d].dir.clone()
+    s.new_files(d, dir, "")
+}
+
+fn State.new_files(mut s: State, d: u64, dir: str, goes: str) {
+    let id = s.fresh()
+    s.desks[d].tabs.push(Tab { kind: .Files { id, dir: dir.clone(), name: tang.files.last(goes) }, goes: goes.clone() })
+    s.desks[d].tab = s.desks[d].tabs.len() - 1
+    s.is_dirty = true
+    s.go(.Tabs)
+}
+
+/// Selects the path in the first tab with files, or in a new one.
+fn State.show_files(mut s: State, path: str, is_new: bool) {
+    let .Some(d) = s.desk() else { return }
+    if !is_new {
+        for t in 0..s.desks[d].tabs.len() {
+            if !(s.desks[d].tabs[t].kind is .Files { .. }) { continue }
+            s.desks[d].tabs[t].goes = path.clone()
+            s.desks[d].tab = t
+            s.go(.Tabs)
+            return
+        }
+    }
+    s.new_files(d, tang.files.parent(path) ?? "/", path)
 }
 
 fn State.drop_tab(mut s: State, d: u64, t: u64) {

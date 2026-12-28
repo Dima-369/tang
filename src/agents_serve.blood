@@ -66,6 +66,15 @@ priv fn load(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui
     s.cell_w = sh.measure_text("MMMMMMMMMM", CODE_PT, tang.paint.MONO, "") / 10.0
     s.stamp = (std.time.wall_ns() / 1_000_000).to_u64()
     s.load(tang.store.lines(file(e.home)), settings.projects)
+    // A directory which is gone starts in the project again.
+    for d in 0..s.desks.len() {
+        for t in 0..s.desks[d].tabs.len() {
+            let .Files { id, dir, .. } = s.desks[d].tabs[t].kind else { continue }
+            let there = std.sys.Fs.exists(dir) catch { _ => false }
+            let kind = TabKind.Files { id: id.clone(), dir: s.desks[d].dir.clone(), name: "" }
+            if !there { s.desks[d].tabs[t].kind = kind }
+        }
+    }
     e.wanted = std.text.join(settings.projects, "\n")
 }
 

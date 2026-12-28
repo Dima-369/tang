@@ -44,13 +44,17 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
     if at.tabs.w > 0.0 && s.desk() is .Some(d) {
         let bar = ui.Rect.new(at.tabs.x, at.tabs.y, at.tabs.w, BAR)
         tang.paint.cut(mut v, "$id-bar", bar) { mut v => draw_bar(mut v, DARK, s, d, ui.Rect.new(0.0, 0.0, bar.w, bar.h), tab_keys) }
-        if s.tab_term() is .None {
+        if s.tab_term() is .None && s.shown_files().is_empty() {
             let body = body_of(at.tabs)
             tang.paint.cut(mut v, "$id-page", body) { mut v => draw_page(mut v, DARK, s, d, body.w, body.h, tab_keys) }
         }
     }
-    if has_keys { draw_dialog(mut v, look, s) }
+    // The files come between.
+    if has_keys && s.shown_files().is_empty() { draw_dialog(mut v, look, s) }
 }
+
+/// What is above the files in a tab.
+pub fn draw_over(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State) { draw_dialog(mut v, look, s) }
 
 // The sidebar.
 

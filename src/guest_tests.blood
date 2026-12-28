@@ -1,0 +1,108 @@
+namespace tang.guest_tests
+
+priv fn app() -> tang.app.App {
+    let s = tang.app.App.new("/home", "/home/own", "mine")
+    let w: Vec<str> = ["/a", "/b"]
+    s.apps.agents.load([], w)
+    s.switch_to(.Agents)
+    tick(mut s)
+    s.wishes.clear()
+    s
+}
+priv fn tick(mut s: tang.app.App) { let now = s.now + 16_000_000; let _ = s.tick(now, 0.016); let _ = s.tick(now + 16_000_000, 0.016) }
+priv fn send(mut s: tang.app.App, kind: ui.InputKind, cmd: bool = false) {
+    s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods { cmd }, time_ns: 0 })
+    tick(mut s)
+}
+priv fn text(mut s: tang.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
+priv fn key(mut s: tang.app.App, k: ui.KeyIn) { send(mut s, .Key { key: k, repeat: false }) }
+priv fn cmd(mut s: tang.app.App, ch: u8) { send(mut s, .Key { key: .Char { ch: ch.to_u32() }, repeat: false }, true); send(mut s, .KeyUp { key: .Char { ch: ch.to_u32() } }) }
+priv fn fill(mut s: tang.app.App) {
+    let all: Vec<tang.files.Entry> = [tang.files.Entry { name: "a.txt", kind: .Text }, tang.files.Entry { name: "b.jpg", kind: .Photo }, tang.files.Entry { name: "sub", kind: .Directory }]
+    let i = s.active
+    s.panes[i].files.fill(move all)
+    tick(mut s)
+}
+priv fn tab(s: tang.app.App) -> str {
+    let .Some(d) = s.apps.agents.desk() else { return "" }
+    let k = s.apps.agents.desks[d]
+    s.apps.agents.tab_title(k.dir, k.tabs[k.tab])
+}
+
+test "cmd o shows the files of the project in a tab and the pane keeps its own" {
+    let s = app()
+    assert !s.in_file_list() && s.panes[0].files.dir == "/home/own"
+    cmd(mut s, 'o')
+    assert s.in_file_list() && s.panes[0].files.dir == "/a" && tab(s) == "a"
+    assert s.wishes.contains(tang.app.Wish.List { pane: 0 })
+    fill(mut s)
+    text(mut s, "n")
+    assert s.panes[0].files.dir == "/a/sub" && tab(s) == "sub"
+    // The session has the own files of the pane.
+    assert s.own_files(0).dir == "/home/own"
+    // The other project has a tab of its own.
+    key(mut s, .Escape)
+    assert !s.in_file_list() && s.apps.agents.focus == .Sidebar
+    text(mut s, "t")
+    assert s.panes[0].files.dir == "/home/own"
+    cmd(mut s, 'o')
+    assert s.panes[0].files.dir == "/b"
+    s.switch_to(.Files)
+    assert s.panes[0].files.dir == "/home/own"
+    s.show_dir("/home/other", "")
+    s.switch_to(.Agents)
+    tick(mut s)
+    assert s.panes[0].files.dir == "/b" && s.own_files(0).dir == "/home/other"
+}
+
+test "a text opens a tab beside the files, a picture is shown in them" {
+    let s = app()
+    cmd(mut s, 'o')
+    fill(mut s)
+    text(mut s, "t")
+    key(mut s, .Enter)
+    assert tab(s) == "a.txt" && !s.in_file_list()
+    s.apps.agents.open_file("/a/pics/.x.png", 0)
+    tick(mut s)
+    assert tab(s) == "pics" && s.panes[0].files.want == ".x.png" && s.panes[0].files.shows_hidden
+    let .Some(d) = s.apps.agents.desk() else { assert false; return }
+    assert s.apps.agents.desks[d].tabs.len() == 3
+}
+
+test "the search of the files gets the letters, cmd w closes the tab" {
+    let s = app()
+    cmd(mut s, 'o')
+    fill(mut s)
+    text(mut s, "b")
+    text(mut s, "2w")
+    assert s.panes[0].files.search.text == "2w" && s.panes.len() == 1
+    key(mut s, .Escape)
+    assert s.in_file_list() && s.panes[0].files.search.text == ""
+    cmd(mut s, 'w')
+    assert s.panes[0].files.dir == "/home/own" && s.guests.is_empty() && s.panes.len() == 1
+}
+
+test "2 opens a pane beside the agents, from the sidebar, the changes and the files" {
+    for way in 0..3u64 {
+        let s = app()
+        if way == 1 { cmd(mut s, 'e') } else if way == 2 { cmd(mut s, 'o') }
+        text(mut s, "2")
+        assert s.panes.len() == 2 && s.program() == .Files
+        assert s.panes[1].files.dir == (if way == 2 { "/a" } else { "/home/own" })
+        s.close_pane()
+        tick(mut s)
+        assert s.own_files(0).dir == "/home/own"
+    }
+}
+
+test "the tab comes back with its place" {
+    let s = app()
+    cmd(mut s, 'o')
+    fill(mut s)
+    text(mut s, "t")
+    let again = tang.agents.State.new("/home")
+    again.load(s.apps.agents.saved(), [])
+    let .Some(d) = again.desk_at("/a") else { assert false; return }
+    let .Files { dir, name, .. } = again.desks[d].tabs[1].kind else { assert false; return }
+    assert dir == "/a" && name == "a.txt" && again.desks[d].tab == 1
+}

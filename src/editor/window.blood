@@ -33,6 +33,8 @@ fn App.selects_text(s: App) -> bool {
 }
 
 fn App.edit_preview(mut s: App, path: str) {
+    // In a tab of the agents it opens a tab beside it.
+    if s.has_app(s.active) { s.held.clear(); s.apps.agents.open_file(path, 0); return }
     // It is there only once, so its pane gets the keys instead.
     if s.apps.editor.shown == path {
         for i in 0..s.panes.len() { if s.panes[i].program == .Editor { s.active = i; return } }
@@ -62,7 +64,7 @@ fn App.field(s: App) -> Option<(str, Line)> {
         .Filter { is_name } => .Some((filter_title(is_name), s.top.line.clone()))
         .Help => .Some(("Query", s.top.line.clone()))
         .Keys(_) => .Some(("Leader", s.top.line.clone()))
-        .Nothing => if s.program() == .Files && s.panes[s.active].files.is_searching { .Some(("Search", s.panes[s.active].files.search.clone())) } else { .None }
+        .Nothing => if s.in_file_list() && s.panes[s.active].files.is_searching { .Some(("Search", s.panes[s.active].files.search.clone())) } else { .None }
         _ => .None
     }
 }

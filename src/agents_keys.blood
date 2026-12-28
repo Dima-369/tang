@@ -22,14 +22,25 @@ pub fn State.takes_key(_s: State, ev: ui.InputEvent) -> bool {
     match letter(key) { "t" | "w" | "f" => true, _ => false }
 }
 
+/// These stay with the agents while a tab with files has the keys.
+pub fn State.keeps(_s: State, ev: ui.InputEvent) -> bool {
+    let .Key { key, .. } = ev.kind else { return false }
+    let is_mine = tang.keys.find(EVERYWHERE, tang.app.key_name(key, ev.mods)) is .Some(_)
+    is_mine || key is .F { n: 3 } || (ev.mods.cmd && letter(key) == "w")
+}
+
+/// A click into the files of a tab.
+pub fn State.to_tabs(mut s: State) { s.go(.Tabs) }
+
 // What the keys do, for each place which can have them.
 
-@derive(Copy, Eq) enum Everywhere { Zoom, Changes, OtherSide, Show, Recent, New, TabRight, TabLeft }
+@derive(Copy, Eq) enum Everywhere { Zoom, Changes, OtherSide, Show, Recent, New, TabRight, TabLeft, Files }
 
-const EVERYWHERE: [tang.keys.Key<Everywhere>; 8] = [
+const EVERYWHERE: [tang.keys.Key<Everywhere>; 9] = [
     tang.keys.Key { on: "⌘ s", text: "Only the terminal or the tabs, or both", does: .Zoom, also: "⇧ ⎋" },
     tang.keys.Key { on: "⌘ e", text: "Uncommitted changes", does: .Changes },
     tang.keys.Key { on: "⌘ g", text: "Between the terminal and the tabs", does: .OtherSide },
+    tang.keys.Key { on: "⌘ o", text: "The files of the project in a tab, and back to the terminal", does: .Files },
     tang.keys.Key { on: "⌘ f", text: "Show the project in the file explorer", does: .Show },
     tang.keys.Key { on: "⌘ ⇧ t", text: "Previous thread", does: .Recent },
     tang.keys.Key { on: "⌘ ⇧ g", text: "New thread", does: .New },
@@ -111,7 +122,7 @@ const LEADER: [tang.keys.Key<AfterSpace>; 8] = [
     tang.keys.Key { on: "␣ t g", text: "Find a file of the project", does: .PickFile },
     tang.keys.Key { on: "␣ t q", text: "Close the tab", does: .CloseTab },
     tang.keys.Key { on: "␣ l", text: "Copy the path of the file", does: .CopyPath },
-    tang.keys.Key { on: "␣ m", text: "Show the file in the file explorer", does: .ShowFile },
+    tang.keys.Key { on: "␣ m", text: "Show the file in a new tab with files", does: .ShowFile },
     tang.keys.Key { on: "␣ w u", text: "Take back the change at the cursor", does: .Revert },
     tang.keys.Key { on: "␣ d", text: "Go to the top", does: .Top },
     tang.keys.Key { on: "␣ b", text: "Go to the bottom", does: .Bottom },
@@ -124,12 +135,14 @@ pub fn keys() -> Vec<tang.keys.Group> {
 /// The keys after Space, like "t i". False when the window has to do it.
 pub fn State.leader(mut s: State, keys: str) -> bool {
     let .Some(does) = tang.keys.find(LEADER, "␣ $keys") else { return false }
+    // The window does it for files.
+    if (does == .Top || does == .Bottom) && s.focus == .Tabs && !s.shown_files().is_empty() { return false }
     match does {
         .PickChanged => s.pick_changed()
         .PickFile => { let dir = s.dir(); if !dir.is_empty() { s.open_pick("Find a file of ${name_of(dir)}", .File); s.ask_work(.Files { dir }) } }
         .CloseTab => s.close_tab()
         .CopyPath => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.say("Copied ${s.short(p)}")) }
-        .ShowFile => if s.path() is .Some(p) { s.asks.push(.Show { path: p }) }
+        .ShowFile => if s.path() is .Some(p) { s.show_files(p, true) }
         .Revert => s.ask_revert()
         .Top => s.to_edge(false)
         .Bottom => s.to_edge(true)
@@ -215,6 +228,7 @@ fn State.everywhere(mut s: State, does: Everywhere) {
         .TabLeft => if s.focus == .Sidebar { s.reorder(true) } else { s.next_tab(false) }
         .Zoom => s.toggle_zoom()
         .Changes => s.to_changes()
+        .Files => s.to_files()
         .OtherSide => if s.focus == .Tabs { s.go_terminal() } else { s.go(.Tabs) }
         .Show => { let dir = s.dir(); if !dir.is_empty() { s.asks.push(.Show { path: dir }) } }
     }
@@ -409,7 +423,9 @@ fn State.new_terminal_tab(mut s: State) {
 }
 
 /// `line` begins at 1, 0 stays where the cursor was.
-fn State.open_file(mut s: State, path: str, line: u64) {
+pub fn State.open_file(mut s: State, path: str, line: u64) {
+    // A picture is no text.
+    if line == 0 && tang.files.kind_of(tang.files.last(path)) != .Text { s.show_files(path, false); return }
     let .Some(d) = s.desk() else { return }
     s.go(.Tabs)
     for t in 0..s.desks[d].tabs.len() {
@@ -432,6 +448,7 @@ fn State.path(s: State) -> Option<str> {
     match k.tabs[k.tab].kind {
         .File { path } => .Some(path.clone())
         .Term { .. } => .Some(k.dir.clone())
+        .Files { dir, name, .. } => .Some(if name.is_empty() { dir.clone() } else { tang.files.join(dir, name) })
         .Changes => {
             let .Some(l) = k.look else { return .Some(k.dir.clone()) }
             let at = k.tabs[0].at

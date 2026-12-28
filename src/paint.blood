@@ -272,14 +272,14 @@ fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: 
 }
 
 fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64) {
-    let all = d.app.pane_rect(i)
+    let all = d.app.files_rect(i)
     let f = d.app.panes[i].files
     let (list, preview) = d.app.areas(i)
     let x = all.x + tang.app.PAD
     let mark = if d.app.marked.is_empty() { "" } else { "   ${d.app.marked.len()} marked" }
     let sort = match f.sort { .Name => "", .Size => "   by size", .Modified => "   by time" }
     let place = if f.shown.is_empty() { "" } else { "   ${f.at + 1}/${f.shown.len()}" }
-    write(mut v, look, "${d.app.short(f.dir)}$place$sort$mark", ui.Rect.new(x, all.y + 10.0, all.x + all.w - x - 12.0, 17.0), if i == d.app.active { WHITE } else { DIM })
+    write(mut v, look, "${d.app.short(f.dir)}$place$sort$mark", ui.Rect.new(x, all.y + 10.0, all.x + all.w - x - 12.0, 17.0), if i == d.app.active && d.app.in_file_list() { WHITE } else { DIM })
     if list.y - all.y > 40.0 {
         let field = ui.Rect.new(list.x, all.y + 34.0, all.w - tang.app.PAD * 2.0, 26.0)
         fill(mut v, look, field, 0x18181B, 5.0)
@@ -810,6 +810,16 @@ fn draw_pill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
     }
 }
 
+fn draw_list_and_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64) {
+    let s = d.app
+    let (list, preview) = s.areas(i)
+    let f = s.panes[i].files
+    let has_keys = i == s.active && s.in_file_list() && !f.in_preview
+    cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
+    draw_thumbs(mut v, look, d, f, "$i", list, false)
+    if s.edited(i) is .Some((path, area)) && s.apps.editor.is_ready(path, s.now) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.panes[i], "$i", preview) }
+}
+
 pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
     let s = d.app
     let look = s.look
@@ -834,15 +844,19 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
         tang.bar.draw_icons(mut v, look, d)
         for i in 0..s.panes.len() {
             if s.panes[i].program == .Files {
-                let (list, preview) = s.areas(i)
-                let f = s.panes[i].files
-                let has_keys = i == s.active && !f.in_preview
-                cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
-                draw_thumbs(mut v, look, d, f, "$i", list, false)
-                if s.edited(i) is .Some((path, area)) && s.apps.editor.is_ready(path, s.now) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.panes[i], "$i", preview) }
+                draw_list_and_preview(mut v, look, d, i)
             } else if s.has_app(i) {
                 // In its own group, else what it paints is lost behind the children before it.
                 cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i") }
+                if s.has_files(i) {
+                    cut(mut v, "guest$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v =>
+                        let back = s.in_file_list() && i == s.active
+                        fill(mut v, look, s.files_rect(i), if back || look.is_light { BG } else { 0x33262A })
+                        draw_files(mut v, look, d, i)
+                        draw_list_and_preview(mut v, look, d, i)
+                    }
+                    if i == s.active && s.top.dialog is .Nothing { cut(mut v, "over$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.agents.draw_over(mut v, look, s.apps.agents) } }
+                }
             } else {
                 let at = term_box(s, i)
                 v.col("term", ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
