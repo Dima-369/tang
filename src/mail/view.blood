@@ -86,7 +86,7 @@ priv fn hits(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.St
         let piece = shown[at..end].clone()
         let from = x + s.widths.text(font, shown[0..at].clone())
         let wide = s.widths.text(font, piece)
-        tang.paint.fill(mut v, look, ui.Rect.new(from, y, wide, h - 1.0), tang.paint.MARKED, 2.0)
+        let look = tang.paint.ground(mut v, look, ui.Rect.new(from, y, wide, h - 1.0), .Marked, 2.0)
         tang.paint.write(mut v, look, piece, ui.Rect.new(from, y, wide + 4.0, h), 0xF3F4F6, face)
     }
 }
@@ -121,7 +121,7 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
         let text = "${marks.len()} selected"
         let wide = s.widths.text(tang.mail.layout.PLAIN, text) + 10.0
         let at = right - (if when.is_empty() { 170.0 } else { s.widths.text(tang.mail.layout.PLAIN, when) }) - 24.0 - wide
-        tang.paint.fill(mut v, look, ui.Rect.new(at, y + 18.0, wide, 24.0), tang.paint.MARKED, 5.0)
+        let look = tang.paint.ground(mut v, look, ui.Rect.new(at, y + 18.0, wide, 24.0), .Marked, 5.0)
         tang.paint.write(mut v, look, text, ui.Rect.new(at + 4.0, y + 20.0, wide, 20.0), tang.paint.WHITE, tang.paint.NAME)
     }
     if s.shown.is_empty() {
@@ -172,7 +172,8 @@ priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
         let is_selected = k == s.at
         let is_marked = s.marks.contains(m.key())
         let x: f32 = if row.is_reply { 33.0 } else { 0.0 }
-        let back = if is_selected { if s.in_preview { tang.paint.UNFOCUSED } else { tang.paint.SELECTED } } else if is_marked { tang.paint.MARKED } else { tang.paint.BG }
+        let look = look.on(if is_selected { if s.in_preview { .Unfocused } else { .Selected } } else if is_marked { .Marked } else { .Window })
+        let back = look.ground.color()
         let is_faded = s.in_preview && !is_selected
         if back != tang.paint.BG { tang.paint.fill(mut v, look, ui.Rect.new(x, y, list.w - x, h), if is_faded { faded(back) } else { back }, 5.0) }
         let sender = m.sender()
@@ -182,8 +183,8 @@ priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
         let own = if is_marked { tang.paint.WHITE } else { color_of(if sender.is_empty() { " " } else { sender.clone() }) }
         tang.paint.fill(mut v, look, circle, if is_faded { faded(own) } else { own }, size / 2.0)
         let letter = if is_marked { "✓" } else if sender.is_empty() { "" } else { first_letter(sender) }
-        let ink = if is_marked { tang.paint.MARKED } else { tang.look.ON }
-        tang.paint.write(mut v, look, letter, ui.Rect.new(circle.x, circle.y + (size - 26.0) / 2.0, size, 26.0), if is_faded { faded(ink) } else { ink }, ui.Font { size_pt: 21.0, align: .Center })
+        let ink = if is_marked { tang.look.Ground.Marked.color() } else { tang.apca.on(look.of(own)) }
+        tang.paint.write(mut v, look.on(.Own), letter, ui.Rect.new(circle.x, circle.y + (size - 26.0) / 2.0, size, 26.0), if is_faded { faded(ink) } else { ink }, ui.Font { size_pt: 21.0, align: .Center })
         let is_trashed = !trash.is_empty() && m.folder == trash
         let color = if is_trashed { tang.paint.DIM } else if m.is_seen() { tang.paint.INK } else { YELLOW }
         if is_faded { color = faded(color) }
@@ -211,7 +212,7 @@ priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
         for (text, pill) in s.pills(m) {
             let wide = s.widths.text(tang.mail.layout.PLAIN, text) + 12.0
             tang.paint.fill(mut v, look, ui.Rect.new(px, y + 60.0, wide, 26.0), if is_faded { faded(pill) } else { pill }, 5.0)
-            tang.paint.write(mut v, look, text, ui.Rect.new(px + 6.0, y + 63.0, wide, 20.0), tang.look.ON, tang.paint.NAME)
+            tang.paint.write(mut v, look, text, ui.Rect.new(px + 6.0, y + 63.0, wide, 20.0), tang.apca.on(look.of(if is_faded { faded(pill) } else { pill })), tang.paint.NAME)
             px += wide + 12.0
         }
     }

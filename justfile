@@ -12,6 +12,7 @@ check:
 
 # also style and dead code, blood-lint.json has what is allowed
 lint: check
+    tools/check-colors.sh
     {{ blood }} lint
 
 # all tests, or those with a name: just test session

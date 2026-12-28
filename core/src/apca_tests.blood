@@ -1,0 +1,24 @@
+namespace tang.apca_tests
+
+priv fn is_near(a: f32, b: f32) -> bool { (a - b).abs() < 0.1 }
+
+test "the contrast is the one of the reference of APCA" {
+    // From the test values of the W3 version, there with a sign for light on dark.
+    assert is_near(tang.apca.contrast(0x888888, 0xFFFFFF), 63.056) && is_near(tang.apca.contrast(0xFFFFFF, 0x888888), 68.541)
+    assert is_near(tang.apca.contrast(0x000000, 0xAAAAAA), 58.146) && is_near(tang.apca.contrast(0xAAAAAA, 0x000000), 56.241)
+    assert is_near(tang.apca.contrast(0x112233, 0xDDEEFF), 91.668) && is_near(tang.apca.contrast(0xDDEEFF, 0x112233), 93.068)
+    assert tang.apca.contrast(0x444444, 0x444444) == 0.0
+}
+
+test "a text on a colored box is white or almost black" {
+    assert tang.apca.on(0x155DFC) == tang.apca.WHITE && tang.apca.on(0xE7000B) == tang.apca.WHITE
+    assert tang.apca.on(0xFDC700) == tang.apca.BLACK && tang.apca.on(0xFFFFFF) == tang.apca.BLACK
+}
+
+test "a color is only changed as far as it has to be" {
+    let dark: Vec<u32> = [0x262626]
+    let red = tang.apca.readable(0xFF6467, dark.view_of(), 60.0)
+    let by = tang.apca.contrast(red, 0x262626)
+    assert by >= 60.0 && by < 62.0 && red >> 16 == 0xFF
+    assert tang.apca.readable(0xFFFFFF, dark.view_of(), 60.0) == 0xFFFFFF
+}

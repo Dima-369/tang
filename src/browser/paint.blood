@@ -54,7 +54,7 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: P
     if has_bar { tang.paint.write(mut v, look, tang.browser.address.short(t.url), ui.Rect.new(bar.x + 62.0, bar.y + 4.0, bar.w - 62.0 - right, 18.0), tang.paint.DIM, ui.Font { size_pt: 13.0 }) }
     if has_bar && zoom != 100 {
         let pill = ui.Rect.new(bar.x + bar.w - 58.0, bar.y + 4.0, 50.0, 18.0)
-        tang.paint.fill(mut v, look, pill, tang.paint.SELECTED, 9.0)
+        let look = tang.paint.ground(mut v, look, pill, .Selected, 9.0)
         tang.paint.write(mut v, look, "$zoom %", ui.Rect.new(pill.x, pill.y + 1.0, pill.w, 16.0), tang.paint.INK, ui.Font { size_pt: 11.0, align: .Center })
     }
     if !t.error.is_empty() {
@@ -101,7 +101,7 @@ fn draw_tabs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, side:
     for k in 0..s.tabs.len() {
         let y = EDGE + k.to_f32() * (ROW_H + 2.0) - s.scroll
         if y > side.h || y + ROW_H < 0.0 { continue }
-        if k == s.at { tang.paint.fill(mut v, look, ui.Rect.new(EDGE, y, side.w - 2.0 * EDGE - 1.0, ROW_H), tang.paint.SELECTED, 6.0) }
+        let look = tang.paint.ground(mut v, look, ui.Rect.new(EDGE, y, side.w - 2.0 * EDGE - 1.0, ROW_H), if k == s.at { .Selected } else { .Window }, 6.0)
         tang.paint.write(mut v, look, s.tabs[k].label(), ui.Rect.new(EDGE + 32.0, y + 7.0, side.w - 2.0 * EDGE - 42.0 - (if s.over == .Some(k) { CROSS - 8.0 } else { 0.0 }), 18.0), tang.paint.INK, ui.Font { size_pt: 14.0 })
     }
     for k in 0..s.tabs.len() {
@@ -121,7 +121,7 @@ fn draw_sites(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, side
         if y > side.h || y + SITE_H < 0.0 { continue }
         let is_shown = s.chosen() == .Some(k)
         if s.begins_group(k) { tang.paint.fill(mut v, look, ui.Rect.new(EDGE, y - 7.0, w, 1.0), tang.paint.RIM) }
-        if is_shown { tang.paint.fill(mut v, look, ui.Rect.new(EDGE, y, w, SITE_H), tang.paint.SELECTED, 6.0) }
+        let look = tang.paint.ground(mut v, look, ui.Rect.new(EDGE, y, w, SITE_H), if is_shown { .Selected } else { .Window }, 6.0)
         draw_letter(mut v, look, s.sites[k], ui.Rect.new(EDGE + 6.0, y + 5.0, 26.0, 26.0))
         tang.paint.write(mut v, look, s.sites[k].name, ui.Rect.new(EDGE + 40.0, y + 9.0, w - 46.0, 18.0), tang.paint.INK, ui.Font { size_pt: 14.0, face: if is_shown { ui.FACE_BOLD } else { ui.FACE_REGULAR } })
     }

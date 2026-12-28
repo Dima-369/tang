@@ -77,12 +77,85 @@ pub fn light(c: u32) -> u32 {
     }
 }
 
+/// What is behind a text.
+@derive(Copy, Eq, Show)
+pub enum Ground {
+    Window, Selected, Unfocused, Marked
+    /// A box of another color, whose text has a color which was chosen for it.
+    Own
+}
+
+/// The color of the box in the dark mode.
+pub fn Ground.color(g: Ground) -> u32 { match g { .Window | .Own => 0x262626, .Selected => 0x1C398E, .Unfocused => 0x364153, .Marked => 0x9F2D00 } }
+
+/// The colors of texts by the names they have in the code, with the least APCA contrast each must have on every ground.
+pub const INKS: [(u32, f32); 47] = [
+    // Titles, texts, less important ones, those of a list without the keys, and numbers of lines.
+    (0xFFFFFF, 75.0), (0xD1D5DC, 75.0), (0xF3F4F6, 75.0), (0xD1D5DB, 75.0), (0xB1B7C1, 60.0), (0x99A1AF, 60.0), (0x8D9096, 45.0), (0x6A7282, 35.0)
+    // Links and accents.
+    (0x51A2FF, 60.0), (0x00BCFF, 60.0), (0x00D3F2, 60.0), (0xA684FF, 60.0), (0xC27AFF, 60.0), (0xED6AFF, 60.0), (0xFB64B6, 60.0)
+    // Good, careful and bad.
+    (0x05DF72, 60.0), (0x05DF71, 60.0), (0x00D492, 60.0), (0xFDC700, 60.0), (0xFE9A00, 60.0), (0xFF8904, 60.0), (0xFFB86A, 60.0), (0xFF6467, 60.0), (0xFFA2A2, 60.0)
+    // The agents.
+    (0xF1F1F1, 75.0), (0xE5E7EB, 75.0), (0xBCBEC3, 60.0), (0xFFD230, 60.0), (0xC4B4FF, 60.0), (0x00C950, 60.0)
+    // The editor and its syntax.
+    (0xFFBA00, 60.0), (0x8A8A8A, 45.0), (0xCC7832, 45.0), (0xFFC66D, 60.0), (0x9876AA, 45.0), (0x467CDA, 45.0), (0x4EADE5, 45.0), (0x6897BB, 45.0), (0x6A8759, 45.0)
+    (0x629755, 45.0), (0xA5C261, 60.0), (0x6AAB73, 45.0), (0x808080, 45.0), (0xBBB529, 60.0), (0x4078F2, 45.0), (0xFFC9C9, 60.0), (0xB9F8CF, 60.0)
+]
+
+/// A text can be on each of them.
+pub fn grounds(g: Ground, is_light: bool) -> Vec<u32> {
+    match (g, is_light) {
+        (.Window, false) | (.Own, false) => [0x262626, 0x2B2B2B, 0x18181B, 0x171717]
+        (.Window, true) | (.Own, true) => [0xFFFFFF, 0xF5F5F5, 0xF3F4F6]
+        (.Selected, false) => [0x1C398E]
+        (.Selected, true) => [0xBEDBFF]
+        (.Unfocused, false) => [0x364153]
+        (.Unfocused, true) => [0xD1D5DC]
+        (.Marked, false) => [0x9F2D00]
+        (.Marked, true) => [0xFFD6A7]
+    }
+}
+
+priv const WAYS: u64 = 8
+
+priv fn way(g: Ground, is_light: bool) -> u64 { (match g { .Window | .Own => 0u64, .Selected => 2, .Unfocused => 4, .Marked => 6 }) + (if is_light { 1 } else { 0 }) }
+
+/// Made by the compiler, for each of `INKS` its colors on the four grounds in both modes.
+const TABLE: [u32; 376] = made()
+
+priv fn made() -> [u32; 376] {
+    let out: [u32; 376] = [0; 376]
+    for g in [Ground.Window, .Selected, .Unfocused, .Marked] { for is_light in [false, true] {
+        let behind = grounds(g, is_light)
+        for i in 0..INKS.len {
+            let (c, least) = INKS[i]
+            out[i * WAYS + way(g, is_light)] = tang.apca.readable(if is_light { light(c) } else { c }, behind.view_of(), least)
+        }
+    } }
+    out
+}
+
 /// Given to all functions which draw.
 @derive(Copy, Eq, Show)
-pub struct Look { pub is_light: bool = false }
+pub struct Look { pub is_light: bool = false, pub ground: Ground = .Window }
 
-/// The color for this mode, `c` is the one of the dark mode.
+/// The color of a box or a line for this mode, `c` is the one of the dark mode.
 pub fn Look.of(l: Look, c: u32) -> u32 { if l.is_light { light(c) } else { c } }
+
+/// What any other color of a text must have.
+const LEAST: f32 = 45.0
+
+/// The same for a text, so that it can be read on what is behind it. A color which is not one of `INKS` is made readable
+/// too, but each time anew. Only texts on a box of their own stay as they are.
+pub fn Look.ink(l: Look, c: u32) -> u32 {
+    if l.ground == .Own || c == ON || c == tang.apca.BLACK { return l.of(c) }
+    for i in 0..INKS.len { if INKS[i].0 == c { return TABLE[i * WAYS + way(l.ground, l.is_light)] } }
+    tang.apca.readable(l.of(c), grounds(l.ground, l.is_light).view_of(), LEAST)
+}
+
+/// For the texts on another ground, like those of the selected row.
+pub fn Look.on(l: Look, ground: Ground) -> Look { Look { ground, ..l } }
 
 /// How high the sun is, as its sine. Good to a minute or two for the next decades.
 priv fn height(seconds: i64, latitude: f64, longitude: f64) -> f64 {

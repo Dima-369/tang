@@ -42,3 +42,28 @@ test "text is never quite black in the light mode" {
     for c in [0xFFFFFFu32, 0xD1D5DC, 0xF3F4F6, 0x99A1AF] { assert tang.look.light(c) != 0x000000 }
     assert tang.look.light(0xFFFFFF) == 0x101828 && tang.look.light(0x101828) == 0x101828
 }
+
+test "every color of a text can be read on every ground, in both modes" {
+    for g in [tang.look.Ground.Window, .Selected, .Unfocused, .Marked] { for is_light in [false, true] {
+        let look = tang.look.Look { is_light, ground: g }
+        for (name, least) in tang.look.INKS { for behind in tang.look.grounds(g, is_light) {
+            let ink = look.ink(name)
+            assert tang.apca.contrast(ink, behind) >= least - 0.01
+            assert ink != 0x000000
+        } }
+    } }
+}
+
+test "a color which nobody wrote down is made readable too, but not on a box of its own" {
+    for is_light in [false, true] { for c in [0x123456u32, 0x777777, 0x00FF01, 0x202020] {
+        let look = tang.look.Look { is_light }
+        for behind in tang.look.grounds(.Window, is_light) { assert tang.apca.contrast(look.ink(c), behind) >= 44.99 }
+        assert look.on(.Own).ink(c) == look.of(c)
+    } }
+}
+
+test "what is readable already stays as it is" {
+    let look = tang.look.Look {}
+    assert look.ink(0xFFFFFF) == 0xFFFFFF && look.ink(0xD1D5DC) == 0xD1D5DC
+    assert look.ink(0x99A1AF) != 0x99A1AF && look.of(0x99A1AF) == 0x99A1AF
+}

@@ -62,14 +62,14 @@ pub fn name_left(f: tang.explorer.Files, e: tang.files.Entry) -> f32 { info_left
 fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.explorer.Files, query: str, list: ui.Rect, has_keys: bool, is_inner: bool) {
     let (first, last) = in_sight(f, list)
     if f.shown.is_empty() && is_inner {
-        fill(mut v, look, ui.Rect.new(0.0, 0.0, list.w, 50.0), MARKED, 6.0)
+        let look = ground(mut v, look, ui.Rect.new(0.0, 0.0, list.w, 50.0), .Marked, 6.0)
         write(mut v, look, "Directory is empty", ui.Rect.new(16.0, 15.0, list.w - 32.0, 20.0), INK, NAME)
     } else if f.shown.is_empty() { write(mut v, look, if f.search.text.is_empty() { "Empty directory" } else { "Nothing found" }, ui.Rect.new(list.x + 8.0, list.y + 4.0, list.w, 18.0), DIM) }
     for k in first..last {
         let e = f.all[f.shown[k]]
         let at = cell(f, list, k)
         let marked = !is_inner && d.app.apps.files.is_marked(tang.files.join(f.dir, e.name))
-        if k == f.at { fill(mut v, look, at, if has_keys { SELECTED } else { UNFOCUSED }, 4.0) } else if marked { fill(mut v, look, at, MARKED, 4.0) }
+        let look = ground(mut v, look, at, if k == f.at { if has_keys { .Selected } else { .Unfocused } } else if marked { .Marked } else { .Window }, 4.0)
         // Without the keys the other rows are weaker.
         let ink = if k == f.at || !f.in_preview { INK } else { WEAK }
         if f.thumbs != .No && e.kind.has_picture() && d.thumbs.get(key_of(f, f.shown[k])) is .Some(p) {
@@ -210,7 +210,7 @@ fn draw_pdf(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang
     let has_label = pdf.pages.len() > 1
     cut(mut v, "pages$id", area) { mut v =>
         if !pdf.error.is_empty() {
-            fill(mut v, look, ui.Rect.new(12.0, 8.0, area.w - 24.0, 50.0), MARKED, 6.0)
+            let look = ground(mut v, look, ui.Rect.new(12.0, 8.0, area.w - 24.0, 50.0), .Marked, 6.0)
             write(mut v, look, pdf.error, ui.Rect.new(28.0, 23.0, area.w - 56.0, 20.0), INK, NAME)
         } else if pdf.pages.is_empty() { write(mut v, look, if pdf.is_office { "Converting Office document to PDF..." } else { "Loading PDF preview..." }, ui.Rect.new(0.0, 20.0, area.w, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Center }) }
         if has_label { write(mut v, look, "Total pages: ${pdf.pages.len()}", ui.Rect.new(0.0, 11.0, area.w, 20.0), INK, ui.Font { size_pt: 15.0, align: .Center }) }
@@ -220,7 +220,7 @@ fn draw_pdf(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang
             let (x, y) = (at.x - view.x, at.y - view.y)
             if has_label { write(mut v, look, "Page ${i + 1}", ui.Rect.new(8.0, y, x - 8.0, 20.0), INK, NAME) }
             let made = page_of(d, pdf, i)
-            if made is .None { fill(mut v, look, ui.Rect.new(x, y, at.w, at.h), UNFOCUSED, 4.0) }
+            if made is .None { fill(mut v, look, ui.Rect.new(x, y, at.w, at.h), TRACK, 4.0) }
             if made is .Some(p) { if p.is_broken() { write(mut v, look, "This page can not be drawn", ui.Rect.new(x, y + 20.0, at.w, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Center }) } }
         }
     }
@@ -248,7 +248,7 @@ fn draw_video(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: ta
             write(mut v, look, r.name, ui.Rect.new(tang.explorer.VIDEO_LEFT, y, r.x - tang.explorer.VIDEO_LEFT - 6.0, 19.0), DIM, NAME)
             for k in 0..r.lines.len() { write(mut v, look, r.lines[k], ui.Rect.new(r.x, y + k.to_f32() * tang.explorer.VIDEO_ROW, view.w - r.x - 14.0, 19.0), INK, NAME) }
         }
-        for at in video.frames { if at.y - up < view.h && at.y + at.h > up { fill(mut v, look, ui.Rect.new(at.x, at.y - up, at.w, at.h), UNFOCUSED) } }
+        for at in video.frames { if at.y - up < view.h && at.y + at.h > up { fill(mut v, look, ui.Rect.new(at.x, at.y - up, at.w, at.h), TRACK) } }
     }
     for k in 0..video.frames.len() {
         let at = video.frames[k]

@@ -1,0 +1,44 @@
+/// How well a text can be read on its ground, by APCA 0.0.98G. 60 is enough for texts, 75 is good for long ones.
+namespace tang.apca
+
+priv fn part(c: u32, shift: u32) -> f32 { std.f32.pow((c >> shift & 0xFF).to_f32() / 255.0, 2.4) }
+
+/// How bright it looks, from 0 to 1.
+priv fn bright(c: u32) -> f32 {
+    let y = part(c, 16) * 0.2126729 + part(c, 8) * 0.7151522 + part(c, 0) * 0.0721750
+    if y < 0.022 { y + std.f32.pow(0.022 - y, 1.414) } else { y }
+}
+
+/// From 0 to 108, the same for dark on light and for light on dark.
+pub fn contrast(ink: u32, ground: u32) -> f32 {
+    let (a, b) = (bright(ink), bright(ground))
+    let by = if b > a { (std.f32.pow(b, 0.56) - std.f32.pow(a, 0.57)) * 1.14 } else { (std.f32.pow(a, 0.62) - std.f32.pow(b, 0.65)) * 1.14 }
+    if by < 0.1 { 0.0 } else { (by - 0.027) * 100.0 }
+}
+
+/// Never quite black.
+pub const BLACK: u32 = 0x101828
+pub const WHITE: u32 = 0xFFFFFE
+
+/// White or almost black, what can be read better on a box of this color.
+pub fn on(ground: u32) -> u32 { if contrast(WHITE, ground) >= contrast(BLACK, ground) { WHITE } else { BLACK } }
+
+priv fn mix(a: u32, b: u32, k: u32) -> u32 {
+    let out: u32 = 0
+    for s: u32 in [16u32, 8, 0] { out |= ((a >> s & 0xFF) * (64 - k) + (b >> s & 0xFF) * k + 32) / 64 << s }
+    out
+}
+
+/// `ink`, or the nearest color to it which reaches `least` on all of `grounds`: lighter on dark ones, darker on light ones.
+pub fn readable(ink: u32, grounds: [u32], least: f32) -> u32 {
+    let to = on(grounds[0])
+    let (low, high) = (0u32, 64u32)
+    while low < high {
+        let k = (low + high) / 2
+        let c = mix(ink, to, k)
+        let is_good = true
+        for g in grounds { if contrast(c, g) < least { is_good = false } }
+        if is_good { high = k } else { low = k + 1 }
+    }
+    if low == 0 { ink } else { mix(ink, to, low) }
+}

@@ -28,7 +28,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32,
             tang.paint.fill(mut v, look, at, tang.paint.DEEP, 5.0)
             for k in 0..hints.len() {
                 let line = ui.Rect.new(at.x + 4.0, at.y + 4.0 + k.to_f32() * 26.0, at.w - 8.0, 26.0)
-                if f.hint == .Some(k) { tang.paint.fill(mut v, look, line, tang.paint.SELECTED, 4.0) }
+                let look = tang.paint.ground(mut v, look, line, if f.hint == .Some(k) { .Selected } else { .Window }, 4.0)
                 tang.paint.write(mut v, look, hints[k], ui.Rect.new(line.x + 8.0, line.y + 3.0, line.w - 16.0, 20.0), tang.paint.INK, tang.paint.NAME)
             }
         } }
@@ -45,7 +45,7 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, i:
     let r = f.rows[i]
     let is_here = i == f.at
     let types = is_here && f.types
-    if is_here && !types && r.kind != .Button { tang.paint.fill(mut v, look, at, tang.paint.SELECTED, 5.0) }
+    let look = tang.paint.ground(mut v, look, at, if is_here && !types && r.kind != .Button { .Selected } else { .Window }, 5.0)
     let ink = if r.is_off { tang.paint.WEAK } else { tang.paint.INK }
     let x = at.x + 6.0
     let w = at.w - 12.0
@@ -55,7 +55,7 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, i:
             let box = ui.Rect.new(x + 1.0, at.y + 7.0, 16.0, 16.0)
             let is_on = r.value == "1"
             tang.paint.fill(mut v, look, box, if is_on { tang.paint.BLUE } else { tang.paint.DIM }, 4.0)
-            if !is_on { tang.paint.fill(mut v, look, ui.Rect.new(box.x + 1.5, box.y + 1.5, 13.0, 13.0), if is_here { tang.paint.SELECTED } else { tang.paint.DEEP }, 3.0) }
+            if !is_on { tang.paint.fill(mut v, look, ui.Rect.new(box.x + 1.5, box.y + 1.5, 13.0, 13.0), if is_here { look.ground.color() } else { tang.paint.DEEP }, 3.0) }
             if is_on { tang.paint.write(mut v, look, "✓", ui.Rect.new(box.x, box.y, 16.0, 16.0), tang.look.ON, ui.Font { size_pt: 12.0, face: ui.FACE_BOLD, align: .Center }) }
             tang.paint.write(mut v, look, title, ui.Rect.new(x + 26.0, at.y + 5.0, w - 26.0, 20.0), ink, tang.paint.NAME)
         }
@@ -96,7 +96,7 @@ priv fn draw_days(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w
             let is_picked = f.month.day == .Some(day)
             if k % 7 == 0 { tang.paint.write(mut v, look, "${tang.days.week(day)}", ui.Rect.new(cell.x - DAY, cell.y + 8.0, DAY - 6.0, 16.0), tang.paint.WEAK, small) }
             if is_picked { tang.paint.fill(mut v, look, ui.Rect.new(cell.x + 2.0, cell.y + 2.0, DAY - 4.0, DAY - 4.0), tang.paint.BLUE, 6.0) } else if day == f.today {
-                tang.paint.fill(mut v, look, ui.Rect.new(cell.x + 2.0, cell.y + 2.0, DAY - 4.0, DAY - 4.0), tang.paint.UNFOCUSED, 6.0)
+                tang.paint.fill(mut v, look, ui.Rect.new(cell.x + 2.0, cell.y + 2.0, DAY - 4.0, DAY - 4.0), tang.paint.TRACK, 6.0)
             }
             tang.paint.write(mut v, look, "${d.day}", ui.Rect.new(cell.x, cell.y + 6.0, DAY, 20.0), if is_picked { tang.look.ON } else if d.month == m.month { tang.paint.INK } else { tang.paint.WEAK }, ui.Font { size_pt: 15.0, align: .Center })
         }

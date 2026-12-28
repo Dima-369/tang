@@ -331,7 +331,6 @@ priv fn draw_number(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, line: u6
 
 /// The hit which is chosen, and in the rows of the list the words which are found.
 const ACTIVE: u32 = 0x1C48B8
-const PICKED: u32 = 0x1C1C1C
 /// Behind the text below the list.
 const DEEP: u32 = 0x1E1F22
 
@@ -384,8 +383,8 @@ priv fn draw_search(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tan
     let head = tang.editor.vim.SEARCH_HEAD
     let small = ui.Font { size_pt: 14.0, face: tang.paint.TEXT, align: .Right }
     let font = ui.Font { size_pt: 16.0, face: tang.paint.TEXT }
-    if s.query.text.is_empty() { tang.paint.write(mut v, look, "Search in buffer...", ui.Rect.new(16.0, 9.0, w - 236.0, 20.0), NUMBER, font) }
-    tang.paint.write_line(mut v, look, s.query, ui.Rect.new(14.0, 9.0, w - 236.0, 20.0), true, INK, font)
+    if s.query.text.is_empty() { tang.paint.write(mut v, look, "Search in buffer...", ui.Rect.new(20.0, 9.0, w - 236.0, 20.0), NUMBER, font) }
+    tang.paint.write_line(mut v, look, s.query, ui.Rect.new(18.0, 9.0, w - 236.0, 20.0), true, INK, font)
     let count = if s.hits.is_empty() { if s.done < vim.text.len() { "…" } else { "0" } } else { "${s.at + 1} / ${s.hits.len()}" }
     tang.paint.write(mut v, look, count, ui.Rect.new(w - 220.0, 10.0, 126.0, 18.0), tang.paint.DIM, small)
     // Three lines which become shorter, like the sign for a filter. It is light while there is a row for each line.
@@ -399,7 +398,8 @@ priv fn draw_search(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tan
         let h = s.hits[first + k]
         let y = head + 4.0 + k.to_f32() * tang.editor.vim.ROW
         let is_chosen = first + k == s.at
-        if is_chosen { tang.paint.fill(mut v, look, ui.Rect.new(6.0, y, w - 24.0, tang.editor.vim.ROW), PICKED, 5.0) }
+        let look = tang.paint.ground(mut v, look, ui.Rect.new(6.0, y, w - 24.0, tang.editor.vim.ROW), if is_chosen { .Selected } else { .Window }, 4.0)
+        if is_chosen { tang.paint.fill(mut v, look, ui.Rect.new(6.0, y, 4.0, tang.editor.vim.ROW), LINK, 2.0) }
         // Those before the cursor, where the search began, are yellow.
         tang.paint.write(mut v, look, "${h.line + 1}", ui.Rect.new(w - 96.0, y + 1.0, 70.0, 18.0), if h.from < s.cursor { AMBER } else { tang.paint.DIM }, small)
         let (from, end) = line_span(vim.text, h.begin)
@@ -417,7 +417,7 @@ priv fn draw_search(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tan
             all.push(piece(d.view_of()[i..to], dress[i], if back[i] { Option<u32>.Some(ACTIVE) } else { .None }))
             i = to
         }
-        draw_pieces(mut v, look, vim.face(faces), all, 16.0, y, w - 90.0)
+        draw_pieces(mut v, look, vim.face(faces), all, 20.0, y, w - 90.0)
     }
     tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(w - 11.0, head + 4.0, 6.0, vim.search_rows().to_f32() * tang.editor.vim.ROW), s.hits.len().to_f32() * tang.editor.vim.ROW, first.to_f32() * tang.editor.vim.ROW))
 }

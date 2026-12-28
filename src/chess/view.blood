@@ -155,10 +155,10 @@ priv fn draw_squares(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Stat
         let f = tang.chess.rules.at(i, below)
         let at = s.square_box(board, f)
         let h = side * 0.23
-        tang.paint.write(mut v, look, tang.chess.rules.name(f)[0..1], ui.Rect.new(at.x + pad, at.y + side - h - pad / 2.0, side * 0.3, h), if (i + below) % 2 == 0 { LIGHT } else { DARK }, font)
+        tang.paint.write(mut v, look.on(.Own), tang.chess.rules.name(f)[0..1], ui.Rect.new(at.x + pad, at.y + side - h - pad / 2.0, side * 0.3, h), if (i + below) % 2 == 0 { LIGHT } else { DARK }, font)
         let r = tang.chess.rules.at(7 - below, i)
         let to = s.square_box(board, r)
-        tang.paint.write(mut v, look, tang.chess.rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { LIGHT } else { DARK }, ui.Font { align: .Right, ..font })
+        tang.paint.write(mut v, look.on(.Own), tang.chess.rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { LIGHT } else { DARK }, ui.Font { align: .Right, ..font })
     }
 }
 
@@ -234,7 +234,7 @@ priv fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, b
     let is_ahead = tang.chess.game.chances(x) >= 0.0
     let text = tang.chess.game.score_text(x, is_ahead)
     let short = if text.starts_with("+") { text[1..text.len()].clone() } else { text }
-    tang.paint.write(mut v, look, short, ui.Rect.new(bar.x - 2.0, if is_ahead == low { bar.y + bar.h - 18.0 } else { bar.y + 4.0 }, bar.w + 4.0, 14.0), if is_ahead { BAR_BLACK } else { BAR_WHITE }, ui.Font { size_pt: 10.0, align: .Center })
+    tang.paint.write(mut v, look.on(.Own), short, ui.Rect.new(bar.x - 2.0, if is_ahead == low { bar.y + bar.h - 18.0 } else { bar.y + 4.0 }, bar.w + 4.0, 14.0), if is_ahead { BAR_BLACK } else { BAR_WHITE }, ui.Font { size_pt: 10.0, align: .Center })
 }
 
 // The panel of the game.
@@ -472,7 +472,7 @@ priv fn draw_picks(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State,
         let y = k.to_f32() * PICK_H - s.list.scroll
         if y + PICK_H < 0.0 || y > list.h { continue }
         let p = s.saved[all[k]]
-        if k == s.list.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, list.w, PICK_H), tang.paint.SELECTED, 6.0) }
+        let look = tang.paint.ground(mut v, look, ui.Rect.new(0.0, y, list.w, PICK_H), if k == s.list.at { .Selected } else { .Window }, 6.0)
         let small = ui.Rect.new(8.0, y + 6.0, THUMB, THUMB)
         tint(mut v, small, DARK, 1.0)
         let side = THUMB / 8.0

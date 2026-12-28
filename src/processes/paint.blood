@@ -28,7 +28,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
 
 fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r: Row, at: ui.Rect) {
     let is_picked = r.id == s.picked
-    if is_picked { tang.paint.fill(mut v, look, at, if s.in_output { tang.paint.UNFOCUSED } else { tang.paint.SELECTED }, 4.0) }
+    let look = tang.paint.ground(mut v, look, at, if is_picked { if s.in_output { .Unfocused } else { .Selected } } else { .Window }, 4.0)
     let ink = if s.in_output && !is_picked { tang.paint.WEAK } else { tang.paint.INK }
     let middle = at.y + at.h / 2.0
     if r.code is .Some(code) {
@@ -43,7 +43,7 @@ fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r: Row
             let turn = i.to_f32() / DOTS.to_f32() * 6.2831853
             // The one which was drawn last is the brightest.
             let age = (s.now / 80_000_000 + DOTS - i) % DOTS
-            let color = tang.paint.mix(look.of(ink), look.of(if is_picked { tang.paint.SELECTED } else { tang.paint.BG }), age.to_f32() / DOTS.to_f32())
+            let color = tang.paint.mix(look.of(ink), look.of(look.ground.color()), age.to_f32() / DOTS.to_f32())
             tang.paint.fill_exact(mut v, ui.Rect.new(at.x + 26.0 + std.f32.sin(turn) * 8.0, middle - 2.0 - std.f32.cos(turn) * 8.0, 4.0, 4.0), color, 2.0)
         }
     }

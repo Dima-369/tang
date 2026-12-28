@@ -7,14 +7,13 @@ const INK: u32 = 0xD1D5DC
 const WHITE: u32 = 0xFFFFFF
 const DIM: u32 = 0x99A1AF
 const RIM: u32 = 0x4A5565
-const SELECTED: u32 = 0x1C398E
 /// Behind selected text.
 const CHOSEN: u32 = 0x214283
-const UNFOCUSED: u32 = 0x364153
+/// For bars and empty places, never behind a text: that is what `ground` is for.
+const TRACK: u32 = 0x364153
 const BLUE: u32 = 0x155DFC
 /// Around the active pane.
 const MARK: u32 = 0x3B82F6
-const MARKED: u32 = 0x9F2D00
 const ORANGE: u32 = 0xF54900
 const AMBER: u32 = 0xFE9A00
 const RED: u32 = 0xE7000B
@@ -80,12 +79,19 @@ fn rgb(look: tang.look.Look, c: u32) -> ui.Color { ui.Color.from_rgb(look.of(c),
 /// The same in both modes.
 fn fill_exact(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, 1.0), radius }) }
 fn fill(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(look, color), radius }) }
+/// Paints the box behind a row or a pill. All that is written with the look it returns can be read on it.
+fn ground(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, on: tang.look.Ground, radius: f32 = 0.0) -> tang.look.Look {
+    if on != .Window { fill(mut v, look, at, on.color(), radius) }
+    look.on(on)
+}
+/// For a text on a box of another color, which `color` has to fit to: `tang.apca.on` says what does.
+fn write_exact(mut v: ui.View<tang.app.Msg>, text: str, at: ui.Rect, color: u32, alpha: f32, font: ui.Font) { let _ = v.paint_text(text, ui.PaintText { at, color: ui.Color.from_rgb(color, alpha), font }) }
 fn frame(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, w: f32) {
     let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: 6.0, border_w: w, border_color: rgb(look, color) })
 }
 fn write(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, at: ui.Rect, color: u32, font: ui.Font = ui.Font { size_pt: 14.0 }) {
     let shown = if font.face == ui.FACE_REGULAR && !font.explicit_face { ui.Font { face: TEXT, ..font } } else { font }
-    if at.w > 1.0 { let _ = v.paint_text(text, ui.PaintText { at, color: rgb(look, color), font: shown }) }
+    if at.w > 1.0 { let _ = v.paint_text(text, ui.PaintText { at, color: ui.Color.from_rgb(look.ink(color), 1.0), font: shown }) }
 }
 
 /// A picture which may reach over the edges of `clip`: it hangs on the right and lower end of boxes which end where it ends.
@@ -249,9 +255,8 @@ fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.
                 for (part, alpha) in [(keys[0..n].clone(), 0.35f32), (keys[n..keys.len()].clone(), 1.0f32)] {
                     if part.is_empty() { continue }
                     let w = v.measure_text(part, font)
-                    let color = ui.Color.from_rgb(ink, alpha)
-                    let _ = v.paint_text(part, ui.PaintText { at: ui.Rect.new(x, at.y + 0.5, w + 6.0, 21.0), color, font })
-                    if mono is .Some(_) { let _ = v.paint_text(part, ui.PaintText { at: ui.Rect.new(x + 0.5, at.y + 0.5, w + 6.0, 21.0), color, font }) }
+                    write_exact(mut v, part, ui.Rect.new(x, at.y + 0.5, w + 6.0, 21.0), ink, alpha, font)
+                    if mono is .Some(_) { write_exact(mut v, part, ui.Rect.new(x + 0.5, at.y + 0.5, w + 6.0, 21.0), ink, alpha, font) }
                     x += w
                 }
             }
@@ -279,7 +284,7 @@ fn draw_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.pick.Li
     for k in first..last {
         let r = l.rows[l.shown[k]]
         let y = k.to_f32() * l.row_h - l.scroll
-        if k == l.at && !r.is_head { fill(mut v, look, ui.Rect.new(0.0, y, size.w, l.row_h), SELECTED, 4.0) }
+        let look = ground(mut v, look, ui.Rect.new(0.0, y, size.w, l.row_h), if k == l.at && !r.is_head { .Selected } else { .Window }, 4.0)
         let at = y + (l.row_h - 20.0) / 2.0
         if r.is_head { write(mut v, look, r.text, ui.Rect.new(10.0, at, size.w - 20.0, 20.0), 0x51A2FF, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }); continue }
         if l.label_w > 0.0 { write_found(mut v, look, r.label, l.query, ui.Rect.new(0.0, at + 1.0, l.label_w - 10.0, 20.0), DIM, ui.Font { size_pt: 14.0, face: TEXT, align: .Right }) }

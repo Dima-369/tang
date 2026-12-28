@@ -51,7 +51,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
 priv fn draw_trip(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, i: u64, at: ui.Rect) {
     let t = s.trips[i]
     let box = ui.Rect.new(at.x + FLAG_W, at.y, at.w - FLAG_W, at.h)
-    if i == s.picked { tang.paint.fill(mut v, look, box, tang.paint.SELECTED, 5.0) }
+    let look = tang.paint.ground(mut v, look, box, if i == s.picked { .Selected } else { .Window }, 5.0)
     let x = box.x + PAD
     let w = box.w - PAD * 2.0
     let y = at.y + PAD
@@ -108,7 +108,7 @@ priv fn draw_stay(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, 
     tang.paint.write(mut v, look, months(n), ui.Rect.new(right.x, y + 38.0, right.w, 16.0), if is_over { red } else { tang.paint.DIM }, ui.Font { size_pt: 13.0, face: tang.paint.TEXT, align: .Right })
     let part = std.f32.min(r.days.to_f32() / rule.most.to_f32(), 1.0)
     let bar = ui.Rect.new(x + 8.0, top + CARD, w - 16.0, 8.0)
-    tang.paint.fill(mut v, look, bar, tang.paint.UNFOCUSED, 4.0)
+    tang.paint.fill(mut v, look, bar, tang.paint.TRACK, 4.0)
     tang.paint.fill(mut v, look, ui.Rect.new(bar.x, bar.y, std.f32.max(bar.w * part, 8.0), bar.h), if is_over { tang.paint.RED } else if part > 0.75 { 0xFF6900 } else if part > 0.5 { 0xF0B100 } else { tang.paint.GREEN }, 4.0)
     y = top + CARD + 14.0
     if i < s.abouts.len() { for l in s.abouts[i] { tang.processes.line(mut v, look, l, x + 8.0, y, w - 16.0, tang.paint.DIM); y += LINE } }

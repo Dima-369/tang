@@ -14,7 +14,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
     tang.paint.write(mut v, look, "New only", ui.Rect.new(box.x + 24.0, check.y + 2.0, 90.0, 20.0), tang.paint.INK, tang.paint.NAME)
     if s.left > 0 {
         let bar = ui.Rect.new(at.x, area.y + 2.0, at.w, 3.0)
-        tang.paint.fill(mut v, look, bar, tang.paint.UNFOCUSED, 2.0)
+        tang.paint.fill(mut v, look, bar, tang.paint.TRACK, 2.0)
         tang.paint.fill(mut v, look, ui.Rect.new(bar.x, bar.y, bar.w * (0.03 + 0.97 * (s.all - s.left).to_f32() / s.all.to_f32()), bar.h), 0x51A2FF, 2.0)
     }
     // Pictures come after what is only painted, else that is lost behind them.
@@ -33,7 +33,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
         let seen = s.places.seen(s.list.y, at.h)
         for (k, y) in seen {
             let h = s.places.h(k)
-            if k == picked { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, at.w, h), tang.paint.SELECTED, 5.0) }
+            let look = tang.paint.ground(mut v, look, ui.Rect.new(0.0, y, at.w, h), if k == picked { .Selected } else { .Window }, 5.0)
             let e = s.kept.entries[s.rows[k]]
             let left = if e.image.is_empty() { PAD } else { PICTURE + PAD * 2.0 }
             let tall = 28.0 + s.titles[k].len().to_f32() * LINE

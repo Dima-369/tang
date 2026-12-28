@@ -8,7 +8,6 @@ const MONTH_COLORS: [u32; 12] = [0x2B7FFF, 0x615FFF, 0x8E51FF, 0x00BC7D, 0x5EA50
 const SMALL: ui.Font = ui.Font { size_pt: 14.5, face: tang.paint.TEXT }
 
 priv fn paint(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, alpha: f32, radius: f32) { if at.w > 0.0 && at.h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, alpha), radius }) } }
-priv fn say(mut v: ui.View<tang.app.Msg>, text: str, at: ui.Rect, color: u32, alpha: f32, font: ui.Font) { let _ = v.paint_text(text, ui.PaintText { at, color: ui.Color.from_rgb(color, alpha), font }) }
 
 /// As much of the text as there is room for.
 priv fn fitting(mut v: ui.View<tang.app.Msg>, text: str, font: ui.Font, w: f32) -> str {
@@ -48,7 +47,7 @@ priv fn draw_arrow(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State,
     if !is_above && y < list.h { return }
     let at = ui.Rect.new(list.w / 2.0 - 16.0, if is_above { 8.0 } else { list.h - 40.0 }, 32.0, 32.0)
     paint(mut v, at, if look.is_light { 0x000000 } else { 0xFFFFFF }, 1.0, 16.0)
-    say(mut v, if is_above { "↑" } else { "↓" }, ui.Rect.new(at.x, at.y + 5.0, 32.0, 22.0), if look.is_light { 0xFFFFFF } else { 0x000000 }, 1.0, ui.Font { size_pt: 18.0, face: ui.FACE_BOLD, align: .Center })
+    tang.paint.write_exact(mut v, if is_above { "↑" } else { "↓" }, ui.Rect.new(at.x, at.y + 5.0, 32.0, 22.0), if look.is_light { 0xFFFFFF } else { 0x000000 }, 1.0, ui.Font { size_pt: 18.0, face: ui.FACE_BOLD, align: .Center })
 }
 
 priv fn draw_week(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, k: u64, y: f32, at: Places) {
@@ -67,7 +66,7 @@ priv fn draw_week(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, 
         let box = ui.Rect.new(left + c.to_f32() * at.cell, y, at.cell, h)
         let is_today = day == s.today
         let is_picked = day == s.day
-        if is_picked { tang.paint.fill(mut v, look, box, if s.in_side { tang.paint.UNFOCUSED } else { tang.paint.SELECTED }) } else if is_today { paint(mut v, box, TODAY, if look.is_light { 0.13 } else { 0.05 }, 0.0) } else {
+        if is_picked { let _ = tang.paint.ground(mut v, look, box, if s.in_side { .Unfocused } else { .Selected }) } else if is_today { paint(mut v, box, TODAY, if look.is_light { 0.13 } else { 0.05 }, 0.0) } else {
             if c >= 5 { paint(mut v, box, if look.is_light { 0x99A1AF } else { 0xFFFFFF }, if look.is_light { 0.16 } else { 0.018 }, 0.0) }
             if d.month % 2 == 0 { paint(mut v, box, if look.is_light { 0x3B82F6 } else { 0xFFFFFF }, if look.is_light { 0.07 } else { 0.01 }, 0.0) }
         }
@@ -91,6 +90,7 @@ priv fn draw_week(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, 
         let name = tang.days.MONTHS[d.month - 1]
         let color = if day == s.today { 0xFF8904 } else if day < s.today { tang.paint.WEAK } else { tang.paint.INK }
         let text = if d.day == 1 { "1. $name" } else { "${d.day}. ${if std.text.char_count(name) <= 4 { name.clone() } else { "${name[0..3]}." }}" }
+        let look = if day == s.day { look.on(if s.in_side { .Unfocused } else { .Selected }) } else { look }
         tang.paint.write(mut v, look, text, box, color, ui.Font { size_pt: 15.0, face: if d.day == 1 || day == s.today { ui.FACE_BOLD } else { tang.paint.TEXT }, align: .Center })
     }
     let picked = if s.selected() is .Some(e) { e.id.clone() } else { "" }
@@ -107,7 +107,7 @@ priv fn draw_week(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, 
             let a = if e.from >= monday { 3.0f32 } else { 0.0 }
             let z = if e.to <= monday + 6 { 3.0f32 } else { 0.0 }
             paint(mut v, ui.Rect.new(x + a, top, w - a - z, LINE - 2.0), e.color, alpha, 4.0)
-            say(mut v, fitting(mut v, title, SMALL, w - a - z - 8.0), ui.Rect.new(x + a + 4.0, top + 0.5, w - a - z - 4.0, LINE - 2.0), 0xFFFFFF, if alpha < 1.0 { 0.85 } else { 1.0 }, SMALL)
+            tang.paint.write_exact(mut v, fitting(mut v, title, SMALL, w - a - z - 8.0), ui.Rect.new(x + a + 4.0, top + 0.5, w - a - z - 4.0, LINE - 2.0), tang.apca.on(tang.paint.mix(look.of(tang.paint.BG), e.color, alpha)), if alpha < 1.0 { 0.85 } else { 1.0 }, SMALL)
         } else {
             paint(mut v, ui.Rect.new(x + 5.0, top + 5.5, 7.0, 7.0), e.color, alpha, 3.5)
             tang.paint.write(mut v, look, fitting(mut v, "${clock(e.start)} $title", SMALL, w - 20.0), ui.Rect.new(x + 16.0, top + 0.5, w - 16.0, LINE - 2.0), if alpha < 1.0 { tang.paint.WEAK } else { tang.paint.INK }, SMALL)
@@ -125,7 +125,7 @@ priv fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, 
         if y + CARD > at.y + at.h { break }
         let e = all[i]
         let box = ui.Rect.new(at.x, y, at.w, CARD)
-        if s.in_side && i == s.event { tang.paint.fill(mut v, look, box, if has_keys { tang.paint.SELECTED } else { tang.paint.UNFOCUSED }, 5.0) }
+        let look = tang.paint.ground(mut v, look, box, if s.in_side && i == s.event { if has_keys { .Selected } else { .Unfocused } } else { .Window }, 5.0)
         let when = if !e.is_whole() { "${clock(e.start)} – ${clock(e.end)}${if e.to > e.from { " (${tang.days.german(e.to)})" } else { "" }}" } else if e.to > e.from { "${tang.days.german(e.from)} – ${tang.days.german(e.to)}" } else { "All day" }
         paint(mut v, ui.Rect.new(at.x + 6.0, y + 8.0, 4.0, CARD - 16.0), e.color, 1.0, 2.0)
         tang.paint.write(mut v, look, when, ui.Rect.new(at.x + 18.0, y + 8.0, at.w - 22.0, 18.0), tang.paint.DIM, SMALL)

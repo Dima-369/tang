@@ -42,6 +42,10 @@ its tests are beside it.
 - A new file (`o`) is `window/create.blood`: the name is a dialog, the text a page of the editor (`Purpose.NewFile`). What tang makes or changes goes to `has_changed`, for Space T R.
 - Videos: `explorer/video.blood` is the state and the layout, `video_run.blood` asks ffprobe and takes the frames on threads.
 - F3 sets `agents.goes_to`, `agents/serve.blood` finds the project around it once the threads are loaded.
+- Colors of texts: `tang.paint.write` makes every color readable by APCA (`core/src/apca.blood`), for the mode and the ground of its `look`. `INKS` in `core/src/look.blood` has the colors with
+  their least contrast, the compiler makes the table. A row or pill behind texts is painted with `tang.paint.ground`: write its texts with the look it returns. On other colored boxes the color is
+  `tang.apca.on(box)`, or the look is `look.on(.Own)`. Never `paint_text` yourself, `tools/check-colors.sh` looks for it.
+- An input is drawn before the next tick. So the window calls `App.take`, which makes the places anew. In a test of a drawn window use it too, not `App.input`.
 - PDFs: `explorer/pdf.blood` is the state, `pdf_run.blood` reads the pages with PDFKit on a thread and lets LibreOffice make PDFs of office files
   (kept in `~/.cache/tang/office`). `window/pages.blood` is the page selection (`g`). Ask `has_pages()`, which is also true for an office file, not `is_pdf()`.
 - The names of a directory as a text (`z w`): `core/src/names.blood` has what the text means and in which order it is renamed, `window/names.blood` the dialog.

@@ -14,6 +14,7 @@ if [ -x tang ] && [ "$(cat tang.stamp 2>/dev/null)" = "$now" ]; then
     exit 0
 fi
 # Errors come after a second, also those in code which nothing calls.
+tools/check-colors.sh
 echo "checking the types ..."
 "$blood" check
 echo "compiling and linking ..."

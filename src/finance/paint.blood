@@ -56,7 +56,7 @@ priv fn draw_top(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, a
     for i in 0..s.pills.len() {
         let r = s.pill(i, at)
         let is_here = TABS[i].0 == s.tab
-        if is_here { tang.paint.fill(mut v, look, r, tang.paint.SELECTED, 6.0) }
+        let look = tang.paint.ground(mut v, look, r, if is_here { .Selected } else { .Window }, 6.0)
         tang.paint.frame(mut v, look, r, if is_here { 0x51A2FF } else { tang.paint.RIM }, 1.0)
         tang.paint.write(mut v, look, TABS[i].1, ui.Rect.new(r.x, r.y + 4.0, r.w, 19.0), tang.paint.WHITE, ui.Font { size_pt: 15.0, face: tang.paint.TEXT, align: .Center })
     }
@@ -88,8 +88,8 @@ priv fn item(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, i: It
     // The others are weaker while the details have the keys.
     let is_weak = s.in_details && !is_here
     let ink = if is_weak { tang.paint.WEAK } else { tang.paint.WHITE }
-    if is_here { tang.paint.fill(mut v, look, ui.Rect.new(at.x, at.y, at.w, at.h - 2.0), tang.paint.SELECTED, 5.0) }
-    let ground = if is_here { tang.paint.SELECTED } else { tang.paint.BG }
+    let look = tang.paint.ground(mut v, look, ui.Rect.new(at.x, at.y, at.w, at.h - 2.0), if is_here { .Selected } else { .Window }, 5.0)
+    let ground = look.ground.color()
     let x = at.x + 12.0
     let w = at.w - 24.0
     match i {

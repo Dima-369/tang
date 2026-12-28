@@ -19,7 +19,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
     }
     if s.is_loading {
         let bar = if has_content { ui.Rect.new(at.x, area.y + 2.0, at.w, 3.0) } else { ui.Rect.new(area.x + area.w / 2.0 - 130.0, middle.y + 28.0, 260.0, 4.0) }
-        tang.paint.fill(mut v, look, bar, tang.paint.UNFOCUSED, 2.0)
+        tang.paint.fill(mut v, look, bar, tang.paint.TRACK, 2.0)
         tang.paint.fill(mut v, look, ui.Rect.new(bar.x, bar.y, bar.w * s.done, bar.h), LINK, 2.0)
         if !has_content { tang.paint.write(mut v, look, if s.asked is .Some(q) { "Searching for “${q.text}”${q.when()}" } else if s.open is .None && s.memory.open == 0 { "Loading the stories" } else { "Loading the comments" }, middle, tang.paint.DIM, center) }
     } else if !s.error.is_empty() && !has_content { tang.paint.write(mut v, look, "${s.error}, + loads it again", middle, 0xFF6467, center) }
@@ -48,7 +48,7 @@ priv fn draw_stories(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Stat
         if i >= s.many_stories() { break }
         let h = s.places.h(i)
         let x = s.story(i)
-        if i == picked { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, at.w, h), tang.paint.SELECTED, 5.0) }
+        let look = tang.paint.ground(mut v, look, ui.Rect.new(0.0, y, at.w, h), if i == picked { .Selected } else { .Window }, 5.0)
         let is_old = s.memory.visited.contains(x.id) && i != picked
         tang.paint.write(mut v, look, "${i + 1}", ui.Rect.new(0.0, y + 6.0, RANK_W, 28.0), if is_old { tang.paint.RIM } else { tang.paint.DIM }, ui.Font { size_pt: 22.0, face: ui.FACE_REGULAR, align: .Center })
         write_title(mut v, look, x, s.titles[i], RANK_W, y + 7.0, at.w - RANK_W - 8.0, is_old)
@@ -93,7 +93,7 @@ priv fn draw_comments(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Sta
         let tile = ui.Rect.new(left, y, w, h)
         let _ = v.paint_rect(ui.PaintRect { at: tile, fill: ui.Color.from_rgb(color, 0.6), radius: 8.0 })
         tang.paint.fill(mut v, look, ui.Rect.new(left + 3.0, y, w - 3.0, h), if k == picked { 0x283149 } else if c.depth == 0 { 0x2E2E2E } else { 0x2A2A2C }, 6.0)
-        if c.depth > 0 { let _ = v.paint_text("${c.depth + 1}", ui.PaintText { at: ui.Rect.new(left + w - 30.0, y + 3.0, 24.0, 16.0), color: ui.Color.from_rgb(color, 0.9), font: ui.Font { size_pt: 13.0, face: tang.paint.TEXT, align: .Right } }) }
+        if c.depth > 0 { tang.paint.write(mut v, look, "${c.depth + 1}", ui.Rect.new(left + w - 30.0, y + 3.0, 24.0, 16.0), color, ui.Font { size_pt: 13.0, face: tang.paint.TEXT, align: .Right }) }
         let foot = y + h - FOOT - 5.0
         if s.is_folded(c.id) {
             tang.paint.write(mut v, look, if c.below == 0 { "▸ collapsed" } else { "▸ ${many(c.below.to_i64(), "reply")} hidden" }, ui.Rect.new(left + PAD, y + 6.0, 300.0, 18.0), tang.paint.WEAK, META)
