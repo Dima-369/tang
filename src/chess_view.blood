@@ -38,10 +38,34 @@ priv fn piece_of(all: Vec<ui.ImageId>, piece: u8) -> ui.ImageId { if piece.to_u6
 /// A picture for later.
 priv struct Pic { at: ui.Rect, id: ui.ImageId }
 
+priv fn linear(channel: f32) -> f32 { std.f32.pow(channel / 255.0, 2.2) }
+
+/// The window mixes colors as light, Kotlin Explorer mixes their numbers. This alpha looks the same over `ground`: the
+/// one of each part of the color, by how much it differs for the eye.
+pub fn alpha_over(color: u32, alpha: f32, ground: u32) -> f32 {
+    let sum: f32 = 0.0
+    let all: f32 = 0.0
+    for (shift, eye) in [(16u32, 0.3f32), (8u32, 0.6f32), (0u32, 0.1f32)] {
+        let (c, g) = ((color >> shift) & 255, (ground >> shift) & 255)
+        if c == g { continue }
+        let weight = eye * (if c > g { c - g } else { g - c }).to_f32()
+        let mixed = linear(g.to_f32() + (c.to_f32() - g.to_f32()) * alpha)
+        sum += weight * (mixed - linear(g.to_f32())) / (linear(c.to_f32()) - linear(g.to_f32()))
+        all += weight
+    }
+    if all > 0.0 { sum / all } else { alpha }
+}
+
+/// On the window.
+priv fn wash(mut v: ui.View<bfiles.app.Msg>, at: ui.Rect, color: u32, alpha: f32, radius: f32) { tint(mut v, at, color, alpha_over(color, alpha, bfiles.paint.BG), radius) }
+
+/// On the board, between its two colors.
+const WOOD: u32 = 0xD3B18C
+
 fn tint(mut v: ui.View<bfiles.app.Msg>, at: ui.Rect, color: u32, alpha: f32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, alpha), radius }) }
 
 priv fn ring(mut v: ui.View<bfiles.app.Msg>, middle_x: f32, middle_y: f32, radius: f32, w: f32, color: u32, alpha: f32) {
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(middle_x - radius, middle_y - radius, radius * 2.0, radius * 2.0), fill: ui.Color.clear(), radius, border_w: w, border_color: ui.Color.from_rgb(color, alpha) })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(middle_x - radius, middle_y - radius, radius * 2.0, radius * 2.0), fill: ui.Color.clear(), radius, border_w: w, border_color: ui.Color.from_rgb(color, alpha_over(color, alpha, WOOD)) })
 }
 
 priv fn image(mut v: ui.View<bfiles.app.Msg>, key: str, at: ui.Rect, id: ui.ImageId) {
@@ -113,14 +137,13 @@ priv fn san(mut v: ui.View<bfiles.app.Msg>, art: Art, mut pics: Vec<Pic>, text: 
 priv fn draw_squares(mut v: ui.View<bfiles.app.Msg>, s: State, board: ui.Rect) {
     let side = board.w / 8.0
     let n = s.shown.len()
-    let b = s.shown.board()
     tint(mut v, board, DARK, 1.0)
     for q in 0..64u8 {
         let at = s.square_box(board, q)
         if (bfiles.chess_rules.file(q) + bfiles.chess_rules.rank(q)) % 2 == 1 { tint(mut v, at, LIGHT, 1.0) }
-        if n > 0 { let m = s.shown.moves[n - 1]; if q == m.from || q == m.to { tint(mut v, at, 0x9BC700, 0.41) } }
-        if !s.in_analysis && s.selected == .Some(q) { tint(mut v, at, 0x14551E, 0.5) }
-        if !s.in_analysis && s.hint == .Piece { if s.best() is .Some(m) { if m.from == q { tint(mut v, at, HINT, 0.25) } } }
+        if n > 0 { let m = s.shown.moves[n - 1]; if q == m.from || q == m.to { tint(mut v, at, 0x9BC700, alpha_over(0x9BC700, 0.41, WOOD)) } }
+        if !s.in_analysis && s.selected == .Some(q) { tint(mut v, at, 0x14551E, alpha_over(0x14551E, 0.5, WOOD)) }
+        if !s.in_analysis && s.hint == .Piece { if s.best() is .Some(m) { if m.from == q { tint(mut v, at, HINT, alpha_over(HINT, 0.25, WOOD)) } } }
     }
     let pad = side * 0.04
     let font = ui.Font { size_pt: side * 0.17, face: ui.FACE_SEMIBOLD }
@@ -134,11 +157,11 @@ priv fn draw_squares(mut v: ui.View<bfiles.app.Msg>, s: State, board: ui.Rect) {
         let to = s.square_box(board, r)
         bfiles.paint.write(mut v, bfiles.chess_rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { LIGHT } else { DARK }, ui.Font { align: .Right, ..font })
     }
-    if b.in_check() { image(mut v, "check", s.square_box(board, b.king(b.is_white)), s.art.glow) }
 }
 
 priv fn draw_pieces(mut v: ui.View<bfiles.app.Msg>, s: State, board: ui.Rect) {
     let b = s.shown.board()
+    if b.in_check() { image(mut v, "check", s.square_box(board, b.king(b.is_white)), s.art.glow) }
     let held: Option<u8> = if s.dragged() is .Some(d) { .Some(d.from) } else { .None }
     for q in 0..64u8 {
         let p = b.piece(q)
@@ -160,7 +183,7 @@ priv fn draw_marks(mut v: ui.View<bfiles.app.Msg>, s: State, board: ui.Rect, has
     for q in s.targets {
         let at = s.square_box(board, q)
         let (x, y) = (at.x + side / 2.0, at.y + side / 2.0)
-        if s.game.board().piece(q) == bfiles.chess_rules.NOTHING { tint(mut v, ui.Rect.new(x - side * 0.16, y - side * 0.16, side * 0.32, side * 0.32), 0x14551E, 0.5, side * 0.16) } else { ring(mut v, x, y, side * 0.5, side * 0.08, 0x14551E, 0.5) }
+        if s.game.board().piece(q) == bfiles.chess_rules.NOTHING { tint(mut v, ui.Rect.new(x - side * 0.16, y - side * 0.16, side * 0.32, side * 0.32), 0x14551E, alpha_over(0x14551E, 0.5, WOOD), side * 0.16) } else { ring(mut v, x, y, side * 0.5, side * 0.08, 0x14551E, 0.5) }
     }
     if s.hint == .Piece { if s.best() is .Some(m) { let at = s.square_box(board, m.from); ring(mut v, at.x + side / 2.0, at.y + side / 2.0, side * 0.5, side * 0.08, HINT, 0.8) } }
     let at = s.square_box(board, s.cursor)
@@ -173,7 +196,7 @@ priv fn draw_arrow(mut v: ui.View<bfiles.app.Msg>, s: State, board: ui.Rect, a: 
     for d in s.art.arrows {
         if !d.key.starts_with(key) { continue }
         let at = ui.Rect.new(board.x + d.at.x * side, board.y + d.at.y * side, d.at.w * side, d.at.h * side)
-        let faint = v.style(ui.Style { opacity: a.alpha })
+        let faint = v.style(ui.Style { opacity: alpha_over(a.color, a.alpha, WOOD) })
         v.stack(id, ui.Box { h: .Fill, style: faint }) { mut v => image(mut v, "a", at, d.id) }
         return
     }
@@ -273,7 +296,7 @@ priv fn draw_buttons(mut v: ui.View<bfiles.app.Msg>, s: State, mut pics: Vec<Pic
         let box = s.action_box(at, i)
         let can = s.can(i)
         let x = box.x + (box.w - 40.0) / 2.0
-        tint(mut v, ui.Rect.new(x, box.y, 40.0, 40.0), bfiles.paint.INK, if can { 0.1 } else { 0.03 }, 20.0)
+        wash(mut v, ui.Rect.new(x, box.y, 40.0, 40.0), bfiles.paint.INK, if can { 0.1 } else { 0.03 }, 20.0)
         if !at.is_narrow { bfiles.paint.write(mut v, ACTIONS[i].1, ui.Rect.new(box.x, box.y + 43.0, box.w, 14.0), if can { bfiles.paint.DIM } else { bfiles.paint.RIM }, ui.Font { size_pt: 10.0, align: .Center }) }
         if can { pics.push(Pic { at: ui.Rect.new(x + 10.0, box.y + 10.0, 20.0, 20.0), id: s.art.icon(ACTIONS[i].0) }) }
     }
@@ -288,7 +311,7 @@ priv fn draw_feedback(mut v: ui.View<bfiles.app.Msg>, s: State, mut pics: Vec<Pi
     let .Some(f) = s.feedback else { return }
     let color = color_of(f.quality)
     let end = at.x + at.w - 10.0
-    tint(mut v, at, color, 0.14, 10.0)
+    wash(mut v, at, color, 0.14, 10.0)
     badge(mut v, s, mut pics, f.quality, at.x + 14.0, at.y + 19.0)
     let top = if f.better.is_empty() { at.y + 21.0 } else { at.y + 10.0 }
     let _ = word(mut v, f.quality.label(), at.x + 50.0, top, end, Style { size: 16.0, color, is_bold: true })
@@ -312,7 +335,7 @@ priv fn draw_moves(mut v: ui.View<bfiles.app.Msg>, s: State, list: ui.Rect) {
         let color = bfiles.paint.INK
         let symbol = ""
         if s.in_analysis {
-            if s.ply == i + 1 { tint(mut v, box, 0x2B7FFF, 0.18, 4.0) }
+            if s.ply == i + 1 { wash(mut v, box, 0x2B7FFF, 0.18, 4.0) }
             if i < s.plies.len() { if s.plies[i].quality.is_bad() { color = color_of(s.plies[i].quality); symbol = s.plies[i].quality.symbol() } }
         }
         let text = s.game.names[i]
@@ -335,7 +358,7 @@ priv fn draw_head(mut v: ui.View<bfiles.app.Msg>, s: State, mut pics: Vec<Pic>, 
 // The panel of the analysis.
 
 priv fn draw_table(mut v: ui.View<bfiles.app.Msg>, s: State, at: ui.Rect) {
-    tint(mut v, at, bfiles.paint.INK, 0.04, 10.0)
+    wash(mut v, at, bfiles.paint.INK, 0.04, 10.0)
     let left = at.x + at.w - 12.0 - 46.0 * 5.0
     let heads = ["Acc.", "?!", "?", "??", "ACPL"]
     for i in 0..5u64 { bfiles.paint.write(mut v, heads[i], ui.Rect.new(left + i.to_f32() * 46.0, at.y + 9.0, 46.0, 16.0), bfiles.paint.DIM, ui.Font { size_pt: 12.0 }) }
@@ -356,7 +379,7 @@ priv fn draw_comment(mut v: ui.View<bfiles.app.Msg>, s: State, mut pics: Vec<Pic
     let box = at.feedback
     if s.ply == 0 { return }
     let .Some(c) = s.comment else {
-        tint(mut v, box, bfiles.paint.INK, 0.04, 10.0)
+        wash(mut v, box, bfiles.paint.INK, 0.04, 10.0)
         let _ = word(mut v, "Stockfish has not reached this move yet (${s.scores.len()} / ${s.game.len() + 1})", box.x + 14.0, box.y + 10.0, box.x + box.w - 10.0, Style { size: 14.0, color: bfiles.paint.DIM })
         return
     }
@@ -367,7 +390,7 @@ priv fn draw_comment(mut v: ui.View<bfiles.app.Msg>, s: State, mut pics: Vec<Pic
     let x = box.x + 50.0
     let end = box.x + box.w - 10.0
     let grey = Style { size: 14.0, color: bfiles.paint.DIM }
-    tint(mut v, box, color, 0.14, 10.0)
+    wash(mut v, box, color, 0.14, 10.0)
     badge(mut v, s, mut pics, q, box.x + 14.0, box.y + 8.0)
     let y = box.y + 8.0
     let after = san(mut v, s.art, mut pics, s.game.names[s.ply - 1], white, x, y, end, Style { size: 16.0, color: bfiles.paint.INK, is_bold: true })
@@ -401,7 +424,7 @@ priv fn draw_comment(mut v: ui.View<bfiles.app.Msg>, s: State, mut pics: Vec<Pic
         if is_dots { let _ = word(mut v, "…", b.x, b.y, b.x + b.w, Style { size: 13.0, color: line_color }); continue }
         last = .Some(i)
         let is_now = if s.preview is .Some(p) { p.step == i + 1 } else { false }
-        if is_now { tint(mut v, b, 0x2B7FFF, 0.18, 4.0) }
+        if is_now { wash(mut v, b, 0x2B7FFF, 0.18, 4.0) }
         let _ = san(mut v, s.art, mut pics, names[i], (i % 2 == 0) == first, b.x + 2.0, b.y, b.x + b.w + 4.0, Style { size: 13.0, color: line_color, is_bold: is_now })
     }
 }
@@ -522,7 +545,7 @@ pub fn draw(mut v: ui.View<bfiles.app.Msg>, s: State, area: ui.Rect, has_keys: b
             draw_status(mut v, s, mut pics, at.status)
             draw_feedback(mut v, s, mut pics, at.feedback)
         }
-        tint(mut v, at.list, bfiles.paint.INK, 0.04, 10.0)
+        wash(mut v, at.list, bfiles.paint.INK, 0.04, 10.0)
         show(mut v, pics)
         if s.in_analysis { for g in s.art.graph { image(mut v, "graph", at.graph, g.id) } }
     }
