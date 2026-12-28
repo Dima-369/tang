@@ -2,14 +2,15 @@
 #pragma once
 #include <stdint.h>
 
-// There is only one engine. It ends with this app, as its input is closed then.
-int32_t fx_chess_start(const uint8_t *path, uint64_t len);
-void fx_chess_stop(void);
+// `which` is 0 for the judge and 1 for the opponent. They end with this app, as their input is closed then.
+// `option` is one argument, or empty.
+int32_t fx_chess_start(uint32_t which, const uint8_t *path, uint64_t len, const uint8_t *option, uint64_t option_len);
+void fx_chess_stop(uint32_t which);
 uint32_t fx_chess_cores(void);
 // Lines for its input. 0 when it is gone.
-int32_t fx_chess_send(const uint8_t *text, uint64_t len);
+int32_t fx_chess_send(uint32_t which, const uint8_t *text, uint64_t len);
 // What it has written, 0 when there is nothing new and -1 when it has ended. Never waits.
-int64_t fx_chess_read(uint8_t *out, uint64_t cap);
+int64_t fx_chess_read(uint32_t which, uint8_t *out, uint64_t cap);
 
 // Writes on a queue, one after the other. The file is replaced at once, or `data` is put at its end.
 void fx_chess_keep(const uint8_t *path, uint64_t len, const uint8_t *data, uint64_t data_len, int32_t at_end);

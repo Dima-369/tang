@@ -26,23 +26,31 @@ priv fn found(mut s: bfiles.chess.State, line: str, cp: i32) {
     let .Some(search) = s.wanted() else { assert false; return }
     s.take(bfiles.chess_engine.Found { search, eval: bfiles.chess_game.Eval { score: .Pawns { cp }, line: bfiles.chess_engine.line_of("pv $line") } })
 }
+priv fn answered(mut s: bfiles.chess.State, line: str) {
+    let .Some(search) = s.wanted_answer() else { assert false; return }
+    s.take(bfiles.chess_engine.Found { search, eval: bfiles.chess_game.Eval { score: .Pawns { cp: 0 }, line: bfiles.chess_engine.line_of("pv $line") } })
+}
 /// Some rounds of the main loop.
 priv fn wait(mut s: bfiles.chess.State, ms: u64) {
     let end = s.now + ms * 1_000_000
     while s.now < end { let now = s.now + 16_000_000; let _ = s.tick(now, 0.016, AREA) }
 }
 
-test "the keys move a pawn and Stockfish answers after a short pause" {
+test "the keys move a pawn and Maia answers after a short pause" {
     let s = state()
     wait(mut s, 16)
     key(mut s, .Enter)
     assert s.targets.len() == 2
     let _ = text(mut s, "cc")
     key(mut s, .Enter)
-    assert moves(s) == "e2e4" && !s.is_my_turn() && s.status() == "Stockfish 1320 is thinking..."
-    let search = s.wanted()
+    assert moves(s) == "e2e4" && !s.is_my_turn() && s.status() == "Maia 1100 is thinking..."
+    let search = s.wanted_answer()
     assert search is .Some(_)
-    if search is .Some(w) { assert w.elo == 1320 }
+    if search is .Some(w) { assert w.elo == 1100 && w.is_maia }
+    // Meanwhile Stockfish judges the move.
+    let judge = s.wanted()
+    assert judge is .Some(_)
+    if judge is .Some(w) { assert w.elo == 0 }
 }
 
 test "a click and a click, a drag, and the answer of the engine" {
@@ -54,7 +62,7 @@ test "a click and a click, a drag, and the answer of the engine" {
     press(mut s, "e4")
     release(mut s, "e4")
     assert moves(s) == "e2e4"
-    found(mut s, "e7e5", 0)
+    answered(mut s, "e7e5")
     wait(mut s, 100)
     assert s.game.len() == 1
     wait(mut s, 400)
@@ -71,7 +79,7 @@ test "a click and a click, a drag, and the answer of the engine" {
 test "the move is judged once both positions are known" {
     let s = state()
     let _ = s.try_move(12, 28)
-    found(mut s, "e7e5", 0)
+    answered(mut s, "e7e5")
     wait(mut s, 500)
     assert s.game.len() == 2
     found(mut s, "c7c5", 30)
@@ -99,7 +107,7 @@ test "a new game with a color and a level" {
     let s = state()
     let _ = text(mut s, "r3b")
     assert !s.is_white && s.level == 2 && !s.white_below() && !s.is_my_turn()
-    assert s.name() == "Stockfish 1500"
+    assert s.name() == "Maia 1300"
     let _ = text(mut s, "rp")
     assert s.is_practice && s.is_my_turn()
     s.try_move(12, 28)
@@ -202,7 +210,7 @@ test "a resigned game is over and opens its analysis" {
     let s = state()
     s.try_move(12, 28)
     let _ = text(mut s, "q")
-    assert s.is_over() && s.in_analysis && s.banner is .Some(_) && s.end_text() == "You resigned, Stockfish 1320 wins"
+    assert s.is_over() && s.in_analysis && s.banner is .Some(_) && s.end_text() == "You resigned, Maia 1100 wins"
     wait(mut s, 6_000)
     assert s.banner is .None && s.rest() > 1_000
 }
@@ -271,4 +279,30 @@ test "everything has its place in a wide and in a narrow pane" {
             s.in_analysis = !s.in_analysis
         }
     }
+}
+
+test "without Maia Stockfish plays at the levels it has, and the app says why" {
+    let s = state()
+    s.missing[2] = "lc0 is missing: brew install lc0"
+    let _ = text(mut s, "r3")
+    let (title, sub) = s.dialog_title()
+    assert title == "New game against Stockfish 1500" && sub == "lc0 is missing: brew install lc0"
+    assert s.choices()[3].text == "Maia 1100" && s.choices()[5].text == "Stockfish 1500 ✓"
+    let _ = text(mut s, "w")
+    assert s.status() == "lc0 is missing: brew install lc0"
+    s.try_move(12, 28)
+    let search = s.wanted()
+    assert search is .Some(_)
+    if search is .Some(w) { assert w.elo == 1500 && !w.is_maia }
+}
+
+test "Maia which breaks during the game is replaced, a new game tries it again" {
+    let s = state()
+    s.try_move(12, 28)
+    s.maia.ended("Maia: The file is truncated.")
+    assert s.name() == "Stockfish 1320" && !s.is_my_turn()
+    let search = s.wanted()
+    if search is .Some(w) { assert w.elo == 1320 }
+    let _ = text(mut s, "rw")
+    assert s.name() == "Maia 1100"
 }

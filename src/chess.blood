@@ -2,7 +2,7 @@
 /// connected. Pure: `src/chess_serve.blood` talks to Stockfish and the files, `src/chess_view.blood` draws.
 namespace bfiles.chess
 
-/// Stockfish answers at once, a short pause makes its move visible as an answer.
+/// The opponent answers at once, a short pause makes its move visible as an answer.
 const PAUSE_NS: u64 = 350_000_000
 const BANNER_NS: u64 = 4_500_000_000
 const FADE_NS: u64 = 600_000_000
@@ -54,8 +54,10 @@ pub struct State {
     pub is_flipped: bool = false
     /// Both sides are moved by the player.
     pub is_practice: bool = false
-    /// In `bfiles.chess_engine.LEVELS`.
+    /// In `bfiles.chess_engine.MAIA`, and in `LEVELS` for the ones without Maia.
     pub level: u64 = 0
+    /// For each level what is missing for Maia, empty when it can play.
+    pub missing: Vec<str> = ["", "", "", "", "", "", "", "", ""]
     pub has_resigned: bool = false
     pub cursor: u8 = 12
     pub selected: Option<u8> = .None
@@ -100,7 +102,9 @@ pub struct State {
 
     /// By the key of the position.
     pub evals: std.Map<str, bfiles.chess_game.Eval> = std.Map.new<str, bfiles.chess_game.Eval>()
+    /// The judge.
     pub engine: bfiles.chess_engine.Engine = bfiles.chess_engine.Engine.new()
+    pub maia: bfiles.chess_engine.Engine = bfiles.chess_engine.Engine.new()
     /// The move of the engine, until the pause is over.
     answer: Option<bfiles.chess_rules.Move> = .None
     turn_since: u64 = 0
@@ -147,7 +151,11 @@ pub fn State.new(home: str) -> State {
 pub fn State.dragged(s: State) -> Option<Drag> { if s.drag is .Some(d) { if d.moved { return .Some(d) } }; .None }
 pub fn State.takes_text(s: State) -> bool { s.dialog != .Nothing }
 pub fn State.white_below(s: State) -> bool { s.is_white != s.is_flipped }
-pub fn State.name(s: State) -> str { "Stockfish ${bfiles.chess_engine.LEVELS[s.level]}" }
+
+/// Why Stockfish plays at this level instead of Maia.
+pub fn State.why_not_maia(s: State, level: u64) -> str { if s.maia.error.is_empty() { s.missing[level].clone() } else { s.maia.error.clone() } }
+pub fn State.opponent(s: State, level: u64) -> str { if s.why_not_maia(level).is_empty() { "Maia ${bfiles.chess_engine.MAIA[level]}" } else { "Stockfish ${bfiles.chess_engine.LEVELS[level]}" } }
+pub fn State.name(s: State) -> str { s.opponent(s.level) }
 
 priv fn State.say(mut s: State, text: str) { s.asks.push(bfiles.frame.say(text)) }
 
@@ -168,7 +176,7 @@ pub fn State.status(s: State) -> str {
     if !s.engine.error.is_empty() { return s.engine.error.clone() }
     if s.is_over() { return s.end_text() }
     if s.is_practice { return if s.game.board().is_white { "White to move" } else { "Black to move" } }
-    if s.is_my_turn() { "" } else { "${s.name()} is thinking..." }
+    if s.is_my_turn() { s.why_not_maia(s.level) } else { "${s.name()} is thinking..." }
 }
 
 priv fn State.eval_at(s: State, g: bfiles.chess_game.Game, ply: u64) -> Option<bfiles.chess_game.Eval> {
@@ -265,6 +273,8 @@ pub fn State.start_game(mut s: State, as_white: bool, move g: bfiles.chess_game.
     s.is_white = as_white
     s.is_flipped = false
     s.has_resigned = false
+    // Perhaps its file is whole now.
+    if !s.maia.error.is_empty() { s.maia = bfiles.chess_engine.Engine.new() }
     s.score = .None
     s.cursor = if s.game.len() > 0 { s.game.moves[s.game.len() - 1].to } else if as_white { 12 } else { 52 }
     s.forget()
@@ -452,14 +462,20 @@ priv fn State.judge(s: State, ply: u64) -> Option<bfiles.chess_engine.Search> {
     .Some(bfiles.chess_engine.Search { key: s.game.keys[ply].clone(), position: position_of(s.game, ply), is_white: s.game.boards[ply].is_white })
 }
 
-/// What Stockfish has to do next. The answer to a move comes first, then the judgement of the move.
+/// The move of the opponent. Maia finds it while Stockfish judges the move of the player.
+pub fn State.wanted_answer(s: State) -> Option<bfiles.chess_engine.Search> {
+    if s.in_analysis || s.is_my_turn() || s.is_over() || s.answer is .Some(_) { return .None }
+    let is_maia = s.why_not_maia(s.level).is_empty()
+    let elo = if is_maia { bfiles.chess_engine.MAIA[s.level] } else { bfiles.chess_engine.LEVELS[s.level] }
+    .Some(bfiles.chess_engine.Search { key: "answer", position: position_of(s.game, s.game.len()), is_white: s.game.board().is_white, elo, is_maia })
+}
+
+/// What Stockfish has to do next. Without Maia the answer to a move comes first, then the judgement of the move.
 pub fn State.wanted(s: State) -> Option<bfiles.chess_engine.Search> {
     let last = s.game.len()
     if s.in_analysis { return if s.scores.len() <= last { s.judge(s.scores.len()) } else { .None } }
     let is_over = s.is_over()
-    if !is_over && !s.is_my_turn() && s.answer is .None {
-        return .Some(bfiles.chess_engine.Search { key: "answer", position: position_of(s.game, last), is_white: s.game.board().is_white, elo: bfiles.chess_engine.LEVELS[s.level] })
-    }
+    if !s.why_not_maia(s.level).is_empty() { if s.wanted_answer() is .Some(x) { return .Some(x) } }
     if s.wants_threat && s.threat is .None {
         let passed = s.game.board().pass()
         return .Some(bfiles.chess_engine.Search { key: passed.key(), position: "fen ${passed.fen()}", is_white: passed.is_white })
@@ -492,7 +508,7 @@ pub fn State.refresh(mut s: State) { s.settle() }
 pub fn State.dialog_title(s: State) -> (str, str) {
     match s.dialog {
         .Nothing => ("", "")
-        .NewGame { level } => ("New game against Stockfish ${bfiles.chess_engine.LEVELS[level]}", "")
+        .NewGame { level } => ("New game against ${s.opponent(level)}", s.why_not_maia(level))
         .Promote { .. } => ("Promote to", "")
         .Confirm { ply, in_line } => {
             let from = if ply == 0 { "the starting position" } else { "move ${(ply + 1) / 2}" }
@@ -513,7 +529,7 @@ pub fn State.choices(s: State) -> Vec<Choice> {
     match s.dialog {
         .NewGame { level } => {
             for (key, text) in [("w", "White"), ("b", "Black"), ("r", "Random color")] { out.push(Choice { key: key.clone(), text: text.clone(), group: "Color" }) }
-            for i in 0..bfiles.chess_engine.LEVELS.len() { out.push(Choice { key: "${i + 1}", text: "Stockfish ${bfiles.chess_engine.LEVELS[i]}${if i == level { " ✓" } else { "" }}", group: "Level" }) }
+            for i in 0..bfiles.chess_engine.LEVELS.len() { out.push(Choice { key: "${i + 1}", text: "${s.opponent(i)}${if i == level { " ✓" } else { "" }}", group: "Level" }) }
             for (key, text) in [("p", "Practice, White at the bottom"), ("k", "Practice, Black at the bottom")] { out.push(Choice { key: key.clone(), text: text.clone(), group: "Both sides yourself" }) }
         }
         .Promote { .. } => for (key, text) in [("q", "Queen"), ("r", "Rook"), ("b", "Bishop"), ("n", "Knight")] { out.push(Choice { key: key.clone(), text: text.clone() }) }
@@ -733,8 +749,8 @@ pub const KEYS: [(str, str); 26] = [
     ("B", "In the analysis: one move back in the blue line")
     ("g", "In the analysis: play the line which follows (green) on the board, one move each press")
     ("G", "In the analysis: one move back in the green line")
-    ("r", "New game against Stockfish, the level with 1 to 9, or a new practice of both sides")
-    ("p", "Practice from this position: move both sides yourself, again P plays on against Stockfish")
+    ("r", "New game against Maia, the level from 1100 to 1900 with 1 to 9, or a new practice of both sides")
+    ("p", "Practice from this position: move both sides yourself, Stockfish judges each move and shows the best one, again P plays on against Maia")
     ("y", "Copy the FEN of the position or the PGN of the game")
     ("⌘ v", "Paste a FEN and play on from there, or a PGN into the analysis")
     ("q", "Resign the game")
@@ -1030,5 +1046,5 @@ priv fn State.banner_moves(s: State) -> bool {
 
 /// How long nothing has to be done, in milliseconds.
 pub fn State.rest(s: State) -> u64 {
-    if s.part < 1.0 || s.is_loading || s.banner_moves() { 8 } else if s.engine.is_busy() || s.answer is .Some(_) { 30 } else if s.banner is .Some(_) { 200 } else { 2_000 }
+    if s.part < 1.0 || s.is_loading || s.banner_moves() { 8 } else if s.engine.is_busy() || s.maia.is_busy() || s.answer is .Some(_) { 30 } else if s.banner is .Some(_) { 200 } else { 2_000 }
 }
