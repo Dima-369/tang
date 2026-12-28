@@ -34,11 +34,14 @@ echo 't ret wait shot:/tmp/a.png wheel:100,300,400 wait shot:/tmp/b.png' > /tmp/
 - `src/sound.blood` and `native/sound.m`: macOS reads and plays the sounds, on a queue of its own.
 - `src/icons.blood` has the icons of the files, from [Lucide](https://lucide.dev) (`LICENSE-lucide`).
 - `src/shelf.blood` keeps the textures and releases the ones not used for longest.
+- `src/editor/vim.blood` is a text with the keys of the vim input of Kotlin Explorer, `src/editor.blood` the files which are
+  edited. A text is in chunks and only the rows on the screen are wrapped and colored, so its size does not matter.
+  `src/editor/disk.blood` reads and writes in a thread, `native/syntax.c` colors with tree-sitter in another one.
 - The terminal is `ui.terminal` of Blood with the login shell.
 
 ## Missing
 
-Moving and copying files (R, S), finding files (I), new files (O), an editor, playing video, scrolling PDFs,
+Moving and copying files (R, S), finding files (I), new files (O), playing video, scrolling PDFs,
 color profiles for the pictures which Blood decodes, and all other apps of Kotlin Explorer.
 
 ## License

@@ -81,6 +81,8 @@ pub fn draw_vim(mut v: ui.View<bfiles.app.Msg>, key: str, vim: bfiles.editor.vim
         let is_one = vim.text.lines() == 1
         let line = if vim.has_numbers { vim.text.line_of(rows[0].from) } else { 0 }
         let own = if vim.has_numbers { vim.text.line_of(vim.cursor) } else { 0 }
+        let found: Vec<bfiles.editor.vim.Hit> = []
+        if vim.search.is_open { for h in vim.search.hits { if h.to > rows[0].from && h.from < rows[rows.len() - 1].to { found.push(h) } } }
         for k in 0..rows.len() {
             let r = rows[k]
             let y = top + k.to_f32() * row_h
@@ -95,13 +97,11 @@ pub fn draw_vim(mut v: ui.View<bfiles.app.Msg>, key: str, vim: bfiles.editor.vim
                     bfiles.paint.fill(mut v, ui.Rect.new(left + x, y, end - x, row_h), SELECTION)
                 }
             }
-            if vim.search.is_open {
-                for h in vim.search.hits {
-                    if h.from >= r.to || h.to <= r.from { continue }
-                    let x = vim.face(faces).x_of(d, std.num.max(h.from, r.from) - r.from)
-                    let end = vim.face(faces).x_of(d, std.num.min(h.to, r.to) - r.from)
-                    bfiles.paint.fill(mut v, ui.Rect.new(left + x, y, end - x, row_h), FOUND)
-                }
+            for h in found {
+                if h.from >= r.to || h.to <= r.from { continue }
+                let x = vim.face(faces).x_of(d, std.num.max(h.from, r.from) - r.from)
+                let end = vim.face(faces).x_of(d, std.num.min(h.to, r.to) - r.from)
+                bfiles.paint.fill(mut v, ui.Rect.new(left + x, y, end - x, row_h), FOUND)
             }
             let look = looks(vim, r, d)
             if is_own {

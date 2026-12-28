@@ -9,6 +9,8 @@ const MEASURED: u64 = 16
 /// So long a frame waits for a small file or for the colors after a key.
 const FILE_NS: u64 = 3_000_000
 const COLORS_US: u32 = 1_500
+/// Above it the thread needs longer than that.
+const MAX_AWAITED: u64 = 500_000
 const MAX_SPANS: u64 = 16_384
 
 pub extern service Syntax {
@@ -53,7 +55,7 @@ pub fn Host.start() -> Host needs { std.sys.Host, std.sys.Threads, bfiles.editor
 }
 
 /// Ends after the last file is written.
-pub fn Host.stop(move h: Host) needs { std.sys.Threads } {
+pub fn Host.stop(move h: Host) {
     let Host { jobs, done, thread, .. } = move h
     std.sync.Channel.close(jobs)
     if move thread is .Some(t) { let _ = std.sys.Thread.join(move t) }
@@ -82,7 +84,7 @@ priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str) -> bfiles.editor.face
 }
 
 /// Once per frame. True when something has to be drawn.
-pub fn Host.serve(mut h: Host, mut app: bfiles.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Clock, Syntax } {
+pub fn Host.serve(mut h: Host, mut app: bfiles.app.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, Syntax } {
     let s = std.mem.replace(mut app.apps.editor, bfiles.editor.State.new(""))
     let changed = false
     if !h.has_fonts && !(s.docs.is_empty() && s.pages.is_empty()) {
@@ -175,7 +177,7 @@ priv fn learn(v: bfiles.editor.vim.Vim, mut faces: bfiles.editor.vim.Faces, sh: 
 /// Sends the edits to the thread which colors, and takes what is ready.
 priv fn Host.color(mut h: Host, mut v: bfiles.editor.vim.Vim, faces: bfiles.editor.vim.Faces, wait_us: u32) -> bool needs { Syntax } {
     if v.language.is_empty() { return false }
-    let wait = wait_us
+    let wait = if v.text.len() > MAX_AWAITED { 0 } else { wait_us }
     if v.syntax == 0 {
         v.syntax = Syntax.open(Syntax.language(std.bytes.of_str(v.language)))
         if v.syntax == 0 { v.language = ""; return false }
@@ -217,6 +219,13 @@ priv fn Host.color(mut h: Host, mut v: bfiles.editor.vim.Vim, faces: bfiles.edit
     v.set_colors(move spans, known)
     v.waits_for_colors = known < v.sent || from > rows[0].from || to < rows[rows.len() - 1].to
     true
+}
+
+/// Tells of edits which `rescue` has kept.
+pub fn remind(mut app: bfiles.app.App) needs { std.sys.Fs } {
+    let path = folder(app.home)
+    let all = try std.sys.Fs.list(path)
+    if all is .Ok(files) && !files.is_empty() { app.say("Unsaved edits of last time are in ${app.short(path)}") }
 }
 
 /// The window was closed while there were edits. They are kept beside the settings.

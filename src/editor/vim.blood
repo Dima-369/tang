@@ -12,8 +12,8 @@ const MAX_PLACES: u64 = 100
 /// Three letters.
 const HINT_GAP: f32 = 48.0
 const HINTS: str = "cdeghjkmnopqrtuvx"
-/// Three lines of the selection text are enough for the search to look at once.
-const SEARCH_BYTES: u64 = 2_000_000
+/// So much is searched per frame.
+const SEARCH_BYTES: u64 = 1_000_000
 const MAX_HITS: u64 = 100_000
 
 @derive(Copy, Eq, Show) pub enum Mode { Normal, Insert, Visual, VisualLine }
@@ -367,7 +367,7 @@ pub fn Vim.scroll(mut v: Vim, faces: Faces, dy: f32) {
 /// The rows on the screen with the y of the first one.
 pub fn Vim.seen(v: Vim, faces: Faces) -> (Vec<bfiles.editor.rows.Row>, f32) {
     let face = v.face(faces)
-    let y = -v.hidden - (-v.slide)
+    let y = v.slide - v.hidden
     let above = if y > 0.0 { (y / ROW).to_u64() + 1 } else { 0 }
     let below = (std.f32.max(v.area.h - y, 0.0) / ROW).to_u64() + 1
     let n = bfiles.editor.rows.near(v.text, face, v.w(), v.top, above, below)
@@ -645,7 +645,7 @@ priv fn Vim.normal(mut v: Vim, faces: Faces, ch: str) {
         _ => {}
     }
     let is_line = v.mode == .VisualLine
-    match std.text.ascii_lower_str(ch.clone()) {
+    match std.text.ascii_lower_str(ch) {
         "?" => v.wants.push(.Help)
         "[" => v.delete_right()
         "q" => if v.is_visual() { v.cut() } else { v.delete_line() }
@@ -695,7 +695,7 @@ priv fn Vim.normal(mut v: Vim, faces: Faces, ch: str) {
 }
 
 priv fn Vim.leader_key(mut v: Vim, first: str, key: str) {
-    let k = std.text.ascii_lower_str(key.clone())
+    let k = std.text.ascii_lower_str(key)
     let keys = if first.is_empty() { k.clone() } else { "$first $k" }
     match keys {
         "t" | "w" => v.leader = .Waits { first: k }
@@ -952,7 +952,7 @@ pub fn hint(i: u64, n: u64) -> str {
 }
 
 priv fn Vim.pick_target(mut v: Vim, all: str) {
-    let typed = std.text.ascii_lower_str(all.clone())
+    let typed = std.text.ascii_lower_str(all)
     let is_start = false
     for i in 0..v.targets.len() {
         let keys = hint(i, v.targets.len())

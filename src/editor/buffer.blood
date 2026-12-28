@@ -127,29 +127,6 @@ pub fn Buffer.byte(b: Buffer, offset: u64) -> u8 {
     b.chunks[s.chunk][s.at]
 }
 
-/// The first byte of `line`, the end of the text for a line behind the last.
-pub fn Buffer.line_start(b: Buffer, line: u64) -> u64 {
-    if line == 0 { return 0 }
-    if line > b.newlines { return b.bytes }
-    let left = line
-    let offset: u64 = 0
-    for i in 0..b.chunks.len() {
-        let n = b.chunks[i].len()
-        if b.breaks[i] < left {
-            left -= b.breaks[i]
-            offset += n
-            continue
-        }
-        let k: u64 = 0
-        while k < n {
-            k = std.bytes.find_byte(b.chunks[i], k, n, '\n') + 1
-            left -= 1
-            if left == 0 { return offset + k }
-        }
-    }
-    b.bytes
-}
-
 /// The first newline at or behind `from`, or the end of the text.
 pub fn Buffer.line_end(b: Buffer, from: u64) -> u64 {
     if from >= b.bytes { return b.bytes }

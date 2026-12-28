@@ -747,7 +747,7 @@ static void work_on(Doc *d) {
     TSTree *copy = d->tree ? ts_tree_copy(d->tree) : nullptr;
     pthread_mutex_lock(&lock);
     free(d->spans);
-    if (d->shared) ts_tree_delete(d->shared);
+    TSTree *old = d->shared;
     d->shared = copy;
     d->spans = spans;
     d->span_count = count;
@@ -756,6 +756,11 @@ static void work_on(Doc *d) {
     d->shown_to = to;
     d->is_new = true;
     pthread_cond_broadcast(&has_spans);
+    if (old) {
+        pthread_mutex_unlock(&lock);
+        ts_tree_delete(old);
+        pthread_mutex_lock(&lock);
+    }
 }
 
 static void *run(void *) {
@@ -768,8 +773,13 @@ static void *run(void *) {
         for (Doc **at = &docs; *at;) {
             Doc *d = *at;
             if (d->is_closed) {
+                // A large tree takes a while, meanwhile others may use the lock.
                 *at = d->next;
+                pthread_mutex_unlock(&lock);
                 drop(d);
+                pthread_mutex_lock(&lock);
+                todo = nullptr;
+                at = &docs;
                 continue;
             }
             if (d->is_wanted && !todo) todo = d;

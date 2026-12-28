@@ -272,7 +272,7 @@ pub const GLOBAL_KEYS: [(str, str); 11] = [
     ("1", "Make single pane"),
     ("2", "Open new pane"),
     ("w", "Go to next pane"),
-    ("F3", "Terminal, and back to the files"),
+    ("F3", "Terminal, and back to the files, in a field the vim dialog"),
     ("?", "Open help dialog or restore focus"),
     ("⌘ t", "Open new pane with same app"),
     ("⌘ w", "Close current pane"),
@@ -286,7 +286,7 @@ pub const APP_KEYS: [(str, str); 5] = [
     ("␣ k", "Switch to Chess App"),
     ("␣ t e", "Switch to Email App"),
     ("␣ t l", "Switch to Browser App"),
-    ("␣ t n", "Switch to Text Editor"),
+    ("␣ t n", "Edit the clipboard in a vim dialog"),
 ]
 
 pub const LEADER_KEYS: [(str, str); 10] = [
@@ -369,17 +369,18 @@ pub struct Help { pub left: Vec<HelpRow>, pub right: Vec<HelpRow>, pub unbound_t
 
 pub fn App.help(s: App) -> Help {
     let q = s.line.text.clone()
+    let program = if s.edits() { Program.Editor } else { s.program() }
     let left: Vec<HelpRow> = [HelpRow { keys: [], text: "Globals" }]
     for r in found(GLOBAL_KEYS, q, false) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
     left.push(HelpRow { keys: [], text: "Apps" })
     for r in found(APP_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
     left.push(HelpRow { keys: [], text: "Leader" })
     for r in found(LEADER_KEYS, q, true) { left.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    let right: Vec<HelpRow> = [HelpRow { keys: [], text: bfiles.frame.title(s.program()) }]
-    let own = bfiles.frame.keys(s.program())
-    if s.program() == .Files { for (k, t) in FILE_KEYS { own.push((k.clone(), t.clone())) } }
+    let right: Vec<HelpRow> = [HelpRow { keys: [], text: bfiles.frame.title(program) }]
+    let own = bfiles.frame.keys(program)
+    if program == .Files { for (k, t) in FILE_KEYS { own.push((k.clone(), t.clone())) } }
     for r in found(own.view_of(), q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
-    if s.program() == .Files {
+    if program == .Files {
         right.push(HelpRow { keys: [], text: "File Explorer Transient" })
         for r in found(MENU, q, false) { right.push(HelpRow { keys: r.keys.clone(), text: r.text.clone() }) }
     }
