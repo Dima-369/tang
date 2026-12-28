@@ -60,11 +60,11 @@ pub fn App.switch_to(mut s: App, to: Program) {
         for i in 0..s.panes.len() { if s.panes[i].program == .Terminal { s.active = i } }
     }
     // Its passwords are only in one pane.
-    if to == .KeePass { for i in 0..s.panes.len() { if s.panes[i].program == .KeePass { s.active = i } } }
+    if tang.frame.entry(to).is_private { for i in 0..s.panes.len() { if s.panes[i].program == to { s.active = i } } }
     s.panes[s.active].program = to
     let ring: Vec<Program> = [to]
     // Space E never goes back to the passwords.
-    for p in s.ring { if p != to && p != .KeePass { ring.push(p) } }
+    for p in s.ring { if p != to && !tang.frame.entry(p).is_private { ring.push(p) } }
     s.ring = ring
     // Else what comes next would change the files of the tab.
     s.settle_explorers()

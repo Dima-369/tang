@@ -7,7 +7,7 @@ fn App.line_with_keys(s: App) -> Option<Line> {
     if !(s.top.dialog is .Nothing) { return if s.top.has_field() && !(s.top.dialog is .Names { .. }) { .Some(s.top.line.clone()) } else { Option<Line>.None } }
     let k = s.shown(s.active)
     if s.in_file_list() { return if s.apps.files.all[k].files.is_searching { .Some(s.apps.files.all[k].files.search.clone()) } else { Option<Line>.None } }
-    if s.has_app(s.active) { s.apps.line(s.program()) } else { .None }
+    if s.has_app(s.active) { s.apps.field(s.program()) } else { .None }
 }
 
 /// `is_new` when the text is another one, so what depends on it is looked for again.
@@ -20,7 +20,7 @@ fn App.put_line(mut s: App, line: Line, is_new: bool) {
         let k = s.shown(s.active)
         s.apps.files.all[k].files.search = line.clone()
         if is_new { s.apps.files.searched(k) }
-    } else { let p = s.program(); s.apps.put_line(p, line, is_new) }
+    } else { let p = s.program(); s.apps.put_field(p, line, is_new) }
 }
 
 /// True when the key was for the field. Cmd C and Cmd X need something selected, without it they have the meaning of the dialog.
@@ -33,7 +33,7 @@ fn App.field_key(mut s: App, ev: ui.InputEvent) -> bool {
         "c" => { let .Some(text) = line.copied(false) else { return false }; s.wishes.push(if s.hides_field() { Wish.CopySecret { text } } else { Wish.Copy { text } }) }
         "x" => { let .Some(text) = line.copied(true) else { return false }; s.wishes.push(if s.hides_field() { Wish.CopySecret { text } } else { Wish.Copy { text } }); s.put_line(line, true) }
         // The others have their own.
-        "v" if s.top.dialog is .Nothing && (s.in_file_list() || s.program() == .Browser || s.program() == .Sites || s.program() == .Finance || s.program() == .KeePass) => s.wishes.push(.PasteField)
+        "v" if s.top.dialog is .Nothing && (s.in_file_list() || !tang.frame.entry(s.program()).has_own_paste) => s.wishes.push(.PasteField)
         _ => return false
     }
     true

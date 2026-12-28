@@ -501,3 +501,25 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
 
 /// The search, above the list.
 fn field_box(area: ui.Rect) -> ui.Rect { let at = places(area).list; ui.Rect.new(at.x + 10.0, area.y + 4.0, at.w - 20.0, 46.0) }
+
+/// For the window, see `tang.frame.Entry`.
+pub fn app() -> tang.frame.Entry {
+    tang.frame.Entry {
+        name: "keepass", title: "KeePass", on: "␣ t .", about: "Switch to KeePass App, passwords"
+        keys: { => keys() }
+        draw: { mut v, look, a, at => draw(mut v, look, a.keepass, at.area, at.has_keys, at.id) }
+        input: { mut a, ev, area => a.keepass.input(ev, area) }
+        tick: { mut a, beat, area => a.keepass.tick(beat.dt, area, a.editor.small) }
+        rest: { a => a.keepass.rest() }
+        takes_text: .Some({ a => a.keepass.takes_text() })
+        field: .Some({ a => a.keepass.field() })
+        put_field: .Some({ mut a, line, _is_new => a.keepass.put_field(line) })
+        written: .Some({ mut a, tag, text => a.keepass.written(tag, text) })
+        // Someone types, so it does not lock itself.
+        form_changed: .Some({ mut a, mut _form => a.keepass.touched = a.keepass.wall })
+        form_command: .Some({ mut a, form, ch => a.keepass.form_command(form, ch) })
+        formed: .Some({ mut a, form => a.keepass.formed(form) })
+        is_private: true
+        needs_small: true
+    }
+}

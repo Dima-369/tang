@@ -6,6 +6,11 @@ pub const HINTS: str = "dhtnsfgcrbmwv"
 const FOUND_MAX: u64 = 200
 
 /// It gets every key, also Space, the digits and `w`, like while someone types.
+/// The one with the cursor.
+fn State.field(s: State) -> Option<tang.app.Line> { if s.dialog is .Nothing || s.dialog is .Confirm { .. } { .None } else { .Some(s.line.clone()) } }
+fn State.put_field(mut s: State, line: tang.app.Line, is_new: bool) { s.line = line.clone(); if is_new && s.dialog is .Pick { .. } { s.filter() } }
+fn State.question(s: State, area: ui.Rect) -> Option<(str, ui.Rect)> { if s.dialog is .Confirm { title, text, .. } { .Some(("$title\n\n$text", tang.pick_view.confirm_box(area, 1))) } else { .None } }
+
 pub fn State.takes_text(s: State) -> bool { !(s.dialog is .Nothing) || s.hints || s.typed_term() is .Some(_) }
 
 priv fn letter(key: ui.KeyIn) -> str {
@@ -943,4 +948,24 @@ fn State.find(mut s: State) {
         if std.text.lower(s.desks[d].text(i)).contains(q) { s.move_to(i); return }
     }
     s.asks.push(tang.frame.say("Nothing found"))
+}
+
+/// For the window, see `tang.frame.Entry`.
+pub fn app() -> tang.frame.Entry {
+    tang.frame.Entry {
+        name: "agents", title: "Agents App", on: "␣ a", about: "Switch to Agents App, terminals of projects with their uncommitted changes"
+        keys: { => keys() }
+        draw: { mut v, look, a, at => draw(mut v, look, a.agents, a.editor.small, at.area, at.has_keys, at.id) }
+        input: { mut a, ev, area => a.agents.input(ev, area) }
+        tick: { mut a, beat, area => a.agents.tick(beat.now, beat.dt, area, a.editor.small) }
+        rest: { a => a.agents.rest() }
+        takes_text: .Some({ a => a.agents.takes_text() })
+        takes_key: .Some({ a, ev => a.agents.takes_key(ev) })
+        leader: .Some({ mut a, keys => if a.agents.leader(keys) { .Some(std.mem.replace(mut a.agents.asks, [])) } else { .None } })
+        field: .Some({ a => a.agents.field() })
+        put_field: .Some({ mut a, line, is_new => a.agents.put_field(line, is_new) })
+        has_own_paste: true
+        question: .Some({ a, area => a.agents.question(area) })
+        needs_small: true
+    }
 }

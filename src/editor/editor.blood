@@ -769,3 +769,16 @@ pub fn State.rest(s: State) -> u64 {
 
 /// Paints have to come before all children. `id` is unique for the pane.
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) { tang.editor.paint.draw_pane(mut v, look, s, area, has_keys, id) }
+
+/// For the window, see `tang.frame.Entry`.
+pub fn app() -> tang.frame.Entry {
+    tang.frame.Entry {
+        name: "editor", title: "Text Editor"
+        keys: { => tang.editor.vim.keys() }
+        draw: { mut v, look, a, at => draw(mut v, look, a.editor, at.area, at.has_keys, at.id) }
+        input: { mut a, ev, area => a.editor.input(ev, area) }
+        tick: { mut a, beat, area => a.editor.tick(beat.now, beat.dt, area) }
+        rest: { a => a.editor.rest() }
+        takes_text: .Some({ a => a.editor.takes_text() })
+    }
+}

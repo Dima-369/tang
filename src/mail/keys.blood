@@ -52,6 +52,10 @@ fn State.field(s: State) -> Option<tang.app.Line> {
     }
 }
 
+fn State.question(s: State, area: ui.Rect) -> Option<(str, ui.Rect)> {
+    if s.dialog is .Confirm { title, sub, .. } { .Some(("$title\n\n${std.text.join(sub, "\n")}", tang.pick_view.confirm_box(area, sub.len()))) } else { .None }
+}
+
 fn State.put_field(mut s: State, line: tang.app.Line, is_new: bool) {
     match s.dialog {
         .Choose { .. } => { s.pick = line.clone(); if is_new { s.filter_choices() } }
@@ -293,4 +297,24 @@ fn State.run(mut s: State, does: Does) -> Vec<tang.frame.Ask> {
         .Links => if s.link_tags().is_empty() { return [tang.frame.say("No links are visible")] } else { s.held = ""; s.speed = 0.0; s.hints = .On { typed: "" } }
     }
     []
+}
+
+/// For the window, see `tang.frame.Entry`.
+pub fn app() -> tang.frame.Entry {
+    tang.frame.Entry {
+        name: "mail", title: "Email App", on: "␣ t e", about: "Switch to Email App"
+        keys: { => keys() }
+        draw: { mut v, look, a, at => draw(mut v, look, a.mail, at.area, at.has_keys, at.id) }
+        input: { mut a, ev, area => a.mail.input(ev, area) }
+        tick: { mut a, beat, area => a.mail.tick(beat.now, beat.dt, area) }
+        rest: { a => a.mail.rest() }
+        takes_text: .Some({ a => a.mail.takes_text() })
+        takes_key: .Some({ a, ev => a.mail.takes_key(ev) })
+        field: .Some({ a => a.mail.field() })
+        put_field: .Some({ mut a, line, is_new => a.mail.put_field(line, is_new) })
+        has_own_paste: true
+        question: .Some({ a, area => a.mail.question(area) })
+        written: .Some({ mut a, _tag, text => a.mail.written(text) })
+        called: .Some({ mut a, is_shown => if is_shown { a.mail.to_new() } })
+    }
 }

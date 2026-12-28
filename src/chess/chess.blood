@@ -147,6 +147,9 @@ pub fn State.new(home: str) -> State {
 }
 
 pub fn State.dragged(s: State) -> Option<Drag> { if s.drag is .Some(d) { if d.moved { return .Some(d) } }; .None }
+/// The one with the cursor.
+fn State.field(s: State) -> Option<tang.app.Line> { if s.dialog == .Save || s.dialog == .Load { .Some(s.line.clone()) } else { .None } }
+fn State.put_field(mut s: State, line: tang.app.Line, is_new: bool) { s.line = line.clone(); if is_new { s.filter_saved() } }
 pub fn State.takes_text(s: State) -> bool { s.dialog != .Nothing }
 pub fn State.white_below(s: State) -> bool { s.is_white != s.is_flipped }
 
@@ -1040,4 +1043,20 @@ priv fn State.banner_moves(s: State) -> bool {
 /// How long nothing has to be done, in milliseconds.
 pub fn State.rest(s: State) -> u64 {
     if s.part < 1.0 || s.is_loading || s.banner_moves() { 8 } else if s.engine.is_busy() || s.maia.is_busy() || s.answer is .Some(_) { 30 } else if s.banner is .Some(_) { 200 } else { 2_000 }
+}
+
+/// For the window, see `tang.frame.Entry`.
+pub fn app() -> tang.frame.Entry {
+    tang.frame.Entry {
+        name: "chess", title: "Chess App", on: "␣ k", about: "Switch to Chess App"
+        keys: { => keys() }
+        draw: { mut v, look, a, at => draw(mut v, look, a.chess, at.area, at.has_keys, at.id) }
+        input: { mut a, ev, area => a.chess.input(ev, area) }
+        tick: { mut a, beat, area => a.chess.tick(beat.now, beat.dt, area) }
+        rest: { a => a.chess.rest() }
+        takes_text: .Some({ a => a.chess.takes_text() })
+        field: .Some({ a => a.chess.field() })
+        put_field: .Some({ mut a, line, is_new => a.chess.put_field(line, is_new) })
+        has_own_paste: true
+    }
 }

@@ -307,6 +307,9 @@ pub fn State.takes_key(s: State, ev: ui.InputEvent) -> bool {
     if ev.kind is .Key { key, .. } { ev.mods.cmd && tang.app.letter_of(key) != "-" && !(s.does_of(key, ev.mods) is .None) } else { false }
 }
 /// Letters are typed, or are the ones of a hint.
+/// The one with the cursor.
+fn State.field(s: State) -> Option<tang.app.Line> { if s.dialog is .Nothing { .None } else { .Some(s.line.clone()) } }
+fn State.put_field(mut s: State, line: tang.app.Line, is_new: bool) { s.line = line.clone(); if is_new { s.typed() } }
 pub fn State.takes_text(s: State) -> bool { !(s.dialog is .Nothing) || s.mode != .Normal }
 /// A dialog of its own lies over the page.
 pub fn State.covers(s: State) -> bool { s.dialog is .Address { .. } }
@@ -556,4 +559,37 @@ pub fn State.command(mut s: State, key: str) -> Vec<tang.frame.Ask> {
     // The field of the search needs the keys.
     if x == .Find { s.leave() }
     s.run(x)
+}
+
+/// For the window, see `tang.frame.Entry`.
+pub fn app() -> tang.frame.Entry {
+    tang.frame.Entry {
+        name: "browser", title: "Browser", on: "␣ t l", about: "Switch to Browser App"
+        keys: { => keys() }
+        draw: { mut v, look, a, at => draw(mut v, look, a.browser, at.area, at.has_keys, at.id) }
+        input: { mut a, ev, area => a.browser.input(ev, area) }
+        tick: { mut a, beat, area => a.browser.tick(beat.now, beat.dt, area) }
+        rest: { a => a.browser.rest() }
+        takes_text: .Some({ a => a.browser.takes_text() })
+        takes_key: .Some({ a, ev => a.browser.takes_key(ev) })
+        field: .Some({ a => a.browser.field() })
+        put_field: .Some({ mut a, line, is_new => a.browser.put_field(line, is_new) })
+        written: .Some({ mut a, tag, text => a.browser.written(tag, text) })
+    }
+}
+
+/// The sites of Space F, see `tang.frame.Entry`.
+pub fn site_app() -> tang.frame.Entry {
+    tang.frame.Entry {
+        name: "sites", title: "Web Site"
+        keys: { => site_keys() }
+        draw: { mut v, look, a, at => draw(mut v, look, a.sites, at.area, at.has_keys, at.id) }
+        input: { mut a, ev, area => a.sites.input(ev, area) }
+        tick: { mut a, beat, area => a.sites.tick(beat.now, beat.dt, area) }
+        rest: { a => a.sites.rest() }
+        takes_text: .Some({ a => a.sites.takes_text() })
+        takes_key: .Some({ a, ev => a.sites.takes_key(ev) })
+        field: .Some({ a => a.sites.field() })
+        put_field: .Some({ mut a, line, is_new => a.sites.put_field(line, is_new) })
+    }
 }
