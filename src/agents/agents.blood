@@ -453,8 +453,6 @@ pub fn State.places(s: State) -> Places {
     }
 }
 
-/// Where a terminal is inside of its part.
-pub fn term_in(part: ui.Rect) -> ui.Rect { ui.Rect.new(part.x + 8.0, part.y + 6.0, std.f32.max(part.w - 14.0, 20.0), std.f32.max(part.h - 12.0, 20.0)) }
 pub fn body_of(tabs: ui.Rect) -> ui.Rect { ui.Rect.new(tabs.x, tabs.y + BAR, tabs.w, std.f32.max(tabs.h - BAR, 1.0)) }
 /// The lines of the diff or file, below the strip with the summary.
 pub fn page_of(tabs: ui.Rect) -> ui.Rect { ui.Rect.new(tabs.x, tabs.y + BAR + STRIP, tabs.w, std.f32.max(tabs.h - BAR - STRIP, 1.0)) }
@@ -477,12 +475,12 @@ fn State.zoom_to(mut s: State, i: u64, zoom: tang.agents.threads.Zoom) {
     s.is_dirty = true
 }
 
-/// The terminals which are seen and their places.
+/// The terminals which are seen and their places. Each fills its part, only at the sides `CellMetrics.pad_x` is free.
 pub fn State.seen_terms(s: State) -> Vec<(str, ui.Rect)> {
     let at = s.places()
     let out: Vec<(str, ui.Rect)> = []
-    if at.term.w > 0.0 && s.thread_at(s.pick) is .Some(_) { out.push((s.pick.clone(), term_in(at.term))) }
-    if at.tabs.w > 0.0 && s.tab_term() is .Some(id) { out.push((id, term_in(body_of(at.tabs)))) }
+    if at.term.w > 0.0 && s.thread_at(s.pick) is .Some(_) { out.push((s.pick.clone(), at.term)) }
+    if at.tabs.w > 0.0 && s.tab_term() is .Some(id) { out.push((id, body_of(at.tabs))) }
     out
 }
 
