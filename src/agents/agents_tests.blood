@@ -81,10 +81,15 @@ test "a line of tmux is read, the name of the Mac is no title" {
 test "what is saved is read again, and only own names go to tmux" {
     let s = start()
     s.threads[0].name = "tab\there"
+    s.threads[0].zoom = .Terminal
+    s.threads[1].zoom = .Tabs
     s.projects[1].folded = true
     let again = tang.agents.threads.of_lines(s.saved())
     assert again.threads.len() == 3
     assert again.threads[0].name == "tab here"
+    assert again.threads[0].zoom == .Terminal
+    assert again.threads[1].zoom == .Tabs
+    assert again.threads[2].zoom == .Both
     assert again.projects[1].folded
     assert !tang.agents.threads.is_id("agent-1; rm")
     assert !tang.agents.threads.is_id("other")
