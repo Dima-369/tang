@@ -401,7 +401,7 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
                 let language = s.docs[i].vim.language.clone()
                 s.open_copy(text, language, s.docs[i].vim.has_numbers)
             } else { asks.push(.Leader { first: first.clone(), key: key.clone() }) }
-            .Copy { is_quiet: false, .. } => { asks.push(tang.frame.say("Copied")); left.push(w.clone()) }
+            .Copy { text, is_quiet: false } => { asks.push(told(text, tang.settings.is_path(s.docs[i].path))); left.push(w.clone()) }
             _ => left.push(w.clone())
         }
     }
@@ -492,7 +492,7 @@ pub fn State.aside_input(mut s: State, ev: ui.InputEvent) -> (Vec<tang.frame.Ask
             .Link { url } => asks.push(.Open { path: url.clone() })
             .Leader { first, key } => asks.push(.Leader { first: first.clone(), key: key.clone() })
             .Enter | .Escape => leaves = true
-            .Copy { is_quiet: false, .. } => { asks.push(tang.frame.say("Copied")); left.push(w.clone()) }
+            .Copy { text, is_quiet: false } => { asks.push(told(text, false)); left.push(w.clone()) }
             _ => left.push(w.clone())
         }
     }
@@ -544,7 +544,7 @@ priv fn State.autosave(mut s: State, i: u64, now: u64) -> bool {
     let changed = false
     if s.docs[i].is_fresh {
         s.docs[i].is_fresh = false
-        changed = s.docs[i].saved_until == 0
+        changed = true
         s.docs[i].saved_until = now + SAVED_NS
     } else if s.docs[i].saved_until != 0 && now >= s.docs[i].saved_until {
         s.docs[i].saved_until = 0
@@ -566,12 +566,20 @@ priv fn State.waits_to_save(s: State, i: u64) -> bool {
     s.autosaves && d.is_edited() && !d.is_saving && d.tried != d.vim.rev && d.side == .Same && d.question == .Nothing && !(d.stamp is .None) && !(d.vim.mode == .Insert && d.chosen != d.vim.rev && tang.settings.is_path(d.path))
 }
 
-/// For the header: Some(true) when it was saved a moment ago, Some(false) when it could not be.
-pub fn State.save_mark(s: State, path: str) -> Option<bool> {
+/// The settings can have passwords and keys, so what is copied there is not shown.
+priv fn told(text: str, is_private: bool) -> tang.frame.Ask { if is_private { tang.frame.say("Copied") } else { tang.frame.copied(text) } }
+
+/// How a text stands to its file: changed and not written yet, written a moment ago, or it could not be written.
+@derive(Copy, Eq)
+pub enum Mark { Unsaved, Saved, Failed }
+
+/// For the header and the name in the file explorer.
+pub fn State.save_mark(s: State, path: str) -> Option<Mark> {
     let .Some(i) = s.find(path) else { return .None }
     let d = s.docs[i]
-    if s.autosaves && d.is_edited() && !d.is_saving && d.tried == d.vim.rev { return .Some(false) }
-    if d.saved_until != 0 { .Some(true) } else { .None }
+    if s.autosaves && d.is_edited() && !d.is_saving && d.tried == d.vim.rev { return .Some(.Failed) }
+    if d.is_edited() { return .Some(.Unsaved) }
+    if d.saved_until != 0 { .Some(.Saved) } else { .None }
 }
 
 priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<tang.frame.Ask> {
@@ -855,7 +863,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
                 if s.pages[i].purpose is .Names { asks.push(.Named { text }); return asks }
                 let .Ok(page) = try s.pages.pop() else { return asks }
                 match page.purpose {
-                    .Clipboard => { asks.push(if page.vim.is_secret { .CopySecret { text } } else { .Copy { text } }); asks.push(tang.frame.say("Copied")) }
+                    .Clipboard => { asks.push(if page.vim.is_secret { tang.frame.copied_secret() } else { told(text, false) }); asks.push(if page.vim.is_secret { .CopySecret { text } } else { .Copy { text } }) }
                     .Field => asks.push(.Typed { text, at })
                     .Shown | .Names => {}
                     .NewFile { path } => asks.push(.Create { path: path.clone(), text })
@@ -875,7 +883,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
                 return asks
             } else if first.is_empty() && key == "-" { asks.push(.Leader { first: "", key: "-" }) } else { asks.push(tang.frame.fail("␣ $first $key does nothing in a dialog")) }
             .Disk => {}
-            .Copy { is_quiet: false, .. } => { asks.push(tang.frame.say("Copied")); left.push(want.clone()) }
+            .Copy { text, is_quiet: false } => { asks.push(if s.pages[i].vim.is_secret { tang.frame.copied_secret() } else { told(text, false) }); left.push(want.clone()) }
             _ => left.push(want.clone())
         }
     }

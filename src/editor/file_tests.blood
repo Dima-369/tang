@@ -360,6 +360,7 @@ test "a text saves itself a moment after the last change, the header says so for
     assert saves(s) == 0
     // Each letter begins the time again.
     text(mut s, "y")
+    assert s.apps.editor.save_mark(path) == .Some(.Unsaved)
     let _ = s.tick(2_450_000_000, 0.016)
     let _ = s.tick(2_900_000_000, 0.016)
     assert saves(s) == 0
@@ -367,11 +368,17 @@ test "a text saves itself a moment after the last change, the header says so for
     assert saves(s) == 1
     saved(mut s, path, 2)
     let _ = s.tick(3_100_000_000, 0.016)
-    assert s.apps.editor.save_mark(path) == .Some(true) && s.notes.is_empty() && s.apps.editor.docs.len() == 1
+    assert s.apps.editor.save_mark(path) == .Some(.Saved) && s.notes.is_empty() && s.apps.editor.docs.len() == 1
     let _ = s.tick(6_200_000_000, 0.016)
     assert s.apps.editor.save_mark(path) is .None && saves(s) == 0
+    // Asked for without a change it says so again.
+    key(mut s, .Escape)
+    key(mut s, .Space)
+    text(mut s, "s")
+    let _ = s.tick(6_250_000_000, 0.016)
+    assert s.apps.editor.save_mark(path) == .Some(.Saved) && saves(s) == 0
     // Leaving at once saves too, and nothing asks.
-    text(mut s, "z")
+    text(mut s, "uz")
     key(mut s, .Escape)
     key(mut s, .Escape)
     assert saves(s) == 1 && s.apps.editor.docs[0].question == .Nothing
@@ -405,7 +412,7 @@ test "a text which saves itself never writes over another version, and does not 
     s.apps.editor.jobs.clear()
     s.apps.editor.take(.SaveFailed { path: path.clone(), why: "no" })
     let _ = s.tick(6_000_000_000, 0.016)
-    assert saves(s) == 0 && s.apps.editor.save_mark(path) == .Some(false)
+    assert saves(s) == 0 && s.apps.editor.save_mark(path) == .Some(.Failed)
 }
 
 test "the settings save themselves only when nobody types and nothing is wrong" {
@@ -419,7 +426,7 @@ test "the settings save themselves only when nobody types and nothing is wrong" 
     let _ = s.tick(3_000_000_000, 0.016)
     key(mut s, .Escape)
     let _ = s.tick(4_000_000_000, 0.016)
-    assert saves(s) == 0 && s.apps.editor.save_mark(path) == .Some(false)
+    assert saves(s) == 0 && s.apps.editor.save_mark(path) == .Some(.Failed)
     text(mut s, "f")
     let _ = s.tick(5_000_000_000, 0.016)
     let _ = s.tick(6_000_000_000, 0.016)
@@ -459,5 +466,20 @@ test "a value from the list is saved at once, also in the insert mode" {
         key(mut s, .Enter)
         let _ = s.tick(1_020_000_000, 0.016)
         assert content(s, 0) == "[editor]\ncursor_trail = \"none\"\n" && saves(s) == 1
+    }
+}
+
+test "a copied text is below the title of its notification, not one of the settings" {
+    assert tang.frame.copied_words(" a\nb\n") == "Copied\na\nb" && tang.frame.copied_words("", "the FEN") == "Copied the FEN"
+    let long = tang.frame.copied_words("ä".repeat(600))
+    assert long.starts_with("Copied\nää") && long.ends_with("ä…") && long.len() < 920
+    for (path, words) in [("/home/a/one.txt", "Copied\nabc"), (tang.settings.path("/home"), "Copied")] {
+        let s = app()
+        s.do_ask(.Edit { path: path.clone() })
+        answer(mut s, path, "abc", 1)
+        let i = s.apps.editor.find(path) ?? 0
+        s.apps.editor.docs[i].vim.wants.push(.Copy { text: "abc", is_quiet: false })
+        key(mut s, .Down)
+        assert s.notes.len() == 1 && s.notes[0].text == words
     }
 }

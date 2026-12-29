@@ -72,6 +72,8 @@ fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tan
         let look = ground(mut v, look, at, if k == f.at { if has_keys { .Selected } else { .Unfocused } } else if marked { .Marked } else { .Window }, 4.0)
         // Without the keys the other rows are weaker.
         let ink = if k == f.at || !f.in_preview { INK } else { WEAK }
+        // The name of a text which is edited says whether it is saved.
+        if d.app.apps.editor.save_mark(tang.files.join(f.dir, e.name)) is .Some(mark) { ink = tang.paint.mark_ink(mark) }
         if f.thumbs != .No && e.kind.has_picture() && d.thumbs.get(key_of(f, f.shown[k])) is .Some(p) {
             let box = square(f, at)
             if p.is_broken() { write(mut v, look, "${std.text.ascii_upper_str(tang.files.extension(e.name))} broken", ui.Rect.new(box.x, box.y + box.h - 26.0, box.w, 16.0), AMBER, ui.Font { size_pt: 13.0, align: .Center }) }
