@@ -423,27 +423,25 @@ test "nothing is asked before the app was open" {
     assert s.wishes.len() == 2
 }
 
-test "long lines of a file go on in the next rows until space h t" {
+test "long lines of the changes go on in the next rows until space h t" {
     let s = start()
-    let _ = s.need_desk(s.dir())
-    let .Some(d) = s.desk() else { assert false; return }
     let long = std.text.join(Vec.filled(200, "words"), " ")
-    let none: Vec<tang.agents.diff.Ink> = []
-    s.desks[d].tabs.push(tang.agents.Tab { kind: .File { path: "/x" }, page: .Some(tang.agents.work.Page { lines: ["a", long.clone(), "b"], inks: [none.clone(), none.clone(), none.clone()] }) })
-    s.desks[d].tab = s.desks[d].tabs.len() - 1
-    let k = s.desks[d].tab
-    s.go(.Tabs)
+    let _ = s.take(.Looked { dir: "/a", look: tang.agents.work.Look { root: "/a", branch: "main", files: tang.agents.diff.parse("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,2 @@\n+$long\n+b\n") } })
+    text(mut s, "g")
+    let .Some(d) = s.desk() else { assert false; return }
     let code = tang.editor.face.Face.fixed(0, 7.0)
     let _ = s.tick(20_000_000_000, 0.016, area(), code)
-    let t = s.desks[d].tabs[k]
-    let tall = t.tall(1)
-    assert tall > 1 && t.top(2) == tall + 1 && t.line_of(tall) == 1 && t.line_of(tall + 1) == 2 && t.line_of(1_000) == 2
-    let parts = t.parts(1, long.len())
+    let i: u64 = 0
+    while s.desks[d].text(i) != long { i += 1 }
+    let t = s.desks[d].tabs[0]
+    let tall = t.tall(i)
+    assert tall > 1 && t.top(i + 1) == tall + i && t.line_of(tall + i - 1) == i && t.line_of(tall + i) == i + 1
+    let parts = t.parts(i, long.len())
     assert parts.len() == tall && parts[0].0 == 0 && parts[parts.len() - 1].1 == long.len()
-    for i in 1..parts.len() { assert parts[i].0 == parts[i - 1].1 }
+    for k in 1..parts.len() { assert parts[k].0 == parts[k - 1].1 }
     assert s.leader("h t")
     let _ = s.tick(20_100_000_000, 0.016, area(), code)
-    assert s.desks[d].tabs[k].tall(1) == 1 && s.desks[d].tabs[k].top(2) == 2
+    assert s.desks[d].tabs[0].tall(i) == 1 && s.desks[d].tabs[0].top(i + 1) == i + 1
 }
 
 test "a directory belongs to the innermost project or repository" {
@@ -472,4 +470,228 @@ test "F3 of another app takes the last terminal of the project or starts one" {
     s.open_terminal("/a")
     s.open_terminal("/new")
     assert s.pick == id && s.threads.len() == n + 1
+}
+
+/// The changes of one file with so many new lines.
+priv fn many(n: u64) -> tang.agents.work.Look {
+    let diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,$n @@\n"
+    for i in 0..n { diff.push("+line $i\n") }
+    tang.agents.work.Look { root: "/a", branch: "main", files: tang.agents.diff.parse(diff) }
+}
+priv fn rest(mut s: tang.agents.State) { for _ in 0..200u64 { let now = s.now + 16_000_000; let _ = s.tick(now, 0.016, area(), tang.editor.face.Face.fixed(0, 7.0)) } }
+priv fn scrolled(s: tang.agents.State) -> f32 { let .Some(d) = s.desk() else { return -1.0 }; s.desks[d].tabs[s.desks[d].tab].scroll }
+
+test "the cursor stays in the middle of the changes, the wheel leaves it, also when they are read again" {
+    let s = start()
+    let _ = s.take(.Looked { dir: "/a", look: many(300) })
+    text(mut s, "g")
+    let h = tang.agents.page_of(s.places().tabs).h
+    text(mut s, "ttt")
+    rest(mut s)
+    assert scrolled(s) == 0.0
+    s.move_to(100)
+    rest(mut s)
+    let middle = 100.0 * tang.agents.ROW - (h - tang.agents.ROW) / 2.0
+    assert (scrolled(s) - middle).abs() < 0.6
+    text(mut s, "t")
+    rest(mut s)
+    assert (scrolled(s) - middle - tang.agents.ROW).abs() < 0.6
+    // The end is at the bottom, not in the middle.
+    s.move_to(1_000)
+    rest(mut s)
+    assert scrolled(s) <= 302.0 * tang.agents.ROW - h
+    s.move_to(100)
+    rest(mut s)
+    let page = tang.agents.page_of(s.places().tabs)
+    let _ = s.input(ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 700.0, precise: true }, x: page.x + 9.0, y: page.y + 9.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
+    rest(mut s)
+    let away = scrolled(s)
+    assert away > middle + 600.0
+    let _ = s.take(.Looked { dir: "/a", look: many(310) })
+    rest(mut s)
+    assert (scrolled(s) - away).abs() < 0.6
+    text(mut s, "t")
+    rest(mut s)
+    assert (scrolled(s) - middle - tang.agents.ROW).abs() < 0.6
+}
+
+test "space p puts the old lines beside the new ones, the cursor stays and it is saved" {
+    let s = with_diff()
+    let page = tang.agents.page_of(s.places().tabs)
+    let .Some(d) = s.desk() else { assert false; return }
+    let before = s.desks[d].spots.len()
+    let t: u32 = 't'
+    key(mut s, .Char { ch: t }, ui.Mods { ctrl: true })
+    assert at(s) == "val b = \"old\""
+    assert s.leader("p") && s.desks[d].splits
+    // One row for both, the cursor is on it, and it is still the begin of a change.
+    let i = s.desks[d].tabs[0].at
+    assert s.desks[d].spots.len() == before - 1
+    assert at(s) == "val b = \"new\"" && s.desks[d].pair_text(i) == "val b = \"old\""
+    assert s.desks[d].starts().contains(i)
+    rest(mut s)
+    assert s.desks[d].tabs[0].tall(i) == 1
+    // The second hunk only took a line away, so that one is alone.
+    key(mut s, .Char { ch: t }, ui.Mods { ctrl: true })
+    assert at(s) == "-- a comment of SQL" && s.desks[d].pair_text(s.desks[d].tabs[0].at) == ""
+    let again = tang.agents.State.new("/home")
+    again.load(s.saved(), [])
+    assert again.splits
+    assert s.leader("p") && !s.desks[d].splits && at(s) == "-- a comment of SQL" && s.desks[d].spots.len() == before
+    assert page.w > 0.0
+}
+
+test "side by side a line is as high as the longer one of both" {
+    let s = start()
+    let long = ""
+    for _ in 0..60 { long.push("word ") }
+    let _ = s.take(.Looked { dir: "/a", look: tang.agents.work.Look { root: "/a", branch: "main", files: tang.agents.diff.parse("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-$long\n+word\n") } })
+    text(mut s, "g")
+    assert s.leader("p")
+    rest(mut s)
+    let .Some(d) = s.desk() else { assert false; return }
+    assert s.desks[d].spots.len() == 2 && s.desks[d].tabs[0].tall(1) > 1
+    assert s.desks[d].tabs[0].parts(1, long.len(), true).len() == s.desks[d].tabs[0].tall(1) && s.desks[d].tabs[0].parts(1, 4).len() == 1
+}
+
+priv fn bar_mouse(mut s: tang.agents.State, kind: ui.InputKind, x: f32, y: f32) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: kind.clone(), x, y, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area()) }
+
+test "the scrollbar of the changes is dragged, and space p is only for them" {
+    let s = start()
+    let _ = s.take(.Looked { dir: "/a", look: many(300) })
+    s.go(.Terminal)
+    assert s.leader("p") && !s.splits && s.tab_bar() is .None
+    s.go(.Tabs)
+    rest(mut s)
+    let .Some(b) = s.tab_bar() else { assert false; return }
+    let _ = bar_mouse(mut s, .Down { button: .Left, clicks: 1 }, b.track.x + 2.0, b.thumb.y + 5.0)
+    let _ = bar_mouse(mut s, .Move, b.track.x + 2.0, 5_000.0)
+    rest(mut s)
+    assert (scrolled(s) - b.most).abs() < 0.6
+    let _ = bar_mouse(mut s, .Up { button: .Left }, b.track.x + 2.0, 5_000.0)
+    let _ = bar_mouse(mut s, .Move, b.track.x + 2.0, b.track.y)
+    rest(mut s)
+    assert (scrolled(s) - b.most).abs() < 0.6
+    // The cursor stayed, so a key goes back to it.
+    text(mut s, "t")
+    rest(mut s)
+    assert scrolled(s) == 0.0
+}
+
+test "beside another pane the names are above the tabs, and the sidebar is only there with the keys" {
+    let s = start()
+    let before = s.places()
+    assert s.head_h() == 0.0 && before.side.w == s.side_w()
+    s.is_beside = true
+    s.area = ui.Rect.new(600.0, 0.0, 600.0, 700.0)
+    let at = s.places()
+    assert s.focus == .Sidebar && at.side.w == 190.0 && at.bar.x == 790.0
+    assert at.bar.y == s.area.y + tang.agents.HEAD
+    // The terminal stays as wide as without the sidebar, so its program does not wrap again.
+    let term = at.term
+    assert term == ui.Rect.new(600.0, tang.agents.HEAD + tang.agents.BAR, 600.0, 700.0 - tang.agents.HEAD - tang.agents.BAR)
+    s.go(.Terminal)
+    assert s.places().side.w == 0.0 && s.places().term == term && s.places().bar.x == 600.0
+    // Also when the other pane has the keys.
+    s.go(.Sidebar)
+    s.is_active = false
+    assert s.places().side.w == 0.0
+}
+
+test "the keys of the tabs work from the sidebar, and each thread has its own open tab" {
+    let s = start()
+    let .Some(d) = s.desk() else { assert false; return }
+    for name in ["x", "y"] { s.desks[d].tabs.push(tang.agents.Tab { kind: .File { path: "/a/$name.txt" } }) }
+    assert s.focus == .Sidebar && s.shown() == .Terminal
+    next(mut s, .Right)
+    assert s.focus == .Tabs && s.desks[d].tab == 0
+    s.go(.Sidebar)
+    next(mut s, .Right)
+    assert s.focus == .Tabs && s.desks[d].tab == 1
+    // The other thread of the project was never in a tab.
+    s.go(.Sidebar)
+    s.select("agent-2")
+    assert s.shown() == .Terminal
+    next(mut s, .Left)
+    assert s.focus == .Tabs && s.desks[d].tab == 2
+    s.select("agent-1")
+    assert s.shown() == .Tabs && s.desks[d].tab == 1
+    let again = tang.agents.State.new("/home")
+    again.load(s.saved(), [])
+    assert again.desks[d].tab == 1
+    again.select("agent-2")
+    assert again.desks[d].tab == 2
+    // The tabs are shared, so with one closed the other thread is still on its own.
+    s.close_tab()
+    assert s.asks.contains(tang.frame.Ask.CloseText { path: "/a/x.txt" })
+    s.drop_file("/a/x.txt")
+    s.select("agent-2")
+    assert s.desks[d].tab == 1 && s.tab_title("/a", s.desks[d].tabs[1]) == "y.txt"
+}
+
+test "cmd option down and up move the thread in the sidebar" {
+    let s = start()
+    next(mut s, .Down)
+    assert s.threads[0].id == "agent-2" && s.pick == "agent-1" && s.focus == .Sidebar
+    next(mut s, .Up)
+    assert s.threads[0].id == "agent-1"
+}
+
+test "beside another pane the changes are never side by side, alone they are again" {
+    let s = with_diff()
+    let .Some(d) = s.desk() else { assert false; return }
+    let before = s.desks[d].spots.len()
+    assert s.leader("p") && s.desks[d].spots.len() == before - 1
+    s.set_beside(true)
+    assert !s.desks[d].splits && s.desks[d].spots.len() == before
+    // Space P does not change what was chosen.
+    assert s.leader("p") && s.splits && !s.desks[d].splits
+    s.set_beside(false)
+    assert s.desks[d].splits && s.desks[d].spots.len() == before - 1
+}
+
+test "space z folds all files of the changes and shows them again, the cursor stays in its file" {
+    let s = with_diff()
+    let .Some(d) = s.desk() else { assert false; return }
+    let files: Vec<tang.agents.diff.File> = if s.desks[d].look is .Some(l) { l.files.clone() } else { [] }
+    let before = s.desks[d].spots.len()
+    let t: u32 = 't'
+    key(mut s, .Char { ch: t }, ui.Mods { ctrl: true })
+    let (path, _) = s.desks[d].place()
+    // One which is folded already does not turn it around.
+    s.desks[d].folds.insert(files[files.len() - 1].path.clone(), true)
+    assert s.leader("z")
+    for f in files { assert s.desks[d].is_folded(f) }
+    assert s.desks[d].place() == (path.clone(), -1i64)
+    assert s.leader("z")
+    assert s.desks[d].spots.len() == before && s.desks[d].place().0 == path
+}
+
+test "enter in the sidebar goes to what is seen at the right" {
+    let s = start()
+    key(mut s, .Enter)
+    assert s.focus == .Terminal
+    s.go(.Tabs)
+    s.go(.Sidebar)
+    key(mut s, .Enter)
+    assert s.focus == .Tabs && s.shown() == .Tabs
+}
+
+test "the tab of the terminal is only a sign when it has one, else the short title" {
+    let s = start()
+    let .Some(i) = s.thread_at("agent-1") else { assert false; return }
+    s.threads[i].mark = .Shell
+    s.threads[i].name = ""
+    s.threads[i].title = "~/D/dotfiles"
+    let wide = s.pinned_w()
+    s.threads[i].mark = .Works
+    assert s.pinned_w() < 50.0 && wide > 100.0
+    s.threads[i].mark = .Other
+    s.threads[i].glyph = "🚀"
+    assert s.pinned_w() < 50.0
+    s.threads[i].mark = .Shell
+    s.threads[i].title = "a very long title of a terminal which nobody needs"
+    assert s.pinned_w() == 140.0 && s.tab_places(s.places().bar)[1].1.x == s.places().bar.x + 140.0
+    s.select("/c")
+    assert s.pinned_w() == 0.0
 }

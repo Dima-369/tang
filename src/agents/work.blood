@@ -13,7 +13,6 @@ const SECOND: u64 = 1_000_000_000
 const UNTRACKED_MAX: i64 = 200_000
 /// With more changed lines only the names are read.
 const LINES_MAX: u64 = 200_000
-const TEXT_MAX: i64 = 2_000_000
 
 /// Settings of the own tmux server. Without a prefix all keys go to the program.
 pub const TMUX_CONF: str = r#"set -g prefix None
@@ -52,7 +51,6 @@ pub enum Job {
     Dirs
     /// Is it a directory which can become a project?
     Add { dir: str }
-    Read { path: str }
     Revert { dir: str, patch: str }
 }
 
@@ -75,7 +73,6 @@ pub struct Look {
     pub ms: u64 = 0
 }
 
-pub struct Page { pub lines: Vec<str> = [], pub inks: Vec<Vec<tang.agents.diff.Ink>> = [], pub error: str = "" }
 
 pub enum Done {
     Seen { all: Vec<Seen>, error: str }
@@ -86,7 +83,6 @@ pub enum Done {
     Files { dir: str, paths: Vec<str> }
     Dirs { paths: Vec<str> }
     Add { dir: str, is_dir: bool }
-    Read { path: str, page: Page }
     Reverted { dir: str, error: str }
 }
 
@@ -304,24 +300,6 @@ pub fn is_session(id: str) -> bool {
     !id.is_empty()
 }
 
-priv fn read(path: str) -> Page needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat(path) catch { _ => return Page { error: "The file is gone" } }
-    if st.kind is .Dir { return Page { error: "This is a directory" } }
-    if st.len.to_i64() > TEXT_MAX { return Page { error: "too large to show" } }
-    let data = std.sys.Fs.read(path) catch { _ => return Page { error: "could not be read" } }
-    for i in 0..std.num.min(data.len(), 8_000) { if data[i] == 0 { return Page { error: "binary" } } }
-    let out = Page {}
-    let lexer = tang.agents.diff.lexer_of(path)
-    let text = std.text.from_utf8_lossy(data)
-    for line in text.split("\n") {
-        let l = tang.agents.diff.clean(line)
-        out.inks.push(tang.agents.diff.lex(mut lexer, l))
-        out.lines.push(l)
-    }
-    if out.lines.len() > 1 && out.lines[out.lines.len() - 1].is_empty() { let _ = out.lines.try_pop(); let _ = out.inks.try_pop() }
-    out
-}
-
 /// git checks the lines around it, so a file which has changed since then stays as it is.
 priv fn revert(program: str, dir: str, patch: str, home: str) -> str needs { std.sys.Process, std.sys.Fs } {
     let file = "${tang.store.dir(home)}/agents.patch"
@@ -360,7 +338,6 @@ priv fn work(job: Job, socket: str, home: str, tmux: str, git_program: str) -> O
             let is_dir = if (try std.sys.Fs.list(dir)) is .Ok(_) { true } else { false }
             .Some(.Add { dir: dir.clone(), is_dir })
         }
-        .Read { path } => .Some(.Read { path: path.clone(), page: read(path) })
         .Revert { dir, patch } => .Some(.Reverted { dir: dir.clone(), error: revert(git_program, dir, patch, home) })
     }
 }

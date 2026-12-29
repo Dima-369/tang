@@ -53,6 +53,14 @@ pub enum Ask {
     EditPreview { path: str }
     /// The names of the directory as a text.
     Names
+    /// The text with this path in a tab of the agents begins with the clipboard, and Escape goes out of it.
+    Note { path: str }
+    LeaveTab
+    /// A tab of the agents with this file is to be closed, which asks first when its edits would be lost. `DropTab` closes it.
+    CloseText { path: str }
+    DropTab { path: str }
+    /// The search in the tabs of the agents wants their texts.
+    TabTexts
     /// Asks for the name of a new file or directory there, `typed` is in the field already.
     NewFile { dir: str, typed: str }
     Create { path: str, text: str }
@@ -142,7 +150,7 @@ pub struct Entry {
     pub needs_small: bool = false
 }
 
-pub struct Place { pub area: ui.Rect, pub has_keys: bool, pub id: str }
+pub struct Place { pub area: ui.Rect, pub has_keys: bool, pub id: str, pub images: tang.agents.Images }
 pub struct Beat { pub now: u64, pub dt: f32 }
 
 /// In the order of the help.
@@ -226,7 +234,7 @@ pub fn Apps.rest(a: Apps, p: tang.app.Program) -> u64 {
 
 pub fn Apps.wrap_agents(mut a: Apps) -> bool { a.agents.wrap_lines(a.editor.small) }
 
-pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, a: Apps, p: tang.app.Program, area: ui.Rect, has_keys: bool, id: str) {
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, a: Apps, p: tang.app.Program, area: ui.Rect, has_keys: bool, id: str, images: tang.agents.Images) {
     let draw = entry(p).draw
-    draw(mut v, look, a, Place { area, has_keys, id: id.clone() })
+    draw(mut v, look, a, Place { area, has_keys, id: id.clone(), images })
 }

@@ -185,6 +185,11 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Form { form } => s.open_form(form.clone())
         .Fill { id, value } => s.fill_form(id, value)
         .Help => s.open_help()
+        .Note { path } => s.apps.editor.open_note(path)
+        .LeaveTab => s.apps.agents.leave_tab()
+        .CloseText { path } => if s.apps.editor.may_drop(path) { s.apps.agents.drop_file(path) }
+        .DropTab { path } => s.apps.agents.drop_file(path)
+        .TabTexts => s.offer_texts()
         .TextHelp => { s.open_help(); s.top.of_text = true }
         // Beside the settings is their explanation, not another pane.
         .Window { key } => if key == "⇥" { if s.in_files_pane() { s.switch_wide() } } else if key == "w" && s.program() == .Editor && s.apps.editor.has_guide() && s.apps.editor.pages.is_empty() { s.apps.editor.in_guide = !s.apps.editor.in_guide } else if key == "W" { s.next_pane() } else if tang.keys.find(WINDOW, key) is .Some(does) { s.in_window(does) }
@@ -234,6 +239,8 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     any = s.top.trim.tick(now) || any
     if s.top.dialog is .Crop { .. } { any = s.top.crop.glide(now, dt) || any }
     s.settle_explorers()
+    s.apps.agents.set_beside(s.panes.len() > 1)
+    s.apps.agents.is_active = s.program() == .Agents
     for i in 0..s.panes.len() {
         if s.leads_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
         if s.has_files(i) { let (k, all) = (s.shown(i), s.files_rect(i)); any = s.apps.files.settle(k, all, dt) || any }

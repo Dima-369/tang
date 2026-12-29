@@ -198,6 +198,7 @@ priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vi
         tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, 0.0, box.w, box.h), ground)
         let is_one = vim.text.lines() == 1
         let line = if vim.has_numbers { vim.text.line_of(rows[0].from) } else { 0 }
+        let changed: Vec<(u64, bool)> = if vim.has_numbers { [(n, is_new) for (n, is_new) in vim.changed if n >= line && n <= line + rows.len()] } else { [] }
         let own = if vim.has_numbers { vim.text.line_of(vim.cursor) } else { 0 }
         let found: Vec<(tang.editor.vim.Hit, u32)> = []
         for h in vim.marks { if h.to > rows[0].from && h.from < rows[rows.len() - 1].to { found.push((h, FOUND)) } }
@@ -211,6 +212,11 @@ priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vi
             if vim.has_numbers && r.begins_line {
                 let font = ui.Font { size_pt: 15.0, align: .Right }
                 tang.paint.write(mut v, DARK, "${line + 1}", ui.Rect.new(0.0, y + 1.0, left - tang.editor.vim.PAD, row_h), if line == own && !vim.is_glance { AMBER } else { NUMBER }, font)
+            }
+            for (n, is_new) in changed {
+                if n != line { continue }
+                let x = left - tang.editor.vim.PAD + 2.0
+                if is_new { tang.paint.fill(mut v, DARK, ui.Rect.new(x, y, 3.0, row_h), tang.agents.ADDED) } else if r.begins_line { tang.paint.fill(mut v, DARK, ui.Rect.new(x, y - 1.5, 7.0, 3.0), tang.agents.REMOVED) }
             }
             if r.ends_line { line += 1 }
         }
@@ -463,7 +469,7 @@ priv fn draw_replace(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: ta
         x += keys + text + 16.0
     }
     // They end where those of a dialog do.
-    tang.paint.draw_foot(mut v, look, ui.Rect.new(0.0, 0.0, w, 136.0), [("↵", "replace all"), ("⇧ ↵", "this match"), ("⌘ D", "exclude"), ("↑ ↓", "select"), ("⇥", "other field"), ("⎋", "dismiss")])
+    tang.paint.draw_foot(mut v, look, ui.Rect.new(0.0, 0.0, w, 136.0), [("↵", "replace all"), ("⇧ ↵", "this match"), ("⌘ D", "exclude"), ("↑ ↓", "select"), ("⇥", "other field")])
     tang.paint.write(mut v, look, r.summary(), ui.Rect.new(12.0, 127.0, w - 24.0, 18.0), if r.found.error.is_empty() { tang.paint.DIM } else { 0xFF6467 }, ui.Font { size_pt: 14.0 })
     let first = vim.list_from()
     let chosen = r.row()
@@ -640,12 +646,8 @@ pub fn draw_pages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ed
                     tang.paint.frame(mut v, look, all, tang.paint.RIM, 1.0)
                     tang.paint.write(mut v, look, p.title, ui.Rect.new(16.0, 12.0, box.w - 32.0, 22.0), 0xFFFFFF, tang.paint.TITLE)
                     tang.paint.write(mut v, look, p.note, ui.Rect.new(box.w * 0.5, 14.0, box.w * 0.5 - 16.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Right })
-                    let keys: Vec<(str, str)> = []
                     // Where Enter is a new line, the normal mode comes first.
-                    let is_typed = p.vim.mode == .Insert && !p.vim.is_one_line
-                    if !p.hint.is_empty() { keys.push((if is_typed { "F3 ↵" } else { "↵" }, p.hint.clone())) }
-                    keys.push(("⎋", if is_typed && p.vim.was_normal { "normal mode" } else { "dismiss" }))
-                    tang.paint.draw_foot(mut v, look, all, keys)
+                    if p.vim.mode == .Insert && !p.vim.is_one_line && !p.hint.is_empty() { tang.paint.draw_foot(mut v, look, all, [("F3 ↵", p.hint.clone())]) }
                     draw_vim(mut v, "vim", p.vim, s.faces, text, is_top && !p.asks && !s.quits)
                     if p.asks { tang.paint.cut(mut v, "dim", all) { mut v => let _ = v.paint_rect(ui.PaintRect { at: all, fill: ui.Color.from_rgb(0x000000, 0.5), radius: 8.0 }) }; draw_ask(mut v, look, "ask", text, "Discard the text?", [("↵", "Discard it and close"), ("⎋", "Go on")]) }
                 }

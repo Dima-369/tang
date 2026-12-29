@@ -27,36 +27,42 @@ pub fn State.takes_key(_s: State, ev: ui.InputEvent) -> bool {
     match letter(key) { "t" | "w" | "f" => true, _ => false }
 }
 
-/// These stay with the agents while a tab with files has the keys.
-pub fn State.keeps(_s: State, ev: ui.InputEvent) -> bool {
+/// These stay with the agents while a tab with files or a text has the keys.
+pub fn State.keeps(s: State, ev: ui.InputEvent) -> bool {
     let .Key { key, .. } = ev.kind else { return false }
+    // From change to change, the text knows nothing of git.
+    if ev.mods.ctrl && !ev.mods.cmd && (letter(key) == "t" || letter(key) == "c") && s.desk() is .Some(d) { return s.desks[d].tabs[s.desks[d].tab].kind is .File { .. } }
     let is_mine = tang.keys.find(EVERYWHERE, tang.app.key_name(key, ev.mods)) is .Some(_)
     is_mine || key is .F { n: 3 } || (ev.mods.cmd && letter(key) == "w")
 }
 
-/// A click into the files of a tab.
+pub fn State.leave_tab(mut s: State) { s.go(.Sidebar) }
+/// A click into the files or the text of a tab.
 pub fn State.to_tabs(mut s: State) { s.go(.Tabs) }
 
 // What the keys do, for each place which can have them.
 
-@derive(Copy, Eq) enum Everywhere { Changes, OtherSide, Show, Recent, New, TabRight, TabLeft, Files }
+@derive(Copy, Eq) enum Everywhere { NewText, Changes, OtherSide, Show, Recent, New, TabRight, TabLeft, Files }
 
-const EVERYWHERE: [tang.keys.Key<Everywhere>; 8] = [
+const EVERYWHERE: [tang.keys.Key<Everywhere>; 9] = [
+    tang.keys.Key { on: "⌘ n", text: "New tab with the text of the clipboard, it is kept without saving", does: .NewText },
     tang.keys.Key { on: "⌘ e", text: "Uncommitted changes", does: .Changes },
     tang.keys.Key { on: "⌘ g", text: "Between the terminal and the last tab", does: .OtherSide },
     tang.keys.Key { on: "⌘ o", text: "The files of the project in a tab, and back to the terminal", does: .Files },
     tang.keys.Key { on: "⌘ f", text: "Show the project in the file explorer", does: .Show },
     tang.keys.Key { on: "⌘ ⇧ t", text: "Previous thread", does: .Recent },
     tang.keys.Key { on: "⌘ ⇧ g", text: "New thread", does: .New },
-    tang.keys.Key { on: "⌘ ⌥ →", text: "Next tab, the terminal is the first, in the sidebar move up", does: .TabRight },
-    tang.keys.Key { on: "⌘ ⌥ ←", text: "Previous tab, in the sidebar move down", does: .TabLeft },
+    tang.keys.Key { on: "⌘ ⌥ →", text: "Next tab, the terminal is the first", does: .TabRight },
+    tang.keys.Key { on: "⌘ ⌥ ←", text: "Previous tab", does: .TabLeft },
 ]
 
-@derive(Copy, Eq) enum OnSide { Down, Up, NextStrong, LastStrong, Enter, Terminal, Hints, New, Jump, Search, Fold, Unfold, Rename, Close, CloseProject, Add, Tabs, Reload, Show, TermEscape, TermUp, TermDown, TermPaste, TermClose }
+@derive(Copy, Eq) enum OnSide { Down, Up, MoveDown, MoveUp, NextStrong, LastStrong, Enter, Terminal, Hints, New, Jump, Search, Fold, Unfold, Rename, Close, CloseProject, Add, Tabs, Reload, Show, TermEscape, TermUp, TermDown, TermPaste, TermClose }
 
-const SIDE: [tang.keys.Key<OnSide>; 24] = [
+const SIDE: [tang.keys.Key<OnSide>; 26] = [
     tang.keys.Key { on: "t", text: "Next thread", does: .Down, also: "↓" },
     tang.keys.Key { on: "c", text: "Previous thread", does: .Up, also: "↑" },
+    tang.keys.Key { on: "⌘ ⌥ ↓", text: "Move the thread or the project down", does: .MoveDown },
+    tang.keys.Key { on: "⌘ ⌥ ↑", text: "Move the thread or the project up", does: .MoveUp },
     tang.keys.Key { on: "m", text: "Next thread which works or has something new", does: .NextStrong },
     tang.keys.Key { on: "v", text: "Previous thread which works or has something new", does: .LastStrong },
     tang.keys.Key { on: "↵", text: "Go into the terminal, or the tabs of a project", does: .Enter },
@@ -108,7 +114,7 @@ const TABS: [tang.keys.Key<InTabs>; 21] = [
     tang.keys.Key { on: "⌘ t", text: "Half a page down", does: .HalfDown },
     tang.keys.Key { on: "⇟", text: "Page down", does: .PageDown },
     tang.keys.Key { on: "⇞", text: "Page up", does: .PageUp },
-    tang.keys.Key { on: "↵", text: "Open the file at this line, a file in the editor", does: .Enter },
+    tang.keys.Key { on: "↵", text: "Open the file at this line in a tab", does: .Enter },
     tang.keys.Key { on: "z", text: "Fold or unfold the file", does: .FoldFile },
     tang.keys.Key { on: "y", text: "Select lines", does: .Select },
     tang.keys.Key { on: "j", text: "Copy the lines", does: .CopyLines, also: "⌘ c" },
@@ -119,16 +125,18 @@ const TABS: [tang.keys.Key<InTabs>; 21] = [
     tang.keys.Key { on: "⎋", text: "Back to the sidebar", does: .Leave },
 ]
 
-@derive(Copy, Eq) enum AfterSpace { PickChanged, PickFile, CloseTab, CopyPath, ShowFile, Revert, Wrap, Top, Bottom }
+@derive(Copy, Eq) enum AfterSpace { Split, FoldAll, PickChanged, PickFile, CloseTab, CopyPath, ShowFile, Revert, Wrap, Top, Bottom }
 
-const LEADER: [tang.keys.Key<AfterSpace>; 9] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 11] = [
     tang.keys.Key { on: "␣ t i", text: "Jump to a changed file", does: .PickChanged },
     tang.keys.Key { on: "␣ t g", text: "Find a file of the project", does: .PickFile },
     tang.keys.Key { on: "␣ t q", text: "Close the tab", does: .CloseTab },
+    tang.keys.Key { on: "␣ p", text: "The uncommitted changes side by side or below each other", does: .Split },
+    tang.keys.Key { on: "␣ z", text: "Fold all files of the uncommitted changes, or show all again", does: .FoldAll },
     tang.keys.Key { on: "␣ l", text: "Copy the path of the file", does: .CopyPath },
     tang.keys.Key { on: "␣ m", text: "Show the file in a new tab with files", does: .ShowFile },
     tang.keys.Key { on: "␣ w u", text: "Take back the change at the cursor", does: .Revert },
-    tang.keys.Key { on: "␣ h t", text: "Wrap long lines or not, in the changes and files", does: .Wrap },
+    tang.keys.Key { on: "␣ h t", text: "Wrap long lines or not", does: .Wrap },
     tang.keys.Key { on: "␣ d", text: "Go to the top", does: .Top },
     tang.keys.Key { on: "␣ b", text: "Go to the bottom", does: .Bottom },
 ]
@@ -146,6 +154,8 @@ pub fn State.leader(mut s: State, keys: str) -> bool {
         .PickChanged => s.pick_changed()
         .PickFile => { let dir = s.dir(); if !dir.is_empty() { s.open_pick("Find a file of ${name_of(dir)}", .File); s.ask_work(.Files { dir }) } }
         .CloseTab => s.close_tab()
+        .FoldAll => if s.sees_changes() { s.fold_all() } else { s.asks.push(tang.frame.say("⌘ E shows the uncommitted changes, there Space Z folds all files")) }
+        .Split => if s.is_beside { s.asks.push(tang.frame.say("Side by side needs the whole window, there is another pane")) } else if s.sees_changes() { s.switch_split() } else { s.asks.push(tang.frame.say("⌘ E shows the uncommitted changes, there Space P puts them side by side")) }
         .CopyPath => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.copied(s.short(p))) }
         .ShowFile => if s.path() is .Some(p) { s.show_files(p, true) }
         .Revert => s.ask_revert()
@@ -155,6 +165,8 @@ pub fn State.leader(mut s: State, keys: str) -> bool {
     }
     true
 }
+
+fn State.sees_changes(s: State) -> bool { if s.desk() is .Some(d) { s.shown() == .Tabs && s.desks[d].tab == 0 } else { false } }
 
 fn State.to_edge(mut s: State, end: bool) {
     if s.focus == .Tabs {
@@ -223,7 +235,11 @@ fn State.key(mut s: State, ev: ui.InputEvent, key: ui.KeyIn, repeat: bool) {
     // Still held from the app it came from, the terminal would get Escapes.
     if repeat && key is .F { n: 3 } { return }
     s.hints = false
-    if tang.keys.find(EVERYWHERE, tang.app.key_name(key, ev.mods)) is .Some(does) { s.everywhere(does); return }
+    if tang.keys.find(EVERYWHERE, tang.app.key_name(key, ev.mods)) is .Some(does) {
+        // A held key makes one tab.
+        if !(repeat && does == .NewText) { s.everywhere(does) }
+        return
+    }
     if s.typed_term() is .Some(id) { s.term_key(id, ev, key, repeat); return }
     if s.focus == .Sidebar { if tang.app.find_key(SIDE, key, ev.mods) is .Some(does) { s.on_side(does) } } else if s.desk() is .None { if key is .Escape { s.go(.Sidebar) } } else if tang.app.find_key(TABS, key, ev.mods) is .Some(does) { s.in_tabs(does) }
 }
@@ -232,8 +248,9 @@ fn State.everywhere(mut s: State, does: Everywhere) {
     match does {
         .Recent => s.recent_thread()
         .New => s.new_thread()
-        .TabRight => if s.focus == .Sidebar { s.reorder(false) } else { s.next_tab(true) }
-        .TabLeft => if s.focus == .Sidebar { s.reorder(true) } else { s.next_tab(false) }
+        .TabRight => s.next_tab(true)
+        .TabLeft => s.next_tab(false)
+        .NewText => s.new_note()
         .Changes => s.to_changes()
         .Files => s.to_files()
         .OtherSide => if s.focus == .Tabs || (s.shown() == .Tabs && s.thread_at(s.pick) is .Some(_)) { s.go_terminal() } else { s.go(.Tabs) }
@@ -273,11 +290,13 @@ fn State.go_terminal(mut s: State) {
 
 fn State.on_side(mut s: State, does: OnSide) {
     match does {
+        .MoveDown => s.reorder(true)
+        .MoveUp => s.reorder(false)
         .Down => s.step(1)
         .Up => s.step(-1)
         .NextStrong => s.to_strong(1)
         .LastStrong => s.to_strong(-1)
-        .Enter => if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else if s.dir().is_empty() { s.on_side(.Add) } else { s.go(.Tabs) }
+        .Enter => if s.dir().is_empty() { s.on_side(.Add) } else { s.go(s.shown()) }
         .Terminal => if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else { s.new_thread() }
         .Hints => s.hints = !s.targets().is_empty()
         .New => s.new_thread()
@@ -418,6 +437,8 @@ fn State.close_tab(mut s: State) {
         return
     }
     let id = s.tab_term()
+    // Its edits could be lost.
+    if s.desks[d].tabs[t].kind is .File { path } { let gone = path.clone(); s.asks.push(.CloseText { path: gone }); return }
     s.drop_tab(d, t)
     if id is .Some(x) { s.drop_terms([x.clone()]); s.ask_work(.Kill { names: [x.clone()] }) }
 }
@@ -442,11 +463,11 @@ pub fn State.open_file(mut s: State, path: str, line: u64) {
             s.desks[d].tab = t
             s.is_dirty = true
             s.desks[d].tabs[t].line = line
-            s.desks[d].tabs[t].page = .None
+            s.desks[d].tabs[t].asks = true
             return
         }
     }
-    s.desks[d].tabs.push(Tab { kind: .File { path: path.clone() }, line })
+    s.desks[d].tabs.push(Tab { kind: .File { path: path.clone() }, line, asks: true })
     s.desks[d].tab = s.desks[d].tabs.len() - 1
     s.is_dirty = true
 }
@@ -457,6 +478,7 @@ fn State.path(s: State) -> Option<str> {
     match k.tabs[k.tab].kind {
         .File { path } => .Some(path.clone())
         .Term { .. } => .Some(k.dir.clone())
+        .Note { .. } => .None
         .Files { dir, name, .. } => .Some(if name.is_empty() { dir.clone() } else { tang.files.join(dir, name) })
         .Changes => {
             let .Some(l) = k.look else { return .Some(k.dir.clone()) }
@@ -495,14 +517,22 @@ fn State.move_rows(mut s: State, by: i64) {
 /// The next or previous group of changed lines. In a file they are those of the uncommitted changes.
 fn State.jump_change(mut s: State, down: bool) {
     let .Some(d) = s.desk() else { return }
+    let is_file = s.desks[d].tab != 0
     let starts = s.desks[d].starts()
     let at = s.desks[d].tabs[s.desks[d].tab].at
-    if down { for x in starts { if x > at { s.move_to(x); return } } } else {
+    if down { for x in starts { if x > at { if is_file { s.look_at(d, x) } else { s.move_to(x) }; return } } } else {
         let best: Option<u64> = .None
         for x in starts { if x < at { best = .Some(x) } }
-        if best is .Some(x) { s.move_to(x); return }
+        if best is .Some(x) { if is_file { s.look_at(d, x) } else { s.move_to(x) }; return }
     }
     s.asks.push(tang.frame.say(if down { "No next change" } else { "No previous change" }))
+}
+
+/// The cursor of the open file goes to this line, from 0.
+fn State.look_at(mut s: State, d: u64, line: u64) {
+    let k = s.desks[d].tab
+    s.desks[d].tabs[k].line = line + 1
+    s.desks[d].tabs[k].asks = true
 }
 
 /// Where groups of changed lines begin in the open tab.
@@ -514,7 +544,8 @@ pub fn Desk.starts(d: Desk) -> Vec<u64> {
             let p = d.spots[i]
             if p.row == -1 && d.is_folded(l.files[p.file]) { out.push(i) }
             if p.row < 0 || !is_change(l.files[p.file], p.row) { continue }
-            if p.row == 0 || !is_change(l.files[p.file], p.row - 1) { out.push(i) }
+            let last = d.spots[i - 1]
+            if last.row < 0 || !is_change(l.files[last.file], last.row) { out.push(i) }
         }
         return out
     }
@@ -584,8 +615,8 @@ fn State.in_tabs(mut s: State, does: InTabs) {
 fn State.enter_line(mut s: State) {
     let .Some(d) = s.desk() else { return }
     let .Some(path) = s.path() else { return }
-    if s.desks[d].tabs[s.desks[d].tab].kind is .File { .. } { s.asks.push(.Edit { path }); return }
     let .Some(l) = s.desks[d].look else { return }
+    if s.desks[d].tab != 0 { return }
     let at = s.desks[d].tabs[0].at
     if at >= s.desks[d].spots.len() { return }
     let p = s.desks[d].spots[at]
@@ -614,14 +645,34 @@ fn State.toggle_fold(mut s: State) {
     }
 }
 
-/// The text of a row, as it is copied and searched.
+/// Folds all files as long as one is open, else opens all. The cursor stays in its file.
+fn State.fold_all(mut s: State) {
+    let .Some(d) = s.desk() else { return }
+    let .Some(l) = s.desks[d].look else { return }
+    let (path, row) = s.desks[d].place()
+    let folds = false
+    for f in l.files { folds = folds || !s.desks[d].is_folded(f) }
+    for f in l.files { s.desks[d].folds.insert(f.path.clone(), folds) }
+    s.desks[d].tabs[0].from = .None
+    s.desks[d].lay_out()
+    s.desks[d].go_to(path, if folds { -1 } else { row })
+}
+
+/// The old line at the left of this one.
+pub fn Desk.pair_text(d: Desk, i: u64) -> str {
+    let .Some(l) = d.look else { return "" }
+    if d.tab != 0 || d.spots[i].pair < 0 { return "" }
+    l.files[d.spots[i].file].rows[d.spots[i].pair.to_u64()].text.clone()
+}
+
+/// The text of a row, as it is copied and searched. Side by side it is the new one.
 pub fn Desk.text(d: Desk, i: u64) -> str {
     if d.tab == 0 {
         let .Some(l) = d.look else { return "" }
         let p = d.spots[i]
         return if p.row == -1 { l.files[p.file].path.clone() } else if p.row < 0 { "" } else { l.files[p.file].rows[p.row.to_u64()].text.clone() }
     }
-    if d.tabs[d.tab].page is .Some(p) { p.lines[i].clone() } else { "" }
+    ""
 }
 
 /// The selected lines, or the one of the cursor.
@@ -671,8 +722,8 @@ pub fn State.tab_places(s: State, bar: ui.Rect) -> Vec<(Option<u64>, ui.Rect)> {
     let out: Vec<(Option<u64>, ui.Rect)> = []
     let x = bar.x
     if s.thread_at(s.pick) is .Some(_) {
-        out.push((Option<u64>.None, ui.Rect.new(x, bar.y, TERMINAL_W, BAR)))
-        x += TERMINAL_W
+        out.push((Option<u64>.None, ui.Rect.new(x, bar.y, s.pinned_w(), BAR)))
+        x += s.pinned_w()
     }
     let all: Vec<f32> = [std.f32.min(s.tab_title(k.dir, t).len().to_f32() * 7.6 + 24.0, 260.0) for t in k.tabs]
     // The last ones are only seen when they fit, so the open one moves into sight.
@@ -687,6 +738,7 @@ pub fn State.tab_places(s: State, bar: ui.Rect) -> Vec<(Option<u64>, ui.Rect)> {
 }
 
 fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
+    s.grab = .None
     let at = s.places()
     if is_in(at.side, ev.x, ev.y) {
         s.go(.Sidebar)
@@ -725,6 +777,12 @@ fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
     }
     let page = page_of(at.tabs)
     let .Some(d) = s.desk() else { return }
+    if s.tab_bar() is .Some(b) && is_in(page, ev.x, ev.y) && ev.x >= page.x + page.w - EDGE {
+        // Beside the thumb, the thumb jumps there.
+        s.grab = .Some(if ev.y >= b.thumb.y && ev.y < b.thumb.y + b.thumb.h { ev.y - b.thumb.y } else { b.thumb.h / 2.0 })
+        s.drag_bar(ev.y)
+        return
+    }
     if s.focus == .Tabs && is_in(page, ev.x, ev.y) && s.desks[d].len() > 0 {
         let k = s.desks[d].tab
         s.move_to(s.desks[d].tabs[k].line_of(((ev.y - page.y + s.desks[d].tabs[k].scroll) / ROW).to_u64()))
@@ -750,13 +808,35 @@ fn State.pointer(mut s: State, ev: ui.InputEvent, id: str, make: (u64, u64, f32,
     }
 }
 
+/// The scrollbar of the changes or of a file.
+pub fn State.tab_bar(s: State) -> Option<tang.app.Bar> {
+    let page = page_of(s.places().tabs)
+    let .Some(d) = s.desk() else { return .None }
+    let n = s.desks[d].len()
+    if page.w <= 1.0 || n == 0 { return .None }
+    let t = s.desks[d].tabs[s.desks[d].tab]
+    let track = ui.Rect.new(page.x + page.w - 9.0, page.y + 2.0, 6.0, std.f32.max(page.h - 4.0, 1.0))
+    tang.app.bar(track, t.most_scroll(n, page.h) + track.h, t.scroll)
+}
+
+fn State.drag_bar(mut s: State, y: f32) {
+    let (.Some(grab), .Some(b), .Some(d)) = (s.grab, s.tab_bar(), s.desk()) else { return }
+    let to = b.most * std.f32.max(std.f32.min((y - grab - b.track.y) / std.f32.max(b.track.h - b.thumb.h, 1.0), 1.0), 0.0)
+    let k = s.desks[d].tab
+    s.desks[d].tabs[k].follows = false
+    s.desks[d].tabs[k].to = to
+    s.desks[d].tabs[k].scroll = to
+}
+
 fn State.moved(mut s: State, ev: ui.InputEvent) {
+    if s.grab is .Some(_) { s.drag_bar(ev.y); return }
     let id = s.drags.clone()
     if id.is_empty() { return }
     s.pointer(ev, id) { col, row, x, y => .PointerMove { col, row, x_pt: x, y_pt: y, mods: mods(ev.mods) } }
 }
 
 fn State.released(mut s: State, ev: ui.InputEvent, button: ui.Button) {
+    s.grab = .None
     let id = std.mem.replace(mut s.drags, "")
     if id.is_empty() { return }
     s.pointer(ev, id) { col, row, x, y => .PointerUp { button: mouse(button), col, row, x_pt: x, y_pt: y, mods: mods(ev.mods) } }
@@ -849,10 +929,20 @@ fn State.pick_text(mut s: State) {
     for t in s.desks[d].tabs {
         let .File { path } = t.kind else { continue }
         items.push(tang.pick.Row { text: tang.files.last(path), detail: "tab", value: path.clone() })
-        if t.page is .Some(p) { for i in 0..p.lines.len() { if !p.lines[i].trim().is_empty() { items.push(tang.pick.Row { text: p.lines[i].trim().clone(), detail: "${tang.files.last(path)}:${i + 1}", value: path.clone(), line: i + 1 }) } } }
     }
     s.open_pick("Search the open tabs and their texts", .Search)
     s.offer(move items)
+    s.asks.push(.TabTexts)
+}
+
+/// The text of an open file for this search.
+pub fn State.offer_text(mut s: State, path: str, text: str) {
+    let n: u64 = 0
+    for line in text.split("\n") {
+        n += 1
+        if !line.trim().is_empty() { s.list.rows.push(tang.pick.Row { text: line.trim().clone(), detail: "${tang.files.last(path)}:$n", value: path.clone(), line: n }) }
+    }
+    s.filter()
 }
 
 /// The mouse in a dialog, beside it the dialog is closed.
@@ -869,7 +959,7 @@ priv fn State.dialog_mouse(mut s: State, ev: ui.InputEvent) {
 /// The box of the dialogs with only a field.
 pub fn field_box(a: ui.Rect) -> ui.Rect {
     let w = std.f32.min(a.w - 40.0, 640.0)
-    ui.Rect.new(a.x + (a.w - w) / 2.0, a.y + 90.0, w, 130.0)
+    ui.Rect.new(a.x + (a.w - w) / 2.0, a.y + 90.0, w, 104.0)
 }
 
 fn State.dialog_input(mut s: State, ev: ui.InputEvent) {
@@ -966,7 +1056,7 @@ fn State.find(mut s: State) {
     let at = s.desks[d].tabs[s.desks[d].tab].at
     for k in 1..n + 1 {
         let i = (at + k) % n
-        if std.text.lower(s.desks[d].text(i)).contains(q) { s.move_to(i); return }
+        if std.text.lower(s.desks[d].text(i)).contains(q) || std.text.lower(s.desks[d].pair_text(i)).contains(q) { s.move_to(i); return }
     }
     s.asks.push(tang.frame.say("Nothing found"))
 }
@@ -976,7 +1066,7 @@ pub fn app() -> tang.frame.Entry {
     tang.frame.Entry {
         name: "agents", title: "Agents App", on: "␣ a", about: "Switch to Agents App, terminals of projects with their uncommitted changes"
         keys: { => keys() }
-        draw: { mut v, look, a, at => draw(mut v, look, a.agents, a.editor.small, at.area, at.has_keys, at.id) }
+        draw: { mut v, look, a, at => draw(mut v, look, a.agents, a.editor.small, at.area, at.has_keys, at.id, at.images) }
         input: { mut a, ev, area => a.agents.input(ev, area) }
         tick: { mut a, beat, area => a.agents.tick(beat.now, beat.dt, area, a.editor.small) }
         rest: { a => a.agents.rest() }

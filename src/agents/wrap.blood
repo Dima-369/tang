@@ -1,4 +1,4 @@
-/// Long lines of the changes and files go on in the next rows, like in Kotlin Explorer. A tab knows where each line begins,
+/// Long lines of the changes go on in the next rows, like in Kotlin Explorer. A tab knows where each line begins,
 /// counted in rows, until its lines or the width change.
 namespace tang.agents
 
@@ -18,17 +18,26 @@ pub fn Tab.line_of(t: Tab, row: u64) -> u64 {
     }
     from
 }
-/// The bytes of each row of the line.
-pub fn Tab.parts(t: Tab, i: u64, len: u64) -> Vec<(u64, u64)> {
+/// With `n` lines on a page which is `h` high. One row stays free below the last one.
+fn Tab.most_scroll(t: Tab, n: u64, h: f32) -> f32 { std.f32.max(t.top(n).to_f32() * ROW - h + ROW, 0.0) }
+
+/// The bytes of each row of the line, or of the old one at its left.
+pub fn Tab.parts(t: Tab, i: u64, len: u64, is_pair: bool = false) -> Vec<(u64, u64)> {
+    let cuts = if is_pair { t.pair_cuts } else { t.cuts }
     let out: Vec<(u64, u64)> = []
     let from: u64 = 0
-    if i < t.cuts.len() { for c in t.cuts[i] { if c < len { out.push((from, c)); from = c } } }
+    if i < cuts.len() { for c in cuts[i] { if c < len { out.push((from, c)); from = c } } }
     out.push((from, len))
     out
 }
 
 /// Where the code begins, behind the number and the sign.
 pub fn code_x(code: tang.editor.face.Face) -> f32 { 24.0 + 10.0 * code.space() }
+
+/// The scrollbar at the right with some room beside it.
+pub const EDGE: f32 = 14.0
+/// How wide the old lines are when they are beside the new ones.
+pub fn half_of(w: f32) -> f32 { std.f32.floor((w - EDGE) / 2.0) }
 
 /// Before the open tab is drawn. The line of the cursor stays where it is, or the first one when it is not seen.
 pub fn State.wrap_lines(mut s: State, code: tang.editor.face.Face) -> bool {
@@ -37,7 +46,8 @@ pub fn State.wrap_lines(mut s: State, code: tang.editor.face.Face) -> bool {
     let k = s.desks[d].tab
     let n = s.desks[d].len()
     if page.w <= 1.0 || n == 0 { return false }
-    let w = if s.wraps { std.f32.max(page.w - code_x(code) - 8.0, 80.0) } else { 0.0 }
+    let is_split = k == 0 && s.desks[d].splits
+    let w = if s.wraps { std.f32.max((if is_split { half_of(page.w) - 4.0 } else { page.w - EDGE }) - code_x(code), 80.0) } else { 0.0 }
     let t = s.desks[d].tabs[k]
     if t.wrapped_at == w && (w == 0.0 || t.tops.len() == n + 1) { return false }
     let first = t.line_of((t.scroll / ROW).to_u64())
@@ -46,18 +56,22 @@ pub fn State.wrap_lines(mut s: State, code: tang.editor.face.Face) -> bool {
     let was = t.top(anchor)
     let tops: Vec<u64> = []
     let cuts: Vec<Vec<u64>> = []
+    let pair_cuts: Vec<Vec<u64>> = []
     if s.wraps {
         let row: u64 = 0
         for i in 0..n {
             tops.push(row)
             let own = s.desks[d].cuts_of(i, code, w)
-            row += own.len() + 1
+            let old = if is_split { cuts_in(s.desks[d].pair_text(i), code, w) } else { [] }
+            row += std.num.max(own.len(), old.len()) + 1
+            if is_split { pair_cuts.push(move old) }
             cuts.push(move own)
         }
         tops.push(row)
     }
     s.desks[d].tabs[k].tops = move tops
     s.desks[d].tabs[k].cuts = move cuts
+    s.desks[d].tabs[k].pair_cuts = move pair_cuts
     s.desks[d].tabs[k].wrapped_at = w
     let by = (s.desks[d].tabs[k].top(anchor).to_f32() - was.to_f32()) * ROW
     s.desks[d].tabs[k].scroll = std.f32.max(s.desks[d].tabs[k].scroll + by, 0.0)
@@ -66,15 +80,11 @@ pub fn State.wrap_lines(mut s: State, code: tang.editor.face.Face) -> bool {
 }
 
 priv fn Desk.cuts_of(d: Desk, i: u64, code: tang.editor.face.Face, w: f32) -> Vec<u64> {
-    if d.tab == 0 {
-        let .Some(l) = d.look else { return [] }
-        let p = d.spots[i]
-        if p.row < 0 { return [] }
-        let r = l.files[p.file].rows[p.row.to_u64()]
-        if r.kind == .Gap || r.kind == .Note { return [] }
-        return cuts_in(r.text, code, w)
-    }
-    if d.tabs[d.tab].page is .Some(p) { cuts_in(p.lines[i], code, w) } else { [] }
+    let .Some(l) = d.look else { return [] }
+    let p = d.spots[i]
+    if p.row < 0 { return [] }
+    let r = l.files[p.file].rows[p.row.to_u64()]
+    if r.kind == .Gap || r.kind == .Note { [] } else { cuts_in(r.text, code, w) }
 }
 priv fn cuts_in(text: str, code: tang.editor.face.Face, w: f32) -> Vec<u64> {
     if text.len().to_f32() * WIDEST <= w { [] } else { tang.editor.rows.cuts(text[0..text.len()], code, w) }

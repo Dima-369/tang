@@ -26,10 +26,14 @@ pub struct Thread {
     /// The higher, the later it was shown.
     pub used: u64 = 0
     pub unread: bool = false
+    /// Claude Code runs in it now.
+    pub is_claude: bool = false
     /// When it became unread.
     pub news_at: u64 = 0
     /// The last tab is seen, not the terminal.
     pub shows_tabs: bool = false
+    /// Which tab of the project was open last beside this thread. Of the picked one it is `Desk.tab`.
+    pub tab: u64 = 0
     /// Started by the app and not yet seen in tmux.
     pub is_new: bool = false
 }
@@ -45,7 +49,7 @@ pub struct Project {
 /// What was open in the tabs: "file" or "term" and its path or id, the row of the cursor and whether it was the one shown.
 pub struct Kept { pub dir: str, pub kind: str, pub value: str, pub at: u64 = 0, pub is_shown: bool = false, pub name: str = "" }
 
-pub struct Saved { pub projects: Vec<Project> = [], pub closed: Vec<str> = [], pub threads: Vec<Thread> = [], pub tabs: Vec<Kept> = [], pub pick: str = "" }
+pub struct Saved { pub projects: Vec<Project> = [], pub closed: Vec<str> = [], pub threads: Vec<Thread> = [], pub tabs: Vec<Kept> = [], pub pick: str = "", pub splits: bool = false }
 
 /// The sign at the beginning of a title and the rest: "✳ Fix it". None without a sign.
 pub fn split_glyph(title: str) -> Option<(str, str)> {
@@ -95,11 +99,12 @@ pub fn Thread.take(mut t: Thread, s: tang.agents.work.Seen) -> bool {
     let mark = mark_of(glyph, s)
     // The frames of a spinner are one sign, else each of them is a change.
     if mark != .Other { glyph = "" }
-    let any = t.mark != mark || t.glyph != glyph || t.title != title || (s.is_claude && t.session != s.session) || t.is_new
+    let any = t.mark != mark || t.glyph != glyph || t.title != title || t.is_claude != s.is_claude || (s.is_claude && t.session != s.session) || t.is_new
     t.mark = mark
     t.glyph = glyph
     t.title = title
     t.is_new = false
+    t.is_claude = s.is_claude
     if s.is_claude {
         t.session = s.session.clone()
         t.cwd = s.cwd.clone()
@@ -114,9 +119,10 @@ pub fn to_lines(s: Saved) -> Vec<str> {
     for p in s.projects { out.push("project\t${flat(p.dir)}\t${if p.folded { "1" } else { "0" }}") }
     for c in s.closed { out.push("closed\t${flat(c)}") }
     for t in s.threads {
-        out.push("thread\t${t.id}\t${flat(t.dir)}\t${t.used}\t${t.session}\t${flat(t.cwd)}\t${flat(t.name)}\t${flat(t.title)}\t${if t.shows_tabs { "tabs" } else { "terminal" }}")
+        out.push("thread\t${t.id}\t${flat(t.dir)}\t${t.used}\t${t.session}\t${flat(t.cwd)}\t${flat(t.name)}\t${flat(t.title)}\t${if t.shows_tabs { "tabs" } else { "terminal" }}\t${t.tab}")
     }
     for t in s.tabs { out.push("tab\t${flat(t.dir)}\t${t.kind}\t${flat(t.value)}\t${t.at}\t${if t.is_shown { "1" } else { "0" }}\t${flat(t.name)}") }
+    if s.splits { out.push("split") }
     if !s.pick.is_empty() { out.push("pick\t${flat(s.pick)}") }
     out
 }
@@ -133,9 +139,10 @@ pub fn of_lines(lines: Vec<str>) -> Saved {
             "project" => if f.len() >= 3 { out.projects.push(Project { dir: f[1].clone(), folded: f[2] == "1" }) }
             "closed" => if f.len() >= 2 { out.closed.push(f[1].clone()) }
             "thread" => if f.len() >= 8 && is_id(f[1]) {
-                out.threads.push(Thread { id: f[1].clone(), dir: f[2].clone(), used: std.text.parse_u64(f[3]) catch { _ => 0 }, session: f[4].clone(), cwd: f[5].clone(), name: f[6].clone(), title: f[7].clone(), shows_tabs: f.len() >= 9 && f[8] == "tabs" })
+                out.threads.push(Thread { id: f[1].clone(), dir: f[2].clone(), used: std.text.parse_u64(f[3]) catch { _ => 0 }, session: f[4].clone(), cwd: f[5].clone(), name: f[6].clone(), title: f[7].clone(), shows_tabs: f.len() >= 9 && f[8] == "tabs", tab: if f.len() >= 10 { std.text.parse_u64(f[9]) catch { _ => 0 } } else { 0 } })
             }
             "tab" => if f.len() >= 4 { out.tabs.push(Kept { dir: f[1].clone(), kind: f[2].clone(), value: f[3].clone(), at: if f.len() >= 6 { std.text.parse_u64(f[4]) catch { _ => 0 } } else { 0 }, is_shown: f.len() >= 6 && f[5] == "1", name: if f.len() >= 7 { f[6].clone() } else { "" } }) }
+            "split" => out.splits = true
             "pick" => if f.len() >= 2 { out.pick = f[1].clone() }
             _ => {}
         }

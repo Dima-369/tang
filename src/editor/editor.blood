@@ -6,6 +6,8 @@ pub const SMALL: f32 = 15.0
 
 const LOOK_NS: u64 = 1_000_000_000
 const COLORS_NS: u64 = 300_000_000
+/// The paths of files begin with a slash.
+const NOTE: str = "note:"
 const NEVER: u64 = 0xFFFF_FFFF_FFFF_FFFF
 /// So long the line where someone types is not called wrong.
 const TYPED_NS: u64 = 800_000_000
@@ -67,6 +69,8 @@ pub struct Doc {
     is_auto: bool = false
     /// It has just been saved, and until when that is shown.
     is_fresh: bool = false
+    /// It was asked for by closing its tab, which goes with it.
+    drops: bool = false
     saved_until: u64 = 0
 }
 
@@ -75,7 +79,17 @@ pub fn Doc.is_guide(d: Doc) -> bool { d.path == tang.settings.GUIDE }
 
 /// Read and with colors, so that nothing flashes when it takes the place of the preview. Large files get them later.
 pub fn Doc.is_ready(d: Doc, now: u64) -> bool { !d.is_loading && (d.vim.has_colors || d.vim.language.is_empty() || (d.since != 0 && now - d.since > COLORS_NS)) }
-pub fn Doc.is_edited(d: Doc) -> bool { !d.is_loading && d.vim.rev != d.saved_rev }
+/// A text in a tab of the agents. It is only in memory, so it is never unsaved, and nothing of it is kept for the next start.
+pub fn Doc.is_note(d: Doc) -> bool { d.path.starts_with(NOTE) }
+/// What is behind `note:`, the name of its file.
+pub fn note_id(path: str) -> str { path[NOTE.len()..path.len()].clone() }
+/// Only letters and digits, so it can not lead to another folder.
+pub fn is_note_path(path: str) -> bool {
+    if !path.starts_with(NOTE) || path.len() == NOTE.len() { return false }
+    for i in NOTE.len()..path.len() { let c = path.byte(i); if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')) { return false } }
+    true
+}
+pub fn Doc.is_edited(d: Doc) -> bool { !d.is_loading && !d.is_note() && d.vim.rev != d.saved_rev }
 pub fn Doc.name(d: Doc) -> str { tang.files.last(d.path) }
 
 /// What a vim dialog does with its text.
@@ -138,6 +152,10 @@ pub struct State {
     changed: Vec<(str, Vec<u64>)> = []
     /// The one which was closed last, with its first row on the screen and how much of it was hidden.
     pub left: Option<(str, u64, f32)> = .None
+    /// The files in the tabs of the agents.
+    pub tabs: Vec<str> = []
+    /// Those which could not be read, and why.
+    failed: std.Map<str, str> = std.Map.new<str, str>()
     looked_at: u64 = 0
     /// The line and the words in it, for a file which is still read.
     goes_to: Option<(str, u64, Vec<str>)> = .None
@@ -211,6 +229,84 @@ pub fn State.open(mut s: State, path: str) {
     s.jobs.push(.Load { path: path.clone() })
 }
 
+/// For a tab of the agents: at this line, the first one is 1. With 0 the cursor is where it was.
+pub fn State.open_at(mut s: State, path: str, line: u64) {
+    let _ = s.failed.remove(path)
+    s.open(path)
+    if line == 0 { return }
+    s.goes_to = .Some((path.clone(), line, []))
+    s.go_to_line()
+}
+
+pub fn State.failure(s: State, path: str) -> str { s.failed.get_cloned_str(path) ?? "" }
+/// Its cursor is known from the last time.
+pub fn State.knows(s: State, path: str) -> bool { (try s.places.get(path)) is .Ok(_) }
+/// The line of the cursor from 0, and how many there are.
+pub fn State.place_of(s: State, i: u64) -> (u64, u64) { (s.docs[i].vim.text.line_of(s.docs[i].vim.cursor), s.docs[i].vim.text.lines()) }
+
+/// Its tab can be closed. Else it asks, and the tab goes after the answer.
+pub fn State.may_drop(mut s: State, path: str) -> bool {
+    let .Some(i) = s.find(path) else { return true }
+    if !s.docs[i].is_edited() { return true }
+    // It stays without the tab until it is written.
+    if s.saves_itself(i) { let _ = s.save(i, false); return true }
+    s.docs[i].question = .Discard
+    s.docs[i].drops = true
+    false
+}
+
+/// A text without a file, it waits for the clipboard.
+pub fn State.open_note(mut s: State, path: str) {
+    if s.find(path) is .Some(_) { return }
+    s.docs.push(Doc { path: path.clone(), vim: tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes([])) })
+}
+
+pub fn State.wants_clipboard(s: State) -> bool {
+    for d in s.docs { if d.is_note() && d.is_loading { return true } }
+    false
+}
+
+pub fn State.fill_notes(mut s: State, text: str) {
+    let is_large = text.len() >= 1 << 20
+    if is_large { s.asks.push(tang.frame.fail("Clipboard content is too large")) }
+    let new = if is_large { "" } else { text.replace("\r\n", "\n") }
+    for i in 0..s.docs.len() {
+        if !s.docs[i].is_note() || !s.docs[i].is_loading { continue }
+        s.docs[i].vim = note_vim(new)
+        s.docs[i].is_loading = false
+    }
+}
+
+priv fn note_vim(text: str) -> tang.editor.vim.Vim {
+    let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
+    vim.language = "markdown"
+    vim
+}
+
+/// One of the last time, with its text.
+pub fn State.restore_note(mut s: State, path: str, text: str) { s.docs.push(Doc { path: path.clone(), vim: note_vim(text), is_loading: false }) }
+
+/// The begin of the first line with a text, for the title of its tab.
+pub fn State.note_title(s: State, path: str) -> str {
+    let .Some(k) = s.find(path) else { return "untitled" }
+    let text = s.docs[k].vim.text
+    let from: u64 = 0
+    for _ in 0..200u64 {
+        let end = text.line_end(from)
+        let line = std.text.from_utf8_lossy(text.slice(from, std.num.min(end, from + 400))).trim().clone()
+        if !line.is_empty() {
+            if std.text.char_count(line) <= 30 { return line }
+            let out = ""
+            let n: u64 = 0
+            for c in line.chars() { if n == 30 { break }; std.text.push_char(mut out, std.text.Char.check(c) ?? ' '); n += 1 }
+            return "${out.trim()}…"
+        }
+        if end >= text.len() { break }
+        from = end + 1
+    }
+    "untitled"
+}
+
 pub fn State.is_ready(s: State, path: str, now: u64) -> bool { if s.find(path) is .Some(i) { s.docs[i].is_ready(now) || s.docs[i].question != .Nothing } else { false } }
 
 /// From the preview: the same rows stay on the screen.
@@ -282,6 +378,8 @@ priv fn State.close(mut s: State, path: str) {
     let .Some(i) = s.find(path) else { return }
     let .Ok(d) = try s.docs.remove(i) else { return }
     if d.vim.syntax != 0 { s.closed.push(d.vim.syntax) }
+    if d.is_note() { return }
+    if d.drops { s.asks.push(.DropTab { path: path.clone() }) }
     if !d.is_loading { s.places.insert(path.clone(), d.vim.cursor) }
     // Edits which were thrown away have no place in the file.
     if !d.is_loading && !d.is_edited() { s.put_changes(path, d.vim.changes()) }
@@ -312,7 +410,7 @@ pub fn State.unsaved(s: State) -> Vec<str> {
 /// Where the cursor is in the open files, for the next start.
 pub fn State.cursors(s: State) -> Vec<(str, u64)> {
     let out: Vec<(str, u64)> = []
-    for d in s.docs { if !d.is_guide() { out.push((d.path.clone(), if d.is_loading { s.places.get(d.path) ?? 0 } else { d.vim.cursor })) } }
+    for d in s.docs { if !d.is_guide() && !d.is_note() { out.push((d.path.clone(), if d.is_loading { s.places.get(d.path) ?? 0 } else { d.vim.cursor })) } }
     out
 }
 
@@ -320,7 +418,7 @@ pub fn State.cursors(s: State) -> Vec<(str, u64)> {
 pub fn State.changes(s: State) -> Vec<(str, Vec<u64>)> {
     let out: Vec<(str, Vec<u64>)> = []
     for (path, all) in s.changed { if s.find(path) is .None { out.push((path.clone(), all.clone())) } }
-    for d in s.docs { if !d.is_guide() && !d.is_loading && !d.vim.places.is_empty() { out.push((d.path.clone(), d.vim.changes())) } }
+    for d in s.docs { if !d.is_guide() && !d.is_note() && !d.is_loading && !d.vim.places.is_empty() { out.push((d.path.clone(), d.vim.changes())) } }
     out
 }
 
@@ -361,11 +459,11 @@ pub fn pane_area(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 8.0, area.y, a
 
 // The keys of a file.
 
-/// `area` is where the file is, with its foot.
-pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+/// `area` is where the file is, with its foot. In a tab of the agents Enter does nothing and Escape only goes out of it.
+pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect, in_tab: bool = false) -> Vec<tang.frame.Ask> {
     let .Some(i) = s.find(path) else { return [] }
     if s.docs[i].is_loading {
-        if ev.kind is .Key { key: .Escape, .. } { s.close(path) }
+        if ev.kind is .Key { key: .Escape, .. } { if in_tab { return [.LeaveTab] }; s.close(path) }
         return []
     }
     if s.docs[i].question != .Nothing { return s.answer(i, ev) }
@@ -386,6 +484,10 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
             .Window { key } => asks.push(.Window { key: key.clone() })
             .Field { title, line } => s.open_line(title, line.text, line.at, .Panel { path: path.clone() })
             .Link { url } => asks.push(.Open { path: url.clone() })
+            .Disk if s.docs[i].is_note() => {}
+            .Enter if in_tab => {}
+            .Escape if in_tab => asks.push(.LeaveTab)
+            .Leader { first, key } if s.docs[i].is_note() && first.is_empty() && key == "s" => asks.push(tang.frame.say("This text is kept without saving, ⌘ C copies it"))
             .Enter => if s.docs[i].is_guide() { let ask = s.take_setting(); return [move ask] } else if s.docs[i].is_edited() { if s.saves_itself(i) { if s.save(i, true) is .Some(ask) { asks.push(move ask) }; return asks }; s.docs[i].question = .Save } else {
                 s.close(path)
                 asks.push(tang.frame.say("No changes made"))
@@ -510,6 +612,7 @@ priv fn State.save(mut s: State, i: u64, closes: bool) -> Option<tang.frame.Ask>
     }
     if s.docs[i].side != .Same {
         s.docs[i].question = .Disk
+        s.docs[i].drops = false
         return .None
     }
     // Wrong settings never reach the disk.
@@ -597,7 +700,7 @@ priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<tang.frame.
         (.Diff, "t") | (.Diff, "m") => { s.docs[i].scroll = std.num.min(s.docs[i].scroll + (if key == "m" { 6 } else { 1 }), s.docs[i].lines.len().saturating_sub(1)); return [] }
         (.Diff, "c") | (.Diff, "v") => { s.docs[i].scroll = s.docs[i].scroll.saturating_sub(if key == "v" { 6 } else { 1 }); return [] }
         (.Diff, _) => return []
-        (_, "escape") => { s.docs[i].question = .Nothing; return [] }
+        (_, "escape") => { s.docs[i].question = .Nothing; s.docs[i].drops = false; return [] }
         _ => {}
     }
     let path = s.docs[i].path.clone()
@@ -645,7 +748,8 @@ pub fn State.take(mut s: State, move done: tang.editor.disk.Done) {
         .Loaded { path, file } => s.loaded(path, move file)
         .LoadFailed { path, why } => {
             if s.find(path) is .Some(i) { if s.docs[i].is_loading { s.close(path) } else { s.docs[i].takes_disk = false } }
-            s.asks.push(tang.frame.fail(why))
+            // The tab says it.
+            if s.tabs.contains(path) && s.find(path) is .None { s.failed.insert(path.clone(), why) } else { s.asks.push(tang.frame.fail(why)) }
         }
         .Saved { path, rev, stamp, base } => {
             let .Some(i) = s.find(path) else { return }
@@ -695,7 +799,8 @@ priv fn State.loaded(mut s: State, path: str, move file: tang.editor.disk.Loaded
         // Someone typed since it was asked for.
         if s.docs[i].is_edited() && !s.docs[i].takes_disk { return }
         s.docs[i].vim.set_text(file.text.whole())
-        s.asks.push(tang.frame.say("Reloaded ${tang.files.last(path)}, it was changed on disk"))
+        // The agents do that all the time.
+        if !s.tabs.contains(path) || s.shown == path { s.asks.push(tang.frame.say("Reloaded ${tang.files.last(path)}, it was changed on disk")) }
     } else {
         s.docs[i].is_loading = false
         let language = language_of(path)
@@ -971,7 +1076,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
     }
     if now - s.looked_at > LOOK_NS {
         s.looked_at = now
-        for d in s.docs { if !d.is_loading && !d.is_saving && !d.is_guide() { s.jobs.push(.Look { path: d.path.clone() }) } }
+        for d in s.docs { if !d.is_loading && !d.is_saving && !d.is_guide() && !d.is_note() { s.jobs.push(.Look { path: d.path.clone() }) } }
     }
     any
 }

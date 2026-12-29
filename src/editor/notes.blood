@@ -1,0 +1,55 @@
+/// The texts of Cmd N on the disk, so that they are there again after a restart or a crash. `tang.agents` keeps their tabs.
+namespace tang.editor.notes
+
+const KEEP_NS: u64 = 1_000_000_000
+
+/// Which are on the disk, by the path and the version of the text.
+pub struct Notes { all: Vec<(str, u64)> = [], is_read: bool = false, kept_at: u64 = 0, has_failed: bool = false }
+
+priv fn file(home: str, path: str) -> str { "${tang.store.dir(home)}/notes/${tang.editor.note_id(path)}" }
+
+/// True when something has to be drawn.
+pub fn Notes.serve(mut n: Notes, mut s: tang.app.App) -> bool needs { std.sys.Fs, tang.mac.Mac } {
+    if !s.apps.agents.is_loaded { return false }
+    if !n.is_read { n.is_read = true; return n.read(mut s) }
+    if s.now < n.kept_at + KEEP_NS { return false }
+    n.kept_at = s.now
+    n.keep(mut s)
+}
+
+/// Once, when the tabs of the last time are there.
+priv fn Notes.read(mut n: Notes, mut s: tang.app.App) -> bool needs { std.sys.Fs } {
+    let any = false
+    for path in s.apps.agents.notes() {
+        if s.apps.editor.find(path) is .Some(_) { continue }
+        let data = std.sys.Fs.read(file(s.home, path)) catch { _ => { s.say("A text of ⌘ N could not be read again", true); [] } }
+        s.apps.editor.restore_note(path, std.text.from_utf8_lossy(data))
+        let title = s.apps.editor.note_title(path)
+        s.apps.agents.name_note(path, title)
+        n.all.push((path.clone(), 0))
+        any = true
+    }
+    any
+}
+
+/// Writes what was typed and takes away the files of closed tabs.
+pub fn Notes.keep(mut n: Notes, mut s: tang.app.App) -> bool needs { std.sys.Fs, tang.mac.Mac } {
+    let open = s.apps.agents.notes()
+    let now: Vec<(str, u64)> = []
+    let fails = false
+    for (path, rev) in n.all {
+        if open.contains(path) { now.push((path.clone(), rev)) } else { let _ = try std.sys.Fs.remove(file(s.home, path)) }
+    }
+    for d in s.apps.editor.docs {
+        if !d.is_note() || d.is_loading || !open.contains(d.path) || now.contains((d.path.clone(), d.vim.rev)) { continue }
+        if !tang.store.save(file(s.home, d.path), d.vim.text.text(0, d.vim.text.len())) { fails = true; continue }
+        let next: Vec<(str, u64)> = [(p.clone(), r) for (p, r) in now if p != d.path]
+        next.push((d.path.clone(), d.vim.rev))
+        now = move next
+    }
+    n.all = move now
+    let is_new = fails && !n.has_failed
+    n.has_failed = fails
+    if is_new { s.say("The texts of ⌘ N could not be saved", true) }
+    is_new
+}

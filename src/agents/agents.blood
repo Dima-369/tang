@@ -7,9 +7,12 @@ namespace tang.agents
 
 pub const ROW: f32 = 22.0
 pub const BAR: f32 = 38.0
+/// The line with the project and the thread, above the titles of the tabs.
+pub const HEAD: f32 = 38.0
 pub const STRIP: f32 = 28.0
 /// The title of the terminal in the bar of the tabs.
-pub const TERMINAL_W: f32 = 86.0
+/// The title of the terminal when it is only a sign.
+const SIGN_W: f32 = 44.0
 const SECOND: u64 = 1_000_000_000
 /// So many terminals stay connected to tmux, the others are drawn again by it when they are shown.
 const WARM: u64 = 8
@@ -46,10 +49,13 @@ pub struct Term {
 
 pub enum TabKind {
     Changes
+    /// `tang.editor` has its text, `at` of the tab is the line of its cursor.
     File { path: str }
     Term { id: str }
     /// The file explorer with its directory and the selected name. `tang.app` has its files, see `src/window/explorers.blood`.
     Files { id: str, dir: str, name: str }
+    /// A text of Cmd N, only in memory. `tang.editor` has it under this path.
+    Note { path: str, title: str }
 }
 
 pub struct Tab {
@@ -62,13 +68,17 @@ pub struct Tab {
     /// The first row of each line and of the end, and where the lines are cut. Empty when each line is one row.
     tops: Vec<u64> = []
     cuts: Vec<Vec<u64>> = []
+    /// The same for the old line at the left.
+    pair_cuts: Vec<Vec<u64>> = []
     /// The width it was made for, 0 without wrapping.
     wrapped_at: f32 = 0.0
     pub from: Option<u64> = .None
-    pub page: Option<tang.agents.work.Page> = .None
+    /// A file has to be opened, at this line. 0 is where the cursor was.
     pub asks: bool = false
-    /// The line it was opened at.
     pub line: u64 = 0
+    /// How many lines the file has, and why it can not be read.
+    pub lines: u64 = 0
+    pub error: str = ""
     pub follows: bool = false
     /// The files have to go to this path.
     pub goes: str = ""
@@ -76,7 +86,9 @@ pub struct Tab {
 
 /// The head of a file is row -1, the gap below it -2.
 @derive(Copy, Eq)
-pub struct Spot { pub file: u64, pub row: i64 }
+pub struct Spot { pub file: u64, pub row: i64
+    /// Side by side: the old line at the left of the new one in `row`. -1 when it is alone or the same.
+    pub pair: i64 = -1 }
 
 pub struct Desk {
     pub dir: str
@@ -88,6 +100,8 @@ pub struct Desk {
     pub folds: std.Map<str, bool> = std.Map.new<str, bool>()
     pub looked: u64 = 0
     pub is_changed: bool = true
+    /// The old lines are at the left and the new ones at the right.
+    pub splits: bool = false
 }
 
 pub enum Act { CloseThreads { ids: Vec<str> }, CloseProject { dir: str }, Revert { dir: str, patch: str } }
@@ -152,6 +166,14 @@ pub struct State {
     pub left_changes: u64 = 0
     pub has_keys: bool = true
     pub wraps: bool = true
+    /// Another pane is beside this one, then the sidebar is only seen while it has the keys.
+    pub is_beside: bool = false
+    /// The pane with this app is the active one.
+    pub is_active: bool = true
+    /// The changes are side by side, in all projects.
+    pub splits: bool = false
+    /// Where the mouse holds the thumb of the scrollbar.
+    grab: Option<f32> = .None
     wheel_rest: f32 = 0.0
     ticked: u64 = 0
 }
@@ -181,7 +203,7 @@ pub fn State.desk(s: State) -> Option<u64> { let dir = s.dir(); s.desk_at(dir) }
 
 fn State.need_desk(mut s: State, dir: str) -> u64 {
     if s.desk_at(dir) is .Some(i) { return i }
-    s.desks.push(Desk { dir: dir.clone() })
+    s.desks.push(Desk { dir: dir.clone(), splits: s.is_split() })
     s.desks.len() - 1
 }
 
@@ -197,9 +219,20 @@ pub fn State.title(s: State, i: u64) -> str {
     "Terminal $n"
 }
 
+/// The terminal has a sign which says enough: the logo of Claude, the star of another agent or an emoji.
+pub fn tab_sign(t: tang.agents.threads.Thread) -> bool { t.mark == .Works || t.mark == .Waits || (t.mark == .Other && t.glyph != "⏸") }
+
+/// How wide the tab of the terminal is, 0 for a project without one.
+pub fn State.pinned_w(s: State) -> f32 {
+    let .Some(i) = s.thread_at(s.pick) else { return 0.0 }
+    if tab_sign(s.threads[i]) { SIGN_W } else { std.f32.min(s.title(i).len().to_f32() * 7.6 + 24.0, 140.0) }
+}
+
 pub fn State.is_strong(s: State, i: u64) -> bool { s.threads[i].mark == .Works || s.threads[i].unread }
 
-pub fn State.side_w(s: State) -> f32 { if s.area.w < 900.0 { 95.0 } else { 190.0 } }
+pub fn State.side_w(s: State) -> f32 { if s.is_beside { std.f32.min(190.0, s.area.w * 0.6) } else if s.area.w < 900.0 { 95.0 } else { 190.0 } }
+
+pub fn State.shows_side(s: State) -> bool { !s.is_beside || (s.focus == .Sidebar && s.is_active) }
 
 /// The rows of the sidebar without scrolling, and where they end.
 pub fn State.cells(s: State) -> (Vec<Cell>, f32) {
@@ -258,8 +291,15 @@ pub fn State.enter(mut s: State, id: str) {
     if s.thread_at(id) is .Some(_) { s.go(.Terminal) }
 }
 
+/// The open tab belongs to the picked thread.
+priv fn State.keep_tab(mut s: State) {
+    if s.thread_at(s.pick) is .Some(i) { if s.desk() is .Some(d) { s.threads[i].tab = s.desks[d].tab } }
+}
+
 fn State.select(mut s: State, key: str) {
-    if s.pick != key {
+    let is_other = s.pick != key
+    if is_other {
+        s.keep_tab()
         s.pick = key.clone()
         s.picked_at = s.now
         s.is_dirty = true
@@ -268,6 +308,8 @@ fn State.select(mut s: State, key: str) {
     if !dir.is_empty() { let _ = s.need_desk(dir) }
     if s.thread_at(key) is .Some(i) {
         s.threads[i].unread = false
+        // The tabs are those of the project, but each thread has its own open one.
+        if is_other { if s.desk() is .Some(d) { s.desks[d].tab = std.num.min(s.threads[i].tab, s.desks[d].tabs.len() - 1) } }
         // The keys stay with what is seen of the other thread.
         if s.focus != .Sidebar { s.focus = s.shown() }
     } else if s.focus == .Terminal { s.focus = .Sidebar }
@@ -394,13 +436,14 @@ pub fn State.load(mut s: State, lines: Vec<str>, wanted: Vec<str>) {
     s.is_loaded = true
     s.closed = saved.closed.clone()
     s.threads = saved.threads.clone()
+    s.splits = saved.splits
     s.projects = saved.projects.clone()
     s.want(wanted)
     // A thread without its project would run on unseen.
     for t in saved.threads { if s.project_at(t.dir) is .None { s.projects.push(tang.agents.threads.Project { dir: t.dir.clone() }) } }
     for k in saved.tabs {
         let d = s.need_desk(k.dir)
-        if k.kind == "file" { s.desks[d].tabs.push(Tab { kind: .File { path: k.value.clone() }, at: k.at, follows: true }) } else if k.kind == "files" { let id = s.fresh(); s.desks[d].tabs.push(Tab { kind: .Files { id, dir: k.value.clone(), name: k.name.clone() } }) } else if tang.agents.threads.is_id(k.value) { s.desks[d].tabs.push(Tab { kind: .Term { id: k.value.clone() } }) } else { continue }
+        if k.kind == "file" { s.desks[d].tabs.push(Tab { kind: .File { path: k.value.clone() }, at: k.at }) } else if k.kind == "files" { let id = s.fresh(); s.desks[d].tabs.push(Tab { kind: .Files { id, dir: k.value.clone(), name: k.name.clone() } }) } else if k.kind == "note" { if !tang.editor.is_note_path(k.value) { continue }; s.desks[d].tabs.push(Tab { kind: .Note { path: k.value.clone(), title: "untitled" } }) } else if tang.agents.threads.is_id(k.value) { s.desks[d].tabs.push(Tab { kind: .Term { id: k.value.clone() } }) } else { continue }
         if k.is_shown { s.desks[d].tab = s.desks[d].tabs.len() - 1 }
     }
     s.select(saved.pick)
@@ -422,13 +465,16 @@ pub fn State.saved(s: State) -> Vec<str> {
             let is_shown = i == d.tab
             match t.kind {
                 .Changes => {}
+                .Note { path, .. } => tabs.push(tang.agents.threads.Kept { dir: d.dir.clone(), kind: "note", value: path.clone(), is_shown })
                 .File { path } => tabs.push(tang.agents.threads.Kept { dir: d.dir.clone(), kind: "file", value: path.clone(), at: t.at, is_shown })
                 .Term { id } => tabs.push(tang.agents.threads.Kept { dir: d.dir.clone(), kind: "term", value: id.clone(), is_shown })
                 .Files { dir, name, .. } => tabs.push(tang.agents.threads.Kept { dir: d.dir.clone(), kind: "files", value: dir.clone(), name: name.clone(), is_shown })
             }
         }
     }
-    tang.agents.threads.to_lines(tang.agents.threads.Saved { projects: s.projects.clone(), closed: s.closed.clone(), threads: s.threads.clone(), tabs, pick: s.pick.clone() })
+    let threads = s.threads.clone()
+    if s.thread_at(s.pick) is .Some(i) { if s.desk() is .Some(d) { threads[i].tab = s.desks[d].tab } }
+    tang.agents.threads.to_lines(tang.agents.threads.Saved { projects: s.projects.clone(), closed: s.closed.clone(), threads, tabs, pick: s.pick.clone(), splits: s.splits })
 }
 
 // The places.
@@ -447,15 +493,22 @@ pub struct Places {
 /// What is beside the sidebar: the terminal of the thread, which is the first tab, or a tab of the project.
 pub fn State.shown(s: State) -> Focus { if s.thread_at(s.pick) is .Some(i) { if s.threads[i].shows_tabs { .Tabs } else { .Terminal } } else { .Tabs } }
 
+/// How high the line with the names of the project and the thread is, 0 when there is only one pane.
+pub fn State.head_h(s: State) -> f32 { if s.is_beside && s.desk() is .Some(_) { HEAD } else { 0.0 } }
+
 pub fn State.places(s: State) -> Places {
     let a = s.area
     let none = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
-    let w = s.side_w()
+    let w = if s.shows_side() { s.side_w() } else { 0.0 }
     let side = ui.Rect.new(a.x, a.y, w, a.h)
-    let rest = ui.Rect.new(a.x + w, a.y, std.f32.max(a.w - w, 1.0), a.h)
+    let top = s.head_h()
+    let rest = ui.Rect.new(a.x + w, a.y + top, std.f32.max(a.w - w, 1.0), std.f32.max(a.h - top, 1.0))
     let bar = ui.Rect.new(rest.x, rest.y, rest.w, BAR)
-    if s.shown() == .Terminal { Places { side, bar, term: body_of(rest), tabs: none } } else { Places { side, bar, term: none, tabs: rest } }
+    if s.shown() == .Terminal { Places { side, bar, term: s.under_side(body_of(rest)), tabs: none } } else { Places { side, bar, term: none, tabs: rest } }
 }
+
+/// Beside another pane the sidebar comes and goes above the terminal, else its program would wrap all its lines each time.
+fn State.under_side(s: State, at: ui.Rect) -> ui.Rect { if s.is_beside { ui.Rect.new(s.area.x, at.y, s.area.w, at.h) } else { at } }
 
 pub fn body_of(tabs: ui.Rect) -> ui.Rect { ui.Rect.new(tabs.x, tabs.y + BAR, tabs.w, std.f32.max(tabs.h - BAR, 1.0)) }
 /// The lines of the diff or file, below the strip with the summary.
@@ -478,7 +531,7 @@ pub fn State.seen_terms(s: State) -> Vec<(str, ui.Rect)> {
     let at = s.places()
     let out: Vec<(str, ui.Rect)> = []
     if at.term.w > 0.0 && s.thread_at(s.pick) is .Some(_) { out.push((s.pick.clone(), at.term)) }
-    if at.tabs.w > 0.0 && s.tab_term() is .Some(id) { out.push((id, body_of(at.tabs))) }
+    if at.tabs.w > 0.0 && s.tab_term() is .Some(id) { out.push((id, s.under_side(body_of(at.tabs)))) }
     out
 }
 
@@ -579,12 +632,28 @@ pub fn Desk.is_folded(d: Desk, f: tang.agents.diff.File) -> bool {
     rows > 4_000 || chars > 100_000
 }
 
+/// The removed lines are beside the added ones after them, what is left over is alone.
+priv fn side_by_side(f: tang.agents.diff.File, file: u64, mut out: Vec<Spot>) {
+    let i: u64 = 0
+    while i < f.rows.len() {
+        let gone = i
+        while i < f.rows.len() && f.rows[i].kind == .Removed { i += 1 }
+        let come = i
+        while i < f.rows.len() && f.rows[i].kind == .Added { i += 1 }
+        let (old, new) = (come - gone, i - come)
+        for n in 0..std.num.max(old, new) {
+            if n < new { out.push(Spot { file, row: (come + n).to_i64(), pair: if n < old { (gone + n).to_i64() } else { -1 } }) } else { out.push(Spot { file, row: (gone + n).to_i64() }) }
+        }
+        if old + new == 0 { out.push(Spot { file, row: i.to_i64() }); i += 1 }
+    }
+}
+
 fn Desk.lay_out(mut d: Desk) {
     let out: Vec<Spot> = []
     if d.look is .Some(l) {
         for f in 0..l.files.len() {
             out.push(Spot { file: f, row: -1 })
-            if !d.is_folded(l.files[f]) { for r in 0..l.files[f].rows.len() { out.push(Spot { file: f, row: r.to_i64() }) } }
+            if !d.is_folded(l.files[f]) { if d.splits { side_by_side(l.files[f], f, mut out) } else { for r in 0..l.files[f].rows.len() { out.push(Spot { file: f, row: r.to_i64() }) } } }
             out.push(Spot { file: f, row: -2 })
         }
     }
@@ -608,7 +677,9 @@ fn Desk.go_to(mut d: Desk, path: str, row: i64) {
     let best: Option<u64> = .None
     for i in 0..d.spots.len() {
         let p = d.spots[i]
-        if l.files[p.file].path == path && p.row != -2 && p.row <= row { best = .Some(i) }
+        if l.files[p.file].path != path || p.row == -2 { continue }
+        if row >= 0 && (p.row == row || p.pair == row) { best = .Some(i); break }
+        if p.row <= row { best = .Some(i) }
     }
     if best is .Some(i) { d.tabs[0].at = i } else { d.tabs[0].at = std.num.min(d.tabs[0].at, d.spots.len().saturating_sub(1)) }
     d.tabs[0].follows = true
@@ -620,16 +691,48 @@ fn Desk.take(mut d: Desk, look: tang.agents.work.Look) {
     d.lay_out()
     // Lines which are no more selected can not be copied.
     d.tabs[0].from = .None
-    let was = d.tabs[0].to
+    let (was, at, follows) = (d.tabs[0].to, d.tabs[0].at, d.tabs[0].follows)
     d.go_to(path, row)
-    if path.is_empty() { d.tabs[0].to = was }
+    if path.is_empty() { d.tabs[0].to = was; return }
+    if follows { return }
+    // Scrolled away from the cursor: the page stays where it is and only goes with the lines which moved.
+    d.tabs[0].follows = false
+    let by = (d.tabs[0].top(d.tabs[0].at).to_f32() - d.tabs[0].top(at).to_f32()) * ROW
+    d.tabs[0].to = std.f32.max(was + by, 0.0)
+    d.tabs[0].scroll = std.f32.max(d.tabs[0].scroll + by, 0.0)
 }
 
-/// All rows of the open tab.
+/// Space P. The cursor stays on its line.
+fn State.switch_split(mut s: State) {
+    s.splits = !s.splits
+    s.is_dirty = true
+    s.lay_out_again()
+}
+
+/// Half of the window is too narrow for two sides.
+fn State.is_split(s: State) -> bool { s.splits && !s.is_beside }
+
+/// Another pane was opened, or the last one closed.
+pub fn State.set_beside(mut s: State, is_beside: bool) {
+    if s.is_beside == is_beside { return }
+    s.is_beside = is_beside
+    if s.splits { s.lay_out_again() }
+}
+
+priv fn State.lay_out_again(mut s: State) {
+    for d in 0..s.desks.len() {
+        let (path, row) = s.desks[d].place()
+        s.desks[d].splits = s.is_split()
+        s.desks[d].tabs[0].from = .None
+        s.desks[d].lay_out()
+        s.desks[d].go_to(path, row)
+    }
+}
+
+/// All rows of the changes, the other tabs are drawn by others.
 pub fn Desk.len(d: Desk) -> u64 {
     let t = d.tabs[d.tab]
-    if t.kind is .Changes { return d.spots.len() }
-    if t.page is .Some(p) { p.lines.len() } else { 0 }
+    if t.kind is .Changes { d.spots.len() } else { 0 }
 }
 
 pub fn State.tab_title(s: State, dir: str, t: Tab) -> str {
@@ -646,6 +749,7 @@ pub fn State.tab_title(s: State, dir: str, t: Tab) -> str {
             "Terminal $n"
         }
         .Files { dir, .. } => if dir == "/" { "/" } else { tang.files.last(dir) }
+        .Note { title, .. } => title.clone()
     }
 }
 
@@ -690,20 +794,6 @@ pub fn State.take(mut s: State, done: tang.agents.work.Done) -> bool {
         .Files { dir, paths } => if s.dialog is .Pick { use, .. } && use == .File && s.dir() == dir { s.offer([tang.pick.Row { text: p.clone(), value: p.clone() } for p in paths]) }
         .Dirs { paths } => if s.dialog is .Pick { use, .. } && use == .Project { s.offer([tang.pick.Row { text: s.short(p), value: p.clone() } for p in paths if s.project_at(p) is .None]) }
         .Add { dir, is_dir } => if is_dir { s.add_and_select(dir) } else { s.asks.push(tang.frame.fail("No directory: ${s.short(dir)}")) }
-        .Read { path, page } => for d in 0..s.desks.len() {
-            for t in 0..s.desks[d].tabs.len() {
-                if !(s.desks[d].tabs[t].kind is .File { path: own } && own == path) { continue }
-                s.desks[d].tabs[t].asks = false
-                s.desks[d].tabs[t].page = .Some(page.clone())
-                s.desks[d].tabs[t].cuts = []
-                s.desks[d].tabs[t].wrapped_at = -1.0
-                let last = page.lines.len().saturating_sub(1)
-                if s.desks[d].tabs[t].line > 0 { s.desks[d].tabs[t].at = s.desks[d].tabs[t].line - 1 }
-                s.desks[d].tabs[t].at = std.num.min(s.desks[d].tabs[t].at, last)
-                s.desks[d].tabs[t].line = 0
-                s.desks[d].tabs[t].follows = true
-            }
-        }
         .Reverted { dir, error } => {
             s.asks.push(.Ended { key: "revert $dir", error: error.clone() })
             s.asks.push(if error.is_empty() { tang.frame.say("The change is taken back") } else { tang.frame.fail(error) })
@@ -772,6 +862,78 @@ pub fn State.ended(mut s: State, id: str, by_program: bool) {
     }
 }
 
+// The texts of Cmd N.
+
+/// With the clipboard as its text, which `tang.editor` reads.
+fn State.new_note(mut s: State) {
+    let .Some(d) = s.desk() else { s.asks.push(tang.frame.say("Add a project first")); return }
+    let path = "note:${s.fresh()}"
+    s.desks[d].tabs.push(Tab { kind: .Note { path: path.clone(), title: "untitled" } })
+    s.desks[d].tab = s.desks[d].tabs.len() - 1
+    s.is_dirty = true
+    s.asks.push(.Note { path })
+    s.go(.Tabs)
+}
+
+/// The text in the open tab with its place, when it is seen: one of Cmd N or a file, which has its path above it.
+pub fn State.shown_text(s: State) -> Option<(str, ui.Rect)> {
+    let d = s.desk()?
+    let at = s.places().tabs
+    if at.w <= 0.0 { return .None }
+    match s.desks[d].tabs[s.desks[d].tab].kind {
+        .Note { path, .. } => .Some((path.clone(), body_of(at)))
+        .File { path } => .Some((path.clone(), page_of(at)))
+        _ => .None
+    }
+}
+
+/// The files in the tabs of all projects.
+pub fn State.files(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in s.desks { for t in d.tabs { if t.kind is .File { path } { out.push(path.clone()) } } }
+    out
+}
+
+/// The line to which the open file has to go, 0 for none. Some only once.
+pub fn State.take_line(mut s: State) -> Option<u64> {
+    let d = s.desk()?
+    let k = s.desks[d].tab
+    if !s.desks[d].tabs[k].asks { return .None }
+    s.desks[d].tabs[k].asks = false
+    .Some(s.desks[d].tabs[k].line)
+}
+
+/// Where the cursor of the open file is, from 0. True when it is new.
+pub fn State.put_place(mut s: State, at: u64, lines: u64, error: str) -> bool {
+    let .Some(d) = s.desk() else { return false }
+    let k = s.desks[d].tab
+    let t = s.desks[d].tabs[k]
+    if t.at == at && t.lines == lines && t.error == error { return false }
+    s.desks[d].tabs[k].at = at
+    s.desks[d].tabs[k].lines = lines
+    s.desks[d].tabs[k].error = error.clone()
+    true
+}
+
+/// After its text was asked, see `close_tab`.
+pub fn State.drop_file(mut s: State, path: str) {
+    let .Some(d) = s.desk() else { return }
+    for t in 0..s.desks[d].tabs.len() { if s.desks[d].tabs[t].kind is .File { path: own } && own == path { s.drop_tab(d, t); return } }
+}
+
+pub fn State.notes(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in s.desks { for t in d.tabs { if t.kind is .Note { path, .. } { out.push(path.clone()) } } }
+    out
+}
+
+pub fn State.name_note(mut s: State, path: str, title: str) {
+    for d in 0..s.desks.len() { for t in 0..s.desks[d].tabs.len() { if s.desks[d].tabs[t].kind is .Note { path: own, title: old } && own == path && old != title { s.desks[d].tabs[t].kind = .Note { path: path.clone(), title: title.clone() } } } }
+}
+
+/// Something of another part is seen in the open tab, the dialogs are drawn above it.
+fn State.has_guest(s: State) -> bool { !s.shown_files().is_empty() || !(s.shown_text() is .None) }
+
 // The file explorer in a tab.
 
 /// The id of the open tab when it has files and is seen, else empty.
@@ -835,6 +997,7 @@ fn State.show_files(mut s: State, path: str, is_new: bool) {
 fn State.drop_tab(mut s: State, d: u64, t: u64) {
     let _ = s.desks[d].tabs.try_remove(t)
     if s.desks[d].tab >= t { s.desks[d].tab = s.desks[d].tab.saturating_sub(1) }
+    for i in 0..s.threads.len() { if s.threads[i].dir == s.desks[d].dir && s.threads[i].tab >= t { s.threads[i].tab = s.threads[i].tab.saturating_sub(1) } }
     s.is_dirty = true
 }
 
@@ -950,20 +1113,15 @@ fn State.settle(mut s: State, dt: f32) -> bool {
     let h = page_of(s.places().tabs).h
     let n = s.desks[d].len()
     let k = s.desks[d].tab
-    if s.desks[d].tabs[k].kind is .File { path } && s.desks[d].tabs[k].page is .None && !s.desks[d].tabs[k].asks {
-        s.desks[d].tabs[k].asks = true
-        s.ask_work(.Read { path: path.clone() })
-    }
     if h <= 1.0 || n == 0 { return false }
     let t = s.desks[d].tabs[k]
-    let most = std.f32.max(t.top(n).to_f32() * ROW - h + ROW, 0.0)
+    let most = t.most_scroll(n, h)
     let to = t.to
     if t.follows {
-        let y = t.top(t.at).to_f32() * ROW
-        let margin = std.f32.min(ROW * 3.0, h / 4.0)
-        // Of a line which is higher than the page, the start.
-        let tall = std.f32.max(std.f32.min(t.tall(t.at).to_f32() * ROW, h - margin * 2.0), ROW)
-        to = std.f32.max(std.f32.min(to, y - margin), y + tall + margin - h)
+        // The cursor stays in the middle as in the editor, except at the start and the end. Of a line which is higher
+        // than the page, the start is seen.
+        let tall = t.tall(t.at).to_f32() * ROW
+        to = t.top(t.at).to_f32() * ROW - std.f32.max((h - tall) / 2.0, 0.0)
     }
     to = std.f32.max(std.f32.min(to, most), 0.0)
     let at = t.scroll
@@ -993,4 +1151,4 @@ pub fn State.rest(s: State) -> u64 {
 }
 
 /// Paints have to come before all children. `id` is unique for the pane.
-pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, area: ui.Rect, has_keys: bool, id: str) { draw_all(mut v, look, s, code, area, has_keys, id) }
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, area: ui.Rect, has_keys: bool, id: str, images: Images) { draw_all(mut v, look, s, code, area, has_keys, id, images) }

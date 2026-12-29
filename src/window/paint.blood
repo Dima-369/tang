@@ -72,6 +72,8 @@ pub struct Art {
     pub play: ui.ImageId = ui.ImageId.none()
     pub pause: ui.ImageId = ui.ImageId.none()
     pub bar: ui.ImageId = ui.ImageId.none()
+    /// Where only the other side of the changes has lines.
+    pub stripes: ui.ImageId = ui.ImageId.none()
 }
 
 /// For the mode of now, `c` is the color of the dark one.
@@ -402,7 +404,14 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 draw_list_and_preview(mut v, look, d, i)
             } else if s.has_app(i) {
                 // In its own group, else what it paints is lost behind the children before it.
-                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, if s.panes[i].program == .Editor { tang.look.Look {} } else { look }, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i") }
+                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, if s.panes[i].program == .Editor { tang.look.Look {} } else { look }, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i", tang.bar.images(d)) }
+                if s.text_in(i) is .Some((path, area)) {
+                    if s.apps.editor.is_ready(path, s.now) { cut(mut v, "note$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.editor.paint.draw_doc(mut v, tang.look.Look {}, s.apps.editor, path, area, s.edits() && i == s.active && s.top.dialog is .Nothing, "note$i") } }
+                    // Beside the path of the file.
+                    let strip = ui.Rect.new(area.x + area.w - 200.0, area.y - tang.agents.STRIP, 105.0, tang.agents.STRIP)
+                    cut(mut v, "saved$i", strip) { mut v => let _ = draw_saved(mut v, tang.look.Look {}, s.apps.editor, path, ui.Rect.new(0.0, 6.0, strip.w, 18.0)) }
+                    if i == s.active && s.top.dialog is .Nothing { cut(mut v, "over$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.agents.draw_over(mut v, look, s.apps.agents) } }
+                }
                 if s.has_files(i) {
                     cut(mut v, "guest$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v =>
                         let back = s.in_file_list() && i == s.active
@@ -435,7 +444,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
         // A page in a dialog is drawn after it.
         let is_inside = s.top.dialog is .Names { .. } || (s.sees_below() && s.below[s.below.len() - 1].dialog is .Names { .. })
         if is_page_below && !is_inside { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
-        if s.top.dialog is .Sound { draw_sound(mut v, look, d) } else if s.top.dialog is .Clips { cut(mut v, "clips", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.pick_view.draw(mut v, look, "Clipboard history", s.top.line, s.top.picker, s.play_place(), [("⌘ d", "remove"), ("↵", "copy")]) } } else if s.sees_spotify() {
+        if s.top.dialog is .Sound { draw_sound(mut v, look, d) } else if s.top.dialog is .Clips { cut(mut v, "clips", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.pick_view.draw(mut v, look, "Clipboard history", s.top.line, s.top.picker, s.play_place(), [("⌘ d", "remove")]) } } else if s.sees_spotify() {
             // What was opened from it is above it.
             cut(mut v, "spotify", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_spotify(mut v, look, d) }
             if s.top.dialog is .Play { cut(mut v, "play", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_play(mut v, look, d) } } else { draw_dialog(mut v, look, s) }

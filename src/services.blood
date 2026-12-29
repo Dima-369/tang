@@ -30,6 +30,7 @@ pub struct Services {
     pub keeper: tang.keepass.Keeper
     pub web: tang.browser.Pages
     pub agents: tang.agents.Engine
+    pub notes: tang.editor.notes.Notes
 }
 
 pub fn Services.start(mut s: tang.app.App, sh: ui.Window, home: str, is_test: bool) -> Services needs { System } {
@@ -52,6 +53,7 @@ pub fn Services.start(mut s: tang.app.App, sh: ui.Window, home: str, is_test: bo
         keeper: tang.keepass.Keeper.start()
         web: tang.browser.Pages.new()
         agents: tang.agents.Engine.open(home)
+        notes: tang.editor.notes.Notes {}
     }
 }
 
@@ -90,7 +92,7 @@ pub fn Services.serve(mut all: Services, mut s: tang.app.App, settings: tang.set
     let is_seen = !areas_of(s, .KeePass).is_empty()
     let (is_other, answers) = all.keeper.serve(mut s.apps.keepass, settings.keepass, settings.keepass_service, s.home, is_seen, s.wall)
     for ask in answers { s.do_ask(ask) }
-    changed || has_news || is_other
+    all.notes.serve(mut s) || changed || has_news || is_other
 }
 
 /// A page is in the pane with the keys, else in the first one with its app.
@@ -130,6 +132,8 @@ pub fn Services.stop(move all: Services, mut s: tang.app.App, code: u8) needs { 
     all.clips.stop()
     all.spotify.stop(s.spotify.dir)
     tang.chess.serve.stop()
+    // Without the tabs it would take the files for closed ones.
+    if s.apps.agents.is_loaded { let _ = all.notes.keep(mut s) }
     all.agents.stop(mut s.apps.agents)
     tang.net.Net.stop()
     all.links.stop()

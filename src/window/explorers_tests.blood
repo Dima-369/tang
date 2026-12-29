@@ -106,3 +106,204 @@ test "the tab comes back with its place" {
     let .Files { dir, name, .. } = again.desks[d].tabs[1].kind else { assert false; return }
     assert dir == "/a" && name == "a.txt" && again.desks[d].tab == 1
 }
+
+/// Cmd N, and the clipboard has this text.
+priv fn note(mut s: tang.app.App, t: str) {
+    cmd(mut s, 'n')
+    assert s.apps.editor.wants_clipboard()
+    s.apps.editor.fill_notes(t)
+    tick(mut s)
+}
+priv fn note_text(s: tang.app.App) -> str {
+    let .Some((path, _)) = s.text_in(0) else { return "no note" }
+    let .Some(k) = s.apps.editor.find(path) else { return "no text" }
+    s.apps.editor.docs[k].vim.text.text(0, s.apps.editor.docs[k].vim.text.len())
+}
+priv fn count(s: tang.app.App) -> u64 { let .Some(d) = s.apps.agents.desk() else { return 0 }; s.apps.agents.desks[d].tabs.len() }
+
+test "cmd n is a tab with the clipboard which gets the keys and is never unsaved" {
+    let s = app()
+    note(mut s, "\n  one two\r\nthree")
+    assert s.edits() && s.apps.agents.focus == .Tabs && tab(s) == "one two" && note_text(s) == "\n  one two\nthree"
+    text(mut s, "u")
+    text(mut s, "2w ")
+    assert note_text(s) == "2w \n  one two\nthree" && tab(s) == "2w" && s.panes.len() == 1
+    // Nothing asks for it, it is no file.
+    assert s.apps.editor.unsaved().is_empty() && s.apps.editor.may_quit() && s.apps.editor.cursors().is_empty() && s.apps.editor.changes().is_empty()
+    assert s.apps.editor.jobs.is_empty()
+    // Out of typing, then out of the tab.
+    key(mut s, .Escape)
+    assert s.edits()
+    key(mut s, .Enter)
+    assert s.edits() && count(s) == 2
+    key(mut s, .Escape)
+    assert !s.edits() && s.apps.agents.focus == .Sidebar && count(s) == 2
+    text(mut s, "g")
+    assert s.edits()
+    // The keys after Space are those of the text.
+    key(mut s, .Space)
+    text(mut s, "q")
+    assert note_text(s) == "" && count(s) == 2
+}
+
+test "the tab of cmd n is there again after a restart, and only an id leads to its file" {
+    let s = app()
+    note(mut s, "first")
+    assert s.apps.agents.is_dirty
+    let lines = s.apps.agents.saved()
+    let again = tang.agents.State.new("/home")
+    again.load(lines, [])
+    assert again.notes() == s.apps.agents.notes() && again.notes().len() == 1
+    let .Some(d) = again.desk() else { assert false; return }
+    assert again.desks[d].tab == 1
+    let wrong = tang.agents.State.new("/home")
+    wrong.load([l.replace("note:", "note:../") for l in lines], [])
+    assert wrong.notes().is_empty()
+    s.apps.editor.restore_note("note:x1", "\nkept")
+    assert s.apps.editor.note_title("note:x1") == "kept" && !s.apps.editor.wants_clipboard() && s.apps.editor.may_quit()
+}
+
+test "a held cmd n makes one tab, the keys of the agents work in it and cmd w takes the text away" {
+    let s = app()
+    note(mut s, "first")
+    send(mut s, .Key { key: .Char { ch: 110 }, repeat: true }, true)
+    assert count(s) == 2
+    note(mut s, "")
+    assert count(s) == 3 && tab(s) == "untitled" && s.apps.editor.docs.len() == 2
+    cmd(mut s, 'e')
+    assert !s.edits() && tab(s) == "Uncommitted Changes" && s.apps.editor.docs.len() == 2
+    s.apps.agents.next_tab(true)
+    tick(mut s)
+    assert s.edits() && tab(s) == "first"
+    cmd(mut s, 'w')
+    assert count(s) == 2 && s.apps.editor.docs.len() == 1
+}
+
+test "a long first line is cut in the title, also in other letters" {
+    let s = app()
+    let long = ""
+    for _ in 0..300 { long.push("ü€") }
+    note(mut s, long)
+    assert std.text.char_count(tab(s)) == 31 && tab(s).ends_with("…")
+}
+
+test "a clipboard which is too large is no text" {
+    let s = app()
+    let large = ""
+    for _ in 0..110_000 { large.push("0123456789") }
+    note(mut s, large)
+    assert note_text(s) == "" && tab(s) == "untitled"
+}
+
+priv fn stamp(n: u64) -> tang.editor.disk.Stamp { tang.editor.disk.Stamp { modified: 1, len: n, inode: n } }
+/// As if the thread had read the file.
+priv fn answer(mut s: tang.app.App, path: str, content: str, n: u64) {
+    s.apps.editor.jobs.clear()
+    let file = tang.editor.disk.understand("x", std.bytes.of_str(content), stamp(n))
+    if move file is .Ok(f) { s.apps.editor.take(.Loaded { path: path.clone(), file: f }) } else { assert false }
+    tick(mut s)
+}
+/// What came from the thread.
+priv fn asks(mut s: tang.app.App) { for ask in std.mem.replace(mut s.apps.editor.asks, []) { s.do_ask(ask) }; tick(mut s) }
+priv fn file(mut s: tang.app.App, line: u64) {
+    s.apps.agents.open_file("/a/x.txt", line)
+    tick(mut s)
+    answer(mut s, "/a/x.txt", "one\ntwo\nthree", 1)
+}
+
+test "a file in a tab is a real text: it is typed in, enter does nothing and escape goes to the sidebar" {
+    let s = app()
+    file(mut s, 2)
+    assert tab(s) == "x.txt" && s.edits() && s.program() == .Agents
+    let .Some(d) = s.apps.agents.desk() else { assert false; return }
+    assert s.apps.agents.desks[d].tabs[1].at == 1 && s.apps.agents.desks[d].tabs[1].lines == 3
+    text(mut s, "u2w ")
+    key(mut s, .Enter)
+    key(mut s, .Escape)
+    assert note_text(s) == "one\n2w \ntwo\nthree" && s.panes.len() == 1
+    key(mut s, .Enter)
+    assert s.edits() && count(s) == 2
+    key(mut s, .Escape)
+    assert !s.edits() && s.apps.agents.focus == .Sidebar && count(s) == 2 && s.apps.editor.docs.len() == 1
+    // Back to the text, not to the terminal.
+    key(mut s, .Enter)
+    assert s.edits() && s.apps.editor.unsaved().len() == 1
+    // It is kept while another tab is seen, and opening it again goes to the line.
+    cmd(mut s, 'e')
+    assert !s.edits() && s.apps.editor.docs.len() == 1
+    s.apps.agents.open_file("/a/x.txt", 4)
+    tick(mut s)
+    assert count(s) == 2 && s.apps.agents.desks[d].tabs[1].at == 3
+}
+
+test "closing the tab of an edited file loses nothing" {
+    let s = app()
+    file(mut s, 0)
+    text(mut s, "ux")
+    cmd(mut s, 'w')
+    assert count(s) == 2 && s.apps.editor.docs[0].question == .Discard
+    key(mut s, .Escape)
+    assert count(s) == 2 && s.apps.editor.docs[0].question == .Nothing && note_text(s).starts_with("x")
+    cmd(mut s, 'w')
+    key(mut s, .Enter)
+    asks(mut s)
+    assert count(s) == 1 && s.apps.editor.docs.is_empty()
+    // With autosave it is written after the tab is gone.
+    s.apps.editor.autosaves = true
+    file(mut s, 0)
+    text(mut s, "uy")
+    cmd(mut s, 'w')
+    assert count(s) == 1 && s.apps.editor.docs.len() == 1
+    let rev = s.apps.editor.docs[0].vim.rev
+    let saves = false
+    for j in s.apps.editor.jobs { saves = saves || j is .Save { .. } }
+    assert saves
+    s.apps.editor.take(.Saved { path: "/a/x.txt", rev, stamp: stamp(2), base: [] })
+    asks(mut s)
+    assert s.apps.editor.docs.is_empty()
+}
+
+test "a file which can not be read says it in its tab, once" {
+    let s = app()
+    s.apps.agents.open_file("/a/x.txt", 0)
+    tick(mut s)
+    s.apps.editor.jobs.clear()
+    s.apps.editor.take(.LoadFailed { path: "/a/x.txt", why: "x.txt is a binary file" })
+    tick(mut s)
+    let .Some(d) = s.apps.agents.desk() else { assert false; return }
+    assert s.apps.agents.desks[d].tabs[1].error == "x.txt is a binary file" && s.apps.editor.jobs.is_empty() && s.notes.is_empty() && !s.edits()
+    text(mut s, "tj")
+    key(mut s, .Enter)
+    assert count(s) == 2 && s.program() == .Agents
+    // Opened again it is tried again.
+    s.apps.agents.open_file("/a/x.txt", 0)
+    tick(mut s)
+    assert s.apps.editor.jobs.len() == 1
+    cmd(mut s, 'w')
+    assert count(s) == 1
+}
+
+test "a file which an agent changes is read again without a word" {
+    let s = app()
+    file(mut s, 3)
+    answer(mut s, "/a/x.txt", "one\ntwo\nthree\nfour", 2)
+    asks(mut s)
+    assert note_text(s).ends_with("four") && s.notes.is_empty() && s.apps.editor.unsaved().is_empty()
+}
+
+test "ctrl t goes to the next change of the file, and the search has its text" {
+    let s = app()
+    let _ = s.apps.agents.take(.Looked { dir: "/a", look: tang.agents.work.Look { root: "/a", branch: "main", files: tang.agents.diff.parse("diff --git a/x.txt b/x.txt\n--- a/x.txt\n+++ b/x.txt\n@@ -1,2 +1,3 @@\n one\n two\n+three\n") } })
+    file(mut s, 1)
+    assert s.apps.editor.docs[0].vim.changed == [(2, true)]
+    let ch: u32 = 't'
+    s.input(ui.InputEvent { kind: .Key { key: .Char { ch }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods { ctrl: true }, time_ns: 0 })
+    tick(mut s)
+    let .Some(d) = s.apps.agents.desk() else { assert false; return }
+    assert s.apps.agents.desks[d].tabs[1].at == 2
+    s.apps.agents.pick_text()
+    s.do_asks(std.mem.replace(mut s.apps.agents.asks, []))
+    let hits: u64 = 0
+    for r in s.apps.agents.list.rows { if r.detail == "x.txt:2" && r.text == "two" { hits += 1 } }
+    assert hits > 0
+}

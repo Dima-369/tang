@@ -1,9 +1,13 @@
 /// Where the window shows edited texts, and which events go to them.
 namespace tang.app
 
+/// A larger file in a tab is not in the search of all tabs.
+const SEARCHED_MAX: u64 = 2_000_000
+
 /// The edited file in the pane with its place, also when it has not the keys.
 pub fn App.edited(s: App, i: u64) -> Option<(str, ui.Rect)> {
     if s.panes[i].program == .Editor && s.apps.editor.takes_text() { return .Some(s.apps.editor.parts(s.app_area(i))[0].clone()) }
+    if s.apps.agents.dialog is .Nothing && s.text_in(i) is .Some((path, area)) && s.apps.editor.find(path) is .Some(_) { return .Some((path, area)) }
     if s.panes[i].program != .Files { return .None }
     let path = s.apps.files.all[s.shown(i)].files.path()
     if s.apps.editor.find(path) is .None { return .None }
@@ -11,10 +15,17 @@ pub fn App.edited(s: App, i: u64) -> Option<(str, ui.Rect)> {
     .Some((path, tang.editor.glance.area_of(preview)))
 }
 
+/// The text of the open tab of the agents: one of Cmd N or a file.
+pub fn App.text_in(s: App, i: u64) -> Option<(str, ui.Rect)> {
+    if s.panes[i].program != .Agents || !s.leads_app(i) { return .None }
+    s.apps.agents.shown_text()
+}
+
 /// The text of the active pane has the keys.
 pub fn App.edits(s: App) -> bool {
     let i = s.active
-    !(s.edited(i) is .None) && (s.panes[i].program == .Editor || s.apps.files.all[s.shown(i)].files.in_preview)
+    if s.edited(i) is .None { return false }
+    match s.panes[i].program { .Editor => true, .Agents => s.apps.agents.focus == .Tabs, _ => s.apps.files.all[s.shown(i)].files.in_preview }
 }
 
 /// The text whose search is above all panes, with the place of the text.
@@ -129,7 +140,7 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
     let is_mouse = match ev.kind { .Down { .. } | .Wheel { .. } => true, _ => false }
     if is_mouse && s.searches_aside() { return false }
     if is_mouse && s.searched() is .Some((path, area)) {
-        let asks = s.apps.editor.doc_input(path, ev, area)
+        let asks = s.apps.editor.doc_input(path, ev, area, s.program() == .Agents)
         s.do_asks(asks)
         return true
     }
@@ -153,7 +164,8 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
             if s.edited(i) is .Some((path, area)) && inside(area, ev.x, ev.y) {
                 s.active = i
                 if s.panes[i].program == .Files { s.apps.files.all[s.shown(i)].files.in_preview = true }
-                let asks = s.apps.editor.doc_input(path, ev, area)
+                if s.panes[i].program == .Agents { s.apps.agents.to_tabs() }
+                let asks = s.apps.editor.doc_input(path, ev, area, s.program() == .Agents)
                 s.do_asks(asks)
                 return true
             }
@@ -161,6 +173,11 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
         _ => {}
     }
     if !s.edits() { return false }
+    // The lists and panels of the text have keys of their own with Cmd.
+    if s.program() == .Agents && s.apps.agents.keeps(ev) && s.edited(s.active) is .Some((path, _)) && s.apps.editor.find(path) is .Some(k) {
+        let has_panel = s.apps.editor.docs[k].vim.search.is_open || s.apps.editor.docs[k].vim.replace.is_open || !(s.apps.editor.docs[k].vim.menu is .None)
+        if !has_panel { return false }
+    }
     let is_mine = match ev.kind {
         .Key { key, .. } => !(ev.mods.cmd && is_window_key(key, ev.mods))
         .Text { .. } | .Move | .Up { .. } | .Cancel | .Blur => true
@@ -168,14 +185,49 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
     }
     if !is_mine { return false }
     if s.edited(s.active) is .Some((path, area)) {
-        let asks = s.apps.editor.doc_input(path, ev, area)
+        let asks = s.apps.editor.doc_input(path, ev, area, s.program() == .Agents)
         s.do_asks(asks)
     }
     true
 }
 
+/// The file in the open tab of the agents is read once it is seen, and the tab knows the place of its cursor.
+priv fn App.serve_tab(mut s: App, path: str) -> bool {
+    let is_new = s.apps.editor.find(path) is .None
+    if s.apps.agents.take_line() is .Some(line) { s.apps.editor.open_at(path, line) } else if is_new && s.apps.editor.failure(path).is_empty() {
+        // From the last time. The editor knows the place better when it had the file.
+        let at = if s.apps.agents.desk() is .Some(d) { let k = s.apps.agents.desks[d]; k.tabs[k.tab].at } else { 0 }
+        s.apps.editor.open_at(path, if at > 0 && !s.apps.editor.knows(path) { at + 1 } else { 0 })
+    }
+    let marks = if s.apps.agents.desk() is .Some(d) { s.apps.agents.desks[d].marks() } else { [] }
+    if s.apps.editor.find(path) is .Some(k) {
+        if s.apps.editor.docs[k].is_loading { return false }
+        let any = s.apps.editor.docs[k].vim.changed != marks
+        if any { s.apps.editor.docs[k].vim.changed = move marks }
+        let (at, lines) = s.apps.editor.place_of(k)
+        return s.apps.agents.put_place(at, lines, "") || any
+    }
+    let why = s.apps.editor.failure(path)
+    s.apps.agents.put_place(0, 0, why)
+}
+
+/// For the search in the tabs of this project. A file which was not seen yet is not read.
+fn App.offer_texts(mut s: App) {
+    let .Some(d) = s.apps.agents.desk() else { return }
+    let all: Vec<(str, str)> = []
+    for t in s.apps.agents.desks[d].tabs {
+        let .File { path } = t.kind else { continue }
+        let .Some(k) = s.apps.editor.find(path) else { continue }
+        let text = s.apps.editor.docs[k].vim.text
+        if text.len() <= SEARCHED_MAX { all.push((path.clone(), text.text(0, text.len()))) }
+    }
+    for (path, text) in all { s.apps.agents.offer_text(path, text) }
+}
+
 fn App.edit_tick(mut s: App, now: u64, dt: f32) -> bool {
     let kept: Vec<str> = []
+    let is_new = false
+    s.apps.editor.tabs = s.apps.agents.files()
     for i in 0..s.panes.len() {
         if s.panes[i].program == .Files && s.apps.files.all[s.shown(i)].files.kind() == .Text && s.apps.files.all[s.shown(i)].files.in_preview {
             // Closed, so the list has the keys again.
@@ -186,12 +238,18 @@ fn App.edit_tick(mut s: App, now: u64, dt: f32) -> bool {
             } else { kept.push(s.apps.files.all[s.shown(i)].files.path()) }
         }
         if s.edited(i) is .Some((path, area)) { s.apps.editor.place(path, area) }
+        if s.text_in(i) is .Some((path, _)) {
+            if tang.editor.is_note_path(path) { let title = s.apps.editor.note_title(path); s.apps.agents.name_note(path, title) } else { is_new = s.serve_tab(path) || is_new }
+        }
     }
+    // One whose tab is closed goes.
+    kept.append_move(s.apps.agents.notes())
+    kept.append_move(s.apps.agents.files())
     s.apps.editor.tidy(kept)
     // Without a file the pane shows what was there before.
     if s.program() == .Editor && !s.apps.editor.takes_text() && s.ring.len() > 1 {
         let to = s.ring[1]
         s.switch_to(to)
     }
-    s.apps.editor.move_on(now, dt, s.w, s.h)
+    s.apps.editor.move_on(now, dt, s.w, s.h) || is_new
 }

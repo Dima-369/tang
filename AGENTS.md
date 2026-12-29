@@ -47,6 +47,10 @@ its tests are beside it.
 - A new file (`o`) is `window/create.blood`: the name is a dialog, the text a page of the editor (`Purpose.NewFile`). What tang makes or changes goes to `has_changed`, for Space T R.
 - Videos: `explorer/video.blood` is the state and the layout, `video_run.blood` asks ffprobe and takes the frames on threads.
 - The agents app shows one thing beside the sidebar: the terminal of the thread, which is the pinned first tab, or a tab of the project. `State.shown()` says which, `go` switches. The terminal is not in `Desk.tabs`.
+- A file in a tab of the agents is a `Doc` of the editor too, so it is saved, compared with the disk and asked about like in the Text Editor. `App.text_in` gives the open one with its place,
+  `App.serve_tab` opens it once it is seen, brings it to its line and gives it the changed lines of git (`Vim.changed`). `Doc` input with `in_tab`: Enter does nothing, Escape only leaves. Cmd W is `Ask.CloseText`, which asks when edits would be lost.
+- The tab of the terminal is a sign when the thread has one (`tab_sign`), else its short title. The stripes of the changes side by side are one picture, `Art.stripes`: lines on a canvas were far too slow.
+- Cmd N there is a text with the clipboard: a `Doc` of the editor whose path begins with `note:`. It is never unsaved: `editor/notes.blood` writes it to `~/.config/tang/notes` every second, the agents keep its tab. Cmd W deletes both.
 - F3 sets `agents.goes_to`, `agents/serve.blood` finds the project around it once the threads are loaded.
 - Colors of texts: `tang.paint.write` makes every color readable by APCA (`core/src/apca.blood`), for the mode and the ground of its `look`. `INKS` in `core/src/look.blood` has the colors with
   their least contrast, the compiler makes the table. A row or pill behind texts is painted with `tang.paint.ground`: write its texts with the look it returns. A box of any other color (a button, the cursor)
@@ -114,7 +118,7 @@ Its I/O is a part of its own beside it (`chess/serve`, `mail/run`, `agents/serve
 - Rows of different heights: `tang.scroll.Rows` knows where each one is, which are seen and which one is below the mouse. No app counts that itself. `land` ends inside the list without gliding, and Hacker News goes back to where its list was.
 - A secret text is marked itself: `is_secret` of `open_text` and `open_copy`, `Ask.CopySecret` for a copy. Then it is never in a history, in a search
   which is kept, or sent to DeepL, whichever app it came from.
-- No app writes its name at the top. Its area begins at the upper edge, only the editor has a line above it.
+- No app writes its name at the top. Its area begins at the upper edge, only the editor has a line above it. The agents beside another pane show the project and the thread there (`draw_names`). Their sidebar is only seen there while it has the keys, and covers the terminal instead of making it narrower.
 - A dialog above another one makes that one darker: `over_all` and `shaded` do it. The lower one stays seen.
 
 ## The main loop
