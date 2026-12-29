@@ -8,11 +8,11 @@ namespace tang.agents
 pub const ROW: f32 = 22.0
 pub const BAR: f32 = 38.0
 pub const STRIP: f32 = 28.0
+/// The title of the terminal in the bar of the tabs.
+pub const TERMINAL_W: f32 = 86.0
 const SECOND: u64 = 1_000_000_000
 /// So many terminals stay connected to tmux, the others are drawn again by it when they are shown.
 const WARM: u64 = 8
-/// Below only the part with the keys is seen.
-const COMPACT: f32 = 1000.0
 
 @derive(Copy, Eq, Show)
 pub enum Focus { Sidebar, Terminal, Tabs }
@@ -118,8 +118,6 @@ pub struct State {
     /// The id of a thread or the directory of a project.
     pub pick: str = ""
     pub focus: Focus = .Sidebar
-    /// What a narrow window shows beside the sidebar.
-    pub panel: Focus = .Terminal
     pub hints: bool = false
     pub side_scroll: f32 = 0.0
     pub dialog: Dialog = .Nothing
@@ -268,7 +266,11 @@ fn State.select(mut s: State, key: str) {
     }
     let dir = s.dir()
     if !dir.is_empty() { let _ = s.need_desk(dir) }
-    if s.thread_at(key) is .Some(i) { s.threads[i].unread = false } else if s.focus == .Terminal { s.focus = .Sidebar }
+    if s.thread_at(key) is .Some(i) {
+        s.threads[i].unread = false
+        // The keys stay with what is seen of the other thread.
+        if s.focus != .Sidebar { s.focus = s.shown() }
+    } else if s.focus == .Terminal { s.focus = .Sidebar }
     // The row stays in sight.
     let (cells, end) = s.cells()
     for c in cells {
@@ -299,7 +301,7 @@ fn State.new_thread(mut s: State) {
     let dir = s.dir()
     if dir.is_empty() { s.asks.push(tang.frame.say("Add a project first")); return }
     let id = "agent-${s.fresh()}"
-    s.threads.push(tang.agents.threads.Thread { id: id.clone(), dir: dir.clone(), is_new: true, zoom: .Terminal })
+    s.threads.push(tang.agents.threads.Thread { id: id.clone(), dir: dir.clone(), is_new: true })
     if s.project_at(dir) is .Some(p) { s.projects[p].folded = false }
     s.is_dirty = true
     s.select(id)
@@ -432,7 +434,18 @@ pub fn State.saved(s: State) -> Vec<str> {
 // The places.
 
 @derive(Copy)
-pub struct Places { pub side: ui.Rect, pub term: ui.Rect, pub tabs: ui.Rect }
+pub struct Places {
+    pub side: ui.Rect
+    /// The titles of the tabs, always seen.
+    pub bar: ui.Rect
+    /// The terminal of the thread below the titles, without a width while a tab is seen.
+    pub term: ui.Rect
+    /// The open tab with the titles, without a width while the terminal is seen.
+    pub tabs: ui.Rect
+}
+
+/// What is beside the sidebar: the terminal of the thread, which is the first tab, or a tab of the project.
+pub fn State.shown(s: State) -> Focus { if s.thread_at(s.pick) is .Some(i) { if s.threads[i].shows_tabs { .Tabs } else { .Terminal } } else { .Tabs } }
 
 pub fn State.places(s: State) -> Places {
     let a = s.area
@@ -440,17 +453,8 @@ pub fn State.places(s: State) -> Places {
     let w = s.side_w()
     let side = ui.Rect.new(a.x, a.y, w, a.h)
     let rest = ui.Rect.new(a.x + w, a.y, std.f32.max(a.w - w, 1.0), a.h)
-    let .Some(i) = s.thread_at(s.pick) else { return Places { side, term: none, tabs: rest } }
-    let zoom = s.threads[i].zoom
-    let one = if a.w < COMPACT { s.panel } else if zoom == .Terminal { Focus.Terminal } else if zoom == .Tabs { Focus.Tabs } else { Focus.Sidebar }
-    match one {
-        .Terminal => Places { side, term: rest, tabs: none }
-        .Tabs => Places { side, term: none, tabs: rest }
-        .Sidebar => {
-            let half = std.f32.floor(rest.w / 2.0)
-            Places { side, term: ui.Rect.new(rest.x, rest.y, half, rest.h), tabs: ui.Rect.new(rest.x + half, rest.y, rest.w - half, rest.h) }
-        }
-    }
+    let bar = ui.Rect.new(rest.x, rest.y, rest.w, BAR)
+    if s.shown() == .Terminal { Places { side, bar, term: body_of(rest), tabs: none } } else { Places { side, bar, term: none, tabs: rest } }
 }
 
 pub fn body_of(tabs: ui.Rect) -> ui.Rect { ui.Rect.new(tabs.x, tabs.y + BAR, tabs.w, std.f32.max(tabs.h - BAR, 1.0)) }
@@ -461,18 +465,12 @@ fn State.go(mut s: State, to: Focus) {
     if s.focus == .Tabs && to != .Tabs { s.left_changes = s.now }
     s.focus = to
     if to == .Sidebar { return }
-    s.panel = to
     if s.thread_at(s.pick) is .Some(i) {
-        if to == .Tabs && s.threads[i].zoom == .Terminal { s.zoom_to(i, .Tabs) }
-        if to == .Terminal && s.threads[i].zoom == .Tabs { s.zoom_to(i, .Terminal) }
+        if s.threads[i].shows_tabs == (to == .Tabs) { return }
+        s.threads[i].shows_tabs = to == .Tabs
+        // It is saved with the threads.
+        s.is_dirty = true
     }
-}
-
-/// It is saved with the threads.
-fn State.zoom_to(mut s: State, i: u64, zoom: tang.agents.threads.Zoom) {
-    if s.threads[i].zoom == zoom { return }
-    s.threads[i].zoom = zoom
-    s.is_dirty = true
 }
 
 /// The terminals which are seen and their places. Each fills its part, only at the sides `CellMetrics.pad_x` is free.

@@ -45,6 +45,7 @@ its tests are beside it.
 - A program for the user (git, zip, ffmpeg) is a `Plan` for `App.start_flow` (`src/tools/flow.blood`): it is in the process list, and `After` says what comes next.
 - A new file (`o`) is `window/create.blood`: the name is a dialog, the text a page of the editor (`Purpose.NewFile`). What tang makes or changes goes to `has_changed`, for Space T R.
 - Videos: `explorer/video.blood` is the state and the layout, `video_run.blood` asks ffprobe and takes the frames on threads.
+- The agents app shows one thing beside the sidebar: the terminal of the thread, which is the pinned first tab, or a tab of the project. `State.shown()` says which, `go` switches. The terminal is not in `Desk.tabs`.
 - F3 sets `agents.goes_to`, `agents/serve.blood` finds the project around it once the threads are loaded.
 - Colors of texts: `tang.paint.write` makes every color readable by APCA (`core/src/apca.blood`), for the mode and the ground of its `look`. `INKS` in `core/src/look.blood` has the colors with
   their least contrast, the compiler makes the table. A row or pill behind texts is painted with `tang.paint.ground`: write its texts with the look it returns. A box of any other color (a button, the cursor)

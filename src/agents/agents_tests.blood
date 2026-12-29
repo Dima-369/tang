@@ -81,15 +81,12 @@ test "a line of tmux is read, the name of the Mac is no title" {
 test "what is saved is read again, and only own names go to tmux" {
     let s = start()
     s.threads[0].name = "tab\there"
-    s.threads[0].zoom = .Terminal
-    s.threads[1].zoom = .Tabs
+    s.threads[1].shows_tabs = true
     s.projects[1].folded = true
     let again = tang.agents.threads.of_lines(s.saved())
     assert again.threads.len() == 3
     assert again.threads[0].name == "tab here"
-    assert again.threads[0].zoom == .Terminal
-    assert again.threads[1].zoom == .Tabs
-    assert again.threads[2].zoom == .Both
+    assert !again.threads[0].shows_tabs && again.threads[1].shows_tabs
     assert again.projects[1].folded
     assert !tang.agents.threads.is_id("agent-1; rm")
     assert !tang.agents.threads.is_id("other")
@@ -188,14 +185,74 @@ test "Cmd W ends a thread, but not a held key" {
     assert kills(s) == ["agent-1"]
 }
 
-test "another zoom is saved" {
+priv fn cmd(mut s: tang.agents.State, ch: u8) { key(mut s, .Char { ch: ch.to_u32() }, ui.Mods { cmd: true }) }
+priv fn next(mut s: tang.agents.State, k: ui.KeyIn) { key(mut s, k, ui.Mods { cmd: true, opt: true }) }
+priv fn open_tab(s: tang.agents.State) -> u64 { let .Some(d) = s.desk() else { return 99 }; s.desks[d].tab }
+
+test "the terminal is the first tab for the keys, and it is saved what is seen" {
     let s = start()
+    key(mut s, .Enter)
     s.is_dirty = false
-    s.toggle_zoom()
-    assert s.is_dirty && s.threads[0].zoom == .Terminal
-    s.is_dirty = false
+    s.open_file("/a/x.kt", 1)
+    assert s.is_dirty && s.shown() == .Tabs && open_tab(s) == 1
+    next(mut s, .Right)
+    assert s.focus == .Terminal && s.places().tabs.w == 0.0 && s.places().term.w > 0.0
+    next(mut s, .Right)
+    assert s.focus == .Tabs && open_tab(s) == 0 && s.places().term.w == 0.0
+    next(mut s, .Left)
+    assert s.focus == .Terminal
+    next(mut s, .Left)
+    assert s.focus == .Tabs && open_tab(s) == 1
+}
+
+test "Cmd G goes between the terminal and the last tab, Cmd S does nothing" {
+    let s = start()
+    key(mut s, .Enter)
+    s.open_file("/a/x.kt", 1)
+    for _ in 0..2u64 {
+        cmd(mut s, 'g')
+        assert s.focus == .Terminal
+        cmd(mut s, 'g')
+        assert s.focus == .Tabs && open_tab(s) == 1
+    }
+    let old = s.places()
+    cmd(mut s, 's')
+    assert s.focus == .Tabs && s.places().tabs == old.tabs && s.places().term == old.term
+}
+
+test "another thread gets the keys where it was left" {
+    let s = start()
+    s.enter("agent-2")
+    s.enter("agent-1")
     s.go(.Tabs)
-    assert s.is_dirty && s.threads[0].zoom == .Tabs
+    let t: u32 = 't'
+    key(mut s, .Char { ch: t }, ui.Mods { cmd: true, shift: true })
+    assert s.pick != "agent-1" && s.focus == s.shown()
+}
+
+test "a tab which is not seen is not closed" {
+    let s = start()
+    s.open_file("/a/x.kt", 1)
+    s.go(.Terminal)
+    s.go(.Sidebar)
+    assert s.leader("t q")
+    let .Some(d) = s.desk() else { assert false; return }
+    assert s.desks[d].tabs.len() == 2
+}
+
+test "a click on a title, the terminal stays at the left of many tabs" {
+    let s = start()
+    key(mut s, .Enter)
+    for i in 0..20u64 { s.open_file("/a/a-long-name-of-a-file-$i.kt", 1) }
+    let bar = s.places().bar
+    let all = s.tab_places(bar)
+    assert all.len() == 22 && all[0].0 is .None && all[0].1.x == bar.x
+    let last = all[21].1
+    assert last.x + last.w <= bar.x + bar.w + 0.5
+    let _ = s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: bar.x + 5.0, y: bar.y + 5.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
+    assert s.focus == .Terminal
+    let _ = s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: last.x + 5.0, y: bar.y + 5.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
+    assert s.focus == .Tabs && open_tab(s) == 20
 }
 
 test "a picture in the clipboard is Ctrl V for the program, an empty one nothing" {

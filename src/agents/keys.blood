@@ -39,17 +39,16 @@ pub fn State.to_tabs(mut s: State) { s.go(.Tabs) }
 
 // What the keys do, for each place which can have them.
 
-@derive(Copy, Eq) enum Everywhere { Zoom, Changes, OtherSide, Show, Recent, New, TabRight, TabLeft, Files }
+@derive(Copy, Eq) enum Everywhere { Changes, OtherSide, Show, Recent, New, TabRight, TabLeft, Files }
 
-const EVERYWHERE: [tang.keys.Key<Everywhere>; 9] = [
-    tang.keys.Key { on: "⌘ s", text: "Only the terminal or the tabs, or both", does: .Zoom, also: "⇧ ⎋" },
+const EVERYWHERE: [tang.keys.Key<Everywhere>; 8] = [
     tang.keys.Key { on: "⌘ e", text: "Uncommitted changes", does: .Changes },
-    tang.keys.Key { on: "⌘ g", text: "Between the terminal and the tabs", does: .OtherSide },
+    tang.keys.Key { on: "⌘ g", text: "Between the terminal and the last tab", does: .OtherSide },
     tang.keys.Key { on: "⌘ o", text: "The files of the project in a tab, and back to the terminal", does: .Files },
     tang.keys.Key { on: "⌘ f", text: "Show the project in the file explorer", does: .Show },
     tang.keys.Key { on: "⌘ ⇧ t", text: "Previous thread", does: .Recent },
     tang.keys.Key { on: "⌘ ⇧ g", text: "New thread", does: .New },
-    tang.keys.Key { on: "⌘ ⌥ →", text: "Next tab, in the sidebar move up", does: .TabRight },
+    tang.keys.Key { on: "⌘ ⌥ →", text: "Next tab, the terminal is the first, in the sidebar move up", does: .TabRight },
     tang.keys.Key { on: "⌘ ⌥ ←", text: "Previous tab, in the sidebar move down", does: .TabLeft },
 ]
 
@@ -235,10 +234,9 @@ fn State.everywhere(mut s: State, does: Everywhere) {
         .New => s.new_thread()
         .TabRight => if s.focus == .Sidebar { s.reorder(false) } else { s.next_tab(true) }
         .TabLeft => if s.focus == .Sidebar { s.reorder(true) } else { s.next_tab(false) }
-        .Zoom => s.toggle_zoom()
         .Changes => s.to_changes()
         .Files => s.to_files()
-        .OtherSide => if s.focus == .Tabs { s.go_terminal() } else { s.go(.Tabs) }
+        .OtherSide => if s.focus == .Tabs || (s.shown() == .Tabs && s.thread_at(s.pick) is .Some(_)) { s.go_terminal() } else { s.go(.Tabs) }
         .Show => { let dir = s.dir(); if !dir.is_empty() { s.asks.push(.Show { path: dir }) } }
     }
 }
@@ -271,12 +269,6 @@ fn State.go_terminal(mut s: State) {
     if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else { s.go(.Sidebar) }
 }
 
-fn State.toggle_zoom(mut s: State) {
-    let .Some(i) = s.thread_at(s.pick) else { return }
-    let is_tabs = s.focus == .Tabs
-    s.zoom_to(i, if s.threads[i].zoom != .Both { .Both } else if is_tabs { .Tabs } else { .Terminal })
-}
-
 // The sidebar.
 
 fn State.on_side(mut s: State, does: OnSide) {
@@ -286,7 +278,7 @@ fn State.on_side(mut s: State, does: OnSide) {
         .NextStrong => s.to_strong(1)
         .LastStrong => s.to_strong(-1)
         .Enter => if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else if s.dir().is_empty() { s.on_side(.Add) } else { s.go(.Tabs) }
-        .Terminal => if s.thread_at(s.pick) is .Some(i) { s.zoom_to(i, .Terminal); s.go(.Terminal) } else { s.new_thread() }
+        .Terminal => if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else { s.new_thread() }
         .Hints => s.hints = !s.targets().is_empty()
         .New => s.new_thread()
         .Jump => s.pick_thread()
@@ -399,11 +391,17 @@ fn State.ask_close_project(mut s: State) {
 
 // The tabs.
 
+/// The terminal of the thread is before the first tab.
 fn State.next_tab(mut s: State, right: bool) {
     let .Some(d) = s.desk() else { return }
-    let n = s.desks[d].tabs.len()
-    s.desks[d].tab = (s.desks[d].tab + (if right { 1 } else { n - 1 })) % n
+    let first: u64 = if s.thread_at(s.pick) is .Some(_) { 1 } else { 0 }
+    let n = s.desks[d].tabs.len() + first
+    let at = if s.shown() == .Terminal { 0 } else { s.desks[d].tab + first }
+    let to = (at + (if right { 1 } else { n - 1 })) % n
+    if to < first { s.go(.Terminal); return }
+    s.desks[d].tab = to - first
     s.is_dirty = true
+    s.go(.Tabs)
 }
 
 fn State.to_changes(mut s: State) {
@@ -412,6 +410,8 @@ fn State.to_changes(mut s: State) {
 
 fn State.close_tab(mut s: State) {
     let .Some(d) = s.desk() else { return }
+    // The last tab is not seen now, it must not end unseen.
+    if s.shown() == .Terminal { s.asks.push(tang.frame.say("The terminal closes with its thread")); return }
     let t = s.desks[d].tab
     if t == 0 {
         if s.focus == .Tabs && s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else { s.asks.push(tang.frame.say("The uncommitted changes stay, only the other tabs close")) }
@@ -664,21 +664,26 @@ fn State.ask_revert(mut s: State) {
 
 priv fn is_in(r: ui.Rect, x: f32, y: f32) -> bool { r.w > 0.0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
 
-/// The titles of the tabs and their places.
-pub fn State.tab_places(s: State, bar: ui.Rect) -> Vec<ui.Rect> {
+/// The places of the titles. `None` is the terminal of the thread, it stays at the left while the others move below it.
+pub fn State.tab_places(s: State, bar: ui.Rect) -> Vec<(Option<u64>, ui.Rect)> {
     let .Some(d) = s.desk() else { return [] }
-    let out: Vec<ui.Rect> = []
+    let k = s.desks[d]
+    let out: Vec<(Option<u64>, ui.Rect)> = []
     let x = bar.x
-    for t in s.desks[d].tabs {
-        let title = s.tab_title(s.desks[d].dir, t)
-        let w = std.f32.min(title.len().to_f32() * 7.6 + 24.0, 260.0)
-        out.push(ui.Rect.new(x, bar.y, w, BAR))
-        x += w
+    if s.thread_at(s.pick) is .Some(_) {
+        out.push((Option<u64>.None, ui.Rect.new(x, bar.y, TERMINAL_W, BAR)))
+        x += TERMINAL_W
     }
+    let all: Vec<f32> = [std.f32.min(s.tab_title(k.dir, t).len().to_f32() * 7.6 + 24.0, 260.0) for t in k.tabs]
     // The last ones are only seen when they fit, so the open one moves into sight.
-    let open = out[s.desks[d].tab]
-    let over = std.f32.max(open.x + open.w - bar.x - bar.w, 0.0)
-    [ui.Rect.new(r.x - over, r.y, r.w, r.h) for r in out]
+    let end = x
+    for i in 0..k.tab + 1 { end += all[i] }
+    x -= std.f32.max(end - bar.x - bar.w, 0.0)
+    for i in 0..all.len() {
+        out.push((Option<u64>.Some(i), ui.Rect.new(x, bar.y, all[i], BAR)))
+        x += all[i]
+    }
+    out
 }
 
 fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
@@ -701,10 +706,15 @@ fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
         }
         return
     }
-    if is_in(at.tabs, ev.x, ev.y) && ev.y < at.tabs.y + BAR {
-        let places = s.tab_places(at.tabs)
-        for i in 0..places.len() { if is_in(places[i], ev.x, ev.y) { if s.desk() is .Some(d) { s.desks[d].tab = i; s.is_dirty = true } } }
-        s.go(.Tabs)
+    if is_in(at.bar, ev.x, ev.y) {
+        for (tab, place) in s.tab_places(at.bar) {
+            if !is_in(place, ev.x, ev.y) { continue }
+            let .Some(i) = tab else { s.go(.Terminal); return }
+            if s.desk() is .Some(d) { s.desks[d].tab = i; s.is_dirty = true }
+            s.go(.Tabs)
+            return
+        }
+        s.go(s.shown())
         return
     }
     if is_in(at.term, ev.x, ev.y) { s.go(.Terminal) } else if is_in(at.tabs, ev.x, ev.y) { s.go(.Tabs) } else { return }

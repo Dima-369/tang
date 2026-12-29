@@ -41,10 +41,14 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
         }
         tang.paint.cut_on(mut v, "$id-term-$name", box, .Some(back)) { mut v => ui.terminal.view_pane(s.terms[i].pane, mut v) }
     }
-    if at.tabs.w > 0.0 && s.desk() is .Some(d) {
-        let bar = ui.Rect.new(at.tabs.x, at.tabs.y, at.tabs.w, BAR)
-        tang.paint.cut_on(mut v, "$id-bar", bar, .Some(tab_back)) { mut v => draw_bar(mut v, DARK, s, d, ui.Rect.new(0.0, 0.0, bar.w, bar.h), tab_keys) }
-        if s.tab_term() is .None && s.shown_files().is_empty() {
+    if s.desk() is .Some(d) {
+        let pinned = if s.thread_at(s.pick) is .Some(_) { TERMINAL_W } else { 0.0 }
+        let first = ui.Rect.new(at.bar.x, at.bar.y, pinned, BAR)
+        let others = ui.Rect.new(at.bar.x + pinned, at.bar.y, std.f32.max(at.bar.w - pinned, 1.0), BAR)
+        let keys = term_keys || tab_keys
+        if pinned > 0.0 { tang.paint.cut_on(mut v, "$id-pinned", first, .Some(0x1E1F22)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, first.w, 0.0, keys) } }
+        tang.paint.cut_on(mut v, "$id-bar", others, .Some(0x1E1F22)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, others.w, pinned, keys) }
+        if at.tabs.w > 0.0 && s.tab_term() is .None && s.shown_files().is_empty() {
             let body = body_of(at.tabs)
             tang.paint.cut_on(mut v, "$id-page", body, .Some(tab_back)) { mut v => draw_page(mut v, DARK, s, code, d, body.w, body.h, tab_keys) }
         }
@@ -172,18 +176,23 @@ fn draw_mark(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, mark: tang.age
 
 // The tabs.
 
-fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64, bar: ui.Rect, has_keys: bool) {
-    tang.paint.fill(mut v, look, bar, 0x1E1F22)
-    let places = s.tab_places(bar)
+/// The part of the bar from `left` on, `w` wide: only the title of the terminal, or those of the tabs, which are cut at it.
+fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64, full: f32, w: f32, left: f32, has_keys: bool) {
+    tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, BAR), 0x1E1F22)
     let k = s.desks[d]
-    for i in 0..places.len() {
-        let at = places[i]
-        if i == k.tab { tang.paint.fill(mut v, look, at, if has_keys { 0x7A2E0E } else { 0x2B2D30 }) }
-        tang.paint.write(mut v, look, s.tab_title(k.dir, k.tabs[i]), ui.Rect.new(at.x + 10.0, 10.0, at.w - 14.0, 18.0), if i == k.tab { 0xF1F1F1 } else { GRAY }, ui.Font { size_pt: 15.0 })
-        tang.paint.fill(mut v, look, ui.Rect.new(at.x + at.w - 1.0, 0.0, 1.0, bar.h), 0x3A3C40)
+    let is_terminal = s.shown() == .Terminal
+    let is_pinned = left == 0.0 && s.thread_at(s.pick) is .Some(_)
+    for (tab, place) in s.tab_places(ui.Rect.new(0.0, 0.0, full, BAR)) {
+        if (tab is .None) != is_pinned { continue }
+        let at = ui.Rect.new(place.x - left, 0.0, place.w, BAR)
+        let is_open = if tab is .Some(i) { !is_terminal && i == k.tab } else { is_terminal }
+        let title = if tab is .Some(i) { s.tab_title(k.dir, k.tabs[i]) } else { "Terminal" }
+        if is_open { tang.paint.fill(mut v, look, at, if has_keys { 0x7A2E0E } else { 0x2B2D30 }) }
+        tang.paint.write(mut v, look, title, ui.Rect.new(at.x + 10.0, 10.0, at.w - 14.0, 18.0), if is_open { 0xF1F1F1 } else { GRAY }, ui.Font { size_pt: 15.0 })
+        tang.paint.fill(mut v, look, ui.Rect.new(at.x + at.w - 1.0, 0.0, 1.0, BAR), 0x3A3C40)
     }
-    tang.paint.fill(mut v, look, ui.Rect.new(0.0, bar.h - 1.0, bar.w, 1.0), 0x3A3C40)
-    if has_keys { tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, bar.w, 2.0), ORANGE) }
+    tang.paint.fill(mut v, look, ui.Rect.new(0.0, BAR - 1.0, w, 1.0), 0x3A3C40)
+    if has_keys { tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, 2.0), ORANGE) }
 }
 
 /// How many cells the text takes, one for each letter.
