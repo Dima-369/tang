@@ -85,3 +85,20 @@ test "each app is there once, and a session finds it again" {
     }
     assert named("gone") == .Files
 }
+
+test "the keys which the settings name exist" {
+    let found: u64 = 0
+    let is_first = true
+    for part in tang.settings.docs().split("Space T ") {
+        // What is before the first one.
+        if is_first { is_first = false; continue }
+        let on = "␣ t ${part[0..1].lower()}"
+        let is_there = tang.keys.find(tang.app.LEADER, on) is .Some(x) && x != .Missing
+        for k in tang.frame.switches() { is_there = is_there || k.on == on }
+        assert is_there
+        found += 1
+    }
+    assert found >= 3
+    // The table of an app names the key of this app.
+    assert tang.settings.docs().contains("The calendar app, Space T K") && tang.calendar.app().on == "␣ t k"
+}
