@@ -1,0 +1,64 @@
+/// What is offered in the settings, and where they are wrong.
+namespace tang.settings.offers_tests
+
+/// The cursor is at the `|`.
+priv fn at(text: str, asked: bool = false, any: bool = false) -> Option<tang.settings.Offers> {
+    let n = std.text.find(text, "|") catch { _ => return .None }
+    tang.settings.offers(text.replace("|", ""), n, asked, any)
+}
+priv fn labels(o: Option<tang.settings.Offers>) -> str { if o is .Some(x) { std.text.join([r.label.clone() for r in x.rows], " ") } else { "-" } }
+/// The text after the row which is chosen.
+priv fn taken(text: str, asked: bool = false) -> str {
+    let .Some(o) = at(text, asked) else { return "-" }
+    let t = text.replace("|", "")
+    "${t[0..o.from]}${o.rows[o.at].text}${t[o.to..t.len()]}"
+}
+
+test "the values of a key are offered while it is written" {
+    assert labels(at("[editor]\ncursor_trail = |")) == "kitty zed none"
+    assert labels(at("[editor]\ncursor_trail =|")) == "kitty zed none"
+    assert labels(at("[editor]\ncursor_trail = \"z|")) == "zed" && labels(at("[editor]\ncursor_trail = \"z|\"")) == "zed"
+    // What fits not only at its begin.
+    assert labels(at("[editor]\ncursor_trail = \"e|\"")) == "zed none"
+    assert labels(at("[editor]\ncursor_trail = \"zed|\"")) == "-" && labels(at("[editor]\ncursor_trail = \"q|\"")) == "-"
+    assert labels(at("[look]\nmenu_bar_icons = t|")) == "true" && labels(at("[editor]\ntab_width = |")) == "-"
+    assert taken("[editor]\ncursor_trail = \"z|\" # quick\n[look]") == "[editor]\ncursor_trail = \"zed\" # quick\n[look]"
+    assert taken("[editor]\ncursor_trail =|") == "[editor]\ncursor_trail = \"kitty\""
+}
+
+test "asked for, all values are there and the one which is set is chosen" {
+    let .Some(o) = at("[editor]\ncursor_trail = \"ze|d\"", true) else { assert false; return }
+    assert o.at == 1 && labels(at("[editor]\ncursor_trail = \"ze|d\"", true)) == "kitty zed none" && o.rows[0].about == "default"
+    assert labels(at("[editor]\ncur|sor_trail = \"zed\"", true)) == "-" && labels(at("[editor]\ncur|sor_trail = \"zed\"", true, true)) == "kitty zed none"
+}
+
+test "keys and tables are offered, those which are there are not" {
+    assert labels(at("[editor]\ncu|")) == "cursor_trail" && taken("[editor]\ncu|\n") == "[editor]\ncursor_trail = \n"
+    assert labels(at("[editor]\ntab_width = 2\nt|")) == "cursor_trail" && labels(at("[editor]\ncursor_trail = \"zed\"\nc|\ntab_width = 3")) == "-"
+    assert labels(at("[editor]\n|\n")) == "-" && labels(at("[editor]\n|\n", true)).starts_with("tab_width cursor_trail [email] [[email.folder]] [agents]")
+    assert labels(at("[edi|")) == "[editor]" && labels(at("[editor|]")) == "-" && !labels(at("[look]\n\n[|")).contains("[look]")
+    let .Some(o) = at("[email]\nimap|", true) else { assert false; return }
+    assert o.rows[0].text == "imap = \"\"" && o.rows[0].back == 1 && !o.rows[0].goes_on
+}
+
+test "nothing is offered in comments, in lines between quotes and at strange letters" {
+    for text in ["# cu|", "[editor]\n# t|", "[quicklinks]\nsites = '''\nh|\n'''\n", "cu|", "[editor]\ncü|", "[none]\nx|", "ü|", "[ü|", "[editor]\ncursor_trail = \"ü|"] { assert labels(at(text, true)) == "-" || text.starts_with("[editor]\ncursor") || text == "cu|" }
+    assert labels(at("[quicklinks]\nsites = '''\nh x y.org\n'''\n[editor]\nt|")) == "tab_width cursor_trail"
+    assert tang.settings.wants("[editor]\ntab_width = 3", 12) == "tab_width is a whole number from 1 to 16"
+}
+
+test "all which is wrong has its place" {
+    let source = "[editor]\ntab_width = 99\ncursor_trail = \"dog\"  \nwidth = 3\n[nothing]\n"
+    let all = tang.settings.all_wrong(source)
+    assert [source[w.from..w.to].clone() for w in all].len() == 4
+    let seen = [source[w.from..w.to].clone() for w in all]
+    for want in ["99", "\"dog\"", "width", "[nothing]"] { assert seen.contains(want) }
+    assert tang.settings.all_wrong("[editor]\ncursor_trail = \"zed\"\n").is_empty() && tang.settings.all_wrong("").is_empty()
+    // A line which can not be read does not hide the others.
+    assert tang.settings.all_wrong("[editor]\nx y\ntab_width = 99\nz\n").len() == 3
+    // It can not be read at all, also with letters of several bytes or without an end.
+    for text in ["[editor]\ntab_width = \n", "[editor", "ü", "a = \"ü", "[quicklinks]\nsites = '''\nx", "=", "\n\n]"] {
+        let w = tang.settings.all_wrong(text)
+        assert w.len() == 1 && w[0].from <= w[0].to && w[0].to <= text.len() && text.is_char_boundary(w[0].from) && text.is_char_boundary(w[0].to)
+    }
+}

@@ -49,14 +49,17 @@ pub struct Settings {
 
 pub fn path(home: str) -> str { "${tang.store.dir(home)}/settings.toml" }
 
-struct Fault { line: u64, text: str }
+/// What of the line is wrong.
+@derive(Copy, Eq) enum On { Key, Value, Line }
+
+struct Fault { line: u64, text: str, on: On = .Value }
 
 /// Reads the tables and remembers everything which is wrong. It never says a value, that could be a password.
 /// `nth` counts the tables of the same name, from 1.
 struct Reader { source: str, doc: toml.Value, table: str = "", nth: u64 = 1, faults: Vec<Fault> = [] }
 
-fn Reader.fault(mut r: Reader, key: str, text: str) {
-    r.faults.push(Fault { line: line_of(r.source, r.table, key, r.nth), text: text.clone() })
+fn Reader.fault(mut r: Reader, key: str, text: str, on: On = .Value) {
+    r.faults.push(Fault { line: line_of(r.source, r.table, key, r.nth), text: text.clone(), on })
 }
 
 /// What is wrong in the lines of a text, the first one is 0.
@@ -64,7 +67,7 @@ fn Reader.lines_wrong(mut r: Reader, key: str, wrong: Vec<(u64, str)>) {
     let first = line_of(r.source, r.table, key, 1)
     // The first line break behind the quotes does not count.
     if ends_open(line_at(r.source, first)) { first += 1 }
-    for (n, text) in wrong { r.faults.push(Fault { line: first + n, text: text.clone() }) }
+    for (n, text) in wrong { r.faults.push(Fault { line: first + n, text: text.clone(), on: .Line }) }
 }
 
 /// What is under a key of the table.
@@ -84,7 +87,7 @@ fn Reader.close(mut r: Reader) {
     let known = keys_of(r.table)
     if r.table == "email" { known.push("folder") }
     if t is .Table(entries) {
-        for e in entries { if !known.contains(e.key) { r.fault(e.key, "${e.key} is unknown, there is ${std.text.join(known, ", ")}") } }
+        for e in entries { if !known.contains(e.key) { r.fault(e.key, "${e.key} is unknown, there is ${std.text.join(known, ", ")}", .Key) } }
     }
 }
 
@@ -202,8 +205,18 @@ pub fn with_site(source: str, added: str) -> Option<str> {
     .Some("${source[0..from]}${tang.browser.sites.with(source[from..to], added)}${source[to..source.len()]}")
 }
 
-/// Everything is checked: the types, the ranges, and that each key exists. The error is the first one in the file.
+/// The error is the first one in the file.
 pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
+    let (s, faults) = understand(source, home)?
+    if faults.is_empty() { return s }
+    let first: u64 = 0
+    for i in 1..faults.len() { if faults[i].line < faults[first].line { first = i } }
+    let more = faults.len() - 1
+    fail toml.Error { line: faults[first].line, col: 1, offset: 0, msg: "${faults[first].text}${if more > 0 { " (and $more more)" } else { "" }}" }
+}
+
+/// Everything is checked: the types, the ranges, and that each key exists.
+priv fn understand(source: str, home: str) -> (Settings, Vec<Fault>) fails { toml.Error } {
     let r = Reader { source: source.clone(), doc: toml.parse(source)? }
     if r.doc is .Table(entries) {
         let names: Vec<str> = []
@@ -212,7 +225,7 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
         for t in TABLES { if !t.name.contains(".") { known.push(t.name.clone()) } }
         for name in names {
             r.table = name.clone()
-            if !known.contains(name) { r.fault("", "$name is unknown, there is ${std.text.join(known, ", ")}") }
+            if !known.contains(name) { r.fault("", "$name is unknown, there is ${std.text.join(known, ", ")}", .Line) }
         }
     }
     let s = Settings {}
@@ -236,7 +249,7 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
             is_synced: one.flag("sync"), is_new: one.flag("new"), pill: one.text("pill"), server
         })
         one.close()
-        for f in one.faults { r.faults.push(Fault { line: f.line, text: "${f.text} in [[email.folder]] ${s.email.folders.len()}" }) }
+        for f in one.faults { r.faults.push(Fault { line: f.line, text: "${f.text} in [[email.folder]] ${s.email.folders.len()}", on: f.on }) }
     }
     r.open("agents")
     for dir in r.texts("projects") { s.agents.projects.push(if dir.starts_with("~/") { "$home${dir[1..dir.len()]}" } else { dir.clone() }) }
@@ -283,13 +296,54 @@ pub fn parse(source: str, home: str) -> Settings fails { toml.Error } {
     s.deepl = r.text("deepl")
     // Their names are free.
     if r.doc.get_table("api_keys") is .Some(t) { if t is .Table(entries) { for e in entries { let _ = r.text(e.key) } } }
-    if !r.faults.is_empty() {
-        let first: u64 = 0
-        for i in 1..r.faults.len() { if r.faults[i].line < r.faults[first].line { first = i } }
-        let more = r.faults.len() - 1
-        fail toml.Error { line: r.faults[first].line, col: 1, offset: 0, msg: "${r.faults[first].text}${if more > 0 { " (and $more more)" } else { "" }}" }
+    (s, std.mem.take(mut r.faults))
+}
+
+/// A place in the file which is wrong, in bytes.
+@derive(Eq)
+pub struct Wrong { pub from: u64, pub to: u64, pub text: str }
+
+/// So many lines which can not be read are left out to find what else is wrong.
+const LEFT_OUT: u64 = 8
+
+/// All which is wrong, for the editor. A line which can not be read does not hide the others.
+pub fn all_wrong(source: str) -> Vec<Wrong> {
+    let out: Vec<Wrong> = []
+    let rest = source.clone()
+    for _ in 0..LEFT_OUT {
+        match try understand(rest, "") {
+            .Ok((_, faults)) => { for f in faults { out.push(wrong_at(source, f.line, 1, f.on, f.text)) }; return out }
+            .Err(e) => {
+                let line = line_at(rest, e.line)
+                // A text without an end is still wrong when its last line is left out, that is known already.
+                if !out.is_empty() && line.trim().is_empty() { return out }
+                out.push(wrong_at(source, e.line, e.col, .Line, e.msg))
+                // Without a table or the end of a text the lines below would mean something else.
+                if line.trim().is_empty() || line.trim().starts_with("[") || line.contains("'''") || line.contains("\"\"\"") { return out }
+                let lines = [l.clone() for l in rest.split("\n")]
+                lines[e.line - 1] = ""
+                rest = std.text.join(lines, "\n")
+            }
+        }
     }
-    s
+    out
+}
+
+priv fn wrong_at(source: str, line: u64, col: u64, on: On, text: str) -> Wrong {
+    let from: u64 = 0
+    for _ in 1..line { from = (std.text.find_from(source, "\n", from) catch { _ => break }) + 1 }
+    let end = std.text.find_from(source, "\n", from) catch { _ => source.len() }
+    let l = source[from..end].clone()
+    let (a, z) = (l.len() - l.trim_start().len(), l.trim_end().len())
+    if col > 1 && col - 1 < z && l.is_char_boundary(col - 1) { a = col - 1 }
+    if on != .Line { if (try std.text.find(l, "=")) is .Ok(eq) {
+        if on == .Key { z = l[0..eq].trim_end().len() } else {
+            let to = eq + 1
+            while to < z && l.byte(to) == ' ' { to += 1 }
+            if to < z { a = to }
+        }
+    } }
+    Wrong { from: from + a, to: from + std.num.max(a, z), text: text.clone() }
 }
 
 /// Is this the file, also when it was opened where the link goes to?

@@ -1,0 +1,85 @@
+/// The list of what fits at the cursor, over the text and with the keys while it is open. What is in it comes from
+/// `src/settings/offers.blood`.
+namespace tang.editor.vim
+
+pub const OFFER_ROW: f32 = 26.0
+/// More of them are scrolled.
+const OFFERS_SEEN: u64 = 9
+const OFFERS_W: f32 = 460.0
+
+/// It is for this version of the text only.
+pub struct Offered { pub all: tang.settings.Offers, rev: u64 }
+
+pub fn Vim.offered(v: Vim) -> Option<tang.settings.Offers> { if v.offers is .Some(o) { if o.rev == v.rev { return .Some(o.all.clone()) } }; .None }
+
+pub fn Vim.offer(mut v: Vim, all: Option<tang.settings.Offers>) { v.offers = if all is .Some(o) { .Some(Offered { all: o.clone(), rev: v.rev }) } else { .None } }
+
+priv fn Vim.choose_offer(mut v: Vim, at: u64) {
+    let .Some(o) = std.mem.replace(mut v.offers, .None) else { return }
+    o.all.at = std.num.min(at, o.all.rows.len() - 1)
+    v.offers = .Some(move o)
+}
+
+/// True when a value has to be chosen next.
+priv fn Vim.take_offer(mut v: Vim, faces: Faces) -> bool {
+    let .Some(o) = v.offered() else { return false }
+    v.offers = .None
+    let row = o.rows[o.at]
+    let (rev, cursor) = (v.rev, v.cursor)
+    if v.text.text(o.from, o.to) != row.text {
+        v.begin()
+        v.change(o.from, o.to, row.text[0..row.text.len()])
+    }
+    v.go(o.from + row.text.len() - row.back)
+    // A new key goes on with its value. In the normal mode the cursor is on the last letter.
+    if row.goes_on || row.back > 0 { v.was_normal = true; v.mode = .Insert } else if v.mode == .Normal { v.go(tang.editor.words.left_of(v.text, v.cursor)) }
+    v.settled(faces, rev, cursor, v.mode)
+    row.goes_on
+}
+
+@derive(Copy, Eq) pub enum Offering { Passed, Done, Again }
+
+/// The keys and the mouse while the list is open. `Passed` when the text has to get them, `Again` when the next list is wanted.
+pub fn Vim.offer_input(mut v: Vim, faces: Faces, ev: ui.InputEvent) -> Offering {
+    let .Some(o) = v.offered() else { return .Passed }
+    let n = o.rows.len()
+    match ev.kind {
+        .Key { key, .. } => if ev.mods.cmd || ev.mods.ctrl { return .Passed } else { match key {
+            .Up => v.choose_offer(if o.at == 0 { n - 1 } else { o.at - 1 })
+            .Down => v.choose_offer((o.at + 1) % n)
+            .Enter | .Tab => return if v.take_offer(faces) { .Again } else { .Done }
+            .Escape => v.offers = .None
+            _ => return .Passed
+        } }
+        // The keys of the normal mode for up and down.
+        .Text { text } if v.mode == .Normal && (text == "c" || text == "t") => v.choose_offer(if text == "t" { (o.at + 1) % n } else if o.at == 0 { n - 1 } else { o.at - 1 })
+        .Down { .. } => {
+            let .Some(box) = v.offers_box(faces) else { return .Passed }
+            let (x, y) = (ev.x - v.box.x, ev.y - v.box.y)
+            if !tang.app.inside(box, x, y) { v.offers = .None; return .Passed }
+            v.choose_offer(o.shown_from() + (std.f32.max(y - box.y - 5.0, 0.0) / OFFER_ROW).to_u64())
+            return if v.take_offer(faces) { .Again } else { .Done }
+        }
+        _ => return .Passed
+    }
+    .Done
+}
+
+pub fn tang.settings.Offers.shown_from(o: tang.settings.Offers) -> u64 { std.num.min(o.at.saturating_sub(OFFERS_SEEN / 2), o.rows.len().saturating_sub(OFFERS_SEEN)) }
+pub fn tang.settings.Offers.shown(o: tang.settings.Offers) -> u64 { std.num.min(o.rows.len(), OFFERS_SEEN) }
+
+/// Below the row of the cursor, above it when there is no room. In the box of the text.
+pub fn Vim.offers_box(v: Vim, faces: Faces) -> Option<ui.Rect> {
+    let .Some(o) = v.offered() else { return .None }
+    let (rows, first) = v.seen(faces)
+    let .Some(c) = v.cursor_box(faces, rows, first) else { return .None }
+    let w = std.f32.min(OFFERS_W, std.f32.max(v.box.w - 16.0, 1.0))
+    let h = o.shown().to_f32() * OFFER_ROW + 10.0
+    // Below the value, also when the cursor is on its key.
+    let begin = c.x
+    for r in rows { if o.from >= r.from && o.from < r.to && v.cursor >= r.from && v.cursor <= r.to { begin = tang.editor.rows.x_of(v.text, v.face(faces), r, o.from) - v.left } }
+    let x = std.f32.max(std.f32.min(v.area.x - v.box.x + begin - 9.0, v.box.w - w - 8.0), 8.0)
+    let row = v.area.y - v.box.y + c.y
+    let y = if row + ROW + 4.0 + h <= v.box.h || row < h + 4.0 { row + ROW + 4.0 } else { row - h - 4.0 }
+    .Some(ui.Rect.new(x, y, w, h))
+}

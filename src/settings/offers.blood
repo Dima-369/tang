@@ -1,0 +1,143 @@
+/// What can be written at the cursor of the settings: a table, a key or one of the allowed values. All of it comes from the
+/// table in `src/settings/docs.blood`.
+namespace tang.settings
+
+/// `text` is written, the cursor is then `back` before its end. `goes_on` when a value has to be chosen next.
+pub struct Offer { pub label: str, pub about: str, pub text: str, pub back: u64 = 0, pub goes_on: bool = false }
+
+/// They replace what is between `from` and `to`.
+pub struct Offers { pub from: u64, pub to: u64, pub at: u64 = 0, pub rows: Vec<Offer> }
+
+/// The line of the cursor, its table and the keys which that has already.
+priv struct Spot { table: str = "", from: u64 = 0, line: str = "", keys: Vec<str> = [], tables: Vec<str> = [], is_inside: bool = false }
+
+priv fn opens(line: str) -> str {
+    for quotes in ["'''", "\"\"\""] { if line.ends_with(quotes) && std.text.count(line, quotes) == 1 { return quotes.clone() } }
+    ""
+}
+
+priv fn spot(source: str, cursor: u64) -> Spot {
+    let out = Spot {}
+    let from: u64 = 0
+    let open = ""
+    let is_found = false
+    for l in source.split("\n") {
+        let line = l.trim()
+        let end = from + l.len()
+        let is_own = !is_found && cursor <= end
+        if is_own { is_found = true; out.from = from; out.line = l.clone(); out.is_inside = !open.is_empty() }
+        if !open.is_empty() { if line.contains(open) { open = "" } } else if line.starts_with("[") {
+            // The keys behind the cursor count too, up to the next table.
+            if is_found && !is_own { break }
+            if !is_own {
+                out.table = line.replace("[", "").replace("]", "").trim().clone()
+                out.keys.clear()
+            }
+        } else if !line.starts_with("#") {
+            if (try std.text.find(line, "=")) is .Ok(to) { if !is_own { out.keys.push(line[0..to].trim().clone()) } }
+            open = opens(line)
+        }
+        from = end + 1
+    }
+    // Those behind the cursor are also there.
+    for l in source.split("\n") { let line = l.trim(); if line.starts_with("[") && line != out.line.trim() { out.tables.push(line.replace("[", "").replace("]", "").trim().clone()) } }
+    out
+}
+
+/// The values which are allowed, as they are written. Empty when there is no short list of them.
+priv fn Field.values(f: Field) -> Vec<str> {
+    if f.kind == .Flag { return ["true", "false"] }
+    if f.all.is_empty() { return [] }
+    [ "\"${one.trim()}\"" for one in f.all.split(",") ]
+}
+
+priv fn bare(text: str) -> str { std.text.lower(text.replace("\"", "").replace("'", "").trim()) }
+
+/// Behind the value which begins the text, without a comment.
+priv fn value_end(text: str) -> u64 {
+    if text.is_empty() { return 0 }
+    let quote = tang.cut.part(text, 0, 1)
+    if quote == "\"" || quote == "'" { if (try std.text.find_from(text, quote, 1)) is .Ok(to) { return to + 1 } }
+    let end = std.text.find(text, "#") catch { _ => text.len() }
+    text[0..end].trim_end().len()
+}
+
+/// Those which begin with it come first.
+priv fn matching(rows: Vec<Offer>, typed: str) -> Vec<Offer> {
+    let q = bare(typed)
+    let out: Vec<Offer> = []
+    for r in rows { if bare(r.label).starts_with(q) { out.push(r.clone()) } }
+    if !q.is_empty() { for r in rows { let name = bare(r.label); if !name.starts_with(q) && name.contains(q) { out.push(r.clone()) } } }
+    out
+}
+
+priv fn keys_for(s: Spot) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    for f in FIELDS {
+        if f.table != s.table || s.keys.contains(f.key) { continue }
+        let (value, back) = match f.kind {
+            .Text => if f.all.is_empty() { ("\"\"", 1u64) } else { ("", 0u64) }
+            .Texts => ("[]", 1u64)
+            .Lines => ("'''\n\n'''", 4u64)
+            _ => ("", 0u64)
+        }
+        out.push(Offer { label: f.key.clone(), about: std.text.lines(f.about)[0].clone(), text: "${f.key} = $value", back, goes_on: !f.values().is_empty() })
+    }
+    out
+}
+
+priv fn tables_for(s: Spot) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    for t in TABLES { if t.name == "email.folder" || !s.tables.contains(t.name) { out.push(Offer { label: head_of(t.name), about: t.about.clone(), text: head_of(t.name) }) } }
+    out
+}
+
+/// `asked` when they were asked for: then all values are there, also when one is written already, and `any` place of the line
+/// means its value. Else only what fits to the letters before the cursor.
+pub fn offers(source: str, cursor: u64, asked: bool, any: bool = false) -> Option<Offers> {
+    let s = spot(source, cursor)
+    let line = s.line
+    let at = cursor - s.from
+    if s.is_inside || line.trim().starts_with("#") || !line.is_char_boundary(at) { return .None }
+    let indent = line.len() - line.trim_start().len()
+    if line.trim().starts_with("[") {
+        let rows = tables_for(s)
+        let typed = line.replace("[", "").replace("]", "").trim().clone()
+        let all = [r.clone() for r in rows if typed.is_empty() || std.text.contains(r.label, std.text.lower(typed))]
+        if all.is_empty() || (all.len() == 1 && all[0].label == line.trim()) { return .None }
+        return .Some(Offers { from: s.from + indent, to: s.from + line.trim_end().len(), rows: all })
+    }
+    if (try std.text.find(line, "=")) is .Ok(eq) {
+        if at <= eq && !any { return .None }
+        let .Some(f) = field(s.table, line[0..eq].trim()) else { return .None }
+        let values = f.values()
+        if values.is_empty() { return .None }
+        let begin = eq + 1
+        while begin < line.len() && line.byte(begin) == ' ' { begin += 1 }
+        let end = begin + value_end(line[begin..line.len()].clone())
+        let now = line[begin..end].clone()
+        let rows = [Offer { label: bare(v), about: if v == f.value { "default" } else { "" }, text: " $v" } for v in values]
+        let out = Offers { from: s.from + eq + 1, to: s.from + end, rows: move rows }
+        if !asked {
+            if at > end || values.contains(now) { return .None }
+            out.rows = matching(out.rows, if at > begin { line[begin..at].clone() } else { "" })
+            return if out.rows.is_empty() { .None } else { .Some(move out) }
+        }
+        for i in 0..values.len() { if values[i] == now { out.at = i } }
+        return .Some(move out)
+    }
+    let word = line.trim().clone()
+    for i in 0..word.len() { let b = word.byte(i); if !(b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) { return .None } }
+    if word.is_empty() && !asked { return .None }
+    let rows = matching(keys_for(s), word)
+    if word.is_empty() { rows.append_move(tables_for(s)) }
+    if rows.is_empty() { return .None }
+    .Some(Offers { from: s.from + indent, to: s.from + indent + word.len(), rows: move rows })
+}
+
+/// What the key in the line of the cursor wants, when there is no list to choose from.
+pub fn wants(source: str, cursor: u64) -> str {
+    let s = spot(source, cursor)
+    if !s.is_inside { if (try std.text.find(s.line, "=")) is .Ok(eq) { if field(s.table, s.line[0..eq].trim()) is .Some(f) { return "${f.key} is ${f.allowed()}" } } }
+    "Nothing to complete here"
+}

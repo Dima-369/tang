@@ -14,6 +14,7 @@ const FIRST_US: u32 = 8_000
 /// Above it the thread needs longer than that.
 const MAX_AWAITED: u64 = 500_000
 const MAX_SPANS: u64 = 16_384
+const MAX_CRUMBS: u64 = 32
 /// Of the code around the cursor.
 const MAX_PARTS: u64 = 100
 const MAX_SEARCHES: u64 = 100
@@ -25,6 +26,8 @@ pub extern service Syntax {
     fn show(id: u64, from: u64, to: u64, lines: [u64]) = "fx_syntax_show"
     fn take(id: u64, wait_us: u32, mut edits: u64, mut is_last: u64, mut out: [u64]) -> u64 = "fx_syntax_take"
     fn around(id: u64, from: u64, to: u64, mut a: u64, mut b: u64) -> u64 = "fx_syntax_around"
+    /// The begins and ends of the names around a place, the outer one first. Their number, or all bits while edits are read.
+    fn path(id: u64, at: u64, mut out: [u64]) -> u64 = "fx_syntax_path"
     fn close(id: u64) = "fx_syntax_close"
 }
 
@@ -241,7 +244,7 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
         }
         changed = h.care(mut s.pages[i].vim, mut s.faces, sh) || changed
     }
-    for i in 0..s.docs.len() { if !s.docs[i].is_loading { changed = h.care(mut s.docs[i].vim, mut s.faces, sh) || changed } }
+    for i in 0..s.docs.len() { if !s.docs[i].is_loading { changed = h.care(mut s.docs[i].vim, mut s.faces, sh) || changed; changed = name_place(mut s.docs[i].vim) || changed } }
     for i in 0..s.aside.len() { changed = h.care(mut s.aside[i].vim, mut s.faces, sh) || changed }
     for id in asked..h.asked { s.asks.push(.Began { key: "translate ${id + 1}", name: "Translate a text with DeepL" }) }
     for id in std.mem.take(mut s.closed) { Syntax.close(id) }
@@ -397,6 +400,30 @@ priv fn Host.color(mut h: Host, mut v: tang.editor.vim.Vim, faces: tang.editor.v
     v.set_colors(move spans, known)
     v.waits_for_colors = known < v.sent || is_last == 0
     true
+}
+
+/// In which parts of the code the cursor is. True when they are others.
+priv fn name_place(mut v: tang.editor.vim.Vim) -> bool needs { Syntax } {
+    if v.syntax == 0 || v.waits_for_colors || v.crumbs_at == .Some((v.cursor, v.sent)) { return false }
+    // The end of a line belongs to what is before it.
+    let at = if v.cursor > v.text.line_begin(v.cursor) && v.cursor == v.text.line_end(v.cursor) { v.cursor - 1 } else { v.cursor }
+    let room: Vec<u64> = Vec.filled(MAX_CRUMBS * 2, 0u64)
+    let n = {
+        let out: [u64] = room.slice_mut(0, room.len())
+        Syntax.path(v.syntax, at, mut out)
+    }
+    if n > MAX_CRUMBS { return false }
+    v.crumbs_at = .Some((v.cursor, v.sent))
+    let names: Vec<str> = []
+    for i in 0..n {
+        let (from, to) = (std.num.min(room[i * 2], v.text.len()), std.num.min(room[i * 2 + 1], v.text.len()))
+        if from >= to { continue }
+        let name = tang.editor.crumb(std.text.from_utf8_lossy(v.text.slice(from, std.num.min(to, from + 200))))
+        if !name.is_empty() { names.push(name) }
+    }
+    let changed = names != v.crumbs
+    v.crumbs = move names
+    changed
 }
 
 /// Tells of edits which `rescue` has kept.

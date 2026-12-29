@@ -7,6 +7,8 @@ pub const SMALL: f32 = 15.0
 const LOOK_NS: u64 = 1_000_000_000
 const COLORS_NS: u64 = 300_000_000
 const NEVER: u64 = 0xFFFF_FFFF_FFFF_FFFF
+/// So long the line where someone types is not called wrong.
+const TYPED_NS: u64 = 800_000_000
 /// Above it a text has no colors, the thread would take too long and too much memory for them.
 const MAX_COLORED: u64 = 12_000_000
 pub const FOOT: f32 = 26.0
@@ -46,6 +48,10 @@ pub struct Doc {
     since: u64 = 0
     /// The version of the disk is wanted, although there are edits.
     takes_disk: bool = false
+    /// What is wrong in the settings, for this version of the text, and when it was typed.
+    wrong: Vec<tang.settings.Wrong> = []
+    checked: u64 = NEVER
+    checked_at: u64 = 0
 }
 
 /// The explanation of all settings, no file has it.
@@ -318,6 +324,21 @@ pub fn State.may_quit(mut s: State) -> bool {
 /// The text. The line below it is only there when the file changed on the disk.
 pub fn text_area(area: ui.Rect, has_foot: bool) -> ui.Rect { ui.Rect.new(area.x + 2.0, area.y, area.w - 4.0, std.f32.max(area.h - (if has_foot { FOOT } else { 0.0 }), 1.0)) }
 
+/// A name of the code as it is shown at the top: one line, without quotes and not too long.
+pub fn crumb(text: str) -> str {
+    let line = text.trim().clone()
+    if (try std.text.find(line, "\n")) is .Ok(end) { line = line[0..end].trim().clone() }
+    if line.len() > 2 && (line.starts_with("\"") || line.starts_with("'")) && line.ends_with(line[0..1]) { line = line[1..line.len() - 1].clone() }
+    if std.text.char_count(line) <= 48 { return line }
+    let out = ""
+    let n: u64 = 0
+    for c in line.chars() { if n == 47 { break }; std.text.push_char(mut out, std.text.Char.check(c) ?? ' '); n += 1 }
+    "$out…"
+}
+
+/// Where the cursor of this file is in its code, "class › function".
+pub fn State.place_name(s: State, path: str) -> str { if s.find(path) is .Some(i) { std.text.join(s.docs[i].vim.crumbs, "  ›  ") } else { "" } }
+
 /// In the pane of the Text Editor.
 pub fn pane_area(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 8.0, area.y, area.w - 16.0, std.f32.max(area.h - 8.0, 1.0)) }
 
@@ -334,7 +355,10 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
     // The Enter which opened the file is still held.
     if ev.kind is .Key { key: .Enter, repeat: true } && s.docs[i].vim.mode == .Normal { return [] }
     s.docs[i].vim.set_area(s.faces, text_area(area, s.docs[i].side != .Same))
-    s.docs[i].vim.input(s.faces, ev)
+    if tang.settings.is_path(path) {
+        let is_done = s.offer_input(i, ev)
+        if is_done is .Some(asks) { return asks }
+    } else { s.docs[i].vim.input(s.faces, ev) }
     if s.docs[i].vim.is_fixed && s.docs[i].vim.reads_only() { return [tang.frame.say("Only to read, Enter takes the setting over")] }
     let asks: Vec<tang.frame.Ask> = []
     let left: Vec<tang.editor.vim.Want> = []
@@ -366,6 +390,51 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
     }
     s.docs[i].vim.wants = move left
     asks
+}
+
+/// The settings know what can be written at each place. Some when the key was for the list of it.
+priv fn State.offer_input(mut s: State, i: u64, ev: ui.InputEvent) -> Option<Vec<tang.frame.Ask>> {
+    let how = s.docs[i].vim.offer_input(s.faces, ev)
+    if how == .Done { return .Some([]) }
+    let mode = s.docs[i].vim.mode
+    let is_plain = (mode == .Insert || !s.docs[i].vim.is_busy()) && s.docs[i].vim.menu is .None && !s.docs[i].vim.search.is_open && !s.docs[i].vim.replace.is_open
+    if how == .Again || (is_plain && ev.kind is .Key { key: .Tab, .. }) {
+        let source = s.docs[i].vim.text.text(0, s.docs[i].vim.text.len())
+        let found = tang.settings.offers(source, s.docs[i].vim.cursor, true, mode == .Normal)
+        let is_found = !(found is .None)
+        s.docs[i].vim.offer(found)
+        if is_found || how == .Again { return .Some([]) }
+        if mode == .Normal && s.shown == s.docs[i].path { return .Some([tang.frame.say(tang.settings.wants(source, s.docs[i].vim.cursor))]) }
+    }
+    let (rev, cursor) = (s.docs[i].vim.rev, s.docs[i].vim.cursor)
+    s.docs[i].vim.input(s.faces, ev)
+    let now = s.docs[i].vim.mode
+    if s.docs[i].vim.rev != rev && now == .Insert {
+        s.docs[i].vim.offer(tang.settings.offers(s.docs[i].vim.text.text(0, s.docs[i].vim.text.len()), s.docs[i].vim.cursor, false))
+    } else if now == .Insert && mode == .Normal && s.docs[i].vim.rev == rev && !(ev.kind is .Down { .. }) {
+        // It begins in a value, so the others are shown at once.
+        let source = s.docs[i].vim.text.text(0, s.docs[i].vim.text.len())
+        let line = source[s.docs[i].vim.text.line_begin(cursor)..s.docs[i].vim.text.line_end(cursor)].clone()
+        if line.contains("=") { s.docs[i].vim.offer(tang.settings.offers(source, s.docs[i].vim.cursor, true)) }
+    } else if s.docs[i].vim.cursor != cursor || now != mode { s.docs[i].vim.offer(.None) }
+    .None
+}
+
+/// Looks for errors after each change. The line where someone types gets some time. True when it looks different.
+priv fn State.check_settings(mut s: State, i: u64, now: u64) -> bool {
+    if s.docs[i].is_loading || !tang.settings.is_path(s.docs[i].path) { return false }
+    if s.docs[i].checked != s.docs[i].vim.rev {
+        s.docs[i].checked_at = if s.docs[i].checked == NEVER { 0 } else { now }
+        s.docs[i].checked = s.docs[i].vim.rev
+        s.docs[i].wrong = tang.settings.all_wrong(s.docs[i].vim.text.text(0, s.docs[i].vim.text.len()))
+    }
+    let is_typed = s.docs[i].vim.mode == .Insert && now < s.docs[i].checked_at + TYPED_NS
+    let own = s.docs[i].vim.text.line_begin(s.docs[i].vim.cursor)
+    let end = s.docs[i].vim.text.line_end(s.docs[i].vim.cursor)
+    let seen = [w.clone() for w in s.docs[i].wrong if !is_typed || w.to < own || w.from > end]
+    let changed = seen != s.docs[i].vim.issues
+    if changed { s.docs[i].vim.issues = move seen }
+    changed
 }
 
 /// Shows `text` in `box`. Without the keys it has no cursor. True when something has to be drawn.
@@ -794,6 +863,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
         s.docs[i].vim.trail = s.trail
         s.docs[i].vim.stage = ui.Rect.new(0.0, 0.0, w, h)
         any = s.docs[i].vim.tick(s.faces, dt) || any
+        any = s.check_settings(i, now) || any
         if !s.docs[i].is_ready(now) {
             if !s.docs[i].is_loading && s.docs[i].since == 0 { s.docs[i].since = now }
             any = true
@@ -814,6 +884,8 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
 
 pub fn State.rest(s: State) -> u64 {
     for d in s.docs { if d.is_loading || d.is_saving || d.takes_disk || d.vim.waits_for_colors || !d.vim.is_still() { return 8 } }
+    // An error in the line which was typed last is shown soon.
+    for d in s.docs { if d.vim.mode == .Insert && d.wrong.len() != d.vim.issues.len() { return 100 } }
     for p in s.pages { if !p.vim.is_still() { return 8 } }
     for a in s.aside { if !a.vim.is_still() { return 8 } }
     if s.docs.is_empty() { 2_000 } else { 1_000 }

@@ -122,6 +122,13 @@ pub struct Vim {
     pub search: Search = Search {}
     pub replace: Replace = Replace {}
     pub menu: Option<Menu> = .None
+    /// What fits at the cursor, see `src/editor/offers.blood`.
+    offers: Option<Offered> = .None
+    /// What is wrong in the text, underlined and in the scrollbar.
+    pub issues: Vec<tang.settings.Wrong> = []
+    /// The names of the parts around the cursor, the outer one first, and for which cursor and edit they are.
+    pub crumbs: Vec<str> = []
+    pub crumbs_at: Option<(u64, u64)> = .None
     /// The part which is being translated, in this version of the text.
     pub translates: Option<(u64, u64, u64)> = .None
     /// The number of the question to DeepL, of the host.
@@ -654,6 +661,14 @@ pub fn Vim.bar(v: Vim, faces: Faces) -> Option<tang.app.Bar> {
     let h = std.f32.min(std.f32.max(track.h * track.h / (rows * ROW), 32.0), track.h * 0.95)
     let y = track.y + (track.h - h) * (above / (above + std.f64.max(left, 0.0))).to_f32()
     .Some(tang.app.Bar { track, thumb: ui.Rect.new(track.x, y, track.w, h), most: track.h - h })
+}
+
+/// The scrollbar and in it the lines which are wrong. It is there for them also when all of the text is on the screen.
+pub fn Vim.issue_marks(v: Vim) -> Vec<ui.Rect> {
+    if v.is_one_line || v.area.h < 60.0 { return [] }
+    let x = v.area.x + v.area.w + (PAD - 6.0) / 2.0
+    let all = std.f32.max(v.text.lines().to_f32(), 1.0)
+    [ui.Rect.new(x, v.area.y + std.f32.min(v.text.line_of(std.num.min(w.from, v.text.len())).to_f32() / all * v.area.h, v.area.h - 4.0), 6.0, 4.0) for w in v.issues]
 }
 
 /// The mouse on the bar. Beside the thumb, the thumb jumps there.

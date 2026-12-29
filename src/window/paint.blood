@@ -302,6 +302,25 @@ fn draw_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.pick.Li
     }
 }
 
+/// The path of a text and in which part of it the cursor is. The end of the parts is seen when there is no room for all.
+fn draw_where(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, path: str, place: str, at: ui.Rect, ink: u32) {
+    let font = ui.Font { size_pt: 14.0, face: TEXT }
+    let x: f32 = 0.0
+    if !path.is_empty() {
+        write(mut v, look, path, at, ink, font)
+        x = v.measure_text(path, font) + 18.0
+    }
+    if place.is_empty() || at.w - x < 60.0 { return }
+    let parts = place.split("  ›  ")
+    let from: u64 = 0
+    let shown = place.clone()
+    while from + 1 < parts.len() && v.measure_text(shown, font) > at.w - x {
+        from += 1
+        shown = "…  ›  ${std.text.join(parts[from..parts.len()].to_vec(), "  ›  ")}"
+    }
+    write(mut v, look, shown, ui.Rect.new(at.x + x, at.y, at.w - x, at.h), 0xFFC66D, font)
+}
+
 pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
     let s = d.app
     let look = s.look
@@ -315,16 +334,19 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             if s.panes[i].program == .Files { draw_files(mut v, look, d, i) } else if s.has_app(i) {
                 let all = s.pane_rect(i)
                 if s.panes[i].program != .Editor { continue }
+                // The texts are always dark, so all of their pane is.
+                let look = tang.look.Look {}
+                fill(mut v, look, all, BG)
                 let title = if s.apps.editor.takes_text() { s.short(s.apps.editor.shown) } else { "No file. Enter on a text in the file explorer edits it." }
                 if s.apps.editor.has_guide() {
                     for (path, at) in s.apps.editor.parts(s.app_area(i)) {
                         let is_guide = path == tang.settings.GUIDE
                         let has_keys = i == s.active && is_guide == s.apps.editor.in_guide
-                        write(mut v, look, if is_guide { "All settings, only to read   w other side   W next pane   ↵ take over" } else { "$title   w all settings   W next pane   ␣ s save" }, ui.Rect.new(at.x + 4.0, all.y + 10.0, at.w - 4.0, 17.0), if has_keys { WHITE } else { DIM })
+                        draw_where(mut v, look, if is_guide { "All settings" } else { title }, s.apps.editor.place_name(path), ui.Rect.new(at.x + 4.0, all.y + 10.0, at.w - 4.0, 17.0), if has_keys { WHITE } else { DIM })
                     }
                     continue
                 }
-                write(mut v, look, title, ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
+                draw_where(mut v, look, title, s.apps.editor.place_name(s.apps.editor.shown), ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
             } else {
                 let all = s.pane_rect(i)
                 let hint = if i == s.active && s.types_in_terminal { "esc leaves it, cmd f goes to the files" } else { "enter types, space for the apps" }
@@ -338,7 +360,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 draw_list_and_preview(mut v, look, d, i)
             } else if s.has_app(i) {
                 // In its own group, else what it paints is lost behind the children before it.
-                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, look, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i") }
+                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, if s.panes[i].program == .Editor { tang.look.Look {} } else { look }, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i") }
                 if s.has_files(i) {
                     cut(mut v, "guest$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v =>
                         let back = s.in_file_list() && i == s.active

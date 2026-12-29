@@ -287,3 +287,52 @@ test "1, 2 and 4 are for the panes beside the settings, not behind a text over e
     text(mut s, "2")
     assert s.panes.len() == 1
 }
+
+test "in the settings a value is chosen from a list, and errors are known at once" {
+    let s = app()
+    let path = tang.settings.path("/home")
+    s.do_ask(.Edit { path: path.clone() })
+    answer(mut s, path, "[editor]\ncursor_trail = \"zed\"\n", 1)
+    text(mut s, "t")
+    key(mut s, .Tab)
+    let .Some(o) = s.apps.editor.docs[0].vim.offered() else { assert false; return }
+    assert o.rows.len() == 3 && o.at == 1
+    // In the normal mode t goes down there, and Enter takes it.
+    text(mut s, "t")
+    key(mut s, .Enter)
+    assert content(s, 0) == "[editor]\ncursor_trail = \"none\"\n" && s.apps.editor.docs[0].vim.offered() is .None
+    // A new key, and then its value.
+    text(mut s, "oumen")
+    assert content(s, 0) == "[editor]\ncursor_trail = \"none\"\nmen\n" && s.apps.editor.docs[0].vim.offered() is .None
+    for _ in 0..3 { key(mut s, .Backspace) }
+    text(mut s, "[")
+    text(mut s, "loo")
+    key(mut s, .Enter)
+    key(mut s, .Enter)
+    text(mut s, "me")
+    key(mut s, .Tab)
+    assert content(s, 0) == "[editor]\ncursor_trail = \"none\"\n[look]\nmenu_bar_icons = \n"
+    key(mut s, .Up)
+    key(mut s, .Enter)
+    assert content(s, 0) == "[editor]\ncursor_trail = \"none\"\n[look]\nmenu_bar_icons = false\n"
+    let _ = s.tick(1_000_000_000, 0.016)
+    assert s.apps.editor.docs[0].vim.issues.is_empty()
+    // Someone still types, a bit later it is wrong.
+    text(mut s, "x")
+    let _ = s.tick(1_100_000_000, 0.016)
+    assert s.apps.editor.docs[0].vim.issues.is_empty()
+    let _ = s.tick(3_000_000_000, 0.016)
+    assert s.apps.editor.docs[0].vim.issues.len() == 1 && !s.apps.editor.docs[0].vim.issue_marks().is_empty()
+    key(mut s, .Backspace)
+    let _ = s.tick(3_100_000_000, 0.016)
+    assert s.apps.editor.docs[0].vim.issues.is_empty()
+    key(mut s, .Escape)
+    assert s.apps.editor.docs[0].vim.mode == .Normal
+}
+
+test "a name at the top is one line, without quotes and not too long" {
+    assert tang.editor.crumb("\"some words\"") == "some words" && tang.editor.crumb("a\n b") == "a" && tang.editor.crumb("\"") == "\""
+    let long = ""
+    for _ in 0..60 { long.push("ü") }
+    assert std.text.char_count(tang.editor.crumb(long)) == 48
+}
