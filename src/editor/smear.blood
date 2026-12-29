@@ -4,6 +4,8 @@ namespace tang.editor.smear
 
 const SETTLED: f32 = 0.35
 const LEAST: f32 = 1.5
+/// No longer than so many rows, also after a jump from the top to the bottom.
+const LONGEST: f32 = 6.0
 
 /// `slow` and `fast` are how long the last and the first corner take, in seconds. A step of up to `from` rows or letters has no
 /// trail, a jump over `far` rows takes twice as long.
@@ -67,7 +69,13 @@ pub fn Smear.step(mut s: Smear, target: ui.Rect, rows: Vec<u64>, first: f32, row
     s.rows = rows.clone()
     s.first = first
     if s.corners.is_empty() { s.corners = move to; return false }
-    for i in 0..4 { s.corners[i].y += by }
+    for i in 0..4 {
+        s.corners[i].y += by
+        let (dx, dy) = (to[i].x - s.corners[i].x, to[i].y - s.corners[i].y)
+        let part = LONGEST * row_h / std.f32.max(length(dx, dy), 0.001)
+        // It comes from the same direction, only from nearer.
+        if part < 1.0 { s.corners[i] = Point { x: to[i].x - dx * part, y: to[i].y - dy * part } }
+    }
     let was_moving = s.is_moving
     // A letter is about half as wide as a row is high.
     let is_near = (to[0].x - s.corners[0].x).abs() <= style.from * std.f32.max(target.w, row_h / 2.0) + 0.5 && (to[0].y - s.corners[0].y).abs() <= style.from * row_h + 0.5

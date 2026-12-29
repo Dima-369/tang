@@ -42,3 +42,16 @@ test "in kitty only a jump has a trail, and it is slower" {
     while s.is_moving && n < 200 { let _ = s.step(at(300.0, 0.0), rows, 0.0, 20.0, 0.008); n += 1 }
     assert n > 30 && n < 80 && s.alpha == 0.0
 }
+
+test "a far jump has no longer trail than six rows" {
+    for trail in [tang.editor.smear.Trail.Kitty, .Zed] {
+        for (x, y) in [(0.0f32, 4_000.0f32), (900.0, 0.0), (700.0, 700.0)] {
+            let s = tang.editor.smear.Smear {}
+            let _ = s.step(at(0.0, 0.0), [0], 0.0, 20.0, 0.008, trail)
+            assert s.step(at(x, y), [0], 0.0, 20.0, 0.008, trail) && s.alpha > 0.0
+            let (dx, dy) = (x - s.corners[0].x, y - s.corners[0].y)
+            // From where it was, and near.
+            assert dx >= 0.0 && dy >= 0.0 && dx * dx + dy * dy > 400.0 && dx * dx + dy * dy < 120.5 * 120.5
+        }
+    }
+}
