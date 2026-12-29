@@ -5,9 +5,9 @@ test "notifications are a list, the newest first, and each goes on its own" {
     for n in 0..7u64 { s.say("note $n") }
     s.say("it failed", true)
     assert s.notes.len() == 8 && s.notes[0].text == "it failed" && s.notes[0].is_error
-    // The newest five, the oldest of them at the top.
+    // The oldest five, the others wait below.
     let cards = s.cards()
-    assert cards.len() == 6 && cards[5].of == .More { count: 3 } && cards[4].of == .Note { at: 0 }
+    assert cards.len() == 6 && cards[5].of == .More { count: 3 } && cards[4].of == .Note { at: 3 } && cards[0].of == .Note { at: 7 }
     assert cards[1].at.y == cards[0].at.y + cards[0].at.h + CARD_GAP
     // The same again does not add one.
     s.say("note 3")
@@ -18,8 +18,11 @@ test "notifications are a list, the newest first, and each goes on its own" {
     assert s.notes.len() == 7
     s.say("it failed", true)
     let _ = s.tick(NOTE_NS + 1, 0.016)
+    // Those which waited begin now.
+    assert s.notes.len() == 2 && s.notes[0].is_seen && s.notes[1].is_seen
+    let _ = s.tick(NOTE_NS * 2 + 2, 0.016)
     assert s.notes.len() == 1 && s.notes[0].is_error
-    let _ = s.tick(ERROR_NS + 1, 0.016)
+    let _ = s.tick(NOTE_NS + ERROR_NS + 3, 0.016)
     assert s.notes.is_empty()
 }
 
@@ -58,14 +61,17 @@ test "the test run shows every kind of notification and ends" {
     let s = App.new("/home", "/m", "")
     s.start_demo()
     let most: u64 = 0
-    for k in 0..220u64 {
+    for k in 0..179u64 {
         let _ = s.tick(k * 50_000_000, 0.05)
         most = std.num.max(most, s.cards().len())
         if k == 80 { assert s.tasks.len() == 3 && s.tasks[1].percent == .Some(50) && s.tasks[0].percent is .None }
     }
-    assert most == 7 && s.demo is .None && s.tasks.is_empty()
+    assert most == 7 && s.tasks.is_empty()
+    let _ = s.tick(9_000_000_000, 0.05)
+    // Two of before are still there.
+    assert s.demo is .None && s.cards()[5].of == .More { count: 7 }
     let ends = [r.end() for r in s.apps.notices.rows]
-    assert ends == ["Done", "Failed", "Done", "", "Error", "", ""]
+    assert std.text.join(ends, "|") == "||Error||||||||Done|Failed|Done||Error||"
     // Hidden before its end, nothing comes back.
     s.start_demo()
     let _ = s.tick(12_000_000_000, 0.05)
@@ -91,6 +97,32 @@ test "a card comes in and the others glide to their places" {
     assert s.moving.len() == 1 && s.moving[0].y < y && s.moving[0].y > 12.0
     for n in 101..190u64 { let _ = s.tick(n, 0.016) }
     assert !s.moves && s.moving[0].y == 12.0
+}
+
+test "nobody misses a notification: the time only counts while one is seen" {
+    let s = App.new("/home", "/m", "")
+    for n in 0..12u64 { s.say("note $n", n == 6) }
+    let seen: Vec<str> = []
+    let last: u64 = 0
+    for k in 1..400u64 {
+        let _ = s.tick(k * 50_000_000, 0.05)
+        let many: u64 = 0
+        for n in s.notes { if n.is_seen { many += 1; if !seen.contains(n.text) { seen.push(n.text.clone()) } } }
+        assert many <= SEEN_NOTES
+        if !s.notes.is_empty() { last = k }
+    }
+    // Five, five and two, each at least three seconds.
+    assert seen.len() == 12 && seen[0..5].to_vec().contains("note 0") && seen[10] == "note 11" && s.notes.is_empty()
+    assert last * 50 >= 9_000 && last * 50 < 10_000
+    // What is seen stays, also when an older work ends.
+    s.works("a", "Work", "b")
+    let _ = s.tick(21_000_000_000, 0.05)
+    for n in 0..6u64 { s.say("next $n") }
+    s.finish("a", "Result", "Result")
+    assert s.cards().len() == 7 && s.cards()[6].of == .More { count: 1 }
+    // Again the same one which waits: it still waits.
+    s.say("next 5")
+    assert s.cards()[6].of == .More { count: 1 }
 }
 
 test "only the first lines of a long text are shown" {

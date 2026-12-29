@@ -5,13 +5,16 @@ namespace tang.app
 const NOTE_NS: u64 = 3_000_000_000
 /// What went wrong has to be read.
 const ERROR_NS: u64 = 5_000_000_000
-/// The others are only counted.
+/// The others wait below them until there is room, so that nobody misses one.
 const SEEN_NOTES: u64 = 5
 /// The rest of a long text is only in the app with the recent notifications.
 const NOTE_LINES: u64 = 3
 const CARD_W: f32 = 300.0
 /// Between two cards.
 const CARD_GAP: f32 = 8.0
+/// Those which wait look like a stack behind the last card: how high it is, and how much is hidden.
+const STACK_H: f32 = 32.0
+pub const STACK_TUCK: f32 = 6.0
 /// For the word at the right of a title.
 pub const CARD_WORD: f32 = 54.0
 /// Where the text begins, and how far it ends before the right edge.
@@ -24,7 +27,8 @@ const CARD_BAR: f32 = 7.0
 
 /// `lines` is the text as it fits, `tang.main` measures it. The first `heads` of them are the title, which is the first line
 /// of the text. Is the rest short, it is beside the title. `word` is there when it was work before.
-pub struct Note { pub text: str, pub is_error: bool = false, pub until: u64 = 0, pub lines: Vec<str> = [], pub heads: u64 = 1, pub is_beside: bool = false, pub word: str = "", pub seq: u64 = 0 }
+/// `left` is how long it still stays. It only counts while `is_seen`, before this it waits.
+pub struct Note { pub text: str, pub is_error: bool = false, pub left: u64 = 0, pub is_seen: bool = false, pub lines: Vec<str> = [], pub heads: u64 = 1, pub is_beside: bool = false, pub word: str = "", pub seq: u64 = 0 }
 
 /// What is at the right of the title.
 pub fn Note.end(n: Note) -> str { if n.word.is_empty() && n.is_error { "Error" } else { n.word.clone() } }
@@ -49,9 +53,26 @@ pub fn Note.rows(n: Note) -> u64 { if n.is_beside { 1 } else { std.num.max(std.n
 pub fn App.say(mut s: App, text: str, is_error: bool = false) {
     s.apps.notices.add(text, is_error)
     s.said_n += 1
-    let next = Note { text: text.clone(), is_error, seq: s.said_n, until: s.now + (if is_error { ERROR_NS } else { NOTE_NS }) }
-    for k in 0..s.notes.len() { if s.notes[k].text == text && s.notes[k].word.is_empty() { next.seq = s.notes[k].seq; next.lines = s.notes[k].lines.clone(); next.heads = s.notes[k].heads; next.is_beside = s.notes[k].is_beside; let _ = s.notes.try_remove(k); break } }
+    let next = Note { text: text.clone(), is_error, seq: s.said_n, left: if is_error { ERROR_NS } else { NOTE_NS } }
+    for k in 0..s.notes.len() { if s.notes[k].text == text && s.notes[k].word.is_empty() { next.seq = s.notes[k].seq; next.is_seen = s.notes[k].is_seen; next.lines = s.notes[k].lines.clone(); next.heads = s.notes[k].heads; next.is_beside = s.notes[k].is_beside; let _ = s.notes.try_remove(k); break } }
     let _ = try s.notes.insert(0, next)
+    s.let_in()
+}
+
+/// Shows those which wait the longest, as many as there is room for. Who is seen once stays.
+fn App.let_in(mut s: App) {
+    loop {
+        let seen: u64 = 0
+        let next: Option<u64> = .None
+        for i in 0..s.notes.len() { if s.notes[i].is_seen { seen += 1 } else if next is .Some(k) { if s.notes[i].seq < s.notes[k].seq { next = .Some(i) } } else { next = .Some(i) } }
+        let .Some(i) = next else { return }
+        if seen >= SEEN_NOTES { return }
+        s.notes[i].is_seen = true
+        // One is always there, also in a low window.
+        let cards = s.cards()
+        let last = cards[cards.len() - 1].at
+        if seen > 0 && s.h > 0.0 && last.y + last.h > s.h - 40.0 { s.notes[i].is_seen = false; return }
+    }
 }
 
 /// Work has ended, and its card stays where it is: the title is the same, below it is now `detail`. Was it over before
@@ -64,7 +85,7 @@ pub fn App.finish(mut s: App, key: str, detail: str, text: str, is_error: bool =
     let whole = if detail.is_empty() { t.title.clone() } else { "${t.title}\n$detail" }
     let word = if is_error { "Failed" } else { "Done" }
     s.apps.notices.add(whole, is_error, word)
-    s.notes.insert(0, Note { text: whole, is_error, word, seq: t.seq, until: s.now + (if is_error { ERROR_NS } else { NOTE_NS }) }) catch { _ => return }
+    s.notes.insert(0, Note { text: whole, is_error, word, seq: t.seq, is_seen: true, left: if is_error { ERROR_NS } else { NOTE_NS } }) catch { _ => return }
 }
 
 /// Also true when another time is beside what works, or a card moves.
@@ -75,7 +96,16 @@ fn App.settle_notes(mut s: App, dt: f32) -> bool {
     s.task_step = step
     let all = s.notes.len()
     let k: u64 = 0
-    while k < s.notes.len() { if s.now > s.notes[k].until { let _ = s.notes.try_remove(k) } else { k += 1 } }
+    let passed = s.now.saturating_sub(s.noted_at)
+    s.noted_at = s.now
+    while k < s.notes.len() {
+        if s.notes[k].is_seen {
+            if passed > s.notes[k].left { let _ = s.notes.try_remove(k); continue }
+            s.notes[k].left -= passed
+        }
+        k += 1
+    }
+    s.let_in()
     s.settle_cards(dt) || changed || all != s.notes.len()
 }
 
@@ -96,12 +126,13 @@ pub fn App.cards(s: App) -> Vec<Card> {
         let h = card_h(if t.detail.is_empty() { 1 } else { 2 }) + (if t.percent is .Some(_) { CARD_BAR } else { 0.0f32 })
         all.push(Card { seq: t.seq, of: .Task { at: i }, at: ui.Rect.new(x, 0.0, w, h) })
     }
-    for i in 0..std.num.min(s.notes.len(), SEEN_NOTES) { all.push(Card { seq: s.notes[i].seq, of: .Note { at: i }, at: ui.Rect.new(x, 0.0, w, card_h(s.notes[i].rows())) }) }
+    let waiting: u64 = 0
+    for i in 0..s.notes.len() { if !s.notes[i].is_seen { waiting += 1; continue }; all.push(Card { seq: s.notes[i].seq, of: .Note { at: i }, at: ui.Rect.new(x, 0.0, w, card_h(s.notes[i].rows())) }) }
     // There are only a few.
     for i in 1..all.len() { let k = i; while k > 0 && all[k - 1].seq > all[k].seq { all.swap(k - 1, k); k -= 1 } }
-    if s.notes.len() > SEEN_NOTES { all.push(Card { seq: 0, of: .More { count: s.notes.len() - SEEN_NOTES }, at: ui.Rect.new(x, 0.0, w, 28.0) }) }
     let y: f32 = 12.0
     for i in 0..all.len() { all[i].at.y = y; y += all[i].at.h + CARD_GAP }
+    if waiting > 0 { all.push(Card { seq: 0, of: .More { count: waiting }, at: ui.Rect.new(x + 8.0, y - CARD_GAP - STACK_TUCK, w - 16.0, STACK_H) }) }
     all
 }
 
@@ -131,7 +162,14 @@ priv fn App.settle_cards(mut s: App, dt: f32) -> bool {
     for c in cards {
         let says = s.said(c.of)
         let m = Moving { seq: c.seq, y: c.at.y, h: c.at.h, says: says.clone() }
-        for old in s.moving { if old.seq == c.seq { m = old.clone() } }
+        let is_old = false
+        let stack: Option<f32> = .None
+        for old in s.moving {
+            if old.seq == c.seq { m = old.clone(); is_old = true }
+            if old.seq == 0 { stack = .Some(old.y) }
+        }
+        // It comes out of the stack.
+        if !is_old && c.seq != 0 { if stack is .Some(y) { m.y = y; m.away = 0.0 } }
         if m.says != says { m.fresh = 0.0; m.says = says }
         m.y = near(m.y, c.at.y, by, 0.4)
         m.h = near(m.h, c.at.h, by, 0.4)
