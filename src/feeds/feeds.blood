@@ -318,13 +318,13 @@ priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame
         .Reload => if s.channels.is_empty() { return [tang.frame.fail("There are no feeds in the settings")] } else { s.load(true) }
         .All => {
             let out: Vec<str> = ["${s.kept.entries[i].title}\n${if s.kept.entries[i].image.is_empty() { "[NO IMAGE URL]" } else { s.kept.entries[i].image }}\n${s.kept.entries[i].link}" for i in s.rows]
-            return [.Copy { text: std.text.join(out, "\n\n") }, tang.frame.say("Copied ${out.len()} entries")]
+            return [.Copy { text: std.text.join(out, "\n\n") }, tang.frame.copied(std.text.join(out, "\n\n"), "${out.len()} entries")]
         }
         _ => {
             let .Some(e) = s.selected() else { return [tang.frame.fail("No entry selected")] }
             let video = video_of(e.link)
             match does {
-                .Link => return [.Copy { text: e.link.clone() }, tang.frame.say("Copied\n${e.link}")]
+                .Link => return [.Copy { text: e.link.clone() }, tang.frame.copied(e.link)]
                 .Open => {
                     // It comes from the net, so it is never a file or a program.
                     if !e.link.starts_with("https://") && !e.link.starts_with("http://") { return [tang.frame.fail("Not a page of the web\n${e.link}")] }

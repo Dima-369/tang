@@ -73,7 +73,20 @@ pub enum Ask {
     Ended { key: str, error: str }
 }
 
+/// So much of a copied text is shown at most.
+const MOST_COPIED: u64 = 900
+
 pub fn say(text: str) -> Ask { .Say { text: text.clone(), is_error: false } }
+/// What a notification says about a copied text: that it was, and below this the text, of a long one its begin.
+pub fn copied_words(text: str, what: str = "") -> str {
+    let shown = text.trim()
+    let part = if shown.len() > MOST_COPIED { "${shown[0..std.text.floor_char_boundary(shown, MOST_COPIED)]}…" } else { shown.clone() }
+    let title = if what.is_empty() { "Copied" } else { "Copied $what" }
+    if part.is_empty() { title } else { "$title\n$part" }
+}
+pub fn copied(text: str, what: str = "") -> Ask { say(copied_words(text, what)) }
+/// A secret is never shown, the notifications are kept.
+pub fn copied_secret() -> Ask { say("Copied\nThe clipboard is cleared in 30 seconds") }
 pub fn fail(text: str) -> Ask { .Say { text: text.clone(), is_error: true } }
 
 pub struct Apps { pub files: tang.explorer.State, pub chess: tang.chess.State, pub mail: tang.mail.State, pub agents: tang.agents.State, pub editor: tang.editor.State, pub processes: tang.processes.State, pub notices: tang.notices.State, pub residence: tang.residence.State, pub hackernews: tang.hackernews.State, pub feeds: tang.feeds.State, pub calendar: tang.calendar.State, pub finance: tang.finance.State, pub keepass: tang.keepass.State, pub browser: tang.browser.State, pub sites: tang.browser.State }
@@ -186,7 +199,7 @@ pub fn Apps.input(mut a: Apps, p: tang.app.Program, ev: ui.InputEvent, area: ui.
             let help: Ask = .Dialog { dialog: .MiniHelp { title: "Confirmation Dialog", rows: tang.app.message_keys(true) } }
             match ev.kind {
                 .Text { text } if text == "?" => return [help]
-                .Text { text } if text == "j" => return [.Copy { text: words.trim().clone() }, say("Copied")]
+                .Text { text } if text == "j" => return [.Copy { text: words.trim().clone() }, copied(words)]
                 _ => {}
             }
         }

@@ -148,8 +148,9 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .CopySecret { text } => tang.keepass.copy_secret(text)
                 .CopyContents { path } => {
                     let data = std.sys.Fs.read(path) catch { _ => [] }
-                    let _ = sh.clipboard_write(std.text.from_utf8_lossy(data))
-                    d.app.say("Copied the contents")
+                    let text = std.text.from_utf8_lossy(data)
+                    let _ = sh.clipboard_write(text)
+                    d.app.say(if tang.settings.is_path(path) { "Copied the contents" } else { tang.frame.copied_words(text, "the contents") })
                 }
                 .GoToClipboard => go_to(mut d.app, sh.clipboard_read() ?? "")
                 .Terminal { dir } => shell.start(mut d, dir, sh)

@@ -147,7 +147,7 @@ pub fn State.leader(mut s: State, keys: str) -> bool {
         .PickChanged => s.pick_changed()
         .PickFile => { let dir = s.dir(); if !dir.is_empty() { s.open_pick("Find a file of ${name_of(dir)}", .File); s.ask_work(.Files { dir }) } }
         .CloseTab => s.close_tab()
-        .CopyPath => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.say("Copied ${s.short(p)}")) }
+        .CopyPath => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.copied(s.short(p))) }
         .ShowFile => if s.path() is .Some(p) { s.show_files(p, true) }
         .Revert => s.ask_revert()
         .Wrap => s.switch_wrap()
@@ -633,8 +633,9 @@ fn State.copy_lines(mut s: State) {
     let from = t.from ?? t.at
     let (a, b) = (std.num.min(from, t.at), std.num.max(from, t.at))
     let lines: Vec<str> = [k.text(i) for i in a..b + 1]
-    s.asks.push(.Copy { text: std.text.join(lines, "\n") })
-    s.asks.push(tang.frame.say(if a == b { "Copied the line" } else { "Copied ${b - a + 1} lines" }))
+    let text = std.text.join(lines, "\n")
+    s.asks.push(tang.frame.copied(text, if a == b { "" } else { "${b - a + 1} lines" }))
+    s.asks.push(.Copy { text })
     s.desks[d].tabs[s.desks[d].tab].from = .None
 }
 
