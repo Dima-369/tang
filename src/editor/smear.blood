@@ -3,17 +3,17 @@
 namespace tang.editor.smear
 
 const SETTLED: f32 = 0.35
-const LEAST: f32 = 1.5
 /// No longer than so many rows, also after a jump from the top to the bottom.
 const LONGEST: f32 = 6.0
 
 /// `slow` and `fast` are how long the last and the first corner take, in seconds. A step of up to `from` rows or letters has no
-/// trail, a jump over `far` rows takes twice as long.
-@derive(Copy) struct Style { slow: f32, fast: f32, opacity: f32, from: f32, far: f32 }
+/// trail, nor what is shorter than `least` points. It has its whole color when it is `full` rows long.
+@derive(Copy) struct Style { slow: f32, fast: f32, opacity: f32, from: f32, least: f32, full: f32 }
 
-/// The numbers of `cursor_trail` in Kitty and of `smooth_cursor.rs` in Zed, only the one of Kitty is not solid here.
-const KITTY: Style = Style { slow: 0.4, fast: 0.1, opacity: 0.24, from: 2.0, far: 100_000.0 }
-const ZED: Style = Style { slow: 0.055, fast: 0.030, opacity: 0.16, from: 0.0, far: 20.0 }
+/// The numbers of `cursor_trail` in Kitty, only not solid. Zed has the same times with a stronger color and a trail for
+/// each step to another row, as it is set there.
+const KITTY: Style = Style { slow: 0.4, fast: 0.1, opacity: 0.24, from: 2.0, least: 1.5, full: 1.5 }
+const ZED: Style = Style { slow: 0.4, fast: 0.1, opacity: 0.4, from: 0.0, least: 15.0, full: 0.5 }
 
 @derive(Copy, Eq) pub enum Trail { No, Kitty, Zed }
 
@@ -84,33 +84,30 @@ pub fn Smear.step(mut s: Smear, target: ui.Rect, rows: Vec<u64>, first: f32, row
     let (mid_x, mid_y) = (target.x + target.w / 2.0, target.y + target.h / 2.0)
     // How much a corner is at the front of the movement.
     let front: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
-    let far: f32 = 0.0
     s.is_moving = false
     for i in 0..4 {
         let (dx, dy) = (to[i].x - s.corners[i].x, to[i].y - s.corners[i].y)
         let way = length(dx, dy)
         if way <= SETTLED { s.corners[i] = to[i]; continue }
         s.is_moving = true
-        far = std.f32.max(far, dy.abs())
         front[i] = (dx * (to[i].x - mid_x) + dy * (to[i].y - mid_y)) / (half * way)
     }
     s.alpha = 0.0
     if !s.is_moving { return was_moving }
     let (least, most) = (front[0], front[0])
     for f in front { least = std.f32.min(least, f); most = std.f32.max(most, f) }
-    let slower = if far / row_h >= style.far { 2.0 } else { 1.0 }
     let time = std.f32.max(std.f32.min(dt, 1.0 / 24.0), 1.0 / 240.0)
     let left: f32 = 0.0
     for i in 0..4 {
         let part = if most - least < 0.00001 { 0.0 } else { (front[i] - least) / (most - least) }
-        let decay = (style.slow + (style.fast - style.slow) * part) * slower
+        let decay = (style.slow + (style.fast - style.slow) * part)
         // 2^x, as `std.f32` has only that of e.
         let step = 1.0 - std.f32.exp(-6.931472 * time / decay)
         s.corners[i].x += (to[i].x - s.corners[i].x) * step
         s.corners[i].y += (to[i].y - s.corners[i].y) * step
         left = std.f32.max(left, length(to[i].x - s.corners[i].x, to[i].y - s.corners[i].y))
     }
-    if left > LEAST { s.alpha = style.opacity * std.f32.min(left / (target.h * 1.5), 1.0) }
+    if left > style.least { s.alpha = style.opacity * std.f32.min(left / (target.h * style.full), 1.0) }
     true
 }
 
