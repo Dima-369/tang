@@ -741,12 +741,11 @@ priv fn State.looked(mut s: State, path: str, stamp: Option<tang.editor.disk.Sta
 pub fn State.open_copy(mut s: State, selected: str, language: str = "", has_numbers: bool = false, is_secret: bool = false) {
     let is_new = selected.is_empty()
     let title = if !is_new { "Selection" } else if s.pages.is_empty() { "Edit Clipboard" } else { "Clipboard" }
-    let hint = if s.pages.is_empty() { "copies the text and closes" } else { "copies the text and closes, the dialog below stays as it is" }
     let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(selected)))
     vim.language = language.clone()
     vim.has_numbers = has_numbers
     vim.is_secret = is_secret
-    s.pages.push(Page { title, hint, vim: move vim, purpose: .Clipboard, loads: is_new })
+    s.pages.push(Page { title, hint: "copy", vim: move vim, purpose: .Clipboard, loads: is_new })
 }
 
 /// A field with one line in the normal mode, the cursor is where it was.
@@ -757,7 +756,7 @@ priv fn State.open_line(mut s: State, title: str, text: str, at: u64, purpose: P
     vim.is_one_line = true
     vim.types_enter = false
     vim.cursor = at
-    s.pages.push(Page { title: title.clone(), hint: "takes the text back into the field, sends nothing", vim: move vim, purpose: purpose.clone() })
+    s.pages.push(Page { title: title.clone(), hint: "back into the field", vim: move vim, purpose: purpose.clone() })
 }
 
 /// For an app: its text comes back with `tang.frame.Apps.written`.
@@ -767,7 +766,7 @@ pub fn State.open_text(mut s: State, title: str, text: str, program: tang.app.Pr
     // The name of a tab or the line of a site, so Enter takes it at once.
     vim.is_one_line = program == .Browser
     vim.is_secret = is_secret
-    s.pages.push(Page { title: title.clone(), hint: "takes the text", vim: move vim, purpose: .App { program, tag: tag.clone() } })
+    s.pages.push(Page { title: title.clone(), hint: "take", vim: move vim, purpose: .App { program, tag: tag.clone() } })
 }
 
 /// A text to read and copy from, with the cursor at `at`.
@@ -775,7 +774,7 @@ pub fn State.open_shown(mut s: State, title: str, note: str, text: str, at: u64)
     let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
     vim.types_enter = false
     vim.cursor = at
-    s.pages.push(Page { title: title.clone(), note: note.clone(), hint: "closes", vim: move vim, purpose: .Shown })
+    s.pages.push(Page { title: title.clone(), note: note.clone(), hint: "", vim: move vim, purpose: .Shown })
 }
 
 /// The text of a new file, without `text` it begins with the clipboard.
@@ -783,7 +782,7 @@ pub fn State.open_new(mut s: State, path: str, shown: str, text: Option<str>) {
     let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text ?? "")))
     vim.language = language_of(path)
     vim.has_numbers = true
-    s.pages.push(Page { title: "File content for: $shown", hint: "creates the file", vim: move vim, purpose: .NewFile { path: path.clone() }, loads: text is .None })
+    s.pages.push(Page { title: "File content for: $shown", hint: "create the file", vim: move vim, purpose: .NewFile { path: path.clone() }, loads: text is .None })
 }
 
 /// A line can not come or go, each one is a file.

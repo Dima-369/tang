@@ -271,10 +271,18 @@ fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.
     }
 }
 
-/// The keys at the bottom right of a dialog. The widths are guessed, so they go from left to right.
-fn draw_foot(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, keys: Vec<(str, str)>) {
+fn foot_w(mut v: ui.View<tang.app.Msg>, keys: Vec<(str, str)>) -> f32 {
     let w: f32 = 0.0
     for (key, text) in keys { w += keys_w(mut v, key) + v.measure_text(text, FOOT_FONT) + 18.0 }
+    w
+}
+
+/// The keys at the bottom right of a dialog. All hints of keys look like this, never like a text. When there is no room
+/// for all, the first ones and the last one stay.
+fn draw_foot(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, all: Vec<(str, str)>) {
+    let keys = all.clone()
+    while keys.len() > 1 && foot_w(mut v, keys) > box.w - 10.0 { let _ = keys.try_remove(keys.len() - 2) }
+    let w = foot_w(mut v, keys)
     let x = box.x + box.w - w + 4.0
     let y = box.y + box.h - 31.0
     for (key, text) in keys {
@@ -360,8 +368,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 draw_where(mut v, look, title, s.apps.editor.place_name(s.apps.editor.shown), draw_saved(mut v, look, s.apps.editor, s.apps.editor.shown, ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0)), if i == s.active { WHITE } else { DIM })
             } else {
                 let all = s.pane_rect(i)
-                let hint = if i == s.active && s.types_in_terminal { "esc leaves it, cmd f goes to the files" } else { "enter types, space for the apps" }
-                write(mut v, look, "Terminal   $hint", ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
+                write(mut v, look, "Terminal", ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
                 if i == s.active { frame(mut v, look, ui.Rect.new(all.x + 4.0, all.y + 32.0, all.w - 8.0, all.h - 36.0), if s.types_in_terminal { BLUE } else { RIM }, if s.types_in_terminal { 2.0 } else { 1.0 }) }
             }
         }

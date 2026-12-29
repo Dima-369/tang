@@ -2,7 +2,13 @@
 namespace tang.form
 
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32, h: f32) {
-    if f.is_list { tang.pick_view.draw(mut v, look, f.title, f.line, f.list, f.list_place(w, h)); return }
+    if f.is_list {
+        let keys: Vec<(str, str)> = [("↵", f.takes.clone())]
+        for (key, text) in f.commands { keys.push(("⌘ $key", text.clone())) }
+        keys.push(("⎋", "dismiss"))
+        tang.pick_view.draw(mut v, look, f.title, f.line, f.list, f.list_place(w, h), keys)
+        return
+    }
     let p = f.places(w, h)
     tang.paint.over_all(mut v, look, p.box) { mut v =>
         let x = p.box.x + 14.0

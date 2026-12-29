@@ -25,7 +25,7 @@ pub fn svg(k: u64) -> str {
     "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#99A1AF' stroke-opacity='$seen' stroke-width='${if k == BIG_GLOBE { "1" } else { "2" }}' stroke-linecap='round' stroke-linejoin='round'>$shape</svg>"
 }
 
-const BADGE: str = "Insert mode — the keys go to the page, Esc leaves it"
+const BADGE: str = "Insert mode, the keys go to the page"
 const ORANGE: u32 = 0xF54900
 
 priv fn icon(mut v: ui.View<tang.app.Msg>, s: State, key: str, k: u64, at: ui.Rect) {
@@ -72,10 +72,12 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, at: P
             if t.is_loading { tang.paint.fill(mut v, look, ui.Rect.new(at.page.x, at.page.y, at.page.w * std.f32.max(t.progress, 0.05), 3.0), tang.paint.BLUE) }
             if is_insert {
                 let _ = v.paint_rect(ui.PaintRect { at: at.page, fill: ui.Color.clear(), border_w: 3.0, border_color: ui.Color.from_rgb(ORANGE, 1.0) })
-                let w = v.measure_text(BADGE, tang.paint.NAME) + 20.0
+                let w = v.measure_text(BADGE, tang.paint.NAME) + 88.0
                 let badge = ui.Rect.new(at.page.x + at.page.w - w, at.page.y + at.page.h - 28.0, w, 28.0)
                 let on = tang.paint.boxed_exact(mut v, look, badge, ORANGE)
-                tang.paint.write(mut v, on, BADGE, ui.Rect.new(badge.x + 10.0, badge.y + 5.0, w, 18.0), tang.look.ON, tang.paint.NAME)
+                tang.paint.write(mut v, on, BADGE, ui.Rect.new(badge.x + 10.0, badge.y + 5.0, w - 88.0 + 4.0, 18.0), tang.look.ON, tang.paint.NAME)
+                let after = tang.paint.draw_key(mut v, on, badge.x + w - 68.0, badge.y + 3.0, "⎋")
+                tang.paint.write(mut v, on, "leave", ui.Rect.new(after + 2.0, badge.y + 5.0, 40.0, 18.0), tang.look.ON, tang.paint.NAME)
             }
             if s.dialog is .Find {
                 let box = find_box(at.page)

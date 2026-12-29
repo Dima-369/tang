@@ -108,9 +108,10 @@ fn rules_of(f: tang.form.Form) -> std.Result<Rules, str> {
     .Ok(r)
 }
 
-priv fn list(title: str, tag: str, move commands: Vec<(str, str)>, move choices: Vec<str>, move details: Vec<str>) -> tang.frame.Ask {
+priv fn list(title: str, tag: str, move commands: Vec<(str, str)>, move choices: Vec<str>, move details: Vec<str>, takes: str = "take") -> tang.frame.Ask {
     let f = form(title, "", tag, [tang.form.Row { id: "x", title: title.clone(), kind: .Pick, choices: move choices, details: move details }])
     f.is_list = true
+    f.takes = takes.clone()
     f.commands = move commands
     .Form { form: move f }
 }
@@ -139,8 +140,8 @@ fn Version.text(v: Version) -> str {
     std.text.join(parts, "  ·  ")
 }
 
-fn history_form(r: Row, e: Answer) -> tang.frame.Ask { list("Older versions of ${r.title}, ↵ restores one, ⌘ P copies its password", "history ${r.id}", [("p", "Copy the password of this version")], [v.text() for v in e.old], []) }
-fn State.bin_form(s: State) -> tang.frame.Ask { list("Recycle bin, ↵ restores an entry, ⌘ D deletes it for good", "bin", [("d", "Delete it for good")], [r.title.clone() for r in s.bin], [r.user.clone() for r in s.bin]) }
+fn history_form(r: Row, e: Answer) -> tang.frame.Ask { list("Older versions of ${r.title}", "history ${r.id}", [("p", "copy password")], [v.text() for v in e.old], [], "restore") }
+fn State.bin_form(s: State) -> tang.frame.Ask { list("Recycle bin", "bin", [("d", "delete for good")], [r.title.clone() for r in s.bin], [r.user.clone() for r in s.bin], "restore") }
 
 /// A letter with Cmd in one of them. True when it closes.
 pub fn State.form_command(mut s: State, f: tang.form.Form, ch: str) -> (Vec<tang.frame.Ask>, bool) {
