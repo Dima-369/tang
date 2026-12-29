@@ -15,29 +15,6 @@ priv fn opened() -> State {
 priv fn press(mut s: State, text: str) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: AREA, time_ns: 0 }, AREA) }
 priv fn press_at(mut s: State, text: str, area: ui.Rect) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: area, time_ns: 0 }, area) }
 
-test "a held c or t glides at the global speed and the marked story follows" {
-    let s = State.new()
-    s.wall = 1_000
-    s.look()
-    let _ = s.hear(.Ids { run: s.run, ids: [3, 4, 5, 6, 7] })
-    for rank in 0..5 {
-        let _ = s.hear(.Item { run: s.run, rank: rank, story: .Some(Story { id: (3 + rank).to_i64() }) })
-    }
-    let area = ui.Rect { x: 0.0, y: 0.0, w: 900.0, h: 200.0 }
-    let _ = s.tick(0.016, area)
-    let _ = press_at(mut s, "t", area)
-    assert s.list.held() == "t" && s.memory.story == 4
-    // A repeated key does not step again, it glides on.
-    let _ = press_at(mut s, "t", area)
-    assert s.memory.story == 4
-    for _ in 0..40 { let _ = s.tick(0.016, area) }
-    assert s.list.y > 50.0 && s.memory.story > 4
-    let _ = s.input(ui.InputEvent { kind: .KeyUp { key: .Char { ch: 't' } }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: area, time_ns: 0 }, area)
-    assert s.list.held().is_empty()
-    for _ in 0..60 { let _ = s.tick(0.016, area) }
-    assert !s.list.moves()
-}
-
 test "the best comment is first, a deleted one without replies is left out" {
     let all = comments_of(TREE, [20, 10]) ?? []
     assert [c.id for c in all] == [20, 10, 11, 12]
@@ -110,3 +87,51 @@ test "what is kept is read again" {
 }
 
 test "each key is there once" { assert tang.keys.twice(FRONT_KEYS).is_empty() && tang.keys.twice(COMMENT_KEYS).is_empty() }
+
+/// 30 stories in a high window.
+priv fn filled() -> State {
+    let s = State.new()
+    s.wall = 1_000
+    s.look()
+    let ids: Vec<i64> = [i.to_i64() + 1 for i in 0..30]
+    let _ = s.hear(.Ids { run: s.run, ids: ids.clone() })
+    for rank in 0..30 { let _ = s.hear(.Item { run: s.run, rank, story: .Some(Story { id: ids[rank] }) }) }
+    let _ = s.tick(0.016, HIGH)
+    s
+}
+const HIGH: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 900.0, h: 900.0 }
+priv fn let_up(mut s: State, ch: u32) { let _ = s.input(ui.InputEvent { kind: .KeyUp { key: .Char { ch } }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: HIGH, time_ns: 0 }, HIGH) }
+priv fn wait(mut s: State, frames: u64) { for _ in 0..frames { let _ = s.tick(0.016, HIGH) } }
+
+test "a short press goes one story on, also in a high window" {
+    let s = filled()
+    for k in 2..5i64 {
+        let _ = press_at(mut s, "t", HIGH)
+        wait(mut s, 6)
+        let_up(mut s, 't')
+        wait(mut s, 60)
+        assert s.memory.story == k
+    }
+    let _ = press_at(mut s, "cc", HIGH)
+    let_up(mut s, 'c')
+    assert s.memory.story == 2
+}
+
+test "a held key glides over every story to the last one and back" {
+    let s = filled()
+    let _ = press_at(mut s, "t", HIGH)
+    let last = s.memory.story
+    for _ in 0..400 {
+        let _ = press_at(mut s, "t", HIGH)
+        wait(mut s, 1)
+        assert s.memory.story == last || s.memory.story == last + 1
+        last = s.memory.story
+    }
+    assert last == 30
+    let_up(mut s, 't')
+    wait(mut s, 60)
+    assert s.memory.story == 30 && !s.list.moves() && s.rest() > 8
+    let _ = press_at(mut s, "c", HIGH)
+    for _ in 0..400 { let _ = press_at(mut s, "c", HIGH); wait(mut s, 1) }
+    assert s.memory.story == 1 && s.list.y < 1.0
+}

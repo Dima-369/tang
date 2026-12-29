@@ -62,6 +62,11 @@ pub struct State {
     left_at: Option<f32> = .None
     list: tang.scroll.Scroll = tang.scroll.Scroll {}
     side: tang.scroll.Scroll = tang.scroll.Scroll {}
+    /// The c, t, v or m which is pressed, or the one like the arrow.
+    held: str = ""
+    /// While it repeats: a place in the list which moves on, the row there is the selected one.
+    glide: Option<f32> = .None
+    glide_speed: f32 = 0.0
 }
 
 pub fn State.new() -> State { State { widths: tang.mail.layout.Widths.new() } }
@@ -294,24 +299,41 @@ priv fn State.center(mut s: State, area: ui.Rect) {
 pub fn State.tick(mut s: State, dt: f32, area: ui.Rect) -> bool {
     let any = s.lay_out(area)
     let most = s.places.tall - s.column(area).h
-    let moved = s.list.tick(dt, most)
-    if moved && !s.list.held().is_empty() { s.follow(area) }
-    moved || any
+    s.glide_on(dt, area)
+    s.list.tick(dt, most) || any
 }
 
-/// While c, t, v or m is held, the marked story or comment glides along with the list.
-priv fn State.follow(mut s: State, area: ui.Rect) {
-    if s.places.at(s.list.y + s.column(area).h / 2.0) is .Some(k) {
-        if s.open is .None {
-            if k < s.many_stories() && s.memory.story != s.story(k).id { s.memory.story = s.story(k).id; s.is_changed = true }
-        } else if k < s.rows.len() && s.memory.comment != s.comments[s.rows[k]].id {
-            s.memory.comment = s.comments[s.rows[k]].id
-            s.is_changed = true
-        }
+/// The first press only makes a step. When the key repeats, the selection glides on from where it is.
+priv fn State.press(mut s: State, ch: str, does: Does, area: ui.Rect) {
+    if ch != s.held {
+        s.let_go()
+        s.held = ch.clone()
+        let _ = s.run_key(does, area)
+        return
     }
+    if !(s.glide is .None) { return }
+    let k = if s.open is .None { s.story_at() } else { s.comment_at() }
+    if k >= s.places.len() { return }
+    // The place in the row which is the nearest to the middle, so that nothing jumps.
+    let top = s.places.top(k)
+    s.glide = .Some(std.f32.max(std.f32.min(s.list.y + s.column(area).h / 2.0, top + s.places.h(k)), top))
 }
 
-pub fn State.rest(s: State) -> u64 { if s.list.moves() { 8 } else if s.is_loading { 30 } else { tang.app.LONG } }
+priv fn State.let_go(mut s: State) { s.held = ""; s.glide = .None; s.glide_speed = 0.0 }
+
+priv fn State.glide_on(mut s: State, dt: f32, area: ui.Rect) {
+    let .Some(y) = s.glide else { return }
+    s.glide_speed = tang.scroll.speed(s.glide_speed, s.held, dt)
+    y = std.f32.max(std.f32.min(y + s.glide_speed * dt, s.places.tall), 0.0)
+    s.glide = .Some(y)
+    s.list.to(y - s.column(area).h / 2.0)
+    let .Some(k) = s.places.at(y) else { return }
+    if s.open is .None { s.memory.story = s.story(k).id; return }
+    let id = s.comments[s.rows[k]].id
+    if s.memory.comment != id { s.memory.comment = id; s.is_changed = true }
+}
+
+pub fn State.rest(s: State) -> u64 { if s.list.moves() || !(s.glide is .None) { 8 } else if s.is_loading { 30 } else { tang.app.LONG } }
 
 // The input.
 
@@ -514,6 +536,8 @@ priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame
     []
 }
 
+priv fn is_step(does: Does) -> bool { match does { .Up | .Down | .More | .Less => true, _ => false } }
+
 /// The places have changed, the selected comment goes to the middle.
 priv fn State.settle(mut s: State, area: ui.Rect) { let _ = s.lay_out(area); s.center(area) }
 
@@ -525,12 +549,10 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             for c in text.chars() {
                 let ch = tang.app.letter_of(.Char { ch: c })
                 let does = if s.open is .None { tang.keys.find(FRONT_KEYS, ch) } else { tang.keys.find(COMMENT_KEYS, ch) }
-                if does is .Some(d) {
-                    // A held key glides at the global speed, a new one steps at once.
-                    if ch == s.list.held() { continue }
-                    if match d { .Up | .Down | .More | .Less => true, _ => false } { s.list.hold(ch) }
-                    out.append_move(s.run_key(d, area))
-                }
+                let .Some(d) = does else { continue }
+                // Several letters at once are fast typing, no held key.
+                if text.len() > 1 { s.let_go() }
+                if is_step(d) { s.press(ch, d, area) } else { s.let_go(); out.append_move(s.run_key(d, area)) }
             }
             return out
         }
@@ -540,17 +562,15 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
                 .Left if !(s.open is .None) => .Some(.Fold), .Right if !(s.open is .None) => .Some(.Expand), _ => .None
             }
             if does is .Some(d) {
-                if match d { .Up | .Down => true, _ => false } {
-                    let held = if d == .Up { "c" } else { "t" }
-                    if repeat && s.list.held() == held { return [] }
-                    s.list.hold(held)
-                }
+                if is_step(d) { if !repeat { s.let_go() }; s.press(if d == .Up { "c" } else { "t" }, d, area); return [] }
+                s.let_go()
                 return s.run_key(d, area)
             }
         }
-        .KeyUp { key } => s.list.release(std.text.lower(tang.app.letter_of(key)))
-        .Blur => s.list.release("")
-        .Wheel { dy, .. } => s.list.by(dy)
+        // An arrow has no letter.
+        .KeyUp { key } => { let ch = std.text.lower(tang.app.letter_of(key)); if ch.is_empty() || ch == s.held { s.let_go() } }
+        .Blur => s.let_go()
+        .Wheel { dy, .. } => { s.let_go(); s.list.by(dy) }
         .Down { .. } if tang.app.inside(at, ev.x, ev.y) => {
             let y = ev.y - at.y + s.list.y
             if s.places.at(y) is .Some(k) {
