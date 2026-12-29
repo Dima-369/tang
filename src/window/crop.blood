@@ -7,7 +7,7 @@ const CROP_NEAR: f32 = 12.0
 const CROP_KINDS: [str; 5] = ["png", "jpg", "jpeg", "bmp", "gif"]
 
 fn crop_help() -> Vec<(str, str)> {
-    [("m", "Choose the next corner, clockwise"), ("v", "Choose the corner before"), ("c t h n", "Move the chosen corner, also with the arrow keys"), ("⇧ c t h n", "Move it 10 times as far"), ("⌃ c t h n", "Move the whole crop"), ("g", "Larger around the center")
+    [("m", "Choose the next corner, clockwise"), ("v", "Choose the corner before"), ("c t h n", "Move the chosen corner, two at once diagonally, also with the arrow keys"), ("⇧ c t h n", "Move it 10 times as far"), ("⌃ c t h n", "Move the whole crop"), ("g", "Larger around the center")
         ("r", "Smaller around the center"), ("a", "Aspect ratio"), ("f", "The whole picture"), ("↵", "Save as a new file beside the picture")]
 }
 
@@ -59,26 +59,40 @@ fn App.crop_move(mut s: App, x: f32, y: f32) {
     let _ = s.top.crop.hover(a, b, near)
 }
 
+priv fn way_of(key: str) -> (f32, f32) { match key { "c" => (0.0, -1.0), "t" => (0.0, 1.0), "h" => (-1.0, 0.0), _ => (1.0, 0.0) } }
+
+/// An arrow is the same as its letter.
+priv fn crop_way(key: ui.KeyIn) -> str { match key { .Up => "c", .Down => "t", .Left => "h", .Right => "n", _ => std.text.lower(letter_of(key)) } }
+
+/// The end of a key, of a drag or of the keyboard.
+fn App.crop_released(mut s: App, kind: ui.InputKind) {
+    match kind {
+        .KeyUp { key } => {
+            let way = crop_way(key)
+            if way == "c" || way == "t" || way == "h" || way == "n" { let (x, y) = way_of(way); s.top.crop.let_go(x, y) }
+        }
+        .Blur => { s.top.crop.held.clear(); s.top.crop.release() }
+        _ => s.top.crop.release()
+    }
+}
+
 fn App.crop_letter(mut s: App, ch: str, is_all: bool = false) {
     if !s.top.crop.is_ready() { return }
     let key = std.text.lower(ch)
     match key {
-        "c" => s.top.crop.step(0.0, -1.0, is_all, key != ch)
-        "t" => s.top.crop.step(0.0, 1.0, is_all, key != ch)
-        "h" => s.top.crop.step(-1.0, 0.0, is_all, key != ch)
-        "n" => s.top.crop.step(1.0, 0.0, is_all, key != ch)
+        "c" | "t" | "h" | "n" => { let (x, y) = way_of(key); s.top.crop.hold(x, y, is_all, key != ch, s.now) }
         "m" => s.top.crop.next_corner(false)
         "v" => s.top.crop.next_corner(true)
         "g" => s.top.crop.scale(true)
         "r" => s.top.crop.scale(false)
         "f" => s.top.crop.whole()
-        "a" => s.open(.CropRatio)
+        "a" => { s.top.crop.held.clear(); s.open(.CropRatio) }
         _ => {}
     }
 }
 
 fn App.crop_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
-    let way = match key { .Up => "c", .Down => "t", .Left => "h", .Right => "n", _ => if mods.ctrl { letter_of(key) } else { "" } }
+    let way = if mods.ctrl || !(key is .Char { .. }) { crop_way(key) } else { "" }
     if key is .Enter { s.save_crop() } else if way == "c" || way == "t" || way == "h" || way == "n" { s.crop_letter(if mods.shift { std.text.ascii_upper_str(way) } else { way }, mods.ctrl) }
 }
 

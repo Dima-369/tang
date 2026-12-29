@@ -230,6 +230,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     s.demo_tick()
     any = s.settle_notes(dt) || any
     any = s.top.trim.tick(now) || any
+    if s.top.dialog is .Crop { .. } { any = s.top.crop.glide(now, dt) || any }
     s.settle_explorers()
     for i in 0..s.panes.len() {
         if s.leads_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
@@ -454,7 +455,7 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
         .Move if s.top.trim.is_held => s.trim_seek(ev.x)
         .Move => if s.held_pane() is .Some(p) { s.give_files(p, ev) }
         .Wheel { dy, .. } => s.wheel(ev, dy)
-        .KeyUp { .. } | .Up { .. } | .Cancel | .Blur => { s.top.crop.release(); s.top.trim.is_held = false; s.apps.files.released(ev) }
+        .KeyUp { .. } | .Up { .. } | .Cancel | .Blur => { s.crop_released(ev.kind); s.top.trim.is_held = false; s.apps.files.released(ev) }
         _ => {}
     }
 }
@@ -468,7 +469,7 @@ pub const SOON: u64 = 12
 
 /// The longest pause in ms until something of the window or of its apps has to go on.
 pub fn App.rest(s: App) -> u64 {
-    if s.is_moving() || s.moves || s.top.trim.plays() { return FRAME }
+    if s.is_moving() || s.moves || s.top.trim.plays() || !s.top.crop.held.is_empty() { return FRAME }
     let hunts = s.top.hunt.is_busy || (s.sees_below() && s.below[s.below.len() - 1].hunt.is_busy)
     if hunts || s.sound.state == .Loading { return SOON }
     let ms = if s.sound.state == .Playing { if s.top.dialog is .Sound { 50 } else { 250 } } else if !s.tasks.is_empty() || s.demo is .Some(_) { 50 } else if !s.notes.is_empty() { 200 } else { LONG }

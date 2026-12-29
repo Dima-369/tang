@@ -23,6 +23,7 @@ test "z r crops into a new file which no other one has" {
     assert s.top.dialog is .Crop { .. } && s.flows.is_empty()
     s.crop_size(1000.0, 500.0)
     s.dialog_letter("H")
+    s.crop_released(.KeyUp { key: .Char { ch: 'h' } })
     s.dialog_key(.Char { ch: 'n' }, ui.Mods { ctrl: true })
     s.dialog_key(.Up, ui.Mods { shift: true })
     assert s.top.crop.pixels() == (10, 0, 900, 400)
@@ -58,3 +59,35 @@ test "the mouse drags an edge" {
     assert s.top.crop.pixels() == (0, 0, 500, 500)
 }
 priv fn crop_mouse(kind: ui.InputKind, x: f32) -> ui.InputEvent { ui.InputEvent { kind: kind.clone(), x, y: 400.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 } }
+
+priv fn crop_event(kind: ui.InputKind) -> ui.InputEvent { crop_mouse(kind, 0.0) }
+
+test "a held key glides after its first step, two at once go diagonally" {
+    let s = opened("a.jpg")
+    s.crop_size(1000.0, 500.0)
+    let _ = s.tick(1_000_000_000, 0.016)
+    s.input(crop_event(.Text { text: "h" }))
+    assert s.top.crop.pixels() == (0, 0, 990, 500)
+    // The system says it again, and it is not held long enough.
+    s.input(crop_event(.Text { text: "h" }))
+    let _ = s.tick(1_100_000_000, 0.1)
+    assert s.top.crop.pixels() == (0, 0, 990, 500) && s.rest() == FRAME
+    s.input(crop_event(.Text { text: "c" }))
+    assert s.top.crop.pixels() == (0, 0, 990, 490)
+    let _ = s.tick(1_200_000_000, 0.1)
+    assert s.top.crop.pixels() == (0, 0, 965, 465)
+    // One of them goes on alone.
+    s.input(crop_event(.KeyUp { key: .Char { ch: 'h' } }))
+    let _ = s.tick(1_300_000_000, 0.1)
+    assert s.top.crop.pixels() == (0, 0, 965, 440)
+    s.input(crop_event(.KeyUp { key: .Char { ch: 'c' } }))
+    let _ = s.tick(1_400_000_000, 0.1)
+    assert s.top.crop.pixels() == (0, 0, 965, 440)
+    // Another app gets the keyboard, so the end of a key is never heard.
+    s.input(crop_event(.Key { key: .Left, repeat: false }))
+    s.input(crop_event(.Key { key: .Up, repeat: false }))
+    assert s.top.crop.held.len() == 2 && s.top.crop.pixels() == (0, 0, 955, 430)
+    s.input(crop_event(.Blur))
+    let _ = s.tick(2_000_000_000, 0.1)
+    assert s.top.crop.pixels() == (0, 0, 955, 430)
+}

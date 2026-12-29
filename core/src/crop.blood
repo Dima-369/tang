@@ -6,6 +6,11 @@ const LEAST: f32 = 8.0
 /// A key moves by this part of the longer side of the picture.
 const STEP: f32 = 0.01
 const SCALE: f32 = 1.05
+/// So long a key does one step, then the corner glides as long as the key is held.
+const HOLD_NS: u64 = 200_000_000
+/// By this part of the longer side in a second, and with Shift.
+const GLIDE: f32 = 0.25
+const FAST_GLIDE: f32 = 1.0
 
 /// Their key, their name and the width divided by the height. 0 is free, -1 that of the picture.
 pub const RATIOS: [(str, str, f32); 8] = [("f", "Free", 0.0), ("o", "Original", -1.0), ("1", "1:1", 1.0), ("4", "4:3", 1.3333334), ("3", "3:2", 1.5), ("6", "16:9", 1.7777778), ("5", "4:5", 0.8), ("9", "9:16", 0.5625)]
@@ -24,6 +29,10 @@ const NAMES: [str; 4] = ["Top left corner", "Top right corner", "Bottom right co
 @derive(Copy)
 struct Drag { handle: Option<Handle>, from_x: f32, from_y: f32, x: f32, y: f32 }
 
+/// A key which is down: where it goes and since when.
+@derive(Copy, Eq)
+pub struct Held { pub x: f32, pub y: f32, is_all: bool, is_far: bool, since: u64 }
+
 pub struct Crop {
     /// The size of the picture, 0 until it is known.
     pub w: f32 = 0.0
@@ -35,6 +44,8 @@ pub struct Crop {
     /// What is below the mouse.
     pub over: Option<Handle> = .None
     drag: Option<Drag> = .None
+    /// Several at once go diagonally.
+    pub held: Vec<Held> = []
 }
 
 pub fn Handle.is_all(h: Handle) -> bool { !h.left && !h.top && !h.right && !h.bottom }
@@ -89,6 +100,33 @@ pub fn Crop.scale(mut c: Crop, is_larger: bool) {
 pub fn Crop.step(mut c: Crop, x: f32, y: f32, is_all: bool, is_far: bool) {
     let by = std.f32.max(c.w, c.h) * STEP * (if is_far { 10.0 } else { 1.0 })
     c.move_by(if is_all { Handle {} } else { CORNERS[c.corner] }, x * by, y * by)
+}
+
+/// A key goes down: one step, and it is held from now on. The system repeats a key, that is not a new one.
+pub fn Crop.hold(mut c: Crop, x: f32, y: f32, is_all: bool, is_far: bool, now: u64) {
+    for h in c.held { if h.x == x && h.y == y { return } }
+    c.step(x, y, is_all, is_far)
+    c.held.push(Held { x, y, is_all, is_far, since: now })
+}
+
+pub fn Crop.let_go(mut c: Crop, x: f32, y: f32) { c.held = [h for h in c.held if h.x != x || h.y != y] }
+
+/// True when it has moved. A second key joins the first one at once.
+pub fn Crop.glide(mut c: Crop, now: u64, dt: f32) -> bool {
+    if !c.is_ready() { return false }
+    let (x, y) = (0.0f32, 0.0f32)
+    let (goes, is_all, is_far) = (false, false, false)
+    for h in c.held {
+        x += h.x
+        y += h.y
+        goes = goes || now.saturating_sub(h.since) >= HOLD_NS
+        is_all = is_all || h.is_all
+        is_far = is_far || h.is_far
+    }
+    if !goes || (x == 0.0 && y == 0.0) { return false }
+    let by = std.f32.max(c.w, c.h) * (if is_far { FAST_GLIDE } else { GLIDE }) * dt
+    c.move_by(if is_all { Handle {} } else { CORNERS[c.corner] }, x * by, y * by)
+    true
 }
 
 priv fn Crop.move_by(mut c: Crop, handle: Handle, dx: f32, dy: f32) {
