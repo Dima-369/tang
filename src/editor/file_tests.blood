@@ -433,3 +433,31 @@ test "the settings save themselves only when nobody types and nothing is wrong" 
     let _ = s.tick(10_000_000_000, 0.016)
     assert saves(s) == 1
 }
+
+test "a value from the list is saved at once, also in the insert mode" {
+    let path = tang.settings.path("/home")
+    for types in [false, true] {
+        let s = app()
+        s.apps.editor.autosaves = true
+        s.do_ask(.Edit { path: path.clone() })
+        answer(mut s, path, "[editor]\ncursor_trail = \"zed\"\n", 1)
+        let _ = s.tick(1_000_000_000, 0.016)
+        // In the word zed.
+        s.apps.editor.docs[0].vim.cursor = 27
+        if types { text(mut s, "u") }
+        if s.apps.editor.docs[0].vim.offered() is .None { key(mut s, .Tab) }
+        assert (s.apps.editor.docs[0].vim.mode == .Insert) == types
+        // The one which is set already changes nothing.
+        key(mut s, .Enter)
+        let _ = s.tick(1_010_000_000, 0.016)
+        assert saves(s) == 0
+        if types { s.apps.editor.docs[0].vim.cursor = 27 }
+        key(mut s, .Tab)
+        key(mut s, .Down)
+        let _ = s.tick(1_015_000_000, 0.016)
+        assert saves(s) == 0
+        key(mut s, .Enter)
+        let _ = s.tick(1_020_000_000, 0.016)
+        assert content(s, 0) == "[editor]\ncursor_trail = \"none\"\n" && saves(s) == 1
+    }
+}

@@ -61,6 +61,8 @@ pub struct Doc {
     typed_at: u64 = 0
     /// The version which was saved by itself, or tried to be. It is not tried twice.
     tried: u64 = NEVER
+    /// The version with a value chosen from the list. It is whole, so it is saved at once.
+    chosen: u64 = NEVER
     /// Nobody asked for the save which is under way, so it asks nothing either.
     is_auto: bool = false
     /// It has just been saved, and until when that is shown.
@@ -409,8 +411,12 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
 
 /// The settings know what can be written at each place. Some when the key was for the list of it.
 priv fn State.offer_input(mut s: State, i: u64, ev: ui.InputEvent) -> Option<Vec<tang.frame.Ask>> {
+    let before = s.docs[i].vim.rev
     let how = s.docs[i].vim.offer_input(s.faces, ev)
-    if how == .Done { return .Some([]) }
+    if how == .Done {
+        if s.docs[i].vim.rev != before { s.docs[i].chosen = s.docs[i].vim.rev }
+        return .Some([])
+    }
     let mode = s.docs[i].vim.mode
     let is_plain = (mode == .Insert || !s.docs[i].vim.is_busy()) && s.docs[i].vim.menu is .None && !s.docs[i].vim.search.is_open && !s.docs[i].vim.replace.is_open
     if how == .Again || (is_plain && ev.kind is .Key { key: .Tab, .. }) {
@@ -545,7 +551,7 @@ priv fn State.autosave(mut s: State, i: u64, now: u64) -> bool {
         changed = true
     }
     if s.docs[i].typed != s.docs[i].vim.rev { s.docs[i].typed = s.docs[i].vim.rev; s.docs[i].typed_at = now }
-    if !s.waits_to_save(i) || now < s.docs[i].typed_at + AUTOSAVE_NS { return changed }
+    if !s.waits_to_save(i) || (s.docs[i].chosen != s.docs[i].vim.rev && now < s.docs[i].typed_at + AUTOSAVE_NS) { return changed }
     let is_fine = s.saves_itself(i)
     s.docs[i].tried = s.docs[i].vim.rev
     if !is_fine { return true }
@@ -554,10 +560,10 @@ priv fn State.autosave(mut s: State, i: u64, now: u64) -> bool {
     changed
 }
 
-/// Half a value of the settings must not count, so they wait until nobody types.
+/// Half a value of the settings must not count, so they wait until nobody types. One from the list is whole.
 priv fn State.waits_to_save(s: State, i: u64) -> bool {
     let d = s.docs[i]
-    s.autosaves && d.is_edited() && !d.is_saving && d.tried != d.vim.rev && d.side == .Same && d.question == .Nothing && !(d.stamp is .None) && !(d.vim.mode == .Insert && tang.settings.is_path(d.path))
+    s.autosaves && d.is_edited() && !d.is_saving && d.tried != d.vim.rev && d.side == .Same && d.question == .Nothing && !(d.stamp is .None) && !(d.vim.mode == .Insert && d.chosen != d.vim.rev && tang.settings.is_path(d.path))
 }
 
 /// For the header: Some(true) when it was saved a moment ago, Some(false) when it could not be.
@@ -961,6 +967,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
 
 pub fn State.rest(s: State) -> u64 {
     for d in s.docs { if d.is_loading || d.is_saving || d.takes_disk || d.vim.waits_for_colors || !d.vim.is_still() { return 8 } }
+    for i in 0..s.docs.len() { if s.waits_to_save(i) && s.docs[i].chosen == s.docs[i].vim.rev { return 8 } }
     for i in 0..s.docs.len() { if s.waits_to_save(i) || s.docs[i].is_fresh || s.docs[i].saved_until != 0 { return 100 } }
     // An error in the line which was typed last is shown soon.
     for d in s.docs { if d.vim.mode == .Insert && d.wrong.len() != d.vim.issues.len() { return 100 } }
