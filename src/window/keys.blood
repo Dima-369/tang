@@ -54,11 +54,11 @@ fn is_window_key(key: ui.KeyIn, mods: ui.Mods) -> bool { !(find_key(WINDOW, key,
 
 @derive(Copy, Eq)
 enum AfterSpace {
-    Clipboard, Git, Restart, Settings, Home, Downloads, Desktop, Last, Top, Bottom, Sound, Hush, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Missing
+    Clipboard, Git, Restart, Settings, Home, Downloads, Desktop, Last, Top, Bottom, Sound, Hush, Demo, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Missing
 }
 
 /// The keys which show an app are in its `tang.frame.Entry`.
-const LEADER: [tang.keys.Key<AfterSpace>; 29] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 30] = [
     tang.keys.Key { on: "␣ t n", text: "Edit the clipboard in a vim dialog", does: .Clipboard },
     tang.keys.Key { on: "␣ -", text: "Open audio player dialog", does: .Sound },
     tang.keys.Key { on: "␣ b", text: "Scroll to bottom", does: .Bottom },
@@ -67,6 +67,7 @@ const LEADER: [tang.keys.Key<AfterSpace>; 29] = [
     tang.keys.Key { on: "␣ e", text: "Close current app and switch to previous", does: .Last },
     tang.keys.Key { on: "␣ h r", text: "Restart this app with the new code, compiled first", does: .Restart },
     tang.keys.Key { on: "␣ h s", text: "Settings, passwords and API keys", does: .Settings },
+    tang.keys.Key { on: "␣ h n", text: "Test all kinds of notifications", does: .Demo },
     tang.keys.Key { on: "␣ m", text: "Open home directory in file explorer", does: .Home },
     tang.keys.Key { on: "␣ n h", text: "Clipboard history of all apps", does: .Clips },
     tang.keys.Key { on: "␣ t g", text: "Find file recursively, below the directory or home", does: .FindFile },
@@ -122,7 +123,8 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         .Top => s.to_edge(false)
         .Bottom => s.to_edge(true)
         .Sound => s.open(.Sound)
-        .Hush => s.notes.clear()
+        .Hush => { s.stop_demo(); s.notes.clear() }
+        .Demo => s.start_demo()
         .Look => s.wishes.push(.SwitchLook)
         .FindFile => s.find_file()
         .FindText => s.find_text()

@@ -54,6 +54,29 @@ test "what works has a card which stays until its result was read, with a bar on
     assert s.apps.notices.rows[0].end() == "Failed" && s.apps.notices.rows[1].end() == "Done"
 }
 
+test "the test run shows every kind of notification and ends" {
+    let s = App.new("/home", "/m", "")
+    s.start_demo()
+    let most: u64 = 0
+    for k in 0..220u64 {
+        let _ = s.tick(k * 50_000_000, 0.05)
+        most = std.num.max(most, s.cards().len())
+        if k == 80 { assert s.tasks.len() == 3 && s.tasks[1].percent == .Some(50) && s.tasks[0].percent is .None }
+    }
+    assert most == 7 && s.demo is .None && s.tasks.is_empty()
+    let ends = [r.end() for r in s.apps.notices.rows]
+    assert ends == ["Done", "Failed", "Done", "", "Error", "", ""]
+    // Hidden before its end, nothing comes back.
+    s.start_demo()
+    let _ = s.tick(12_000_000_000, 0.05)
+    let _ = s.tick(13_000_000_000, 0.05)
+    assert !s.tasks.is_empty()
+    s.stop_demo()
+    s.notes.clear()
+    let _ = s.tick(18_000_000_000, 0.05)
+    assert s.tasks.is_empty() && s.notes.is_empty()
+}
+
 test "a card comes in and the others glide to their places" {
     let s = App.new("/home", "/m", "")
     s.say("one")
@@ -77,4 +100,7 @@ test "only the first lines of a long text are shown" {
     n.lines.push("d")
     n.trim()
     assert n.lines == ["a", "b", "c…"] && n.rows() == 3
+    n.lines = ["a", "b", "Done. ", "d"]
+    n.trim()
+    assert n.lines[2] == "Done…"
 }

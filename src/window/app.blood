@@ -132,6 +132,7 @@ pub struct App {
     /// Each card gets the next number.
     said_n: u64 = 0
     moving: Vec<Moving> = []
+    demo: Option<Demo> = .None
     moves: bool = false
     /// The programs which run for the user.
     pub flows: Vec<Flow> = []
@@ -222,6 +223,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     s.apps.processes.now = now
     let k = s.shown(s.active)
     let any = s.apps.files.hold_on(k, now, dt)
+    s.demo_tick()
     any = s.settle_notes(dt) || any
     any = s.top.trim.tick(now) || any
     s.settle_explorers()
@@ -465,7 +467,7 @@ pub fn App.rest(s: App) -> u64 {
     if s.is_moving() || s.moves || s.top.trim.plays() { return FRAME }
     let hunts = s.top.hunt.is_busy || (s.sees_below() && s.below[s.below.len() - 1].hunt.is_busy)
     if hunts || s.sound.state == .Loading { return SOON }
-    let ms = if s.sound.state == .Playing { if s.top.dialog is .Sound { 50 } else { 250 } } else if !s.tasks.is_empty() { 50 } else if !s.notes.is_empty() { 200 } else { LONG }
+    let ms = if s.sound.state == .Playing { if s.top.dialog is .Sound { 50 } else { 250 } } else if !s.tasks.is_empty() || s.demo is .Some(_) { 50 } else if !s.notes.is_empty() { 200 } else { LONG }
     for p in s.panes { ms = std.num.min(ms, s.apps.rest(p.program)) }
     // Its files are also in the tabs of the agents.
     std.num.min(ms, s.apps.editor.rest())

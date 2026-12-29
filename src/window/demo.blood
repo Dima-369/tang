@@ -1,0 +1,44 @@
+/// All kinds of notifications one after another, to look at their design. Nothing of it is real.
+namespace tang.app
+
+/// When it began and how far it was at the last look, in ms.
+@derive(Copy, Eq) pub struct Demo { since: u64, seen: u64 = 0, is_new: bool = true }
+
+const COPY: str = "demo copy"
+const TRASH: str = "demo trash"
+const BUILD_IT: str = "demo build"
+/// In ms: when the files are copied, from the begin to the end.
+const COPIES: (u64, u64) = (1_500, 6_500)
+
+/// Whether `ms` came since the last look.
+priv fn Demo.is_due(d: Demo, ms: u64, at: u64) -> bool { ms <= at && (ms > d.seen || (d.is_new && ms == 0)) }
+
+pub fn App.start_demo(mut s: App) {
+    s.stop_demo()
+    s.demo = .Some(Demo { since: s.now })
+}
+
+pub fn App.stop_demo(mut s: App) {
+    s.demo = .None
+    for key in [COPY, TRASH, BUILD_IT] { s.has_done(key) }
+}
+
+/// Does what is due since the last look.
+fn App.demo_tick(mut s: App) {
+    let .Some(d) = s.demo else { return }
+    let at = s.now.saturating_sub(d.since) / 1_000_000
+    if d.is_due(0, at) { s.say("Copied the path") }
+    if d.is_due(500, at) { s.say("Dark mode\nUntil the sunrise at 08:36") }
+    if d.is_due(1_000, at) { s.works(TRASH, "Trashing email", "Waiting for the server") }
+    if at >= COPIES.0 && at < COPIES.1 {
+        let percent = (at - COPIES.0) * 100 / (COPIES.1 - COPIES.0)
+        s.works(COPY, "Copying 24 files", "${percent * 24 / 100 + 1} of 24", .Some(percent))
+    }
+    if d.is_due(2_000, at) { s.works(BUILD_IT, "Building app", "Compiling") }
+    if d.is_due(2_500, at) { s.say("No email selected", true) }
+    if d.is_due(3_000, at) { s.say("A long notification\nIt has more text than there is room for, so only the first lines are here. All of it is in the app with the recent notifications, where it can also be copied.") }
+    if d.is_due(4_500, at) { s.finish(TRASH, "Your parcel comes tomorrow", "Email trashed") }
+    if d.is_due(5_500, at) { s.finish(BUILD_IT, "main.blood:12: `size` is not defined here, did you mean `sizes`?\n1 definition refused\nNothing was built", "The build failed", true) }
+    if d.is_due(COPIES.1, at) { s.finish(COPY, "To ~/Downloads", "24 files copied"); s.demo = .None; return }
+    s.demo = .Some(Demo { since: d.since, seen: at, is_new: false })
+}
