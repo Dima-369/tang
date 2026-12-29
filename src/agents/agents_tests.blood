@@ -183,6 +183,21 @@ test "Cmd W ends a thread, but not a held key" {
     assert kills(s) == ["agent-1"]
 }
 
+test "several lines are pasted without a question" {
+    let s = start()
+    s.metrics = .Some(ui.terminal.CellMetrics.default_mono())
+    let .Some(i) = s.need_term("agent-1") else { assert false; return }
+    let none: Vec<ui.terminal.PaneAction> = []
+    s.terms[i].pane.feed("\x1b[?2004h", s.now, mut none)
+    s.give(i, .Paste("a\nb\x1b[201~c"))
+    let sent = s.terms[i].out.to_str() ?? ""
+    assert sent == "\x1b[200~a\nb [201~c\x1b[201~"
+    s.terms[i].out.clear()
+    // The next key goes to the program, no dialog takes it.
+    s.give(i, .Key(vt.KeyEvent { key: .Enter }))
+    assert s.terms[i].out.len() > 0
+}
+
 test "a new thread is in the project and gets the keys" {
     let s = start()
     text(mut s, "o")
