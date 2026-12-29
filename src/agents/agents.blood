@@ -465,9 +465,16 @@ fn State.go(mut s: State, to: Focus) {
     if to == .Sidebar { return }
     s.panel = to
     if s.thread_at(s.pick) is .Some(i) {
-        if to == .Tabs && s.threads[i].zoom == .Terminal { s.threads[i].zoom = .Tabs }
-        if to == .Terminal && s.threads[i].zoom == .Tabs { s.threads[i].zoom = .Terminal }
+        if to == .Tabs && s.threads[i].zoom == .Terminal { s.zoom_to(i, .Tabs) }
+        if to == .Terminal && s.threads[i].zoom == .Tabs { s.zoom_to(i, .Terminal) }
     }
+}
+
+/// It is saved with the threads.
+fn State.zoom_to(mut s: State, i: u64, zoom: tang.agents.threads.Zoom) {
+    if s.threads[i].zoom == zoom { return }
+    s.threads[i].zoom = zoom
+    s.is_dirty = true
 }
 
 /// The terminals which are seen and their places.

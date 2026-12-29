@@ -274,7 +274,7 @@ fn State.go_terminal(mut s: State) {
 fn State.toggle_zoom(mut s: State) {
     let .Some(i) = s.thread_at(s.pick) else { return }
     let is_tabs = s.focus == .Tabs
-    s.threads[i].zoom = if s.threads[i].zoom != .Both { .Both } else if is_tabs { .Tabs } else { .Terminal }
+    s.zoom_to(i, if s.threads[i].zoom != .Both { .Both } else if is_tabs { .Tabs } else { .Terminal })
 }
 
 // The sidebar.
@@ -286,7 +286,7 @@ fn State.on_side(mut s: State, does: OnSide) {
         .NextStrong => s.to_strong(1)
         .LastStrong => s.to_strong(-1)
         .Enter => if s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else if s.dir().is_empty() { s.on_side(.Add) } else { s.go(.Tabs) }
-        .Terminal => if s.thread_at(s.pick) is .Some(i) { s.threads[i].zoom = .Terminal; s.go(.Terminal) } else { s.new_thread() }
+        .Terminal => if s.thread_at(s.pick) is .Some(i) { s.zoom_to(i, .Terminal); s.go(.Terminal) } else { s.new_thread() }
         .Hints => s.hints = !s.targets().is_empty()
         .New => s.new_thread()
         .Jump => s.pick_thread()
