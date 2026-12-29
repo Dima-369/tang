@@ -8,9 +8,9 @@ const FORWARD: u64 = 3
 const NO_BACK: u64 = 4
 const NO_FORWARD: u64 = 5
 const TURN: u64 = 6
-const TURNS: u64 = 12
-const CLOSE: u64 = 18
-pub const ICONS: u64 = 19
+const TURNS: u64 = 60
+const CLOSE: u64 = TURN + TURNS
+pub const ICONS: u64 = CLOSE + 1
 
 /// From Lucide (ISC License, lucide.dev).
 pub fn svg(k: u64) -> str {
@@ -18,7 +18,7 @@ pub fn svg(k: u64) -> str {
     let back = "<path d='m12 19-7-7 7-7'/><path d='M19 12H5'/>"
     let forward = "<path d='M5 12h14'/><path d='m12 5 7 7-7 7'/>"
     let shape = match k {
-        GLOBE | BIG_GLOBE => globe, BACK | NO_BACK => back, FORWARD | NO_FORWARD => forward, CLOSE => "<path d='M18 6 6 18'/><path d='m6 6 12 12'/>"
+        GLOBE | BIG_GLOBE => globe, BACK | NO_BACK => back, FORWARD | NO_FORWARD => forward, x if x == CLOSE => "<path d='M18 6 6 18'/><path d='m6 6 12 12'/>"
         _ => "<g transform='rotate(${k.saturating_sub(TURN) * 360 / TURNS} 12 12)'><path d='M21 12a9 9 0 1 1-6.219-8.56'/></g>"
     }
     let seen = if k == NO_BACK || k == NO_FORWARD { "0.35" } else { "1" }
@@ -112,7 +112,7 @@ fn draw_tabs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, side:
         if s.over == .Some(k) { icon(mut v, s, "${id}x$k", CLOSE, ui.Rect.new(side.w - EDGE - CROSS + 6.0, y + 8.0, 16.0, 16.0)) }
         let t = s.tabs[k]
         let at = ui.Rect.new(EDGE + 8.0, y + 8.0, 16.0, 16.0)
-        if t.is_loading { icon(mut v, s, "${id}t$k", TURN + s.now / 80_000_000 % TURNS, at) } else if t.icon != ui.ImageId.none() { tang.paint.picture(mut v, "${id}t$k", at, at, t.icon) } else { icon(mut v, s, "${id}t$k", GLOBE, at) }
+        if t.is_loading { icon(mut v, s, "${id}t$k", TURN + s.now / 16_666_667 % TURNS, at) } else if t.icon != ui.ImageId.none() { tang.paint.picture(mut v, "${id}t$k", at, at, t.icon) } else { icon(mut v, s, "${id}t$k", GLOBE, at) }
     }
 }
 

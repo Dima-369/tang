@@ -444,10 +444,10 @@ pub fn State.tick(mut s: State, _now: u64, dt: f32, area: ui.Rect) -> bool {
     }
     if s.is_busy || s.turn > 0.0 {
         // It finishes its turn.
-        let was = (s.turn * 12.0).to_u64()
+        let was = s.turned()
         s.turn += dt
         if s.turn >= 1.0 { s.turn = if s.is_busy { s.turn - 1.0 } else { 0.0 } }
-        any = any || (s.turn * 12.0).to_u64() != was
+        any = any || s.turned() != was
     }
     let w = s.preview_box(area).w
     if w != s.sheet_w { s.sheet_w = w; s.needs_sheet = true }
@@ -458,6 +458,9 @@ pub fn State.tick(mut s: State, _now: u64, dt: f32, area: ui.Rect) -> bool {
     }
     any
 }
+
+/// How far the mark of the loading is, in steps of a sixtieth of a turn.
+pub fn State.turned(s: State) -> u64 { (s.turn * 60.0).to_u64() }
 
 fn State.keep_y(mut s: State) {
     let most = std.f32.max(s.sheet.h - s.preview_box(s.area).h, 0.0)
@@ -472,7 +475,7 @@ pub fn State.work(s: State) -> Option<str> {
 }
 
 /// How long nothing has to be done, in milliseconds.
-pub fn State.rest(s: State) -> u64 { if s.glides || s.speed != 0.0 || !s.held.is_empty() { 8 } else if s.waits || s.needs_sheet { 12 } else if s.is_busy || s.turn > 0.0 { 80 } else { 2_000 } }
+pub fn State.rest(s: State) -> u64 { if s.glides || s.speed != 0.0 || !s.held.is_empty() { 8 } else if s.waits || s.needs_sheet { 12 } else if s.is_busy || s.turn > 0.0 { tang.app.FRAME } else { 2_000 } }
 
 // The input.
 
