@@ -1,8 +1,32 @@
 #include "pdf.h"
 #import <PDFKit/PDFKit.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <unistd.h>
 
 // Read as a whole, as a program which writes the file again would take away the pages of a mapped one.
 static const unsigned long long READ_MAX = 256ull << 20;
+
+// CoreGraphics writes its font warnings to stderr while a page is drawn, though the page is drawn.
+// Only while drawing, and not when CG_PDF_VERBOSE asks for them.
+static pthread_mutex_t errors = PTHREAD_MUTEX_INITIALIZER;
+static int nowhere = -1;
+
+static int quiet_errors(void) {
+    if (getenv("CG_PDF_VERBOSE")) return -1;
+    if (nowhere < 0) nowhere = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    if (nowhere < 0) return -1;
+    fflush(stderr);
+    int saved = dup(STDERR_FILENO);
+    if (saved >= 0) dup2(nowhere, STDERR_FILENO);
+    return saved;
+}
+
+static void hear_errors(int saved) {
+    if (saved < 0) return;
+    dup2(saved, STDERR_FILENO);
+    close(saved);
+}
 
 static PDFPage *page_of(uint64_t pdf, uint32_t page) {
     PDFDocument *all = (__bridge PDFDocument *)(void *)(uintptr_t)pdf;
@@ -57,7 +81,13 @@ uint64_t fx_pdf_draw(uint64_t pdf, uint32_t page, uint32_t w, uint32_t *made_w, 
         CGContextSetRGBFillColor(to, 1, 1, 1, 1);
         CGContextFillRect(to, CGRectMake(0, 0, w, h));
         CGContextScaleCTM(to, by, by);
+        pthread_mutex_lock(&errors);
+        flockfile(stderr);
+        int saved = quiet_errors();
         [one drawWithBox:kPDFDisplayBoxCropBox toContext:to];
+        hear_errors(saved);
+        funlockfile(stderr);
+        pthread_mutex_unlock(&errors);
         CGImageRef image = CGBitmapContextCreateImage(to);
         CGContextRelease(to);
         if (!image) return 0;
