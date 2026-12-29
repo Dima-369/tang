@@ -11,6 +11,7 @@ typedef struct {
 /// TypeScript and TSX use those of JavaScript. The rules without a language are for all, after the others.
 static const Rule rules[] = {
     {"html", IGNORED, " attribute "},
+    {"html", PINK, " tag.error "},
     {"html", YELLOW, " punctuation.bracket tag "},
     {"svelte", IGNORED, " attribute none script_body style_body expression "},
     {"svelte", YELLOW, " punctuation.bracket tag "},
@@ -53,6 +54,12 @@ static const Rule rules[] = {
     {"php", LAVENDER, " operator variable variable.builtin "},
     {"php", ORANGE, " function.builtin "},
     {"kotlin", IGNORED, " punctuation.delimiter type punctuation.bracket constructor function.builtin variable.builtin type.builtin variable operator parameter _class none "},
+    {"kotlin", ORANGE, " string.escape "},
+    {"kotlin", STRING, " character "},
+    {"fish", ORANGE, " string.escape "},
+    {"java", ORANGE, " function.builtin "},
+    {"php", TEXT, " module "},
+    {"dockerfile", IGNORED, " none "},
     {"markdown", IGNORED, " none string.escape punctuation.delimiter text.reference text.literal "},
     {"markdown_inline", IGNORED, " none string.escape punctuation.delimiter text.reference "},
     {"typst", IGNORED, " operator variable constant.character markup.heading.marker markup.list punctuation punctuation.bracket punctuation.delimiter "},
@@ -68,6 +75,8 @@ static const Rule rules[] = {
     {"blood", LAVENDER, " constant variant "},
     {"c", IGNORED, " variable delimiter operator type "},
     {"c", OLIVE, " preproc function.special "},
+    // An ordinary text, on which nothing later draws.
+    {"", TEXT, " void "},
     {"", LAVENDER, " string.special.key constant property "},
     {"", STRING, " string string.regex string.special "},
     {"", DARK_CYAN, " number float "},
@@ -86,6 +95,6 @@ static const Rule rules[] = {
 /// These draw over what contains them.
 static const Rule on_top[] = {
     {"javascript", 0, " embedded "}, {"bash", 0, " embedded "}, {"fish", 0, " embedded "}, {"python", 0, " embedded "},
-    {"java", 0, " string.escape "}, {"css", 0, " unit "}, {"rust", 0, " comment.documentation "},
+    {"java", 0, " string.escape "}, {"kotlin", 0, " string.escape "}, {"fish", 0, " string.escape "}, {"css", 0, " unit "}, {"rust", 0, " comment.documentation "},
     {"blood", 0, " string.escape string.special "},
 };

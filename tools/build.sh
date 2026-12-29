@@ -17,6 +17,7 @@ if [ -x tang ] && [ "$(cat tang.stamp 2>/dev/null)" = "$now" ]; then
 fi
 # Errors come after a second, also those in code which nothing calls.
 tools/check-colors.sh
+tools/check-captures.py
 echo "checking the types ..."
 "$blood" check
 echo "compiling and linking ..."
