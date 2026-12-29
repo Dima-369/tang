@@ -152,6 +152,8 @@ test "saving keeps the mode and the line endings, and never writes over another 
             let path = "$dir/a.txt"
             std.sys.Fs.write(path, std.bytes.of_str("a\r\nö\r\n"))?
             std.sys.Process.run_status(std.sys.Command { program: "/bin/chmod", args: ["750", path.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 })?
+            std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/touch", args: ["-t", "202001010000", path.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 })?
+            let old = std.sys.Fs.stat(path)?.modified.ns
             let known = Option<tang.editor.disk.Stamp>.None
             if tang.editor.disk.work(.Load { path: path.clone() }, dir) is .Loaded { file, .. } {
                 known = .Some(file.stamp)
@@ -161,6 +163,8 @@ test "saving keeps the mode and the line endings, and never writes over another 
             } else { assert false }
             assert std.sys.Fs.read(path)? == std.bytes.of_str("new\r\nline\r\nö\r\n")
             assert std.sys.Fs.stat(path)?.mode & 0o777u16 == 0o750u16
+            // Others see that it is a new version, like the settings which are read again.
+            assert std.sys.Fs.stat(path)?.modified.ns > old + 86_400_000_000_000
             // Now the disk has another version than `known`.
             let other = tang.editor.buffer.Buffer.from_bytes(b"lost?")
             assert tang.editor.disk.work(.Save { path: path.clone(), rev: 2, text: other, is_crlf: false, known }, dir) is .Looked { .. }

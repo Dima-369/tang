@@ -60,6 +60,9 @@ int32_t fx_file_save(const uint8_t *path, size_t path_len, const uint8_t *data, 
         int from = open(to, O_RDONLY);
         if (from < 0 || fcopyfile(from, fd, NULL, COPYFILE_SECURITY | COPYFILE_XATTR) != 0) failed = errno;
         if (from >= 0) close(from);
+        // That also took over when it was changed, so nobody would notice the new version.
+        const struct timespec now[2] = {{.tv_nsec = UTIME_NOW}, {.tv_nsec = UTIME_NOW}};
+        if (!failed && futimens(fd, now) != 0) failed = errno;
     } else if (!failed) {
         mode_t mask = umask(0);
         umask(mask);

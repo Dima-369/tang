@@ -319,7 +319,7 @@ pub fn secret(value: str) -> str needs { tang.mac.Mac } {
 }
 
 /// Read again only after a change, also when the file is a link into the dotfiles.
-pub struct Source { changed: i64 = -1, pub error: str = "" }
+pub struct Source { changed: i64 = -1, len: u64 = 0, inode: u64 = 0, pub error: str = "" }
 
 /// None when nothing has changed or the file is wrong, `error` then says why. Makes the file when there is none.
 pub fn Source.look(mut s: Source, home: str) -> Option<Settings> needs { std.sys.Fs, tang.mac.Mac } {
@@ -327,8 +327,10 @@ pub fn Source.look(mut s: Source, home: str) -> Option<Settings> needs { std.sys
     let there = std.sys.Fs.exists(file) catch { _ => true }
     if !there { let _ = tang.store.save(file, TEMPLATE) }
     let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(file)) catch { _ => return .None }
-    if st.modified.ns == s.changed { return .None }
+    if st.modified.ns == s.changed && st.len == s.len && st.inode == s.inode { return .None }
     s.changed = st.modified.ns
+    s.len = st.len
+    s.inode = st.inode
     s.error = ""
     let source = std.text.from_utf8_lossy(std.sys.Fs.read(file) catch { _ => return .None })
     let made = try parse(source, home)
