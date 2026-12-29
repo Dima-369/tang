@@ -294,7 +294,21 @@ priv fn State.center(mut s: State, area: ui.Rect) {
 pub fn State.tick(mut s: State, dt: f32, area: ui.Rect) -> bool {
     let any = s.lay_out(area)
     let most = s.places.tall - s.column(area).h
-    s.list.tick(dt, most) || any
+    let moved = s.list.tick(dt, most)
+    if moved && !s.list.held().is_empty() { s.follow(area) }
+    moved || any
+}
+
+/// While c, t, v or m is held, the marked story or comment glides along with the list.
+priv fn State.follow(mut s: State, area: ui.Rect) {
+    if s.places.at(s.list.y + s.column(area).h / 2.0) is .Some(k) {
+        if s.open is .None {
+            if k < s.many_stories() && s.memory.story != s.story(k).id { s.memory.story = s.story(k).id; s.is_changed = true }
+        } else if k < s.rows.len() && s.memory.comment != s.comments[s.rows[k]].id {
+            s.memory.comment = s.comments[s.rows[k]].id
+            s.is_changed = true
+        }
+    }
 }
 
 pub fn State.rest(s: State) -> u64 { if s.list.moves() { 8 } else if s.is_loading { 30 } else { tang.app.LONG } }
@@ -511,7 +525,12 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             for c in text.chars() {
                 let ch = tang.app.letter_of(.Char { ch: c })
                 let does = if s.open is .None { tang.keys.find(FRONT_KEYS, ch) } else { tang.keys.find(COMMENT_KEYS, ch) }
-                if does is .Some(d) { out.append_move(s.run_key(d, area)) }
+                if does is .Some(d) {
+                    // A held key glides at the global speed, a new one steps at once.
+                    if ch == s.list.held() { continue }
+                    if match d { .Up | .Down | .More | .Less => true, _ => false } { s.list.hold(ch) }
+                    out.append_move(s.run_key(d, area))
+                }
             }
             return out
         }
@@ -520,8 +539,17 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
                 .Enter if !repeat => .Some(.Enter), .Escape if !repeat => .Some(.Back), .Up => .Some(.Up), .Down => .Some(.Down), .Home => .Some(.Top), .End => .Some(.Bottom)
                 .Left if !(s.open is .None) => .Some(.Fold), .Right if !(s.open is .None) => .Some(.Expand), _ => .None
             }
-            if does is .Some(d) { return s.run_key(d, area) }
+            if does is .Some(d) {
+                if match d { .Up | .Down => true, _ => false } {
+                    let held = if d == .Up { "c" } else { "t" }
+                    if repeat && s.list.held() == held { return [] }
+                    s.list.hold(held)
+                }
+                return s.run_key(d, area)
+            }
         }
+        .KeyUp { key } => s.list.release(std.text.lower(tang.app.letter_of(key)))
+        .Blur => s.list.release("")
         .Wheel { dy, .. } => s.list.by(dy)
         .Down { .. } if tang.app.inside(at, ev.x, ev.y) => {
             let y = ev.y - at.y + s.list.y

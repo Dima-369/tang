@@ -13,6 +13,30 @@ priv fn opened() -> State {
     s
 }
 priv fn press(mut s: State, text: str) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: AREA, time_ns: 0 }, AREA) }
+priv fn press_at(mut s: State, text: str, area: ui.Rect) -> Vec<tang.frame.Ask> { s.input(ui.InputEvent { kind: .Text { text: text.clone() }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: area, time_ns: 0 }, area) }
+
+test "a held c or t glides at the global speed and the marked story follows" {
+    let s = State.new()
+    s.wall = 1_000
+    s.look()
+    let _ = s.hear(.Ids { run: s.run, ids: [3, 4, 5, 6, 7] })
+    for rank in 0..5 {
+        let _ = s.hear(.Item { run: s.run, rank: rank, story: .Some(Story { id: (3 + rank).to_i64() }) })
+    }
+    let area = ui.Rect { x: 0.0, y: 0.0, w: 900.0, h: 200.0 }
+    let _ = s.tick(0.016, area)
+    let _ = press_at(mut s, "t", area)
+    assert s.list.held() == "t" && s.memory.story == 4
+    // A repeated key does not step again, it glides on.
+    let _ = press_at(mut s, "t", area)
+    assert s.memory.story == 4
+    for _ in 0..40 { let _ = s.tick(0.016, area) }
+    assert s.list.y > 50.0 && s.memory.story > 4
+    let _ = s.input(ui.InputEvent { kind: .KeyUp { key: .Char { ch: 't' } }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: area, time_ns: 0 }, area)
+    assert s.list.held().is_empty()
+    for _ in 0..60 { let _ = s.tick(0.016, area) }
+    assert !s.list.moves()
+}
 
 test "the best comment is first, a deleted one without replies is left out" {
     let all = comments_of(TREE, [20, 10]) ?? []
