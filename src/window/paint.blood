@@ -293,6 +293,27 @@ fn draw_foot(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, a
     }
 }
 
+/// A path which fits into the room: where it begins, and as much of its end as there is room for.
+priv fn fitting(mut v: ui.View<tang.app.Msg>, path: str, room: f32, font: ui.Font) -> str {
+    if v.measure_text(path, font) <= room { return path.clone() }
+    let head = tang.app.head_of(path)
+    if v.measure_text(head, font) > room * 0.4 { head = "" }
+    let letters = [c for c in path.chars()]
+    // From where on it fits.
+    let (low, high) = (0u64, letters.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if v.measure_text("$head…${text_of(letters, mid)}", font) <= room { high = mid } else { low = mid + 1 }
+    }
+    "$head…${text_of(letters, low)}"
+}
+
+priv fn text_of(letters: Vec<std.text.Char>, from: u64) -> str {
+    let out = ""
+    for c in letters[from..letters.len()] { std.text.push_scalar(mut out, c) }
+    out
+}
+
 /// The rows of a picker, 0, 0 is the corner of its list.
 fn draw_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.pick.List, size: ui.Size) {
     let (first, last) = l.in_sight(size.h)
@@ -301,11 +322,12 @@ fn draw_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.pick.Li
         let y = k.to_f32() * l.row_h - l.scroll
         let look = ground(mut v, look, ui.Rect.new(0.0, y, size.w, l.row_h), if k == l.at && !r.is_head { .Selected } else { .Window }, 4.0)
         let at = y + (l.row_h - 20.0) / 2.0
-        if r.is_head { write(mut v, look, r.text, ui.Rect.new(10.0, at, size.w - 20.0, 20.0), 0x51A2FF, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }); continue }
+        if r.is_head { write(mut v, look, if l.has_paths { fitting(mut v, r.text, size.w - 20.0, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }) } else { r.text.clone() }, ui.Rect.new(10.0, at, size.w - 20.0, 20.0), 0x51A2FF, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }); continue }
         if l.label_w > 0.0 { write_found(mut v, look, r.label, l.query, ui.Rect.new(0.0, at + 1.0, l.label_w - 10.0, 20.0), DIM, ui.Font { size_pt: 14.0, face: TEXT, align: .Right }) }
         let x = std.f32.max(l.label_w, 10.0)
         let room = if r.detail.is_empty() { 0.0f32 } else { std.f32.min(v.measure_text(r.detail, ui.Font { size_pt: 14.0, face: TEXT }) + 16.0, size.w * 0.55) }
-        write_found(mut v, look, r.text, l.query, ui.Rect.new(x, at, size.w - x - room - 8.0, 20.0), INK, NAME)
+        let wide = size.w - x - room - 8.0
+        write_found(mut v, look, if l.has_paths && r.line == 0 && r.label.is_empty() { fitting(mut v, r.text, wide - 2.0, NAME) } else { r.text.clone() }, l.query, ui.Rect.new(x, at, wide, 20.0), INK, NAME)
         write_found(mut v, look, r.detail, l.query, ui.Rect.new(size.w - room - 2.0, at + 1.0, room - 6.0, 20.0), DIM, ui.Font { size_pt: 14.0, face: TEXT, align: .Right })
     }
 }
