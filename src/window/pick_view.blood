@@ -4,14 +4,15 @@ namespace tang.pick_view
 @derive(Copy)
 pub struct Place { pub box: ui.Rect, pub field: ui.Rect, pub list: ui.Rect }
 
-/// Room for the keys below the list.
-const FOOT: f32 = 40.0
+/// Room for the keys below the list, and what is left without any.
+pub const FOOT: f32 = 40.0
+pub const NO_FOOT: f32 = 10.0
 
-pub fn place(area: ui.Rect) -> Place {
+pub fn place(area: ui.Rect, foot: f32 = NO_FOOT) -> Place {
     let w = std.f32.min(area.w - 24.0, 760.0)
     let h = std.f32.min(area.h - 24.0, 620.0)
     let box = ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + std.f32.max((area.h - h) / 3.0, 12.0), w, h)
-    Place { box, field: ui.Rect.new(box.x + 14.0, box.y + 9.0, w - 28.0, 46.0), list: ui.Rect.new(box.x + 8.0, box.y + 62.0, w - 24.0, std.f32.max(h - 62.0 - FOOT, 0.0)) }
+    Place { box, field: ui.Rect.new(box.x + 14.0, box.y + 9.0, w - 28.0, 46.0), list: ui.Rect.new(box.x + 8.0, box.y + 62.0, w - 24.0, std.f32.max(h - 62.0 - foot, 0.0)) }
 }
 
 /// What the mouse did in a dialog.
@@ -33,9 +34,8 @@ pub fn mouse(mut l: tang.pick.List, ev: ui.InputEvent, at: Place) -> Done {
     .Nothing
 }
 
-fn usual_keys() -> Vec<(str, str)> { [("↵", "take"), ("⎋", "dismiss")] }
-
-pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, title: str, line: tang.app.Line, l: tang.pick.List, at: Place, keys: Vec<(str, str)> = usual_keys()) {
+/// `keys` are only those which nobody would guess, never Enter to take a row or Escape.
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, title: str, line: tang.app.Line, l: tang.pick.List, at: Place, keys: Vec<(str, str)> = []) {
     tang.paint.over_all(mut v, look, at.box) { mut v =>
         tang.paint.draw_field(mut v, look, at.field, title, line, "${l.shown.len()}/${l.rows.len()}", true)
         tang.paint.draw_foot(mut v, look, at.box, keys)

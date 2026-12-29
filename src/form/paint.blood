@@ -3,10 +3,7 @@ namespace tang.form
 
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32, h: f32) {
     if f.is_list {
-        let keys: Vec<(str, str)> = [("↵", f.takes.clone())]
-        for (key, text) in f.commands { keys.push(("⌘ $key", text.clone())) }
-        keys.push(("⎋", "dismiss"))
-        tang.pick_view.draw(mut v, look, f.title, f.line, f.list, f.list_place(w, h), keys)
+        tang.pick_view.draw(mut v, look, f.title, f.line, f.list, f.list_place(w, h), f.list_keys())
         return
     }
     let p = f.places(w, h)
@@ -15,7 +12,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32,
         tang.paint.write(mut v, look, f.title, ui.Rect.new(x, p.box.y + 14.0, p.box.w - 28.0, 21.0), tang.paint.WHITE, tang.paint.TITLE)
         let y = p.box.y + 40.0
         if !f.sub.is_empty() { for l in std.text.lines(f.sub) { tang.paint.write(mut v, look, l, ui.Rect.new(x, y, p.box.w - 28.0, 19.0), tang.paint.INK, tang.paint.NAME); y += 19.0 } }
-        if f.problem.is_empty() { tang.paint.draw_foot(mut v, look, p.box, [("⌘ ↵", "confirm"), ("⎋", "dismiss")]) } else {
+        if f.problem.is_empty() { tang.paint.draw_foot(mut v, look, p.box, [("⌘ ↵", "confirm")]) } else {
             tang.paint.write(mut v, look, f.problem, ui.Rect.new(x, p.box.y + p.box.h - 30.0, p.box.w - 28.0, 20.0), 0xFF6467, tang.paint.NAME)
         }
         tang.paint.cut(mut v, "form rows", p.list) { mut v =>
@@ -41,7 +38,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32,
     }
     match f.above {
         .Nothing => {}
-        .List => tang.pick_view.draw(mut v, look, f.rows[f.at].title, f.line, f.list, f.list_place(w, h), if f.rows[f.at].allows_new { [("↵", "take"), ("⌘ ↵", "take the typed text"), ("⎋", "back")] } else { [("↵", "take"), ("⎋", "back")] })
+        .List => tang.pick_view.draw(mut v, look, f.rows[f.at].title, f.line, f.list, f.list_place(w, h), f.list_keys())
         .Days => draw_days(mut v, look, f, w, h)
         .Discard => tang.pick_view.draw_confirm(mut v, look, ui.Rect.new(0.0, 0.0, w, h), "Discard the changes?", [], "Discard")
     }

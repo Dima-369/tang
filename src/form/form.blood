@@ -404,10 +404,19 @@ pub fn Form.above_box(f: Form, w: f32, h: f32) -> ui.Rect {
     ui.Rect.new(p.box.x + 14.0, y, wide, high)
 }
 
+/// The keys below the list, without what everybody knows.
+fn Form.list_keys(f: Form) -> Vec<(str, str)> {
+    if !f.is_list { return if f.rows[f.at].allows_new { [("⌘ ↵", "take the typed text")] } else { [] } }
+    let out: Vec<(str, str)> = []
+    if f.takes != "take" { out.push(("↵", f.takes.clone())) }
+    for (key, text) in f.commands { out.push(("⌘ $key", text.clone())) }
+    out
+}
+
 pub fn Form.list_place(f: Form, w: f32, h: f32) -> tang.pick_view.Place {
-    if f.is_list { return tang.pick_view.place(ui.Rect.new(0.0, 0.0, w, h)) }
+    if f.is_list { return tang.pick_view.place(ui.Rect.new(0.0, 0.0, w, h), if f.list_keys().is_empty() { tang.pick_view.NO_FOOT } else { tang.pick_view.FOOT }) }
     let b = f.above_box(w, h)
-    tang.pick_view.Place { box: b, field: ui.Rect.new(b.x + 14.0, b.y + 9.0, b.w - 28.0, 46.0), list: ui.Rect.new(b.x + 8.0, b.y + 62.0, b.w - 24.0, b.h - 102.0) }
+    tang.pick_view.Place { box: b, field: ui.Rect.new(b.x + 14.0, b.y + 9.0, b.w - 28.0, 46.0), list: ui.Rect.new(b.x + 8.0, b.y + 62.0, b.w - 24.0, b.h - 62.0 - (if f.list_keys().is_empty() { tang.pick_view.NO_FOOT } else { tang.pick_view.FOOT })) }
 }
 
 /// The days of the calendar: the first one and where they are, 6 weeks of 7. Before them is the number of the week.
