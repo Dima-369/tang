@@ -321,6 +321,17 @@ fn draw_where(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, path: str, pla
     write(mut v, look, shown, ui.Rect.new(at.x + x, at.y, at.w - x, at.h), 0xFFC66D, font)
 }
 
+/// At the right end of the header of a text, that it was saved. The room which is left of it.
+fn draw_saved(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.editor.State, path: str, at: ui.Rect) -> ui.Rect {
+    let .Some(is_saved) = s.save_mark(path) else { return at }
+    let font = ui.Font { size_pt: 14.0, face: TEXT }
+    let text = if is_saved { "✓ Saved" } else { "Not saved" }
+    let w = v.measure_text(text, font) + 4.0
+    if at.w < w { return at }
+    write(mut v, look, text, ui.Rect.new(at.x + at.w - w, at.y, w, at.h), if is_saved { GREEN } else { 0xFF6467 }, font)
+    ui.Rect.new(at.x, at.y, at.w - w - 12.0, at.h)
+}
+
 pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
     let s = d.app
     let look = s.look
@@ -342,11 +353,11 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                     for (path, at) in s.apps.editor.parts(s.app_area(i)) {
                         let is_guide = path == tang.settings.GUIDE
                         let has_keys = i == s.active && is_guide == s.apps.editor.in_guide
-                        draw_where(mut v, look, if is_guide { "All settings" } else { title }, s.apps.editor.place_name(path), ui.Rect.new(at.x + 4.0, all.y + 10.0, at.w - 4.0, 17.0), if has_keys { WHITE } else { DIM })
+                        draw_where(mut v, look, if is_guide { "All settings" } else { title }, s.apps.editor.place_name(path), draw_saved(mut v, look, s.apps.editor, path, ui.Rect.new(at.x + 4.0, all.y + 10.0, at.w - 12.0, 17.0)), if has_keys { WHITE } else { DIM })
                     }
                     continue
                 }
-                draw_where(mut v, look, title, s.apps.editor.place_name(s.apps.editor.shown), ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
+                draw_where(mut v, look, title, s.apps.editor.place_name(s.apps.editor.shown), draw_saved(mut v, look, s.apps.editor, s.apps.editor.shown, ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0)), if i == s.active { WHITE } else { DIM })
             } else {
                 let all = s.pane_rect(i)
                 let hint = if i == s.active && s.types_in_terminal { "esc leaves it, cmd f goes to the files" } else { "enter types, space for the apps" }

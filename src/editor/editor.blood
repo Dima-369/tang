@@ -9,6 +9,10 @@ const COLORS_NS: u64 = 300_000_000
 const NEVER: u64 = 0xFFFF_FFFF_FFFF_FFFF
 /// So long the line where someone types is not called wrong.
 const TYPED_NS: u64 = 800_000_000
+/// So long after the last change a text is saved.
+const AUTOSAVE_NS: u64 = 500_000_000
+/// So long the header says it.
+const SAVED_NS: u64 = 3_000_000_000
 /// Above it a text has no colors, the thread would take too long and too much memory for them.
 const MAX_COLORED: u64 = 12_000_000
 pub const FOOT: f32 = 26.0
@@ -52,6 +56,16 @@ pub struct Doc {
     wrong: Vec<tang.settings.Wrong> = []
     checked: u64 = NEVER
     checked_at: u64 = 0
+    /// The newest version of the text and since when it is there.
+    typed: u64 = NEVER
+    typed_at: u64 = 0
+    /// The version which was saved by itself, or tried to be. It is not tried twice.
+    tried: u64 = NEVER
+    /// Nobody asked for the save which is under way, so it asks nothing either.
+    is_auto: bool = false
+    /// It has just been saved, and until when that is shown.
+    is_fresh: bool = false
+    saved_until: u64 = 0
 }
 
 /// The explanation of all settings, no file has it.
@@ -107,6 +121,7 @@ pub struct State {
     /// For code and outputs in the other apps, at `SMALL`.
     pub small: tang.editor.face.Face
     pub trail: tang.editor.smear.Trail = .Kitty
+    pub autosaves: bool = false
     /// Asks what to do with the edits before the program ends.
     pub quits: bool = false
     leaves: bool = false
@@ -241,7 +256,7 @@ priv fn State.take_setting(mut s: State) -> tang.frame.Ask {
     if text != old { s.docs[i].vim.set_text(std.bytes.of_str(text)) }
     s.docs[i].vim.show(s.faces, at)
     s.in_guide = false
-    tang.frame.say(if text == old { "$key is set already" } else { "Took over $key, Space S saves" })
+    tang.frame.say(if text == old { "$key is set already" } else if s.autosaves { "Took over $key" } else { "Took over $key, Space S saves" })
 }
 
 /// With the cursor at the first of the `words` in this line, the first one is 1.
@@ -369,12 +384,12 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
             .Window { key } => asks.push(.Window { key: key.clone() })
             .Field { title, line } => s.open_line(title, line.text, line.at, .Panel { path: path.clone() })
             .Link { url } => asks.push(.Open { path: url.clone() })
-            .Enter => if s.docs[i].is_guide() { let ask = s.take_setting(); return [move ask] } else if s.docs[i].is_edited() { s.docs[i].question = .Save } else {
+            .Enter => if s.docs[i].is_guide() { let ask = s.take_setting(); return [move ask] } else if s.docs[i].is_edited() { if s.saves_itself(i) { if s.save(i, true) is .Some(ask) { asks.push(move ask) }; return asks }; s.docs[i].question = .Save } else {
                 s.close(path)
                 asks.push(tang.frame.say("No changes made"))
                 return asks
             }
-            .Escape => if s.docs[i].is_guide() { s.in_guide = false; return asks } else if s.docs[i].is_edited() { s.docs[i].question = .Discard } else {
+            .Escape => if s.docs[i].is_guide() { s.in_guide = false; return asks } else if s.docs[i].is_edited() { if s.saves_itself(i) { if s.save(i, true) is .Some(ask) { asks.push(move ask) }; return asks }; s.docs[i].question = .Discard } else {
                 s.close(path)
                 return asks
             }
@@ -481,7 +496,12 @@ pub fn State.aside_input(mut s: State, ev: ui.InputEvent) -> (Vec<tang.frame.Ask
 
 /// Writes the file in the thread. What it says before that is returned.
 priv fn State.save(mut s: State, i: u64, closes: bool) -> Option<tang.frame.Ask> {
-    if s.docs[i].is_saving { return .None }
+    if s.docs[i].is_saving {
+        // It saves by itself just now, but this time someone waits for it.
+        s.docs[i].is_auto = false
+        s.docs[i].closes = s.docs[i].closes || closes
+        return .None
+    }
     if s.docs[i].side != .Same {
         s.docs[i].question = .Disk
         return .None
@@ -494,11 +514,58 @@ priv fn State.save(mut s: State, i: u64, closes: bool) -> Option<tang.frame.Ask>
         }
     }
     // One which is gone is written again.
-    if !s.docs[i].is_edited() && !(s.docs[i].stamp is .None) { return .Some(tang.frame.say("No changes made")) }
+    if !s.docs[i].is_edited() && !(s.docs[i].stamp is .None) {
+        if s.autosaves { s.docs[i].is_fresh = true; return .None }
+        return .Some(tang.frame.say("No changes made"))
+    }
+    s.docs[i].is_auto = false
     s.docs[i].is_saving = true
     s.docs[i].closes = closes
     s.jobs.push(.Save { path: s.docs[i].path.clone(), rev: s.docs[i].vim.rev, text: s.docs[i].vim.text.clone(), is_crlf: s.docs[i].is_crlf, known: s.docs[i].stamp })
     .None
+}
+
+/// Can this be written without a question? Not when the disk has another version, the settings are wrong or it failed already.
+priv fn State.saves_itself(s: State, i: u64) -> bool {
+    let d = s.docs[i]
+    if !s.autosaves || d.is_loading || d.is_guide() || d.side != .Same || d.question != .Nothing || d.stamp is .None { return false }
+    if d.tried == d.vim.rev && !d.is_saving { return false }
+    !tang.settings.is_path(d.path) || tang.settings.check(d.vim.text.text(0, d.vim.text.len())) is .None
+}
+
+/// Saves what was changed a moment ago. True when the header says something else.
+priv fn State.autosave(mut s: State, i: u64, now: u64) -> bool {
+    let changed = false
+    if s.docs[i].is_fresh {
+        s.docs[i].is_fresh = false
+        changed = s.docs[i].saved_until == 0
+        s.docs[i].saved_until = now + SAVED_NS
+    } else if s.docs[i].saved_until != 0 && now >= s.docs[i].saved_until {
+        s.docs[i].saved_until = 0
+        changed = true
+    }
+    if s.docs[i].typed != s.docs[i].vim.rev { s.docs[i].typed = s.docs[i].vim.rev; s.docs[i].typed_at = now }
+    if !s.waits_to_save(i) || now < s.docs[i].typed_at + AUTOSAVE_NS { return changed }
+    let is_fine = s.saves_itself(i)
+    s.docs[i].tried = s.docs[i].vim.rev
+    if !is_fine { return true }
+    let _ = s.save(i, false)
+    s.docs[i].is_auto = true
+    changed
+}
+
+/// Half a value of the settings must not count, so they wait until nobody types.
+priv fn State.waits_to_save(s: State, i: u64) -> bool {
+    let d = s.docs[i]
+    s.autosaves && d.is_edited() && !d.is_saving && d.tried != d.vim.rev && d.side == .Same && d.question == .Nothing && !(d.stamp is .None) && !(d.vim.mode == .Insert && tang.settings.is_path(d.path))
+}
+
+/// For the header: Some(true) when it was saved a moment ago, Some(false) when it could not be.
+pub fn State.save_mark(s: State, path: str) -> Option<bool> {
+    let .Some(i) = s.find(path) else { return .None }
+    let d = s.docs[i]
+    if s.autosaves && d.is_edited() && !d.is_saving && d.tried == d.vim.rev { return .Some(false) }
+    if d.saved_until != 0 { .Some(true) } else { .None }
 }
 
 priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<tang.frame.Ask> {
@@ -545,7 +612,8 @@ priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<tang.frame.
             s.docs[i].stamp = s.docs[i].newest
             s.docs[i].side = .Same
             s.docs[i].saved_rev = NEVER
-            return [tang.frame.say("Kept yours, Space S writes it")]
+            s.docs[i].tried = NEVER
+            return [tang.frame.say(if s.autosaves && !(s.docs[i].stamp is .None) { "Kept yours" } else { "Kept yours, Space S writes it" })]
         }
         _ => {}
     }
@@ -568,13 +636,17 @@ pub fn State.take(mut s: State, move done: tang.editor.disk.Done) {
             s.docs[i].stamp = .Some(stamp)
             s.docs[i].base = move base
             s.asks.push(.Saved { path: path.clone() })
-            s.asks.push(tang.frame.say("File saved"))
-            if s.docs[i].closes && !s.docs[i].is_edited() { s.close(path) }
+            let closes = s.docs[i].closes
+            s.docs[i].closes = false
+            if !closes { s.docs[i].is_fresh = true } else if !s.docs[i].is_edited() {
+                s.asks.push(tang.frame.say("File saved"))
+                s.close(path)
+            } else if s.saves_itself(i) { let _ = s.save(i, true) }
             if s.leaves && s.unsaved().is_empty() { s.asks.push(.Quit) }
         }
         .SaveFailed { path, why } => {
             s.leaves = false
-            if s.find(path) is .Some(i) { s.docs[i].is_saving = false }
+            if s.find(path) is .Some(i) { s.docs[i].is_saving = false; s.docs[i].closes = false; s.docs[i].tried = s.docs[i].vim.rev }
             s.asks.push(tang.frame.fail("${tang.files.last(path)} is not saved: $why"))
         }
         .Looked { path, stamp } => s.looked(path, stamp)
@@ -592,6 +664,8 @@ pub fn State.take(mut s: State, move done: tang.editor.disk.Done) {
             s.docs[i].base = file.base.clone()
             s.docs[i].side = .Same
             s.docs[i].saved_rev = NEVER
+            // The marks of the conflicts are for the eyes first.
+            s.docs[i].tried = if conflicts == 0 { NEVER } else { s.docs[i].vim.rev }
             s.asks.push(if conflicts == 0 { tang.frame.say("Merged both") } else { tang.frame.fail("Merged both, conflicts which are marked: $conflicts") })
         }
     }
@@ -634,12 +708,14 @@ priv fn State.loaded(mut s: State, path: str, move file: tang.editor.disk.Loaded
 priv fn State.looked(mut s: State, path: str, stamp: Option<tang.editor.disk.Stamp>) {
     let .Some(i) = s.find(path) else { return }
     if s.docs[i].is_loading { return }
-    let was_saving = s.docs[i].is_saving
-    s.docs[i].is_saving = false
+    // It was asked before the save which is still under way, that one answers with another stamp.
     if stamp == s.docs[i].stamp {
         s.docs[i].side = .Same
         return
     }
+    let was_saving = s.docs[i].is_saving && (!s.docs[i].is_auto || s.docs[i].closes)
+    s.docs[i].is_saving = false
+    s.docs[i].closes = false
     let is_new = stamp != s.docs[i].newest || s.docs[i].side == .Same
     s.docs[i].newest = stamp
     if stamp is .None { s.docs[i].side = .Gone } else if s.docs[i].is_edited() {
@@ -864,6 +940,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
         s.docs[i].vim.stage = ui.Rect.new(0.0, 0.0, w, h)
         any = s.docs[i].vim.tick(s.faces, dt) || any
         any = s.check_settings(i, now) || any
+        any = s.autosave(i, now) || any
         if !s.docs[i].is_ready(now) {
             if !s.docs[i].is_loading && s.docs[i].since == 0 { s.docs[i].since = now }
             any = true
@@ -884,6 +961,7 @@ pub fn State.move_on(mut s: State, now: u64, dt: f32, w: f32, h: f32) -> bool {
 
 pub fn State.rest(s: State) -> u64 {
     for d in s.docs { if d.is_loading || d.is_saving || d.takes_disk || d.vim.waits_for_colors || !d.vim.is_still() { return 8 } }
+    for i in 0..s.docs.len() { if s.waits_to_save(i) || s.docs[i].is_fresh || s.docs[i].saved_until != 0 { return 100 } }
     // An error in the line which was typed last is shown soon.
     for d in s.docs { if d.vim.mode == .Insert && d.wrong.len() != d.vim.issues.len() { return 100 } }
     for p in s.pages { if !p.vim.is_still() { return 8 } }

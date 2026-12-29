@@ -336,3 +336,100 @@ test "a name at the top is one line, without quotes and not too long" {
     for _ in 0..60 { long.push("ü") }
     assert std.text.char_count(tang.editor.crumb(long)) == 48
 }
+
+priv fn saves(s: tang.app.App) -> u64 {
+    let n: u64 = 0
+    for j in s.apps.editor.jobs { if j is .Save { .. } { n += 1 } }
+    n
+}
+priv fn saved(mut s: tang.app.App, path: str, n: u64) {
+    s.apps.editor.jobs.clear()
+    s.apps.editor.take(.Saved { path: path.clone(), rev: s.apps.editor.docs[0].vim.rev, stamp: stamp(n), base: [] })
+}
+
+test "a text saves itself a moment after the last change, the header says so for some seconds" {
+    let s = app()
+    let path = "/home/a/one.txt"
+    s.apps.editor.autosaves = true
+    key(mut s, .Enter)
+    answer(mut s, path, "abc", 1)
+    let _ = s.tick(1_000_000_000, 0.016)
+    text(mut s, "ux")
+    let _ = s.tick(2_000_000_000, 0.016)
+    let _ = s.tick(2_400_000_000, 0.016)
+    assert saves(s) == 0
+    // Each letter begins the time again.
+    text(mut s, "y")
+    let _ = s.tick(2_450_000_000, 0.016)
+    let _ = s.tick(2_900_000_000, 0.016)
+    assert saves(s) == 0
+    let _ = s.tick(3_000_000_000, 0.016)
+    assert saves(s) == 1
+    saved(mut s, path, 2)
+    let _ = s.tick(3_100_000_000, 0.016)
+    assert s.apps.editor.save_mark(path) == .Some(true) && s.notes.is_empty() && s.apps.editor.docs.len() == 1
+    let _ = s.tick(6_200_000_000, 0.016)
+    assert s.apps.editor.save_mark(path) is .None && saves(s) == 0
+    // Leaving at once saves too, and nothing asks.
+    text(mut s, "z")
+    key(mut s, .Escape)
+    key(mut s, .Escape)
+    assert saves(s) == 1 && s.apps.editor.docs[0].question == .Nothing
+    saved(mut s, path, 3)
+    let _ = s.tick(6_300_000_000, 0.016)
+    assert s.apps.editor.docs.is_empty()
+}
+
+test "a text which saves itself never writes over another version, and does not ask while someone types" {
+    let s = app()
+    let path = "/home/a/one.txt"
+    s.apps.editor.autosaves = true
+    key(mut s, .Enter)
+    answer(mut s, path, "abc", 1)
+    text(mut s, "ux")
+    let _ = s.tick(1_000_000_000, 0.016)
+    let _ = s.tick(2_000_000_000, 0.016)
+    assert saves(s) == 1
+    s.apps.editor.jobs.clear()
+    // The thread found that someone else was faster.
+    s.apps.editor.take(.Looked { path: path.clone(), stamp: .Some(stamp(7)) })
+    assert s.apps.editor.docs[0].side == .Changed && s.apps.editor.docs[0].question == .Nothing
+    text(mut s, "o")
+    let _ = s.tick(3_000_000_000, 0.016)
+    let _ = s.tick(4_000_000_000, 0.016)
+    assert content(s, 0) == "xoabc" && saves(s) == 0
+    // One which can not be written is not tried again and again.
+    s.apps.editor.docs[0].side = .Same
+    let _ = s.tick(5_000_000_000, 0.016)
+    assert saves(s) == 1
+    s.apps.editor.jobs.clear()
+    s.apps.editor.take(.SaveFailed { path: path.clone(), why: "no" })
+    let _ = s.tick(6_000_000_000, 0.016)
+    assert saves(s) == 0 && s.apps.editor.save_mark(path) == .Some(false)
+}
+
+test "the settings save themselves only when nobody types and nothing is wrong" {
+    let s = app()
+    let path = tang.settings.path("/home")
+    s.apps.editor.autosaves = true
+    s.do_ask(.Edit { path: path.clone() })
+    answer(mut s, path, "[editor]\ntab_width = 4\n", 1)
+    text(mut s, "tu0")
+    let _ = s.tick(1_000_000_000, 0.016)
+    let _ = s.tick(3_000_000_000, 0.016)
+    key(mut s, .Escape)
+    let _ = s.tick(4_000_000_000, 0.016)
+    assert saves(s) == 0 && s.apps.editor.save_mark(path) == .Some(false)
+    text(mut s, "f")
+    let _ = s.tick(5_000_000_000, 0.016)
+    let _ = s.tick(6_000_000_000, 0.016)
+    // It is the version of the disk again, so there is nothing to save.
+    assert content(s, 0) == "[editor]\ntab_width = 4\n" && s.apps.editor.unsaved().is_empty() && saves(s) == 0
+    text(mut s, "du#")
+    let _ = s.tick(8_000_000_000, 0.016)
+    let _ = s.tick(9_000_000_000, 0.016)
+    assert content(s, 0) == "[editor]\n#tab_width = 4\n" && saves(s) == 0
+    key(mut s, .Escape)
+    let _ = s.tick(10_000_000_000, 0.016)
+    assert saves(s) == 1
+}

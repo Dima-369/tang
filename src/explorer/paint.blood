@@ -201,7 +201,13 @@ fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u6
     let f = d.app.apps.files.all[d.app.shown(i)].files
     let (list, preview) = d.app.areas(i)
     // Above a text which is edited is where its cursor is.
-    let part = if d.app.edited(i) is .Some((path, _)) { d.app.apps.editor.place_name(path) } else { "" }
+    let part = ""
+    let right = ui.Rect.new(all.x, all.y + 10.0, all.w - 12.0, 17.0)
+    if d.app.edited(i) is .Some((path, _)) {
+        part = d.app.apps.editor.place_name(path)
+        right = tang.paint.draw_saved(mut v, look, d.app.apps.editor, path, right)
+    }
+    let all = ui.Rect.new(all.x, all.y, right.w + 12.0, all.h)
     let has_part = !part.is_empty() && preview.x > all.x + 200.0
     if has_part { tang.paint.draw_where(mut v, look, "", part, ui.Rect.new(preview.x + 4.0, all.y + 10.0, all.x + all.w - preview.x - 12.0, 17.0), DIM) }
     let all = if has_part { ui.Rect.new(all.x, all.y, preview.x - all.x, all.h) } else { all }
