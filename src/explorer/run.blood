@@ -309,10 +309,9 @@ fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, tang.m
             i += 1
             continue
         }
-        s.has_done(key)
         let b = m.batches[i]
         let why = if failed == 0 { "" } else if b.is_stopped { "Stopped, $failed not moved or copied" } else { "Failed to move or copy $failed" }
-        s.say(if why.is_empty() { b.text } else { why }, !why.is_empty())
+        if why.is_empty() { s.finish(key, "To ${b.target}", b.text) } else { s.finish(key, why, why, true) }
         s.apps.processes.end("transfer ${b.id}", if failed == 0 { 0 } else { 1 }, why)
         for path in b.made { if is_there(path) { s.apps.files.has_changed(path) } }
         for (from, to) in b.moved {

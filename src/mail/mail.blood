@@ -43,6 +43,10 @@ pub struct State {
     under_way: std.Set<str> = std.Set.new<str>()
     /// What is done with them, like "Trashing".
     doing: str = ""
+    /// Of how many emails, the subject of the first one, and why one of them failed.
+    doing_n: u64 = 0
+    doing_what: str = ""
+    doing_why: str = ""
     pub marks: std.Set<str> = std.Set.new<str>()
     pub last_marked: str = ""
     pub search: tang.app.Line = tang.app.Line {}
@@ -381,18 +385,26 @@ pub fn State.hear(mut s: State, move x: tang.mail.post.News) -> Vec<tang.frame.A
             if !why.is_empty() {
                 let _ = s.hidden.remove(key)
                 s.arrange()
+                s.doing_why = why.clone()
+                if s.under_way.is_empty() { return [.Finish { key: "mail", detail: why.clone(), text: "${if deed == .Trash { "Failed to trash email" } else { "Failed to move email to ${tang.mail.imap.shown_name(target)}" }}: $why", is_error: true }] }
                 return [tang.frame.fail("${if deed == .Trash { "Failed to trash email" } else { "Failed to move email to ${tang.mail.imap.shown_name(target)}" }}: $why")]
             }
-            return [tang.frame.say(if was_gone { "Email already removed" } else if deed == .Trash { "Email trashed" } else { "Email moved to ${tang.mail.imap.shown_name(target)}" })]
+            // The card says it when the last one is done.
+            if !s.under_way.is_empty() { return [] }
+            if !s.doing_why.is_empty() { return [.Finish { key: "mail", detail: s.doing_why.clone(), text: s.doing_why.clone(), is_error: true }] }
+            let more = if s.doing_n > 1 { " and ${s.doing_n - 1} more" } else { "" }
+            let text = if was_gone { "Email already removed" } else if deed == .Trash { "Email trashed" } else { "Email moved to ${tang.mail.imap.shown_name(target)}" }
+            return [.Finish { key: "mail", detail: if was_gone { "Already removed" } else { "${s.doing_what}$more" }, text, is_error: false }]
         }
         .Sent { why } => {
             s.letter.is_sending = false
             s.letter.why = why.clone()
             let ended = tang.frame.Ask.Ended { key: "mail", error: why.clone() }
-            if !why.is_empty() { return [ended, tang.frame.fail("Not sent. $why")] }
+            if !why.is_empty() { return [ended, .Finish { key: "mail", detail: why.clone(), text: "Not sent. $why", is_error: true }] }
+            let subject = s.letter.subject.text.clone()
             s.letter = Letter {}
             if s.dialog is .Write { s.dialog = .Nothing }
-            return [ended, tang.frame.say("Email sent")]
+            return [ended, .Finish { key: "mail", detail: subject, text: "Email sent", is_error: false }]
         }
         .Saved { path, count } => {
             if count == 0 { return [tang.frame.say("No attachments found to download or save.")] }
@@ -456,8 +468,7 @@ fn State.keep_y(mut s: State) {
 /// What waits for the server, for the card of the window.
 pub fn State.work(s: State) -> Option<str> {
     if s.letter.is_sending { return .Some("Sending email") }
-    let n = s.under_way.len()
-    if n == 0 { .None } else { .Some(if n == 1 { "${s.doing} email" } else { "${s.doing} $n emails" }) }
+    if s.under_way.is_empty() { .None } else { .Some(if s.doing_n == 1 { "${s.doing} email" } else { "${s.doing} ${s.doing_n} emails" }) }
 }
 
 /// How long nothing has to be done, in milliseconds.

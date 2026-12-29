@@ -41,13 +41,15 @@ priv fn lay_out_note(mut n: tang.app.Note, sh: ui.Window) needs { ui.WindowHost 
     let room = tang.app.note_room() * 0.95
     n.lines = []
     n.heads = 0
+    let word = if n.end().is_empty() { 0.0f32 } else { tang.app.CARD_WORD }
     for l in n.text.split("\n") {
-        let parts = broken(sh, l, room)
+        // The word is only beside the title.
+        let parts = broken(sh, l, if n.heads == 0 { room - word } else { room })
         if parts.is_empty() { n.lines.push(l.clone()) } else { for p in parts { n.lines.push(p.clone()) } }
         if n.heads == 0 { n.heads = n.lines.len() }
     }
     n.trim()
-    n.is_beside = n.heads == 1 && n.lines.len() == 2 && width(sh, n.lines[0]) + width(sh, n.lines[1]) + 16.0 <= room
+    n.is_beside = n.word.is_empty() && n.heads == 1 && n.lines.len() == 2 && width(sh, n.lines[0]) + width(sh, n.lines[1]) + 16.0 <= room - word
 }
 
 /// Breaks the long names of a list, only when it has another place or other entries than before.
@@ -178,7 +180,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .Tool { job } => tools.ask(job)
                 .ListAll => list_all(mut d.app)
                 .Names { dir, renames, trashes } => rename_all(mut d.app, dir, renames, trashes)
-                .Trimmed { from, temp, to, title } => trimmed(mut d.app, from, temp, to, title)
+                .Trimmed { from, temp, to, title, key } => trimmed(mut d.app, from, temp, to, title, key)
                 .Forget { paths } => for p in paths { let _ = try std.sys.Fs.remove(p) }
                 .AddSite { line } => add_site(mut d.app, line)
                 .Kill { key } => if key == BUILD {
@@ -193,19 +195,21 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
     true
 }
 
+priv fn fails(mut s: tang.app.App, key: str, why: str) { s.finish(key, why, why, true) }
+
 /// The original goes to the trash first, so that nothing is lost when the rest fails.
-priv fn trimmed(mut s: tang.app.App, from: str, temp: str, to: str, title: str) needs { std.sys.Fs, tang.mac.Mac } {
+priv fn trimmed(mut s: tang.app.App, from: str, temp: str, to: str, title: str, key: str) needs { std.sys.Fs, tang.mac.Mac } {
     let _ = try std.sys.Fs.remove(tang.app.progress_of(temp))
     let size = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(temp))) is .Ok(st) { st.len } else { 0 }
-    if size == 0 { s.say("The trimmed video is not there", true); return }
-    if tang.mac.Mac.trash(from[0..from.len()]) == 0 { s.say("The original can not go to the trash, the trimmed video is ${s.short(temp)}", true); return }
-    if (try std.sys.Fs.rename(temp, to)) is .Err(_) { s.say("The original is in the trash, but the trimmed video is still ${s.short(temp)}", true); return }
+    if size == 0 { fails(mut s, key, "The trimmed video is not there"); return }
+    if tang.mac.Mac.trash(from[0..from.len()]) == 0 { fails(mut s, key, "The original can not go to the trash, the trimmed video is ${s.short(temp)}"); return }
+    if (try std.sys.Fs.rename(temp, to)) is .Err(_) { fails(mut s, key, "The original is in the trash, but the trimmed video is still ${s.short(temp)}"); return }
     s.apps.files.has_changed(to)
     let i = s.active
     // Someone went on meanwhile.
     if s.apps.files.all[s.shown(i)].files.dir == (tang.files.parent(to) ?? "/") { s.apps.files.all[s.shown(i)].files.want = tang.files.last(to) }
     list_all(mut s)
-    s.say(title)
+    s.finish(key, title, title)
 }
 
 /// How far ffmpeg is, looked at twice a second.

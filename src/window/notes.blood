@@ -1,5 +1,5 @@
-/// The card at the top right: what works now, then the notifications, the newest first. Each has a row with an edge in its
-/// color. A click takes a notification away, Space W W all.
+/// The cards at the top right, one for each thing: what works now and the notifications. At the right of the title is how it
+/// stands: the time or the percent, then Done or Failed. A click takes a notification away, Space W W all.
 namespace tang.app
 
 const NOTE_NS: u64 = 3_000_000_000
@@ -10,19 +10,24 @@ const SEEN_NOTES: u64 = 5
 /// The rest of a long text is only in the app with the recent notifications.
 const NOTE_LINES: u64 = 3
 const CARD_W: f32 = 300.0
-/// The colored edge of a row.
-pub const CARD_EDGE: f32 = 3.0
+/// Between two cards.
+const CARD_GAP: f32 = 8.0
+/// For the word at the right of a title.
+pub const CARD_WORD: f32 = 54.0
 /// Where the text begins, and how far it ends before the right edge.
-pub const CARD_LEFT: f32 = 18.0
+pub const CARD_LEFT: f32 = 14.0
 pub const CARD_RIGHT: f32 = 14.0
-/// The room above and below the lines of a row.
+/// The room above and below the lines of a card.
 pub const CARD_PAD: f32 = 8.5
-/// More for the bar of a row whose progress is known.
+/// More for the bar of a card whose progress is known.
 const CARD_BAR: f32 = 7.0
 
 /// `lines` is the text as it fits, `tang.main` measures it. The first `heads` of them are the title, which is the first line
-/// of the text. Is the rest short, it is beside the title.
-pub struct Note { pub text: str, pub is_error: bool = false, pub until: u64 = 0, pub lines: Vec<str> = [], pub heads: u64 = 1, pub is_beside: bool = false }
+/// of the text. Is the rest short, it is beside the title. `word` is there when it was work before.
+pub struct Note { pub text: str, pub is_error: bool = false, pub until: u64 = 0, pub lines: Vec<str> = [], pub heads: u64 = 1, pub is_beside: bool = false, pub word: str = "", pub seq: u64 = 0 }
+
+/// What is at the right of the title.
+pub fn Note.end(n: Note) -> str { if n.word.is_empty() && n.is_error { "Error" } else { n.word.clone() } }
 
 /// The width for the text.
 pub fn note_room() -> f32 { CARD_W - CARD_LEFT - CARD_RIGHT }
@@ -40,56 +45,123 @@ pub fn Note.rows(n: Note) -> u64 { if n.is_beside { 1 } else { std.num.max(std.n
 /// The same text again only stays longer, so a held key does not fill the screen.
 pub fn App.say(mut s: App, text: str, is_error: bool = false) {
     s.apps.notices.add(text, is_error)
-    let next = Note { text: text.clone(), is_error, until: s.now + (if is_error { ERROR_NS } else { NOTE_NS }) }
-    for k in 0..s.notes.len() { if s.notes[k].text == text { next.lines = s.notes[k].lines.clone(); next.heads = s.notes[k].heads; next.is_beside = s.notes[k].is_beside; let _ = s.notes.try_remove(k); break } }
+    s.said_n += 1
+    let next = Note { text: text.clone(), is_error, seq: s.said_n, until: s.now + (if is_error { ERROR_NS } else { NOTE_NS }) }
+    for k in 0..s.notes.len() { if s.notes[k].text == text && s.notes[k].word.is_empty() { next.seq = s.notes[k].seq; next.lines = s.notes[k].lines.clone(); next.heads = s.notes[k].heads; next.is_beside = s.notes[k].is_beside; let _ = s.notes.try_remove(k); break } }
     let _ = try s.notes.insert(0, next)
 }
 
-/// Also true when another time is beside what works.
-fn App.settle_notes(mut s: App) -> bool {
+/// Work has ended, and its card stays where it is: the title is the same, below it is now `detail`. Was it over before
+/// anyone saw it and all is well, `text` is an ordinary notification.
+pub fn App.finish(mut s: App, key: str, detail: str, text: str, is_error: bool = false) {
+    let found: Option<Task> = .None
+    for t in s.tasks { if t.key == key && (is_error || s.now.saturating_sub(t.since) >= SHOWN_NS) { found = .Some(t.clone()) } }
+    s.has_done(key)
+    let .Some(t) = found else { s.say(text, is_error); return }
+    let whole = if detail.is_empty() { t.title.clone() } else { "${t.title}\n$detail" }
+    let word = if is_error { "Failed" } else { "Done" }
+    s.apps.notices.add(whole, is_error, word)
+    s.notes.insert(0, Note { text: whole, is_error, word, seq: t.seq, until: s.now + (if is_error { ERROR_NS } else { NOTE_NS }) }) catch { _ => return }
+}
+
+/// Also true when another time is beside what works, or a card moves.
+fn App.settle_notes(mut s: App, dt: f32) -> bool {
     if s.apps.mail.work() is .Some(title) { s.works("mail", title, "Waiting for the server") } else { s.has_done("mail") }
-    let step = if s.tasks.is_empty() { 0 } else { s.now / 100_000_000 }
+    let step = if s.tasks.is_empty() { 0 } else { s.now / 200_000_000 }
     let changed = step != s.task_step
     s.task_step = step
     let all = s.notes.len()
     let k: u64 = 0
     while k < s.notes.len() { if s.now > s.notes[k].until { let _ = s.notes.try_remove(k) } else { k += 1 } }
-    changed || all != s.notes.len()
+    s.settle_cards(dt) || changed || all != s.notes.len()
 }
 
-/// The whole card, the rows of what works, those of the seen notes and one which says how many more there are.
-pub struct Card { pub at: ui.Rect, pub tasks: Vec<ui.Rect> = [], pub notes: Vec<ui.Rect> = [], pub more: Option<ui.Rect> = .None }
+/// What a card is about: a running task or a notification, by its index.
+@derive(Copy, Eq) pub enum Of { Task { at: u64 }, Note { at: u64 }, More { count: u64 } }
 
-pub fn App.card(s: App) -> Card {
+/// Where a card belongs. `seq` is the same from the begin of the work until its result goes.
+pub struct Card { pub seq: u64, pub of: Of, pub at: ui.Rect }
+
+/// The oldest one is at the top, so that nothing moves when another one comes.
+pub fn App.cards(s: App) -> Vec<Card> {
     let w = std.f32.min(CARD_W, std.f32.max(s.w - 24.0, 1.0))
-    let (x, y) = (s.w - w - 12.0, 12.0f32)
-    let out = Card { at: ui.Rect.new(x, y, w, 0.0) }
-    let one = tang.explorer.NAME_LINE + 2.0 * CARD_PAD
-    for t in s.running() {
-        let h = one + (if t.percent is .Some(_) { CARD_BAR } else { 0.0f32 })
-        out.tasks.push(ui.Rect.new(x, y, w, h))
-        y += h
+    let x = s.w - w - 12.0
+    let all: Vec<Card> = []
+    for i in 0..s.tasks.len() {
+        let t = s.tasks[i]
+        if s.now.saturating_sub(t.since) < SHOWN_NS { continue }
+        let h = card_h(if t.detail.is_empty() { 1 } else { 2 }) + (if t.percent is .Some(_) { CARD_BAR } else { 0.0f32 })
+        all.push(Card { seq: t.seq, of: .Task { at: i }, at: ui.Rect.new(x, 0.0, w, h) })
     }
-    for n in s.notes {
-        if out.notes.len() == SEEN_NOTES { break }
-        let h = one + (n.rows() - 1).to_f32() * tang.explorer.NAME_LINE
-        out.notes.push(ui.Rect.new(x, y, w, h))
-        y += h
+    for i in 0..std.num.min(s.notes.len(), SEEN_NOTES) { all.push(Card { seq: s.notes[i].seq, of: .Note { at: i }, at: ui.Rect.new(x, 0.0, w, card_h(s.notes[i].rows())) }) }
+    // There are only a few.
+    for i in 1..all.len() { let k = i; while k > 0 && all[k - 1].seq > all[k].seq { all.swap(k - 1, k); k -= 1 } }
+    if s.notes.len() > SEEN_NOTES { all.push(Card { seq: 0, of: .More { count: s.notes.len() - SEEN_NOTES }, at: ui.Rect.new(x, 0.0, w, 28.0) }) }
+    let y: f32 = 12.0
+    for i in 0..all.len() { all[i].at.y = y; y += all[i].at.h + CARD_GAP }
+    all
+}
+
+priv fn card_h(rows: u64) -> f32 { rows.to_f32() * tang.explorer.NAME_LINE + 2.0 * CARD_PAD }
+
+/// Where a card is just now, on its way to its place. `away` goes to 0 while it comes in, `fresh` to 1 while a new text of it
+/// appears.
+pub struct Moving { seq: u64, pub y: f32, pub h: f32, pub away: f32 = 1.0, pub fresh: f32 = 1.0, says: str = "" }
+
+/// What fades when it is another one. The numbers of a known progress change too often for that.
+priv fn App.said(s: App, of: Of) -> str {
+    match of {
+        .Task { at } => if s.tasks[at].percent is .Some(_) { "" } else { s.tasks[at].detail.clone() }
+        .Note { at } => "${s.notes[at].word}${s.notes[at].text}"
+        .More { .. } => ""
     }
-    if s.notes.len() > out.notes.len() { out.more = .Some(ui.Rect.new(x, y, w, 28.0)); y += 28.0 }
-    out.at.h = y - 12.0
-    out
+}
+
+priv fn App.settle_cards(mut s: App, dt: f32) -> bool {
+    let cards = s.cards()
+    let was = s.moving.len()
+    let any = s.moves
+    s.moves = false
+    let next: Vec<Moving> = []
+    // A long pause was no animation.
+    let by = 1.0 - std.f32.exp(-std.f32.min(dt, 0.05) * 16.0)
+    for c in cards {
+        let says = s.said(c.of)
+        let m = Moving { seq: c.seq, y: c.at.y, h: c.at.h, says: says.clone() }
+        for old in s.moving { if old.seq == c.seq { m = old.clone() } }
+        if m.says != says { m.fresh = 0.0; m.says = says }
+        m.y = near(m.y, c.at.y, by, 0.4)
+        m.h = near(m.h, c.at.h, by, 0.4)
+        m.away = near(m.away, 0.0, by, 0.01)
+        m.fresh = near(m.fresh, 1.0, by, 0.02)
+        s.moves = s.moves || m.y != c.at.y || m.h != c.at.h || m.away != 0.0 || m.fresh != 1.0
+        next.push(move m)
+    }
+    s.moving = move next
+    any || s.moves || was != s.moving.len()
+}
+
+priv fn near(from: f32, to: f32, by: f32, enough: f32) -> f32 { let at = from + (to - from) * by; if (at - to).abs() < enough { to } else { at } }
+
+/// How a card looks now, or at its place when it has just come.
+pub fn App.moving_of(s: App, c: Card) -> Moving {
+    for m in s.moving { if m.seq == c.seq { return m.clone() } }
+    Moving { seq: c.seq, y: c.at.y, h: c.at.h }
 }
 
 /// The mouse is not for a page of the browser there.
-pub fn App.notes_area(s: App) -> ui.Rect { s.card().at }
+pub fn App.notes_area(s: App) -> ui.Rect {
+    let all = s.cards()
+    if all.is_empty() { return ui.Rect.new(s.w, 0.0, 0.0, 0.0) }
+    let (first, last) = (all[0].at, all[all.len() - 1].at)
+    ui.Rect.new(first.x, first.y, first.w, last.y + last.h - first.y)
+}
 
 /// Something over the whole window gets the mouse.
 pub fn App.is_covered(s: App) -> bool { !(s.top.dialog is .Nothing) || !s.apps.editor.pages.is_empty() }
 
 /// True when the click was for one.
 fn App.click_note(mut s: App, x: f32, y: f32) -> bool {
-    let places = s.card().notes
-    for k in 0..places.len() { if inside(places[k], x, y) { let _ = s.notes.try_remove(k); return true } }
+    for c in s.cards() { if c.of is .Note { at } { if inside(c.at, x, y) { let _ = s.notes.try_remove(at); return true } } }
     false
 }

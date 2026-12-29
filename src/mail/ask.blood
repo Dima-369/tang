@@ -240,8 +240,11 @@ fn State.move_all(mut s: State, keys: Vec<str>, target: str) -> Vec<tang.frame.A
 fn State.do_all(mut s: State, keys: Vec<str>, deed: tang.mail.box.Deed, target: str) {
     s.in_preview = false
     s.doing = if deed == .Trash { "Trashing" } else { "Moving" }
+    if s.under_way.is_empty() { s.doing_n = 0; s.doing_why = "" }
     for k in keys {
         let .Some((b, i)) = s.place(k) else { continue }
+        if s.doing_n == 0 { s.doing_what = s.boxes[b].mails[i].title() }
+        s.doing_n += 1
         let _ = s.under_way.insert(k.clone())
         s.jobs.push(.Do { deed, folder: s.boxes[b].name.clone(), uid: s.boxes[b].mails[i].uid, target: target.clone() })
         let _ = s.hidden.insert(k.clone())

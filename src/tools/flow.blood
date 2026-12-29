@@ -41,7 +41,7 @@ pub struct Plan { pub what: str, pub dir: str, pub steps: Vec<Vec<str>>, pub tit
 pub struct Flow { pub id: u64, plan: Plan, at: u64 = 0 }
 
 fn Flow.key(f: Flow) -> str { "tool ${f.id} ${f.at}" }
-/// All of its steps are one row in the card.
+/// All of its steps are one card.
 fn Flow.row(f: Flow) -> str { "flow ${f.id}" }
 
 pub fn App.start_flow(mut s: App, plan: Plan) {
@@ -91,23 +91,24 @@ pub fn App.flow_done(mut s: App, done: tang.tools.Done) {
             }
             let plan = s.flows[i].plan.clone()
             let row = s.flows[i].row()
-            s.has_done(row)
             let _ = s.flows.try_remove(i)
             let words = "${out.trim()}\n${err.trim()}".trim().clone()
             if plan.after is .Trimmed { temp, .. } { if code != 0 { s.wishes.push(.Forget { paths: [temp.clone(), progress_of(temp)] }) } }
-            if code == 0 { s.go_on(plan, out, words) } else { s.say(if words.is_empty() { "${plan.what} failed" } else { "${plan.what} failed\n$words" }, true) }
+            if code == 0 { s.go_on(plan, out, words, row) } else { s.finish(row, words, if words.is_empty() { "${plan.what} failed" } else { "${plan.what} failed\n$words" }, true) }
+            // Those which say nothing. A trimmed video is only ready when it has its name.
+            if code != 0 || !(plan.after is .Trimmed { .. }) { s.has_done(row) }
             // Also after a push which failed, the commit before it is there.
             if plan.after == .Look { s.apps.agents.look_again(plan.dir) }
         }
     }
 }
 
-priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str) {
+priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str, row: str) {
     match plan.after {
-        .Look => s.say("${plan.title}${if words.is_empty() { "" } else { ": $words" }}")
-        .Nothing => if !plan.title.is_empty() { s.say(plan.title) }
+        .Look => { let text = "${plan.title}${if words.is_empty() { "" } else { "\n$words" }}"; s.finish(row, text, text) }
+        .Nothing => if !plan.title.is_empty() { s.finish(row, plan.title, plan.title) }
         .Select { path } => {
-            s.say(plan.title)
+            s.finish(row, plan.title, plan.title)
             s.apps.files.has_changed(path)
             let i = s.active
             // Someone went on meanwhile.
@@ -115,23 +116,23 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str) {
             s.wishes.push(.ListAll)
         }
         .Show { path } => s.wishes.push(.Show { path: path.clone() })
-        .Trimmed { from, temp, to, .. } => s.wishes.push(.Trimmed { from: from.clone(), temp: temp.clone(), to: to.clone(), title: plan.title.clone() })
+        .Trimmed { from, temp, to, .. } => s.wishes.push(.Trimmed { from: from.clone(), temp: temp.clone(), to: to.clone(), title: plan.title.clone(), key: row.clone() })
         .CopyWord => {
             let word = out.trim().split(" ")[0].clone()
             s.wishes.push(.Copy { text: word.clone() })
-            s.say("${plan.title}: $word")
+            s.finish(row, "${plan.title}: $word", "${plan.title}: $word")
         }
-        .CopyAll => { s.wishes.push(.Copy { text: out.trim().clone() }); s.say(plan.title) }
-        .Read => if out.trim().is_empty() { s.say("Nothing found", true) } else { s.apps.editor.open_shown(plan.title, "", out.trim(), 0) }
+        .CopyAll => { s.wishes.push(.Copy { text: out.trim().clone() }); s.finish(row, plan.title, plan.title) }
+        .Read => if out.trim().is_empty() { s.finish(row, "Nothing found", "Nothing found", true) } else { s.apps.editor.open_shown(plan.title, "", out.trim(), 0) }
         .Size => {
             let lines = out.trim().split("\n")
-            let kb = std.text.parse_u64(lines[lines.len() - 1].split("\t")[0].trim()) catch { _ => { s.say("du says: $words", true); return } }
-            s.say("${plan.title}: ${tang.files.human(kb * 1024)}")
+            let kb = std.text.parse_u64(lines[lines.len() - 1].split("\t")[0].trim()) catch { _ => { s.finish(row, "du says: $words", "du says: $words", true); return } }
+            { let text = "${plan.title}: ${tang.files.human(kb * 1024)}"; s.finish(row, text, text) }
         }
         .Split { path } => {
             let length = std.num.parse_f64(out.trim()) catch { _ => 0.0 }
             let starts = segments(length)
-            if starts.len() < 2 { s.say("The video is not longer than one segment", true); return }
+            if starts.len() < 2 { s.finish(row, "The video is not longer than one segment", "The video is not longer than one segment", true); return }
             let kind = match tang.files.extension(path) { "mov" => "mov", "m4v" => "m4v", _ => "mp4" }
             let from = path.clone()
             let name = tang.files.last(from)
@@ -147,9 +148,9 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str) {
             let all: Vec<str> = [l.trim().clone() for l in out.split("\n") if !l.trim().is_empty()]
             // Someone went on meanwhile.
             if !(s.top.dialog is .Nothing) { return }
-            if all.is_empty() { s.say("No directories found", true) } else { s.open_picker(plan.title, all, .Directory) }
+            if all.is_empty() { s.finish(row, "No directories found", "No directories found", true) } else { s.open_picker(plan.title, all, .Directory) }
         }
-        .Trash { path } => { s.say(plan.title); if s.top.dialog is .Nothing { s.open(.Trash { paths: [path.clone()] }) } }
+        .Trash { path } => { s.finish(row, plan.title, plan.title); if s.top.dialog is .Nothing { s.open(.Trash { paths: [path.clone()] }) } }
     }
 }
 

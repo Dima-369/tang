@@ -1,25 +1,24 @@
-/// Work which takes a while. Its rows are in the card with the notifications, see `notes.blood`.
+/// Work which takes a while. Its cards are those of the notifications, see `notes.blood`.
 namespace tang.app
 
 /// What is over before is never shown, so that nothing flickers.
 const SHOWN_NS: u64 = 250_000_000
 
 /// `percent` only when it is really known. Who waits for a server or a compiler leaves it out, then no bar is shown.
-pub struct Task { pub key: str, pub title: str, pub detail: str = "", pub since: u64, pub percent: Option<u64> = .None }
+pub struct Task { pub key: str, pub title: str, pub detail: str = "", pub since: u64, pub percent: Option<u64> = .None, pub seq: u64 = 0 }
 
 /// Something works, or is further than before.
 pub fn App.works(mut s: App, key: str, title: str, detail: str, percent: Option<u64> = .None) {
     for i in 0..s.tasks.len() {
         if s.tasks[i].key != key { continue }
-        s.tasks[i] = Task { key: key.clone(), title: title.clone(), detail: detail.clone(), since: s.tasks[i].since, percent }
+        s.tasks[i] = Task { key: key.clone(), title: title.clone(), detail: detail.clone(), since: s.tasks[i].since, percent, seq: s.tasks[i].seq }
         return
     }
-    s.tasks.push(Task { key: key.clone(), title: title.clone(), detail: detail.clone(), since: s.now, percent })
+    s.said_n += 1
+    s.tasks.push(Task { key: key.clone(), title: title.clone(), detail: detail.clone(), since: s.now, percent, seq: s.said_n })
 }
 
 pub fn App.has_done(mut s: App, key: str) { s.tasks = [t.clone() for t in s.tasks if t.key != key] }
-
-pub fn App.running(s: App) -> Vec<Task> { [t.clone() for t in s.tasks if s.now.saturating_sub(t.since) >= SHOWN_NS] }
 
 /// The last line of what a program has written. A line which writes over itself counts as its last text.
 pub fn last_line(text: str) -> str {
@@ -33,9 +32,9 @@ pub fn last_line(text: str) -> str {
     out
 }
 
-/// What is at the right of its row: how far it is, else how long it takes, like "4.2 s".
+/// What is at the right of its title: how far it is, else how long it takes. Nobody counts the first second.
 pub fn Task.time(t: Task, now: u64) -> str {
     if t.percent is .Some(n) { return "$n %" }
-    let tenths = now.saturating_sub(t.since) / 100_000_000
-    "${tenths / 10}.${tenths % 10} s"
+    let seconds = now.saturating_sub(t.since) / 1_000_000_000
+    if seconds == 0 { "" } else { "$seconds s" }
 }

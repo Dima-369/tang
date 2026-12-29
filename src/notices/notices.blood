@@ -17,12 +17,17 @@ pub struct Row {
     pub id: u64
     pub text: str
     pub is_error: bool
+    /// How work ended, like in the card.
+    pub word: str = ""
     /// As it is wrapped in the list.
     title: Vec<str> = []
     more: Vec<str> = []
     /// Both are short, so they are in one line. It begins there, else 0.
     beside: f32 = 0.0
 }
+
+/// What is at the right of the title.
+pub fn Row.end(r: Row) -> str { if r.word.is_empty() && r.is_error { "Error" } else { r.word.clone() } }
 
 /// The first line is the title.
 pub fn Row.parts(r: Row) -> (str, str) {
@@ -50,10 +55,10 @@ pub struct State {
 pub fn State.new() -> State { State { rows_for: (0.0, 0.0) } }
 
 /// The same again is not a new one while it is the newest.
-pub fn State.add(mut s: State, text: str, is_error: bool) {
+pub fn State.add(mut s: State, text: str, is_error: bool, word: str = "") {
     if !s.rows.is_empty() && s.rows[0].text == text && s.rows[0].is_error == is_error { return }
     s.made += 1
-    s.rows.insert(0, Row { id: s.made, text: text.clone(), is_error }) catch { _ => return }
+    s.rows.insert(0, Row { id: s.made, text: text.clone(), is_error, word: word.clone() }) catch { _ => return }
     s.rows.truncate(MOST)
     if s.at() is .None { s.picked = s.made }
 }
@@ -102,10 +107,11 @@ fn State.fit(mut s: State, face: tang.editor.face.Face, area: ui.Rect) -> bool {
         let (title, more) = s.rows[i].parts()
         let w = at.list.w - LEFT * 2.0
         let shown = if title.is_empty() { "[no title]" } else { title }
-        s.rows[i].title = short(shown, face, w * BOLD, TITLE_LINES)
+        let word = if s.rows[i].end().is_empty() { 0.0f32 } else { tang.app.CARD_WORD }
+        s.rows[i].title = short(shown, face, (w - word) * BOLD, TITLE_LINES)
         s.rows[i].more = short(more, face, w, TEXT_LINES)
         let first = face.x_of(std.bytes.of_str(shown).view_of(), shown.len()) / BOLD + 12.0
-        let is_short = s.rows[i].title.len() == 1 && s.rows[i].more.len() == 1 && first + face.x_of(std.bytes.of_str(more).view_of(), more.len()) <= w
+        let is_short = s.rows[i].title.len() == 1 && s.rows[i].more.len() == 1 && first + face.x_of(std.bytes.of_str(more).view_of(), more.len()) <= w - word
         s.rows[i].beside = if is_short { first } else { 0.0 }
         any = true
     }
@@ -129,7 +135,8 @@ pub fn State.tick(mut s: State, dt: f32, area: ui.Rect, face: tang.editor.face.F
 pub fn State.rest(s: State) -> u64 { if s.list.moves() { 8 } else { tang.app.LONG } }
 
 /// Where the text is, inside of its frame.
-fn text_box(area: ui.Rect) -> ui.Rect { tang.editor.glance.area_of(tang.processes.places(area).output) }
+/// As in the preview of the files, so that the round corners of the box are seen.
+fn text_box(area: ui.Rect) -> ui.Rect { tang.editor.text_area(tang.editor.glance.area_of(tang.processes.places(area).output), false) }
 
 fn tick(mut a: tang.frame.Apps, beat: tang.frame.Beat, area: ui.Rect) -> bool {
     let any = a.notices.tick(beat.dt, area, a.editor.small)

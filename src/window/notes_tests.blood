@@ -5,17 +5,17 @@ test "notifications are a list, the newest first, and each goes on its own" {
     for n in 0..7u64 { s.say("note $n") }
     s.say("it failed", true)
     assert s.notes.len() == 8 && s.notes[0].text == "it failed" && s.notes[0].is_error
-    let card = s.card()
-    let places = card.notes.clone()
-    assert places.len() == 5 && card.more is .Some(_)
-    // One card without gaps.
-    assert places[1].y == places[0].y + places[0].h && card.at.h > places[4].y + places[4].h - card.at.y
+    // The newest five, the oldest of them at the top.
+    let cards = s.cards()
+    assert cards.len() == 6 && cards[5].of == .More { count: 3 } && cards[4].of == .Note { at: 0 }
+    assert cards[1].at.y == cards[0].at.y + cards[0].at.h + CARD_GAP
     // The same again does not add one.
     s.say("note 3")
     assert s.notes.len() == 8 && s.notes[0].text == "note 3"
     // A click is only for the one below the mouse.
-    s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: places[1].x + 5.0, y: places[1].y + 5.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
-    assert s.notes.len() == 7 && !s.notes[1].is_error
+    let places = s.cards()
+    s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: places[4].at.x + 5.0, y: places[4].at.y + 5.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+    assert s.notes.len() == 7
     s.say("it failed", true)
     let _ = s.tick(NOTE_NS + 1, 0.016)
     assert s.notes.len() == 1 && s.notes[0].is_error
@@ -23,23 +23,51 @@ test "notifications are a list, the newest first, and each goes on its own" {
     assert s.notes.is_empty()
 }
 
-test "what works is above the notifications, with a bar only when its progress is known" {
+test "what works has a card which stays until its result was read, with a bar only when its progress is known" {
     let s = App.new("/home", "/m", "")
     s.works("a", "Trashing email", "Waiting for the server")
-    // What is over at once does not flicker.
-    assert s.card().at.h == 0.0
+    // What is over at once does not flicker, its result is an ordinary notification.
+    assert s.cards().is_empty()
+    s.finish("a", "Hello", "Email trashed")
+    assert s.tasks.is_empty() && s.notes[0].text == "Email trashed" && s.notes[0].end().is_empty()
+    s.notes.clear()
+    s.works("a", "Trashing email", "Waiting for the server")
     let _ = s.tick(SHOWN_NS, 0.016)
-    s.works("b", "Trimming video", "", .Some(10))
+    s.works("b", "Trimming video", "a.mp4", .Some(10))
     let _ = s.tick(SHOWN_NS * 2, 0.016)
     s.say("done")
-    let card = s.card()
-    assert card.tasks.len() == 2 && card.tasks[1].h == card.tasks[0].h + CARD_BAR && card.notes[0].y == card.tasks[1].y + card.tasks[1].h
+    let cards = s.cards()
+    assert cards.len() == 3 && cards[1].at.h == cards[0].at.h + CARD_BAR && cards[1].at.y == cards[0].at.y + cards[0].at.h + CARD_GAP
+    assert cards[0].of == .Task { at: 0 } && cards[2].of == .Note { at: 0 }
     // Its time goes on from where it began.
-    s.works("b", "Trimming video", "", .Some(60))
+    s.works("b", "Trimming video", "a.mp4", .Some(60))
     assert s.tasks.len() == 2 && s.tasks[1].since == SHOWN_NS && s.tasks[1].time(s.now) == "60 %"
-    s.has_done("a")
-    s.has_done("b")
-    assert s.card().tasks.is_empty()
+    assert s.tasks[0].time(s.now) == "" && s.tasks[0].time(s.now + 3_000_000_000) == "3 s"
+    // The result takes the place of the work.
+    s.finish("a", "Hello", "Email trashed")
+    assert s.notes[0].text == "Trashing email\nHello" && s.notes[0].end() == "Done"
+    let after = s.cards()
+    assert after.len() == 3 && after[0].seq == cards[0].seq && after[0].of == .Note { at: 0 } && after[0].at.y == cards[0].at.y
+    s.finish("b", "No room", "It failed", true)
+    assert s.cards()[1].seq == cards[1].seq && s.notes[0].end() == "Failed" && s.tasks.is_empty()
+    // The history knows it too.
+    assert s.apps.notices.rows[0].end() == "Failed" && s.apps.notices.rows[1].end() == "Done"
+}
+
+test "a card comes in and the others glide to their places" {
+    let s = App.new("/home", "/m", "")
+    s.say("one")
+    s.say("two")
+    let _ = s.tick(1, 0.016)
+    assert s.moves && s.rest() == FRAME && s.moving.len() == 2 && s.moving[0].away > 0.0
+    for n in 2..90u64 { let _ = s.tick(n, 0.016) }
+    assert !s.moves && s.moving[1].away == 0.0
+    let y = s.moving[1].y
+    let _ = s.notes.try_remove(1)
+    let _ = s.tick(100, 0.016)
+    assert s.moving.len() == 1 && s.moving[0].y < y && s.moving[0].y > 12.0
+    for n in 101..190u64 { let _ = s.tick(n, 0.016) }
+    assert !s.moves && s.moving[0].y == 12.0
 }
 
 test "only the first lines of a long text are shown" {
