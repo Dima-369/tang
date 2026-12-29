@@ -55,20 +55,10 @@ test "a list confirms with its choice" {
     assert press(mut f, .Enter) == .Confirm && f.value("x") == "b"
 }
 
-test "c and t move in a list, other letters still search" {
-    let f = Form { title: "One", program: .Residence, tag: "", is_list: true, rows: [Row { id: "x", title: "One", kind: .Pick, choices: ["a", "b", "c"] }] }
+test "every letter is typed into the search of a list, also c and t" {
+    let f = Form { title: "One", program: .Residence, tag: "", is_list: true, rows: [Row { id: "x", title: "One", kind: .Pick, choices: ["Dog", "Cow", "Cat", "Tiger"] }] }
     f.begin(0)
-    let _ = f.letters("t")
-    let _ = press(mut f, .Down)
-    let _ = f.letters("c")
-    assert press(mut f, .Enter) == .Confirm && f.value("x") == "b"
-    let g = Form { title: "One", program: .Residence, tag: "", is_list: true, rows: [Row { id: "x", title: "One", kind: .Pick, choices: ["a", "b", "c"] }] }
-    g.begin(0)
-    let _ = g.letters("t")
-    let _ = g.letters("c")
-    assert press(mut g, .Enter) == .Confirm && g.value("x") == "a"
-    let h = Form { title: "Two", program: .Residence, tag: "", is_list: true, rows: [Row { id: "x", title: "Two", kind: .Pick, choices: ["Apple", "Pear"] }] }
-    h.begin(0)
-    let _ = h.letters("pea")
-    assert press(mut h, .Enter) == .Confirm && h.value("x") == "Pear"
+    // One by one, as they come from the keyboard.
+    for ch in ["c", "a", "t"] { let _ = f.letters(ch) }
+    assert press(mut f, .Enter) == .Confirm && f.value("x") == "Cat"
 }
