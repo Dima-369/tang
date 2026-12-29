@@ -631,3 +631,17 @@ test "b looks for what is selected, a letter replaces it" {
     keys(mut v, "blue")
     assert v.search.query.text == "blue" && v.search.hits.len() == 1
 }
+
+test "letters which are measured while the text glides do not end that" {
+    let text = ""
+    for i in 0..200 { text.push("line $i\n") }
+    let v = of(text)
+    keys(mut v, "mmmmmm")
+    let slide = v.slide
+    assert slide > 0.0
+    v.rewrap(faces())
+    assert v.slide == slide
+    while v.slide != 0.0 { let _ = v.tick(faces(), 0.02) }
+    v.rewrap(faces())
+    assert v.slide == 0.0
+}
