@@ -5,15 +5,17 @@ const HEAD: ui.Font = ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }
 const DETAIL: ui.Font = ui.Font { size_pt: 14.0, face: TEXT }
 const WORKS: u32 = 0xA684FF
 
-/// One card for all, so that much fits into little room. The edge at the left says what a row is.
+/// One card for all, so that much fits into little room. The mark at the left says what a row is.
 fn draw_card(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     let card = s.card()
     if card.at.h <= 0.0 { return }
     let ground: u32 = if look.is_light { 0xFFFFFF } else { 0x18181B }
-    let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(ground, 1.0)), radius: 8.0, shadow_blur: 24.0, shadow_dy: 6.0, shadow_alpha: if look.is_light { 0.18 } else { 0.5 } })
-    let inside = v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.from_rgb(ground, 1.0)), radius: 8.0 })
-    v.col("card", ui.Box { pad: ui.Insets { left: card.at.x, top: card.at.y } }) { mut v =>
-        v.stack("box", ui.Box { w: .Fixed { pt: card.at.w }, h: .Fixed { pt: card.at.h }, style }) { mut v =>
+    // The rim is a box below, a point larger on each side. A line drawn in the corners would be cut there.
+    let rim: u32 = if look.is_light { 0xD9DCE1 } else { 0x3F3F46 }
+    let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rim, 1.0)), radius: 11.0, shadow_blur: 30.0, shadow_dy: 8.0, shadow_alpha: if look.is_light { 0.26 } else { 0.6 } })
+    let inside = v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.from_rgb(ground, 1.0)), radius: 10.0 })
+    v.col("card", ui.Box { pad: ui.Insets { left: card.at.x - 1.0, top: card.at.y - 1.0 } }) { mut v =>
+        v.stack("box", ui.Box { w: .Fixed { pt: card.at.w + 2.0 }, h: .Fixed { pt: card.at.h + 2.0 }, pad: ui.Insets { left: 1.0, top: 1.0 }, style }) { mut v =>
             v.stack("rows", ui.Box { w: .Fixed { pt: card.at.w }, h: .Fixed { pt: card.at.h }, style: inside }) { mut v =>
                 let all = s.running()
                 for k in 0..all.len() { draw_task(mut v, look, all[k], s.now, below(card.tasks[k], card.at)) }
@@ -24,7 +26,6 @@ fn draw_card(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
                     line_above(mut v, look, own)
                     write(mut v, look, "$n more", ui.Rect.new(tang.app.CARD_LEFT, own.y + 5.0, own.w - 30.0, 18.0), DIM, DETAIL)
                 }
-                frame(mut v, look, ui.Rect.new(0.0, 0.0, card.at.w, card.at.h), if look.is_light { RIM } else { 0x3F3F46 }, 1.0)
             }
         }
     }
@@ -33,8 +34,13 @@ fn draw_card(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App
 /// The place of a row inside of the card.
 fn below(at: ui.Rect, card: ui.Rect) -> ui.Rect { ui.Rect.new(0.0, at.y - card.y, at.w, at.h) }
 
+/// What a row is by its color, a round bar with room to the edges, so that it has nothing to do with the corners.
+fn draw_mark(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32) {
+    fill(mut v, look, ui.Rect.new(at.x + tang.app.CARD_LEFT - 9.0, at.y + 8.0, tang.app.CARD_EDGE, at.h - 16.0), color, tang.app.CARD_EDGE / 2.0)
+}
+
 /// Between two rows, the first one has none.
-fn line_above(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect) { if at.y > 0.0 { fill(mut v, look, ui.Rect.new(tang.app.CARD_EDGE, at.y, at.w, 1.0), 0x333333) } }
+fn line_above(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect) { if at.y > 0.0 { fill(mut v, look, ui.Rect.new(tang.app.CARD_LEFT, at.y, at.w - tang.app.CARD_LEFT - tang.app.CARD_RIGHT, 1.0), 0x333333) } }
 
 /// The title and beside it what is known more.
 fn draw_line(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, title: str, detail: str, y: f32, right: f32) {
@@ -46,7 +52,7 @@ fn draw_line(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, title: str, det
 
 fn draw_task(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: tang.app.Task, now: u64, at: ui.Rect) {
     line_above(mut v, look, at)
-    fill(mut v, look, ui.Rect.new(0.0, at.y, tang.app.CARD_EDGE, at.h), WORKS)
+    draw_mark(mut v, look, at, WORKS)
     let y = at.y + tang.app.CARD_PAD
     let right = at.w - tang.app.CARD_RIGHT
     write(mut v, look, t.time(now), ui.Rect.new(right - 70.0, y + 1.0, 70.0, 18.0), DIM, ui.Font { align: .Right, ..DETAIL })
@@ -60,7 +66,7 @@ fn draw_task(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: tang.app.Tas
 
 fn draw_note(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, n: tang.app.Note, at: ui.Rect) {
     line_above(mut v, look, at)
-    fill(mut v, look, ui.Rect.new(0.0, at.y, tang.app.CARD_EDGE, at.h), if n.is_error { 0xFF6467 } else { 0x51A2FF })
+    draw_mark(mut v, look, at, if n.is_error { 0xFF6467 } else { 0x51A2FF })
     let y = at.y + tang.app.CARD_PAD
     let right = at.w - tang.app.CARD_RIGHT
     if n.lines.is_empty() { draw_line(mut v, look, n.text, "", y, right); return }
