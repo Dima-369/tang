@@ -163,6 +163,32 @@ priv fn mouse(mut s: tang.app.App, kind: ui.InputKind, x: f32, y: f32) {
     s.input(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
 }
 
+test "a click in the other pane gives it the keys" {
+    let s = start()
+    text(mut s, "2")
+    text(mut s, "w")
+    assert s.active == 0
+    let (_, right) = s.areas(1)
+    mouse(mut s, .Down { button: .Left, clicks: 1 }, right.x + 100.0, right.y + 50.0)
+    assert s.active == 1
+}
+
+test "a click in the other pane gives it the keys, also with a text in the preview" {
+    let s = start()
+    text(mut s, "2")
+    let only: Vec<tang.files.Entry> = [entry("a.txt", .Text, 7, 2)]
+    s.apps.files.all[s.shown(1)].files.fill(move only)
+    key(mut s, .Enter)
+    assert s.apps.files.all[s.shown(1)].files.name() == "a.txt"
+    assert s.apps.files.all[s.shown(1)].files.in_preview
+    let (left_list, _) = s.areas(0)
+    mouse(mut s, .Down { button: .Left, clicks: 1 }, left_list.x + 100.0, left_list.y + 50.0)
+    assert s.active == 0 && s.apps.files.all[s.shown(1)].files.in_preview
+    let (_, right_text) = s.areas(1)
+    mouse(mut s, .Down { button: .Left, clicks: 1 }, right_text.x + 100.0, right_text.y + 50.0)
+    assert s.active == 1 && s.apps.files.all[s.shown(1)].files.in_preview
+}
+
 test "the trackpad scrolls the list until a key moves the selection" {
     let s = long()
     let _ = s.tick(1_000_000_000, 0.01)
