@@ -144,6 +144,10 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .Rename { from, to } => rename(mut d.app, from, to)
                 .Open { path } => if tang.mac.Mac.open(path[0..path.len()]) == 0 { d.app.say("No app opens this", true) }
                 .Reveal { path } => { let _ = tang.mac.Mac.reveal(path[0..path.len()]) }
+                .Drag { paths } => if tang.mac.Mac.drag_close() == 0 {
+                    for p in paths { tang.mac.Mac.drag_add(p[0..p.len()]) }
+                    if tang.mac.Mac.drag_open(if d.app.look.is_light { 1 } else { 0 }) == 0 { d.app.say("Can not show the window to drag from", true) }
+                }
                 .Copy { text } => { let _ = sh.clipboard_write(text) }
                 .CopySecret { text } => tang.keepass.copy_secret(text)
                 .CopyContents { path } => {

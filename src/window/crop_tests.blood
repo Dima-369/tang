@@ -91,3 +91,20 @@ test "a held key glides after its first step, two at once go diagonally" {
     let _ = s.tick(2_000_000_000, 0.1)
     assert s.top.crop.pixels() == (0, 0, 955, 430)
 }
+
+priv fn dragged(s: App) -> Vec<str> {
+    for w in s.wishes { if w is .Drag { paths } { return paths.clone() } }
+    []
+}
+
+test "z d drags the selected file, or all which are marked" {
+    let s = with_picture("a.jpg")
+    s.open(.Menu)
+    s.menu_letter("d")
+    assert s.top.dialog is .Nothing && dragged(s) == ["/home/pics/a.jpg"]
+    s.wishes.clear()
+    s.apps.files.marked = ["/home/x.txt", "/home/pics/a.jpg"]
+    s.open(.Menu)
+    s.menu_letter("d")
+    assert dragged(s) == ["/home/x.txt", "/home/pics/a.jpg"]
+}
