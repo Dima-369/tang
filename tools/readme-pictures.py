@@ -18,10 +18,10 @@ holidays = "de-nw"
 '''
 # The mode, more settings, and the keys which are pressed.
 PICTURES = {
-    "panes": ("dark", CALENDAR, "spc w f c a n _ l e a v e ms:900 ret ms:700 2 ms:400 spc t c ms:2500 2 ms:500 spc d ms:500 t ret ms:900"),
+    "panes": ("dark", CALENDAR, "spc w f c a n _ l e a v e ms:900 ret ms:700 2 ms:400 spc t k ms:2500 2 ms:500 spc d ms:500 t ret ms:900"),
     "editor": ("dark", "", "spc w f c a n _ l e a v e ms:900 ret ms:700 b ms:300 t u r n ms:600"),
     "pdf": ("dark", "", "ret ms:400 t ms:1800"),
-    "calendar": ("dark", CALENDAR, "spc t c ms:2500"),
+    "calendar": ("dark", CALENDAR, "spc t k ms:2500"),
 }
 
 
