@@ -947,6 +947,111 @@ uint64_t fx_syntax_around(uint64_t id, uint64_t from, uint64_t to, uint64_t *a, 
     return is_found;
 }
 
+static bool ends_with(const char *text, const char *end) {
+    size_t n = strlen(text), m = strlen(end);
+    return n >= m && strcmp(text + n - m, end) == 0;
+}
+
+static TSNode field_of(TSNode node, const char *name) { return ts_node_child_by_field_name(node, name, (uint32_t)strlen(name)); }
+
+static TSNode child_like(TSNode node, const char *a, const char *b) {
+    for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
+        TSNode child = ts_node_named_child(node, i);
+        if (strcmp(ts_node_type(child), a) == 0 || strcmp(ts_node_type(child), b) == 0) return child;
+    }
+    return (TSNode){0};
+}
+
+/// The first and the last node of the name of a part of the code. False when it is not one which someone looks for.
+static bool name_of(TSNode node, TSNode *from, TSNode *to) {
+    const char *type = ts_node_type(node);
+    TSNode name = {0};
+    if (strcmp(type, "pair") == 0 || strcmp(type, "block_mapping_pair") == 0) {
+        name = field_of(node, "key");
+        if (ts_node_is_null(name)) name = ts_node_named_child(node, 0);
+    } else if (strcmp(type, "table") == 0 || strcmp(type, "table_array_element") == 0) {
+        name = ts_node_named_child(node, 0);
+    } else if (strcmp(type, "section") == 0) {
+        TSNode head = ts_node_named_child(node, 0);
+        if (ts_node_is_null(head) || !ends_with(ts_node_type(head), "heading")) return false;
+        name = field_of(head, "heading_content");
+        if (ts_node_is_null(name)) name = ts_node_named_child(head, 0);
+    } else if (strcmp(type, "element") == 0) {
+        TSNode tag = child_like(node, "start_tag", "self_closing_tag");
+        if (!ts_node_is_null(tag)) name = child_like(tag, "tag_name", "tag_name");
+    } else if (strcmp(type, "rule_set") == 0) {
+        name = child_like(node, "selectors", "selectors");
+    } else if (strcmp(type, "recipe") == 0) {
+        TSNode head = child_like(node, "recipe_header", "recipe_header");
+        if (!ts_node_is_null(head)) name = field_of(head, "name");
+    } else if (strcmp(type, "impl_item") == 0) {
+        name = field_of(node, "type");
+    } else if (strcmp(type, "variable_declarator") == 0) {
+        // Only a function or an object with a name, not each variable.
+        TSNode value = field_of(node, "value");
+        if (ts_node_is_null(value)) return false;
+        const char *what = ts_node_type(value);
+        if (!strstr(what, "function") && strcmp(what, "object") != 0 && strcmp(what, "class") != 0) return false;
+        name = field_of(node, "name");
+    } else if (ends_with(type, "_item") || ends_with(type, "_definition") || ends_with(type, "_declaration") || ends_with(type, "_specifier")) {
+        // In C a struct is also named where it is only used.
+        if (ends_with(type, "_specifier") && ts_node_is_null(field_of(node, "body"))) return false;
+        TSTreeCursor c = ts_tree_cursor_new(node);
+        bool is_found = false;
+        // Blood has a name of several parts, like Foo.bar.
+        if (ts_tree_cursor_goto_first_child(&c)) {
+            do {
+                const char *field = ts_tree_cursor_current_field_name(&c);
+                if (field && strcmp(field, "name") == 0) {
+                    if (!is_found) *from = ts_tree_cursor_current_node(&c);
+                    *to = ts_tree_cursor_current_node(&c);
+                    is_found = true;
+                } else if (is_found && ts_node_is_named(ts_tree_cursor_current_node(&c))) {
+                    break;
+                }
+            } while (ts_tree_cursor_goto_next_sibling(&c));
+        }
+        ts_tree_cursor_delete(&c);
+        if (is_found) return true;
+        if (strcmp(type, "function_definition") == 0) {
+            // C wraps the name: *foo(int a).
+            name = field_of(node, "declarator");
+            for (TSNode next = name; !ts_node_is_null(next); next = field_of(next, "declarator")) name = next;
+        } else if (strcmp(type, "class_declaration") == 0 || strcmp(type, "object_declaration") == 0 || strcmp(type, "function_declaration") == 0) {
+            name = child_like(node, "type_identifier", "simple_identifier");
+        }
+    }
+    *from = *to = name;
+    return !ts_node_is_null(name);
+}
+
+/// The names of the parts around a place, from and to of each, the outer one first. Their number, or UINT64_MAX while the
+/// thread does not know the last edits.
+uint64_t fx_syntax_path(uint64_t id, uint64_t at, uint64_t *out, size_t cap) {
+    pthread_mutex_lock(&lock);
+    Doc *d = doc_of(id);
+    bool is_late = d && d->shown_edits != d->posted;
+    TSTree *tree = d && d->shared && !is_late ? ts_tree_copy(d->shared) : nullptr;
+    pthread_mutex_unlock(&lock);
+    if (is_late) return UINT64_MAX;
+    if (!tree) return 0;
+    uint64_t n = 0;
+    TSTreeCursor c = ts_tree_cursor_new(ts_tree_root_node(tree));
+    do {
+        TSNode node = ts_tree_cursor_current_node(&c);
+        if (ts_node_start_byte(node) > at) break;
+        TSNode from, to;
+        if (ts_node_is_named(node) && 2 * n + 2 <= cap && name_of(node, &from, &to)) {
+            out[2 * n] = ts_node_start_byte(from);
+            out[2 * n + 1] = ts_node_end_byte(to);
+            n++;
+        }
+    } while (ts_tree_cursor_goto_first_child_for_byte(&c, (uint32_t)at) >= 0);
+    ts_tree_cursor_delete(&c);
+    ts_tree_delete(tree);
+    return n;
+}
+
 void fx_syntax_close(uint64_t id) {
     pthread_mutex_lock(&lock);
     Doc *d = doc_of(id);

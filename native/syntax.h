@@ -12,4 +12,5 @@ void fx_syntax_edit(uint64_t id, uint64_t from, uint64_t to, const uint8_t *text
 void fx_syntax_show(uint64_t id, uint64_t from, uint64_t to, const uint64_t *lines, size_t len);
 uint64_t fx_syntax_take(uint64_t id, uint32_t wait_us, uint64_t *edits, uint64_t *is_last, uint64_t *out, size_t cap);
 uint64_t fx_syntax_around(uint64_t id, uint64_t from, uint64_t to, uint64_t *a, uint64_t *b);
+uint64_t fx_syntax_path(uint64_t id, uint64_t at, uint64_t *out, size_t cap);
 void fx_syntax_close(uint64_t id);
