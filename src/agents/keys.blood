@@ -752,6 +752,9 @@ fn State.released(mut s: State, ev: ui.InputEvent, button: ui.Button) {
     s.pointer(ev, id) { col, row, x, y => .PointerUp { button: mouse(button), col, row, x_pt: x, y_pt: y, mods: mods(ev.mods) } }
 }
 
+/// The most steps one event of the wheel is for a terminal.
+const WHEEL_STEPS: f32 = 1.5
+
 fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, precise: bool) {
     let at = s.places()
     let by = if precise { dy } else { dy * ROW * 3.0 }
@@ -763,10 +766,15 @@ fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, precise: bool) {
     for (id, box) in s.seen_terms() {
         if !is_in(box, ev.x, ev.y) { continue }
         let .Some(i) = s.term_at(id) else { return }
-        s.wheel_rest += by
-        let lines = (s.wheel_rest / 20.0).to_i64()
+        // A program scrolls several lines with each step, and macOS makes the numbers of a fast wheel huge.
+        // So an event is never more than in Kotlin Explorer.
+        let step = if precise { std.f32.max(std.f32.min(dy / 20.0, WHEEL_STEPS), -WHEEL_STEPS) } else if dy > 0.0 { WHEEL_STEPS } else if dy < 0.0 { -WHEEL_STEPS } else { 0.0 }
+        // What is left of the other direction would swallow the first step back.
+        if step * s.wheel_rest < 0.0 { s.wheel_rest = 0.0 }
+        s.wheel_rest += step
+        let lines = s.wheel_rest.to_i64()
         if lines == 0 { return }
-        s.wheel_rest -= lines.to_f32() * 20.0
+        s.wheel_rest -= lines.to_f32()
         if lines < 0 { s.terms[i].is_scrolled = true }
         s.pointer(ev, id) { col, row, x, y => .Scroll { delta_lines: -lines, mods: mods(ev.mods), col, row, x_pt: x, y_pt: y } }
         return

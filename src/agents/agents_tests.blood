@@ -198,6 +198,36 @@ test "several lines are pasted without a question" {
     assert s.terms[i].out.len() > 0
 }
 
+/// What the program gets for two events of the wheel.
+priv fn steps(mut s: tang.agents.State, i: u64, box: ui.Rect, dy: f32, precise: bool) -> u64 {
+    s.terms[i].out.clear()
+    s.wheel_rest = 0.0
+    let ev = ui.InputEvent { kind: .Wheel { dx: 0.0, dy, precise }, x: box.x + 50.0, y: box.y + 50.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }
+    for _ in 0..2 { s.wheel(ev, dy, precise) }
+    let n: u64 = 0
+    for x in (s.terms[i].out.to_str() ?? "").split("\x1b[<") { if !x.is_empty() { n += 1 } }
+    n
+}
+
+test "a fast wheel is not more steps for a terminal than a slow one" {
+    let s = start()
+    s.metrics = .Some(ui.terminal.CellMetrics.default_mono())
+    key(mut s, .Enter)
+    let _ = s.need_term("agent-1")
+    let _ = s.tick(20_000_000_000, 0.016, area(), tang.editor.face.Face.fixed(0, 7.0))
+    let seen = s.seen_terms()
+    assert seen.len() > 0
+    let (id, box) = seen[0].clone()
+    let .Some(i) = s.term_at(id) else { assert false; return }
+    let none: Vec<ui.terminal.PaneAction> = []
+    s.terms[i].pane.feed("\x1b[?1000h\x1b[?1006h", s.now, mut none)
+    assert steps(mut s, i, box, 0.1, false) == 3
+    assert steps(mut s, i, box, 12.0, false) == 3
+    assert steps(mut s, i, box, -12.0, false) == 3
+    assert steps(mut s, i, box, 400.0, true) == 3
+    assert steps(mut s, i, box, 10.0, true) == 1
+}
+
 test "a new thread is in the project and gets the keys" {
     let s = start()
     text(mut s, "o")
