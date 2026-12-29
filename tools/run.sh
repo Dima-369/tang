@@ -12,7 +12,8 @@ how=()
 while :; do
     began=$SECONDS
     # What it prints is seen here as always, and kept for the case of a crash.
-    "$root/tang" --root "$root" ${how[@]+"${how[@]}"} "$@" 2> >(tee "$said" >&2)
+    # CoreGraphics says this for each page of some PDFs, though it is drawn.
+    "$root/tang" --root "$root" ${how[@]+"${how[@]}"} "$@" 2> >(grep --line-buffered -v 'CoreGraphics PDF has logged an error' | tee "$said" >&2)
     code=$?
     [ -z "$ended" ] || break
     if [ "$code" = 75 ]; then
