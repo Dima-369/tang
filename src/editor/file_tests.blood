@@ -377,13 +377,30 @@ test "a text saves itself a moment after the last change, the header says so for
     text(mut s, "s")
     let _ = s.tick(6_250_000_000, 0.016)
     assert s.apps.editor.save_mark(path) == .Some(.Saved) && saves(s) == 0
-    // Leaving at once saves too, and nothing asks.
+    // Leaving before that asks, and nothing is saved meanwhile.
     text(mut s, "uz")
     key(mut s, .Escape)
     key(mut s, .Escape)
+    let _ = s.tick(6_260_000_000, 0.016)
+    let _ = s.tick(8_000_000_000, 0.016)
+    assert saves(s) == 0 && s.apps.editor.docs[0].question == .Discard
+    text(mut s, "s")
     assert saves(s) == 1 && s.apps.editor.docs[0].question == .Nothing
     saved(mut s, path, 3)
-    let _ = s.tick(6_300_000_000, 0.016)
+    let _ = s.tick(8_100_000_000, 0.016)
+    assert s.apps.editor.docs.is_empty()
+    // While it is just being written nothing asks, it closes after that.
+    key(mut s, .Enter)
+    answer(mut s, path, "abc", 4)
+    text(mut s, "uz")
+    key(mut s, .Escape)
+    let _ = s.tick(9_000_000_000, 0.016)
+    let _ = s.tick(10_000_000_000, 0.016)
+    assert saves(s) == 1
+    key(mut s, .Escape)
+    assert s.apps.editor.docs[0].question == .Nothing
+    saved(mut s, path, 5)
+    let _ = s.tick(10_100_000_000, 0.016)
     assert s.apps.editor.docs.is_empty()
 }
 

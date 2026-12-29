@@ -391,7 +391,7 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
                 asks.push(tang.frame.say("No changes made"))
                 return asks
             }
-            .Escape => if s.docs[i].is_guide() { s.in_guide = false; return asks } else if s.docs[i].is_edited() { if s.saves_itself(i) { if s.save(i, true) is .Some(ask) { asks.push(move ask) }; return asks }; s.docs[i].question = .Discard } else {
+            .Escape => if s.docs[i].is_guide() { s.in_guide = false; return asks } else if s.docs[i].is_edited() { if s.docs[i].is_saving { let _ = s.save(i, true); return asks }; s.docs[i].question = .Discard } else {
                 s.close(path)
                 return asks
             }
@@ -603,6 +603,10 @@ priv fn State.answer(mut s: State, i: u64, ev: ui.InputEvent) -> Vec<tang.frame.
     let path = s.docs[i].path.clone()
     match (asked, key) {
         (.Save, "enter") => {
+            s.docs[i].question = .Nothing
+            if s.save(i, true) is .Some(ask) { return [ask] }
+        }
+        (.Discard, "s") => {
             s.docs[i].question = .Nothing
             if s.save(i, true) is .Some(ask) { return [ask] }
         }
