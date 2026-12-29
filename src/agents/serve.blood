@@ -143,7 +143,7 @@ priv fn cut_off(mut e: Engine, k: u64) needs { ui.WindowHost, pty.PtySys, std.os
 }
 
 /// Every round of the main loop. It never waits. True when something has to be drawn.
-pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui.Window, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, tang.mac.Mac, tang.agents.work.Native, ui.WindowHost, pty.PtySys, std.os.Libc } {
+pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui.Window, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, tang.mac.Mac, tang.agents.work.Native, ui.WindowHost, pty.PtySys, std.os.Libc } {
     if !s.is_open { return false }
     let any = false
     s.command = settings.command.clone()
@@ -179,7 +179,7 @@ pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui
                 let is_tmux = job is .Poll || job is .Kill { .. } || job is .Cancel { .. } || job is .Compacted { .. }
                 if is_tmux { e.asks_tmux.ask(job.clone()) } else { e.asks_git.ask(job.clone()) }
             }
-            .Paste { term } => if s.term_at(term) is .Some(i) { s.give(i, .Paste(sh.clipboard_read() ?? "")) }
+            .Paste { term } => if s.term_at(term) is .Some(i) && tang.paste_input(sh.clipboard_read() ?? "", tang.mac.has_only_image()) is .Some(input) { s.give(i, input) }
             .PasteLine => s.paste_line(sh.clipboard_read() ?? "")
             .Watch => {
                 let dirs = std.text.join([p.dir.clone() for p in s.projects], "\n")

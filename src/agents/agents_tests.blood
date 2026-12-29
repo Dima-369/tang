@@ -198,6 +198,17 @@ test "another zoom is saved" {
     assert s.is_dirty && s.threads[0].zoom == .Tabs
 }
 
+test "a picture in the clipboard is Ctrl V for the program, an empty one nothing" {
+    let s = start()
+    s.metrics = .Some(ui.terminal.CellMetrics.default_mono())
+    let .Some(i) = s.need_term("agent-1") else { assert false; return }
+    let .Some(input) = tang.paste_input("", true) else { assert false; return }
+    s.give(i, input)
+    assert (s.terms[i].out.to_str() ?? "") == "\x16"
+    assert tang.paste_input("", false) is .None
+    assert tang.paste_input("a", false) is .Some(_)
+}
+
 test "several lines are pasted without a question" {
     let s = start()
     s.metrics = .Some(ui.terminal.CellMetrics.default_mono())

@@ -32,10 +32,22 @@ static NSData *copied(NSPasteboard *board) {
     return all;
 }
 
+static NSPasteboard *board_of(const uint8_t *name, uint64_t len) {
+    NSString *other = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
+    return other.length ? [NSPasteboard pasteboardWithName:other] : NSPasteboard.generalPasteboard;
+}
+
+int32_t fx_clip_is_image(const uint8_t *name, uint64_t len) {
+    @autoreleasepool {
+        NSPasteboard *board = board_of(name, len);
+        if ([board availableTypeFromArray:@[ NSPasteboardTypeString ]]) return 0;
+        return [board canReadItemWithDataConformingToTypes:NSImage.imageTypes];
+    }
+}
+
 void fx_clips_watch(const uint8_t *name, uint64_t len) {
     if (timer) return;
-    NSString *other = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
-    NSPasteboard *board = other.length ? [NSPasteboard pasteboardWithName:other] : NSPasteboard.generalPasteboard;
+    NSPasteboard *board = board_of(name, len);
     waiting = [NSMutableArray new];
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_queue_create("tang.clips", DISPATCH_QUEUE_SERIAL));
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), 500 * NSEC_PER_MSEC, 100 * NSEC_PER_MSEC);

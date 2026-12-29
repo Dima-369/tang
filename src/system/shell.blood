@@ -118,9 +118,16 @@ fn Shell.start(mut t: Shell, mut d: tang.paint.Desk, dir: str, sh: ui.Window) ne
     }
 }
 
-fn Shell.paste(mut t: Shell, mut d: tang.paint.Desk, text: str) needs { pty.PtySys, std.os.Libc } {
+/// What Cmd V is for a terminal. Of a picture a program like Claude Code gets Ctrl V, then it reads the clipboard itself.
+/// Nothing for an empty clipboard: Blood would ask for it again and again.
+fn paste_input(text: str, is_image: bool) -> Option<ui.terminal.PaneInput> {
+    if is_image { return .Some(.Key(vt.KeyEvent { key: .Char('v'), mods: vt.KeyMods { ctrl: true } })) }
+    if text.is_empty() { .None } else { .Some(.Paste(text.clone())) }
+}
+
+fn Shell.paste(mut t: Shell, mut d: tang.paint.Desk, input: ui.terminal.PaneInput) needs { pty.PtySys, std.os.Libc } {
     let actions: Vec<ui.terminal.PaneAction> = []
-    d.term.handle_input(.Paste(text.clone()), d.app.now, mut actions)
+    d.term.handle_input(input, d.app.now, mut actions)
     // Without the question of Blood, as in the agents app.
     d.term.confirm_paste(mut actions)
     for a in actions { if a is .SendBytes(bytes) && !t.all.is_empty() { let _ = t.all[0].send(bytes.view_of()) catch { _ => 0 } } }

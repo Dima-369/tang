@@ -19,6 +19,7 @@ pub shareable extern service Pictures {
 
 pub extern service Mac {
     fn trash(path: [u8]) -> i32 = "fx_trash"
+    fn clip_is_image(board: [u8]) -> i32 = "fx_clip_is_image"
     /// From now on only `home` and the folders for temporary files can be written, also by programs which are started. 0 when that fails.
     fn lock_in(home: [u8]) -> i32 = "fx_lock_in"
     fn place_window(is_half: i32) = "fx_place_window"
@@ -99,6 +100,12 @@ pub fn flags() -> Option<image.Image> needs { Pictures } {
     let h: u32 = 0
     let handle = Pictures.flags(mut w, mut h)
     taken(handle, w, h)
+}
+
+/// A picture is in the clipboard and no text. Tests have another one, see `TANG_PASTEBOARD`.
+pub fn has_only_image() -> bool needs { Mac, std.sys.Env } {
+    let board = std.sys.Env.var("TANG_PASTEBOARD") ?? ""
+    Mac.clip_is_image(board[0..board.len()]) != 0
 }
 
 /// The logo of Maia.
