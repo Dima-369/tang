@@ -5,12 +5,15 @@ const HEAD: ui.Font = ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }
 const DETAIL: ui.Font = ui.Font { size_pt: 14.0, face: TEXT }
 const WORKS: u32 = 0xA684FF
 
-/// Each on its own card, which stays from the begin of the work until its result was read.
+/// Each on its own card, which stays from the begin of the work until its result was read. They are dark in the light mode and
+/// light in the dark one, so that nobody overlooks them.
 fn draw_cards(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
-    let ground = card_ground(look)
+    let is_day = look.is_light
+    let ground = card_ground(is_day)
     // The rim is a box below, a point larger on each side. A line drawn in the corners would be cut there.
-    let rim: u32 = if look.is_light { 0xD9DCE1 } else { 0x3F3F46 }
-    let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rim, 1.0)), radius: 6.0, shadow_blur: 26.0, shadow_dy: 7.0, shadow_alpha: if look.is_light { 0.24 } else { 0.6 } })
+    let rim: u32 = if is_day { 0x3F3F46 } else { 0xE4E4E7 }
+    let look = tang.look.Look { is_light: !is_day }.on(.Box { color: ground })
+    let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rim, 1.0)), radius: 6.0, shadow_blur: 26.0, shadow_dy: 7.0, shadow_alpha: if is_day { 0.34 } else { 0.6 } })
     let inside = v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.from_rgb(ground, 1.0)), radius: 5.0 })
     for c in s.cards() {
         let m = s.moving_of(c)
@@ -30,8 +33,9 @@ fn draw_cards(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.Ap
 }
 
 /// A new text appears out of the ground of the card.
-priv fn coming(look: tang.look.Look, fresh: f32) -> Option<(u32, f32)> { if fresh >= 1.0 { .None } else { .Some((card_ground(look), fresh)) } }
-priv fn card_ground(look: tang.look.Look) -> u32 { if look.is_light { 0xFFFFFF } else { 0x18181B } }
+priv fn coming(look: tang.look.Look, fresh: f32) -> Option<(u32, f32)> { if fresh >= 1.0 { .None } else { .Some((card_ground(!look.is_light), fresh)) } }
+/// Neither black nor white, that would be too much.
+priv fn card_ground(is_day: bool) -> u32 { if is_day { 0x27272A } else { 0xD4D4D8 } }
 
 /// How it stands, at the right end of the first line. True colors, so that the word is seen at once.
 fn draw_word(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, word: str, right: f32, y: f32) {
@@ -55,7 +59,7 @@ fn draw_task(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: tang.app.Tas
     write(mut v, look, t.detail, ui.Rect.new(tang.app.CARD_LEFT, y + tang.explorer.NAME_LINE, right - tang.app.CARD_LEFT, 19.0), DIM, DETAIL, coming(look, fresh))
     if t.percent is .Some(n) {
         let track = ui.Rect.new(tang.app.CARD_LEFT, at.h - tang.app.CARD_PAD - 2.0, right - tang.app.CARD_LEFT, 3.0)
-        fill(mut v, look, track, 0x333333, 1.5)
+        fill_exact(mut v, track, if look.is_light { 0xA8A8B0 } else { 0x52525C }, 1.5)
         fill(mut v, look, ui.Rect.new(track.x, track.y, track.w * std.num.min(n, 100).to_f32() / 100.0, track.h), WORKS, 1.5)
     }
 }
