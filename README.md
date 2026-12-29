@@ -118,4 +118,5 @@ echo 'wait ret wait shot:/tmp/a.png' > /tmp/try
 
 MIT, see [LICENSE](LICENSE). It contains work of others under their own licenses:
 [Lucide](https://lucide.dev) and [Simple Icons](https://simpleicons.org) (icons), [Dark Reader](https://darkreader.org) (dark web pages),
-[tree-sitter](https://tree-sitter.github.io) and its grammars, the cburnett chess pieces, and the names of the openings from Lichess.
+[tree-sitter](https://tree-sitter.github.io) and its grammars, the cburnett chess pieces, the [Maia](https://github.com/CSSLab/maia-platform-frontend) logo
+(GPL-3.0, see [LICENSE-maia](LICENSE-maia)), and the names of the openings from Lichess.

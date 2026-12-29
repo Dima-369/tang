@@ -98,14 +98,23 @@ static const uint8_t flags[] = {
 #embed "flags.png"
 };
 
-uint64_t fx_flags(uint32_t *w, uint32_t *h) {
-    CGDataProviderRef from = CGDataProviderCreateWithData(NULL, flags, sizeof flags, NULL);
+static uint64_t png_image(const uint8_t *data, size_t len, uint32_t *w, uint32_t *h) {
+    CGDataProviderRef from = CGDataProviderCreateWithData(NULL, data, len, NULL);
     CGImageRef image = CGImageCreateWithPNGDataProvider(from, NULL, true, kCGRenderingIntentDefault);
     CGDataProviderRelease(from);
     if (!image) return 0;
     *w = (uint32_t)CGImageGetWidth(image), *h = (uint32_t)CGImageGetHeight(image);
     return (uint64_t)(uintptr_t)image;
 }
+
+uint64_t fx_flags(uint32_t *w, uint32_t *h) { return png_image(flags, sizeof flags, w, h); }
+
+// The logo of Maia, from github.com/CSSLab/maia-platform-frontend (GPL-3.0).
+static const uint8_t maia[] = {
+#embed "maia.png"
+};
+
+uint64_t fx_maia(uint32_t *w, uint32_t *h) { return png_image(maia, sizeof maia, w, h); }
 
 uint64_t fx_picture(const uint8_t *path, uint64_t len, uint32_t edge, uint32_t *w, uint32_t *h, uint32_t *full_w,
                     uint32_t *full_h) {
