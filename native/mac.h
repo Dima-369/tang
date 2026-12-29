@@ -28,6 +28,8 @@ uint64_t fx_translate(const uint8_t *key, uint64_t key_len, const uint8_t *body,
 
 // The window without a frame and its three buttons, over the whole screen below the menu bar or over its left half.
 void fx_place_window(int32_t is_half);
+// Whether the keys go to this app and not to another one.
+int32_t fx_is_in_front(void);
 
 int32_t fx_trash(const uint8_t *path, uint64_t len);
 int32_t fx_open(const uint8_t *path, uint64_t len);

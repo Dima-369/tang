@@ -125,6 +125,23 @@ test "nobody misses a notification: the time only counts while one is seen" {
     assert s.cards()[6].of == .More { count: 1 }
 }
 
+test "the time of the notifications stands still while someone is in another app" {
+    let s = App.new("/home", "/m", "")
+    s.say("before")
+    let _ = s.tick(1_000_000_000, 0.05)
+    s.is_away = true
+    s.say("meanwhile")
+    for k in 2..60u64 { let _ = s.tick(k * 1_000_000_000, 0.05) }
+    assert s.notes.len() == 2
+    // Back again: the first has 2 of its 3 seconds left, the other one all.
+    s.is_away = false
+    let _ = s.tick(60_000_000_000, 0.05)
+    let _ = s.tick(61_500_000_000, 0.05)
+    assert s.notes.len() == 1 && s.notes[0].text == "meanwhile"
+    let _ = s.tick(62_500_000_000, 0.05)
+    assert s.notes.is_empty()
+}
+
 test "only the first lines of a long text are shown" {
     let n = Note { text: "", lines: ["a", "b", "c"] }
     n.trim()

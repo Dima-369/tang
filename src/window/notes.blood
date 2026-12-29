@@ -27,7 +27,8 @@ const CARD_BAR: f32 = 7.0
 
 /// `lines` is the text as it fits, `tang.main` measures it. The first `heads` of them are the title, which is the first line
 /// of the text. Is the rest short, it is beside the title. `word` is there when it was work before.
-/// `left` is how long it still stays. It only counts while `is_seen`, before this it waits.
+/// `left` is how long it still stays. It only counts while `is_seen`, before this it waits, and
+/// never while someone is in another app.
 pub struct Note { pub text: str, pub is_error: bool = false, pub left: u64 = 0, pub is_seen: bool = false, pub lines: Vec<str> = [], pub heads: u64 = 1, pub is_beside: bool = false, pub word: str = "", pub seq: u64 = 0 }
 
 /// What is at the right of the title.
@@ -96,11 +97,11 @@ fn App.settle_notes(mut s: App, dt: f32) -> bool {
     s.task_step = step
     let all = s.notes.len()
     let k: u64 = 0
-    let passed = s.now.saturating_sub(s.noted_at)
+    let passed = if s.is_away { 0 } else { s.now.saturating_sub(s.noted_at) }
     s.noted_at = s.now
     while k < s.notes.len() {
         if s.notes[k].is_seen {
-            if passed > s.notes[k].left { let _ = s.notes.try_remove(k); continue }
+            if !s.is_away && passed > s.notes[k].left { let _ = s.notes.try_remove(k); continue }
             s.notes[k].left -= passed
         }
         k += 1

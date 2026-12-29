@@ -371,6 +371,8 @@ static void allow_keys(SEL name) {
     }));
 }
 
+int32_t fx_is_in_front(void) { return NSApp.isActive; }
+
 void fx_place_window(int32_t is_half) {
     @autoreleasepool {
         if (!borderless) {
