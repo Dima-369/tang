@@ -608,7 +608,9 @@ pub fn serve_disk(jobs: std.sync.Receiver<Errand>, out: std.sync.Sink<News>) nee
                     }
                 }
                 let b = tang.mail.mime.body(data.view_of())
-                let doc = if b.html.is_empty() { tang.mail.html.plain(b.plain.trim()) } else { tang.mail.html.read(b.html) }
+                let doc = tang.mail.html.read(b.html)
+                // Also when nothing of the HTML can be read.
+                if doc.blocks.is_empty() { doc = tang.mail.html.plain(b.plain.trim()) }
                 say(out, .Shown { of: Shown { folder, uid, doc, plain: b.plain.clone(), html: b.html.clone(), files: b.files.clone() } })
             }
             .Save { dir, folder, uid, home, subject } => {

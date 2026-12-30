@@ -30,7 +30,8 @@ pub struct Doc { pub blocks: Vec<Block> = [], pub links: Vec<str> = [] }
 
 const MAX_BLOCKS: u64 = 20_000
 
-priv struct Open { name: str, is_bold: bool, link: u64, is_hidden: bool, is_code: bool, indent: u32, quote: u32 }
+/// `is_tiny` is a font size of 0. Senders set it around their columns against gaps, and what is inside has a size of its own again.
+priv struct Open { name: str, is_bold: bool, link: u64, is_hidden: bool, is_tiny: bool, is_code: bool, indent: u32, quote: u32 }
 
 priv struct Maker {
     doc: Doc = Doc {}
@@ -50,9 +51,9 @@ priv fn is_block(name: str) -> bool {
 priv fn is_dropped(name: str) -> bool { match name { "script" | "style" | "title" | "head" | "svg" | "noscript" | "template" | "iframe" | "object" | "select" | "textarea" | "canvas" | "video" | "audio" => true, _ => false } }
 
 priv fn Maker.top(m: Maker) -> Open {
-    if m.stack.is_empty() { return Open { name: "", is_bold: false, link: 0, is_hidden: false, is_code: false, indent: 0, quote: 0 } }
+    if m.stack.is_empty() { return Open { name: "", is_bold: false, link: 0, is_hidden: false, is_tiny: false, is_code: false, indent: 0, quote: 0 } }
     let t = m.stack[m.stack.len() - 1]
-    Open { name: t.name.clone(), is_bold: t.is_bold, link: t.link, is_hidden: t.is_hidden, is_code: t.is_code, indent: t.indent, quote: t.quote }
+    Open { name: t.name.clone(), is_bold: t.is_bold, link: t.link, is_hidden: t.is_hidden, is_tiny: t.is_tiny, is_code: t.is_code, indent: t.indent, quote: t.quote }
 }
 
 /// Ends the block, the next text begins another one.
@@ -81,7 +82,7 @@ priv fn Maker.write(mut m: Maker, text: str) {
 priv fn is_unseen(c: u32) -> bool { c == 0xAD || c == 0x34F || (c >= 0x200B && c <= 0x200F) || c == 0x2060 || c == 0xFEFF || (c >= 0x202A && c <= 0x202E) || (c < 32 && c != 10 && c != 9) }
 
 priv fn Maker.text(mut m: Maker, raw: str) {
-    if m.top().is_hidden { return }
+    if m.top().is_hidden || m.top().is_tiny { return }
     if m.top().is_code {
         let lines = raw.split("\n")
         for i in 0..lines.len() {
@@ -165,7 +166,21 @@ priv fn tag(source: str, at: u64) -> Option<Tag> {
 priv fn hides(t: Tag) -> bool {
     let style = std.text.ascii_lower_str(t.get("style")).replace(" ", "")
     if style.is_empty() { return false }
-    style.contains("display:none") || style.contains("visibility:hidden") || style.contains("font-size:0;") || style.contains("font-size:0px") || style.ends_with("font-size:0") || style.contains("mso-hide:all")
+    style.contains("display:none") || style.contains("visibility:hidden") || style.contains("mso-hide:all")
+}
+
+/// Whether the tag itself makes its texts so small that nobody sees them, nothing when it keeps the size around it.
+priv fn tiny(t: Tag) -> Option<bool> {
+    let out: Option<bool> = .None
+    let style = std.text.ascii_lower_str(t.get("style")).replace(" ", "").replace("!important", "")
+    for part in style.split(";") {
+        if !part.starts_with("font-size:") { continue }
+        let size = part[10..part.len()].clone()
+        let digits = ""
+        for c in size.chars() { if (c >= '0' && c <= '9') || c == '.' { std.text.push_scalar(mut digits, c) } else { break } }
+        if !digits.is_empty() && (std.num.parse_f64(digits) catch { _ => 1.0 }) == 0.0 { out = .Some(true) } else if !(size.ends_with("%") || (size.ends_with("em") && !size.ends_with("rem")) || size == "inherit") { out = .Some(false) }
+    }
+    out
 }
 
 priv fn is_bold_style(t: Tag) -> bool {
@@ -252,6 +267,7 @@ priv fn Maker.start(mut m: Maker, t: Tag) {
     let o = m.top()
     o.name = t.name.clone()
     o.is_hidden = o.is_hidden || hides(t)
+    o.is_tiny = tiny(t) ?? o.is_tiny
     match t.name {
         "b" | "strong" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th" => o.is_bold = true
         "a" => { if !o.is_hidden { o.link = m.link(t.get("href")) } }
