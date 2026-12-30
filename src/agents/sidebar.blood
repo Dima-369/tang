@@ -1,17 +1,17 @@
 namespace tang.agents
 
 @derive(Copy, Eq)
-enum SideKind { Project, Threads { count: u64 }, Thread { index: u64 }, Tabs { count: u64 }, Tab { desk: u64, index: u64 } }
+enum SideKind { Project, Thread { index: u64 }, Tab { desk: u64, index: u64 } }
 
 @derive(Copy)
-struct SideCell { project: u64, kind: SideKind, closed_thread: Option<u64> = .None }
+struct SideCell { project: u64, kind: SideKind, has_threads: bool = false }
 
 struct Sidebar { cells: Vec<SideCell>, rows: tang.scroll.Rows, projects: Vec<(u64, u64)> }
 
 const PROJECT_ROW: f32 = 26.0
-priv const GROUP_ROW: f32 = 23.0
 priv const ITEM_ROW: f32 = 23.0
 priv const LEFT: f32 = 5.0
+priv const CARET_END: f32 = LEFT + 17.0
 priv const RIGHT: f32 = 8.0
 priv const GIT_HEIGHT: f32 = 17.0
 
@@ -24,29 +24,14 @@ fn State.sidebar(s: State) -> Sidebar {
         let project = s.projects[p]
         let first = cells.len()
         let threads = s.threads_of(project.dir)
-        let closed_thread: Option<u64> = if project.folded && threads.len() == 1 { .Some(threads[0]) } else { .None }
-        cells.push(SideCell { project: p, kind: .Project, closed_thread })
-        let desk = s.desk_at(project.dir)
-        let (terminals, files): (Vec<u64>, Vec<u64>) = ([], [])
-        let editors = false
-        if desk is .Some(d) {
-            for i in 1..s.desks[d].tabs.len() {
-                match s.desks[d].tabs[i].kind {
-                    .Term { .. } => terminals.push(i)
-                    .File { .. } | .Note { .. } => { editors = true; files.push(i) }
-                    .Files { .. } => files.push(i)
-                    .Changes => {}
+        cells.push(SideCell { project: p, kind: .Project, has_threads: !threads.is_empty() })
+        if !project.folded { for i in threads { cells.push(SideCell { project: p, kind: .Thread { index: i } }) } }
+        if s.desk_at(project.dir) is .Some(d) {
+            for terminal in [true, false] {
+                for i in 1..s.desks[d].tabs.len() {
+                    if (s.desks[d].tabs[i].kind is .Term { .. }) == terminal { cells.push(SideCell { project: p, kind: .Tab { desk: d, index: i } }) }
                 }
             }
-        }
-        if !threads.is_empty() && closed_thread is .None && (editors || project.folded) {
-            cells.push(SideCell { project: p, kind: .Threads { count: threads.len() } })
-        }
-        if !project.folded { for i in threads { cells.push(SideCell { project: p, kind: .Thread { index: i } }) } }
-        if desk is .Some(d) {
-            for i in terminals { cells.push(SideCell { project: p, kind: .Tab { desk: d, index: i } }) }
-            if editors { cells.push(SideCell { project: p, kind: .Tabs { count: files.len() } }) }
-            for i in files { cells.push(SideCell { project: p, kind: .Tab { desk: d, index: i } }) }
         }
         projects.push((first, cells.len() - 1))
     }
@@ -56,7 +41,6 @@ fn State.sidebar(s: State) -> Sidebar {
         let c = cells[i]
         let h = match c.kind {
             .Project => if narrow && has_diff(s.projects[c.project]) { PROJECT_ROW + GIT_HEIGHT } else { PROJECT_ROW }
-            .Threads { .. } | .Tabs { .. } => GROUP_ROW
             .Thread { .. } | .Tab { .. } => ITEM_ROW
         }
         rows.add(h, if i + 1 < cells.len() && cells[i + 1].project != c.project { 10.0 } else { 0.0 })
@@ -64,7 +48,9 @@ fn State.sidebar(s: State) -> Sidebar {
     Sidebar { cells, rows, projects }
 }
 
-fn Sidebar.scroll(b: Sidebar, y: f32, h: f32) -> f32 { std.f32.max(std.f32.min(y, b.rows.tall + 6.0 - h), 0.0) }
+fn Sidebar.most(b: Sidebar, h: f32) -> f32 { std.f32.max(b.rows.tall + 6.0 - h, 0.0) }
+
+fn Sidebar.scroll(b: Sidebar, y: f32, h: f32) -> f32 { std.f32.max(std.f32.min(y, b.most(h)), 0.0) }
 
 priv fn State.pick_project(mut s: State, p: u64) {
     let project = s.projects[p]
@@ -77,6 +63,7 @@ priv fn State.pick_project(mut s: State, p: u64) {
 }
 
 fn State.side_down(mut s: State, x: f32, y: f32, clicks: u32) {
+    s.side_wheel.stop()
     s.go(.Sidebar)
     let b = s.sidebar()
     s.side_scroll = b.scroll(s.side_scroll, s.area.h)
@@ -88,18 +75,21 @@ fn State.side_down(mut s: State, x: f32, y: f32, clicks: u32) {
             let git = git_badges(s.projects[c.project], w)
             let on_git = !git.badges.is_empty() && x >= git.x - 2.0 && x < w - RIGHT + 2.0
                 && (b.rows.h(i) == PROJECT_ROW || y + s.side_scroll - b.rows.top(i) >= PROJECT_ROW - 2.0)
-            if !on_git && c.closed_thread is .Some(_) { s.fold_project(c.project, false) }
-            s.pick_project(c.project)
-            if on_git { s.to_changes() }
+            let folded = s.projects[c.project].folded
+            if !on_git && c.has_threads && (folded || x < CARET_END) {
+                s.fold_project(c.project, !folded)
+                if folded { s.pick_project(c.project) }
+            } else {
+                s.pick_project(c.project)
+                if on_git { s.to_changes() }
+            }
         }
-        .Threads { .. } => s.fold_project(c.project, !s.projects[c.project].folded)
         .Thread { index } => {
             let id = s.threads[index].id.clone()
             s.select(id)
             s.go(.Terminal)
             if clicks == 1 { s.go(.Sidebar) }
         }
-        .Tabs { .. } => {}
         .Tab { index, .. } => {
             s.pick_project(c.project)
             s.show_tab(index)
@@ -129,7 +119,6 @@ priv fn side_icon(s: State, c: SideCell) -> str {
         .Project => if has_diff(s.projects[c.project]) { "git-compare 05DF71" } else { "" }
         .Tab { desk, index } => tab_icon(s.desks[desk].tabs[index])
         .Thread { index } => if s.threads[index].mark == .Shell { "square-terminal 99A1AF" } else { "" }
-        _ => ""
     }
 }
 
@@ -216,10 +205,16 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 let git = git_badges(p, w, look.is_light)
                 let stacked = h > PROJECT_ROW
                 let x = LEFT + 6.0
-                if c.closed_thread is .Some(i) {
-                    let t = s.threads[i]
-                    let ink = if t.mark == .Works { 0xFF8904u32 } else if t.unread { 0x51A2FFu32 } else { GRAY }
-                    tang.paint.write(mut v, on, "▶", ui.Rect.new(x - 1.0, y + 4.0, 10.0, 18.0), ink, ui.Font { size_pt: 9.5 })
+                if c.has_threads {
+                    let (busy, news) = (false, false)
+                    if p.folded {
+                        for t in s.threads_of(p.dir) {
+                            busy = busy || s.threads[t].mark == .Works
+                            news = news || s.threads[t].unread
+                        }
+                    }
+                    let ink = if busy { 0xFF8904u32 } else if news { 0x51A2FFu32 } else { GRAY }
+                    tang.paint.write(mut v, on, if p.folded { "▶" } else { "▼" }, ui.Rect.new(x - 1.0, y + 4.0, 10.0, 18.0), ink, ui.Font { size_pt: 9.5 })
                     x += 11.0
                 }
                 let end = if stacked || git.badges.is_empty() { right - 3.0 } else { git.x - 4.0 }
@@ -236,18 +231,6 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                     }
                 }
             }
-            .Threads { count } => {
-                let news = false
-                let busy = false
-                if p.folded {
-                    for t in s.threads_of(p.dir) {
-                        news = news || s.threads[t].unread
-                        busy = busy || s.threads[t].mark == .Works
-                    }
-                }
-                draw_group(mut v, on, leaf, right - 4.0, text_y, "Threads", count, .Some(!p.folded), busy, news)
-            }
-            .Tabs { count } => draw_group(mut v, on, leaf, right - 4.0, text_y, "Tabs", count, .None, false, false)
             .Thread { index } => {
                 let t = s.threads[index]
                 let x = leaf + 5.0
@@ -261,7 +244,6 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                     tang.paint.write(mut v, on, status.icon(), ui.Rect.new(x, text_y, 16.0, 18.0), status_ink(status, color), ui.Font { size_pt: 14.0, align: .Center })
                 } else if t.mark == .Other && t.glyph != "⏸" {
                     tang.paint.write(mut v, on, t.glyph, ui.Rect.new(x, text_y, 22.0, 18.0), color, regular)
-                    if t.glyph.len() > 3 { label += 5.0 }
                 } else if picture is .Some(image) { pictures.push((icon, image)) } else {
                     let mark = if t.mark == .Other { tang.agents.threads.Mark.Gone } else { t.mark }
                     marks.push((icon, mark, on.ink(color)))
@@ -289,18 +271,4 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
 
 priv fn draw_unread(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, mid: f32) {
     tang.paint.fill(mut v, look, ui.Rect.new(x, mid - 3.5, 7.0, 7.0), 0x51A2FF, 3.5)
-}
-
-priv fn draw_group(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, right: f32, y: f32, label: str, count: u64, open: Option<bool>, busy: bool, news: bool) {
-    let font = ui.Font { size_pt: 12.5, face: ui.FACE_REGULAR, explicit_face: true }
-    let number = "$count"
-    let width = number.len().to_f32() * 7.0 + 1.0
-    let end = right - width
-    tang.paint.write(mut v, look, number, ui.Rect.new(end, y, width, 18.0), GRAY, ui.Font { size_pt: 12.0, align: .Right })
-    if news { draw_unread(mut v, look, end - 10.0, y + 9.0) }
-    if busy { tang.paint.write(mut v, look, "✶", ui.Rect.new(end - (if news { 22.0f32 } else { 11.0f32 }), y, 11.0, 18.0), 0xFF8904, font) }
-    if open is .Some(is_open) { tang.paint.write(mut v, look, if is_open { "▼" } else { "▶" }, ui.Rect.new(x - 2.0, y, 12.0, 18.0), GRAY, ui.Font { size_pt: 9.5 }) }
-    let left = x + 11.0
-    let room = end - left - 2.0 - (if busy { 11.0f32 } else { 0.0f32 }) - (if news { 11.0f32 } else { 0.0f32 })
-    tang.paint.write(mut v, look, label, ui.Rect.new(left, y, room, 18.0), tang.paint.INK, font)
 }

@@ -231,8 +231,10 @@ const TAG_FONT: ui.Font = ui.Font { size_pt: 18.6, face: ui.FACE_BOLD, letter_sp
 
 /// The amber tags of Kotlin Explorer, the same in both modes. The first `typed` letters are pressed already and fade.
 /// `mono` is the slot of the font in a text of code. It has no bold letters, so they are drawn twice.
-fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.Size, mono: Option<u8> = .None) {
-    let font = if mono is .Some(slot) { ui.Font { face: slot, explicit_face: true, ..TAG_FONT } } else { TAG_FONT }
+fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.Size, mono: Option<u8> = .None, compact: bool = false) {
+    let style = if compact { ui.Font { size_pt: 16.0, ..TAG_FONT } } else { TAG_FONT }
+    let font = if mono is .Some(slot) { ui.Font { face: slot, explicit_face: true, ..style } } else { style }
+    let h: f32 = if compact { 19.0 } else { 22.0 }
     let ink: u32 = 0x422006
     // Texts are above all paints of their group, so tags which overlap are in groups above each other.
     let boxes: Vec<ui.Rect> = []
@@ -241,7 +243,7 @@ fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.
     for i in 0..tags.len() {
         let t = tags[i]
         let w = v.measure_text(std.text.ascii_upper_str(t.keys), font) - (if t.keys.is_empty() { 0.0f32 } else { 0.65f32 })
-        let at = ui.Rect.new(t.x - 5.0, t.y + (t.h - 22.0) / 2.0, w + 10.0, 22.0)
+        let at = ui.Rect.new(t.x - 5.0, t.y + (t.h - h) / 2.0, w + 10.0, h)
         let layer: u64 = 0
         if i > 0 {
             let b = boxes[i - 1]
@@ -264,8 +266,8 @@ fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.
                 for (part, alpha) in [(keys[0..n].clone(), 0.35f32), (keys[n..keys.len()].clone(), 1.0f32)] {
                     if part.is_empty() { continue }
                     let w = v.measure_text(part, font)
-                    write_exact(mut v, part, ui.Rect.new(x, at.y + 0.5, w + 6.0, 21.0), ink, alpha, font)
-                    if mono is .Some(_) { write_exact(mut v, part, ui.Rect.new(x + 0.5, at.y + 0.5, w + 6.0, 21.0), ink, alpha, font) }
+                    write_exact(mut v, part, ui.Rect.new(x, at.y + 0.5, w + 6.0, h - 1.0), ink, alpha, font)
+                    if mono is .Some(_) { write_exact(mut v, part, ui.Rect.new(x + 0.5, at.y + 0.5, w + 6.0, h - 1.0), ink, alpha, font) }
                     x += w
                 }
             }

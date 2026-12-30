@@ -166,7 +166,10 @@ priv fn look(program: str, dir: str) -> Look needs { std.sys.Process, std.sys.Fs
     let sum: u64 = 0
     for c in numbers { sum += c.added + c.removed }
     if sum > LINES_MAX {
-        for c in numbers { out.files.push(tang.agents.diff.File { path: c.path.clone(), added: c.added, removed: c.removed, rows: [tang.agents.diff.note("too large to show")] }) }
+        for c in numbers {
+            let note = if c.is_binary { "binary" } else { "too large to show" }
+            out.files.push(tang.agents.diff.File { path: c.path.clone(), added: c.added, removed: c.removed, rows: [tang.agents.diff.note(note)] })
+        }
     } else if !numbers.is_empty() {
         if git(program, root, ["diff", from.clone(), "--no-color", "--no-ext-diff", "--full-index", "-M", "--src-prefix=a/", "--dst-prefix=b/"]) is .Ok(x) { out.files = tang.agents.diff.parse(x) }
     }

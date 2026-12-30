@@ -135,6 +135,7 @@ pub struct State {
     pub focus: Focus = .Sidebar
     pub hints: bool = false
     pub side_scroll: f32 = 0.0
+    side_wheel: tang.wheel.Wheel = tang.wheel.Wheel {}
     pub dialog: Dialog = .Nothing
     pub line: tang.app.Line = tang.app.Line {}
     /// What `Pick` shows, with the search in `line`.
@@ -289,6 +290,7 @@ priv fn State.keep_tab(mut s: State) {
 }
 
 fn State.select(mut s: State, key: str) {
+    s.side_wheel.stop()
     let is_other = s.pick != key
     if is_other {
         s.keep_tab()
@@ -1133,6 +1135,9 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, code: tang.edi
         if !actions.is_empty() { s.act(i, move actions); any = true }
     }
     any = s.wrap_lines(code) || any
+    if s.side_wheel.active() {
+        if s.shows_side() { any = s.side_wheel.step(mut s.side_scroll, s.sidebar().most(s.area.h), dt) || any } else { s.side_wheel.stop() }
+    }
     s.settle(dt) || any
 }
 
@@ -1170,7 +1175,7 @@ fn State.settle(mut s: State, dt: f32) -> bool {
 
 /// How long nothing has to be done, in milliseconds.
 pub fn State.rest(s: State) -> u64 {
-    if s.is_moving || !s.wishes.is_empty() { return 8 }
+    if s.is_moving || s.side_wheel.active() || !s.wishes.is_empty() { return 8 }
     if s.open_jobs > 0 { return 12 }
     let wait = 2_000u64
     wait = std.num.min(wait, (s.polled + s.pause()).saturating_sub(s.now) / 1_000_000 + 1)

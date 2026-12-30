@@ -27,6 +27,7 @@ pub struct Files {
     /// Selected after the next listing.
     pub want: str = ""
     pub scroll: f32 = 0.0
+    pub wheel: tang.wheel.Wheel = tang.wheel.Wheel {}
     /// Scrolled by hand, so the list does not follow the selected entry until a key moves it.
     pub is_free: bool = false
     /// Other rows than before, so the list is at its place at once instead of gliding there.
@@ -77,6 +78,7 @@ fn Files.reset_view(mut f: Files) {
 }
 
 fn Files.pick(mut f: Files, at: u64) {
+    f.wheel.stop()
     if at != f.at { f.reset_view() }
     f.at = at
     f.is_free = false
@@ -220,11 +222,13 @@ fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, d
     f.columns = std.num.max((list.w / (THUMB + 14.0)).to_u64(), 1)
     let most = std.f32.max(f.whole() - list.h, 0.0)
     if f.is_free {
+        if f.wheel.active() { return f.wheel.step(mut f.scroll, most, dt) }
         let to = std.f32.max(std.f32.min(f.scroll, most), 0.0)
         let moved = to != f.scroll
         f.scroll = to
         return moved
     }
+    f.wheel.stop()
     let row = f.at / f.per_row()
     let middle = (f.top(row) + f.top(row + 1) - list.h) / 2.0
     let to = std.f32.max(std.f32.min(middle, most), 0.0)

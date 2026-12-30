@@ -18,6 +18,7 @@ test "a diff has its files, numbers and changed words" {
     assert all[2].status == .Deleted
     assert all[2].path == "gone"
     assert all[3].rows[0].text == "binary"
+    assert all[3].is_binary() && !all[0].is_binary()
 }
 
 test "a hunk becomes a patch again, also with tabs" {
@@ -219,7 +220,13 @@ test "threads, file tabs and git changes have distinct targets in the tree" {
     s.projects[0].added = 24
     s.projects[0].removed = 6
     let rows = s.sidebar()
+    assert [c.kind for c in rows.cells if c.project == 0] == [.Project, .Thread { index: 0 }, .Thread { index: 1 }, .Tab { desk: a, index: 1 }, .Tab { desk: a, index: 2 }]
     assert [c.kind for c in rows.cells if c.project == 1] == [.Project, .Thread { index: 2 }, .Tab { desk: b, index: 1 }]
+    click_side(mut s, 0, .Project, 14.0)
+    assert s.projects[0].folded
+    assert [c.kind for c in s.sidebar().cells if c.project == 0] == [.Project, .Tab { desk: a, index: 1 }, .Tab { desk: a, index: 2 }]
+    click_side(mut s, 0, .Project, 28.0)
+    assert !s.projects[0].folded && s.pick == "agent-1"
     click_side(mut s, 0, .Tab { desk: a, index: 2 }, 55.0)
     assert s.pick == "agent-1" && s.shown() == .Tabs && s.desks[a].tab == 2
     assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Tab { desk: a, index: 2 }]

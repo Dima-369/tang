@@ -226,7 +226,11 @@ pub fn App.leader_text(s: App) -> str {
     match s.leader { .Off => s.edit_leader(), .Waits { first } => if first.is_empty() { "SPC-" } else { "SPC $first-" } }
 }
 
-pub fn App.is_moving(s: App) -> bool { s.apps.files.is_moving() }
+pub fn App.is_moving(s: App) -> bool {
+    if s.apps.files.is_moving() { return true }
+    for i in 0..s.panes.len() { if s.has_files(i) && s.apps.files.all[s.shown(i)].files.wheel.active() { return true } }
+    false
+}
 
 /// Moves on by `dt` seconds. True when something has to be drawn.
 pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {

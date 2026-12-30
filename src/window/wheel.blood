@@ -1,0 +1,27 @@
+/// An ease for a list which keeps its own scroll position.
+namespace tang.wheel
+
+pub struct Wheel { ease: Option<motion.WheelEase> = .None }
+
+pub fn Wheel.active(w: Wheel) -> bool { w.ease is .Some(_) }
+pub fn Wheel.stop(mut w: Wheel) { w.ease = .None }
+
+pub fn Wheel.turn(mut w: Wheel, at: f32, by: f32, most: f32) {
+    if !std.f32.is_finite(by) || by == 0.0 { return }
+    let e = w.ease ?? motion.WheelEase.still(at.to_f64(), .Chromium)
+    let target = std.f64.max(0.0, std.f64.min(e.target() + by.to_f64(), most.to_f64()))
+    if w.active() && target == e.target() { return }
+    e.follow(at.to_f64())
+    w.ease = if e.retarget(target, 1.0) { .Some(e) } else { .None }
+}
+
+pub fn Wheel.step(mut w: Wheel, mut at: f32, most: f32, dt: f32) -> bool {
+    let .Some(e) = w.ease else { return false }
+    e.advance(dt.to_f64(), false)
+    let next = motion.on_grid_or_end(e.value(), most.to_f64(), 1.0).to_f32()
+    let moved = next != at
+    at = next
+    e.applied(next.to_f64())
+    w.ease = if e.done() || (at == most && e.target() > most.to_f64()) { .None } else { .Some(e) }
+    moved
+}

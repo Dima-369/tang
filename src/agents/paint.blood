@@ -261,8 +261,16 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code:
     let top = k.spots[first]
     if top.row >= 0 { draw_head(mut v, look, l.files[top.file], false, 3.0, w, false) } else {
         let (added, removed) = (0u64, 0u64)
-        for f in l.files { added += f.added; removed += f.removed }
-        tang.paint.write(mut v, look, "${if l.branch.is_empty() { "no branch" } else { l.branch }}  ·  +$added −$removed", ui.Rect.new(14.0, 5.0, w - 28.0, 20.0), GRAY, ui.Font { size_pt: 16.0 })
+        let has_text = false
+        for f in l.files {
+            if f.is_binary() { continue }
+            has_text = true
+            added += f.added
+            removed += f.removed
+        }
+        let branch = if l.branch.is_empty() { "no branch" } else { l.branch }
+        let summary = if has_text { "$branch  ·  +$added −$removed" } else { branch }
+        tang.paint.write(mut v, look, summary, ui.Rect.new(14.0, 5.0, w - 28.0, 20.0), GRAY, ui.Font { size_pt: 16.0 })
     }
     tang.paint.cut(mut v, "lines", ui.Rect.new(0.0, STRIP, w, h)) { mut v => draw_changes(mut v, look, code, k, l, w, h, has_keys, stripes) }
     draw_tab_bar(mut v, look, s)
@@ -377,8 +385,8 @@ fn draw_head(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: tang.agents.
     let _ = v.paint_rect(ui.PaintRect { at, fill: tang.paint.rgb(DARK, if is_at { 0x5A3515 } else { 0x3D2410 }), radius: 5.0, border_w: 1.0, border_color: tang.paint.rgb(DARK, 0x8A4A1A) })
     let name = "${if folded { "▸ " } else { "" }}${tang.files.last(f.path)}"
     let status = match f.status { .Modified => "", .New => "new", .Deleted => "deleted", .Renamed => "renamed from ${f.old_path}" }
-    let info = "+${f.added} −${f.removed}"
-    let room = info.len().to_f32() * 7.6 + 8.0
+    let info = if f.is_binary() { "" } else { "+${f.added} −${f.removed}" }
+    let room = if info.is_empty() { 0.0 } else { info.len().to_f32() * 7.6 + 8.0 }
     tang.paint.write(mut v, look, info, ui.Rect.new(at.x + at.w - room - 8.0, y + 2.0, room, 18.0), GRAY, ui.Font { size_pt: 14.0, align: .Right })
     let name_w = std.f32.min(count(name).to_f32() * 8.6 + 10.0, at.w - room - 20.0)
     tang.paint.write(mut v, look, name, ui.Rect.new(at.x + 8.0, y + 2.0, name_w, 18.0), 0x00BCFF, ui.Font { size_pt: 15.0, face: ui.FACE_BOLD })

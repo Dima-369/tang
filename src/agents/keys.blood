@@ -855,7 +855,12 @@ fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, precise: bool) {
     let by = if precise { dy } else { dy * ROW * 3.0 }
     if is_in(at.side, ev.x, ev.y) {
         let b = s.sidebar()
-        s.side_scroll = b.scroll(b.scroll(s.side_scroll, at.side.h) + by, at.side.h)
+        s.side_scroll = b.scroll(s.side_scroll, at.side.h)
+        let here = s.side_scroll
+        if precise {
+            s.side_wheel.stop()
+            s.side_scroll = b.scroll(here + dy, at.side.h)
+        } else { s.side_wheel.turn(here, dy, b.most(at.side.h)) }
         return
     }
     for (id, box) in s.seen_terms() {
