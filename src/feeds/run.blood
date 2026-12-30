@@ -94,7 +94,7 @@ pub fn Links.serve(mut l: Links, mut s: State, areas: Vec<ui.Rect>, home: str, w
     if !l.is_started && (!s.jobs.is_empty() || !areas.is_empty()) {
         l.is_started = true
         let dir = "$home/Library/Caches/tang/feeds"
-        let _ = std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+        let _ = try std.sys.Fs.make_dir_all(dir)
         for _ in 0..THREADS { l.lane.add(std.sys.Thread.spawn(l.lane.ends(l.done, dir.clone()), { move e => work(e.jobs, e.done, e.with); e.close() })) }
     }
     while move l.done.try_recv() is .Ok(x) {

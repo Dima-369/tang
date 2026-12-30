@@ -85,7 +85,7 @@ test "when it loads" {
     assert s.jobs.is_empty()
     s.set_channels([Channel { name: "R", url: "https://www.reddit.com/r/x/.rss" }, Channel { name: "B", url: "https://b.example/" }])
     s.look()
-    assert s.jobs.len() == 2 && s.is_loading()
+    assert s.jobs.len() == 2 && s.left > 0
     let _ = s.hear(.Started { run: s.run, url: "https://b.example/" })
     let _ = s.hear(.Started { run: s.run - 1, url: "https://www.reddit.com/r/x/.rss" })
     assert s.progress() == "0 of 2   B"
@@ -93,7 +93,7 @@ test "when it loads" {
     assert s.step() == 3
     assert s.hear(.Failed { run: s.run, channel: s.channels[0].clone(), status: 429, why: "" }).len() == 1
     assert s.hear(.Failed { run: s.run, channel: s.channels[0].clone(), status: 429, why: "" }).is_empty()
-    assert !s.is_loading() && s.progress() == "" && s.step() == 0
+    assert s.left == 0 && s.progress() == "" && s.step() == 0
     // Reddit is left alone for a while.
     s.jobs.clear()
     s.load(true)
