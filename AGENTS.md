@@ -1,6 +1,6 @@
 # tang
 
-A port of Kotlin Explorer (`~/Developer/kotlin-emacs`) to Blood 0.0.27. Look, keys, texts and behavior are copied from there.
+A port of Kotlin Explorer (`~/Developer/kotlin-emacs`) to Blood 0.0.28. Look, keys, texts and behavior are copied from there.
 Read the Kotlin code of a feature first. Never read or change its `CustomSettings.kt`, never restart that app.
 
 ## Rules
@@ -14,7 +14,8 @@ Read the Kotlin code of a feature first. Never read or change its `CustomSetting
 - After each change: `just lint` (`blood check` and `blood lint`) and `just test`, then `just build`. `silent_catch` is allowed in `blood-lint.json`:
   a file which is missing is often no failure. Say it where the user would miss something.
 - What has to survive a restart belongs in `src/window/session.blood`, except agents and chess, which keep their own files. Never restart the app of the user.
-- The app of the user is compiled from `~/Developer/tang` at any time (Space H R), so unfinished work belongs into a `git worktree`.
+- Work directly in `~/Developer/tang`. Never create a separate worktree or delegate to another agent.
+- Finish `just build` after the last change, before handing back to the user. Space H R reloads the ready build from `~/Developer/tang`.
 - Try it in the real app without a window, see `src/system/script.blood`. Use another home, so the history of the user stays:
   `HOME=/some/test/home ./tang --headless-daemon --script FILE DIR`, then look at the pictures.
   `--headless-daemon` locks itself in (`fx_lock_in`): only that home and the folders for temporary files can be written, so a wrong key trashes nothing of the user. Never weaken it.
@@ -49,7 +50,7 @@ its tests are beside it.
 - The agents app shows one thing beside the sidebar: the terminal of the thread, which is the pinned first tab, or a tab of the project. `State.shown()` says which, `go` switches. The terminal is not in `Desk.tabs`.
 - A file in a tab of the agents is a `Doc` of the editor too, so it is saved, compared with the disk and asked about like in the Text Editor. `App.text_in` gives the open one with its place,
   `App.serve_tab` opens it once it is seen, brings it to its line and gives it the changed lines of git (`Vim.changed`). `Doc` input with `in_tab`: Enter does nothing, Escape only leaves. Cmd W is `Ask.CloseText`, which asks when edits would be lost.
-- The tab of the terminal is a sign when the thread has one (`tab_sign`), else its short title. The stripes of the changes side by side are one picture, `Art.stripes`: lines on a canvas were far too slow.
+- The tab of the terminal is a sign when the thread has one (`tab_sign`), else its short title. Codex adds its status icon and any progress percentage to the title. The stripes of the changes side by side are one picture, `Art.stripes`. Drawing them as lines was too slow.
 - Cmd N there is a text with the clipboard: a `Doc` of the editor whose path begins with `note:`. It is never unsaved: `editor/notes.blood` writes it to `~/.config/tang/notes` every second, the agents keep its tab. Cmd W deletes both.
 - The icons of the tabs are `tab_icon`, with "dark " before the key of `tang.icons`: what is dark in both modes keeps the bright colors. While the keys are not in the sidebar, only the project of the thread has its color.
 - `Engine.stop` only saves what was loaded. The agents are read when their app is shown for the first time, before that the file must stay as it is.

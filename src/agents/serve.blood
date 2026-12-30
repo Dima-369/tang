@@ -142,6 +142,31 @@ priv fn cut_off(mut e: Engine, k: u64) needs { ui.WindowHost, pty.PtySys, std.os
     }
 }
 
+priv fn measure_title(mut size: TitleSize, title: str, sh: ui.Window) -> bool needs { ui.WindowHost } {
+    if title == size.text { return false }
+    size = TitleSize { text: title.clone(), w: sh.measure_text(title, TAB_FONT.size_pt, TAB_FONT.face, "") }
+    true
+}
+
+priv fn measure_tabs(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Clock } {
+    let .Some(d) = s.desk() else { return false }
+    let began = std.sys.Clock.now()
+    let any = false
+    if s.thread_at(s.pick) is .Some(i) && !tab_sign(s.threads[i]) {
+        let title = s.pinned_title(i)
+        any = measure_title(mut s.pinned_size, title, sh)
+    }
+    let dir = s.desks[d].dir.clone()
+    for i in 0..s.desks[d].tabs.len() {
+        let title = s.tab_title(dir, s.desks[d].tabs[i])
+        if measure_title(mut s.desks[d].tabs[i].title_size, title, sh) {
+            any = true
+            if std.sys.Clock.now() - began >= 2_000_000 { break }
+        }
+    }
+    any
+}
+
 /// Every round of the main loop. It never waits. True when something has to be drawn.
 pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui.Window, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, tang.mac.Mac, tang.agents.work.Native, ui.WindowHost, pty.PtySys, std.os.Libc } {
     if !s.is_open { return false }
@@ -193,6 +218,7 @@ pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui
     let k: u64 = 0
     while k < e.links.len() { if s.term_at(e.links[k].id) is .None { cut_off(mut e, k) } else { k += 1 } }
     let is_shown = now.saturating_sub(s.shown_at) < 100_000_000
+    if is_shown { any = measure_tabs(mut s, sh) || any }
     let seen = s.seen_terms()
     let gone: Vec<(str, bool)> = []
     for i in 0..s.terms.len() {

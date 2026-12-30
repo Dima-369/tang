@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 uint64_t fx_agents_below(uint32_t pid, uint32_t *out, uint64_t cap) {
     uint64_t n = 0;
@@ -20,6 +21,15 @@ uint64_t fx_agents_below(uint32_t pid, uint32_t *out, uint64_t cap) {
         if (next >= n) break;
         of = out[next++];
     }
+    return n;
+}
+
+uint64_t fx_agents_executable(uint8_t *out, uint64_t cap) {
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    if (proc_pidpath(getpid(), path, sizeof path) <= 0) return 0;
+    size_t n = strnlen(path, sizeof path);
+    if (n >= sizeof path || n > cap) return 0;
+    memcpy(out, path, n);
     return n;
 }
 

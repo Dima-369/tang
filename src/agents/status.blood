@@ -1,0 +1,121 @@
+/// The root Codex status from OSC 7501.
+namespace tang.agents.status
+
+pub const PANE_OPTION: str = "@tang-codex"
+
+@derive(Copy, Eq)
+pub struct Status { pub state: vt.ProgramState, pub progress: Option<u64> = .None }
+
+pub fn Status.icon(s: Status) -> str {
+    match s.state {
+        .Working => "✶"
+        .Waiting => "!"
+        .Done => "✓"
+        .Failed => "×"
+        .Idle | .Clear => "✳"
+    }
+}
+
+/// Only this short value goes into the pane option.
+pub fn Status.wire(s: Status) -> str {
+    let word = match s.state {
+        .Working => "working"
+        .Waiting => "blocked"
+        .Done => "done"
+        .Failed => "error"
+        .Idle => "idle"
+        .Clear => return ""
+    }
+    if s.progress is .Some(n) { "$word $n" } else { word }
+}
+
+pub fn from_wire(text: str) -> Option<Status> {
+    if text.is_empty() { return .None }
+    let parts: Vec<str> = [part.clone() for part in text.split(" ")]
+    let state: vt.ProgramState = match parts[0] {
+        "working" => .Working
+        "blocked" => .Waiting
+        "done" => .Done
+        "error" => .Failed
+        "idle" => .Idle
+        _ => return .None
+    }
+    let progress = if parts.len() == 2 && state == .Working {
+        let n = std.text.parse_u64(parts[1]) catch { _ => 101 }
+        if n <= 100 { Option<u64>.Some(n) } else { Option<u64>.None }
+    } else { Option<u64>.None }
+    .Some(Status { state, progress })
+}
+
+/// Used until a report arrives, or if the pane is already piped to something else.
+pub fn from_title(glyph: str, title: str) -> Status {
+    let state: vt.ProgramState = if title_waits(title) { .Waiting }
+        else if !glyph.is_empty() && "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(glyph) { .Working }
+        else { .Idle }
+    Status { state }
+}
+
+pub fn title_waits(title: str) -> bool { title.starts_with("[ ! ] Action Required") || title.starts_with("[ . ] Action Required") }
+
+priv fn report(body: [u8]) -> Option<Status> {
+    let .Some(.Report { state, fields }) = vt.osc_ext_parse_program_status(body) else { return .None }
+    let is_codex = false
+    let progress: Option<u64> = .None
+    for field in fields {
+        if field.key == "id" { return .None }
+        if field.key == "app" { is_codex = field.value == "codex" }
+        if field.key == "progress" && state == .Working {
+            let n = std.text.parse_u64(field.value) catch { _ => 101 }
+            if n <= 100 { progress = .Some(n) }
+        }
+    }
+    if is_codex || state == .Clear { .Some(Status { state, progress }) } else { .None }
+}
+
+const PREFIX: str = "\x1b]7501;"
+/// Only status reports are buffered, even while the pane prints a large file.
+pub struct Reader { at: u64 = 0, escaped: bool = false, body: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+pub fn Reader.push(mut r: Reader, byte: u8) -> Option<Status> {
+    if r.at < PREFIX.len() {
+        r.at = if byte == PREFIX.byte(r.at) { r.at + 1 } else if byte == 27 { 1 } else { 0 }
+        return .None
+    }
+    if byte == 7 || (r.escaped && byte == '\\') {
+        let got = report(r.body.view_of())
+        r.at = 0
+        r.escaped = false
+        r.body.clear()
+        return got
+    }
+    if byte == 27 && !r.escaped { r.escaped = true; return .None }
+    if r.escaped || byte < 32 || r.body.len() >= 4087 {
+        r.at = if byte == 27 { 1 } else if r.escaped && byte == ']' { 2 } else { 0 }
+        r.escaped = false
+        r.body.clear()
+    } else { r.body.push_bytes([byte]) }
+    .None
+}
+
+/// The stdin of this process is connected to tmux by `pipe-pane`.
+pub fn listen(socket: str, pane: str) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+    let tmux = tang.agents.work.tmux_path()
+    let reader = Reader {}
+    let room = std.bytes.Bytes.new()
+    loop {
+        room.clear()
+        let n = std.sys.Stdio.read_in(mut room) catch { _ => return 1 }
+        if n == 0 { return 0 }
+        let next: Option<Status> = .None
+        for byte in room.view_of() { if reader.push(byte) is .Some(status) { next = .Some(status) } }
+        if next is .Some(status) { if !record(tmux, socket, pane, status.wire()) { return 1 } }
+    }
+}
+
+priv fn record(tmux: str, socket: str, pane: str, value: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(tmux)
+    for arg in ["-L", socket.clone(), "set-option", "-p", "-q", "-t", pane.clone(), PANE_OPTION, value.clone()] { std.sys.arg(mut cmd, arg) }
+    cmd.timeout_ns = 1_000_000_000
+    let result = std.sys.Process.run_status(cmd) catch { _ => return false }
+    result.status is .Code { code: 0 }
+}

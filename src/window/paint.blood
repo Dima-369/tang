@@ -343,14 +343,18 @@ fn draw_where(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, path: str, pla
         x = v.measure_text(path, font) + 18.0
     }
     if place.is_empty() || at.w - x < 60.0 { return }
-    let parts = place.split("  ›  ")
+    let shown = fitting_crumbs(mut v, place.split("  ›  "), at.w - x, font)
+    write(mut v, look, shown, ui.Rect.new(at.x + x, at.y, at.w - x, at.h), 0xFFC66D, font)
+}
+
+priv fn fitting_crumbs(mut v: ui.View<tang.app.Msg>, parts: Vec<str>, w: f32, font: ui.Font) -> str {
     let from: u64 = 0
-    let shown = place.clone()
-    while from + 1 < parts.len() && v.measure_text(shown, font) > at.w - x {
+    let shown = std.text.join(parts, "  ›  ")
+    while from + 1 < parts.len() && v.measure_text(shown, font) > w {
         from += 1
         shown = "…  ›  ${std.text.join(parts[from..parts.len()].to_vec(), "  ›  ")}"
     }
-    write(mut v, look, shown, ui.Rect.new(at.x + x, at.y, at.w - x, at.h), 0xFFC66D, font)
+    shown
 }
 
 fn mark_ink(mark: tang.editor.Mark) -> u32 { match mark { .Unsaved => 0xFF8904, .Saved => GREEN, .Failed => 0xFF6467 } }
@@ -404,12 +408,23 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 draw_list_and_preview(mut v, look, d, i)
             } else if s.has_app(i) {
                 // In its own group, else what it paints is lost behind the children before it.
-                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, if s.panes[i].program == .Editor { tang.look.Look {} } else { look }, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i", tang.bar.images(d)) }
+                let images = if s.panes[i].program == .Agents { tang.bar.images(d) } else { tang.agents.Images {} }
+                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, if s.panes[i].program == .Editor { tang.look.Look {} } else { look }, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i", images) }
                 if s.text_in(i) is .Some((path, area)) {
                     if s.apps.editor.is_ready(path, s.now) { cut(mut v, "note$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.editor.paint.draw_doc(mut v, tang.look.Look {}, s.apps.editor, path, area, s.edits() && i == s.active && s.top.dialog is .Nothing, "note$i") } }
-                    // Beside the path of the file.
-                    let strip = ui.Rect.new(area.x + area.w - 200.0, area.y - tang.agents.STRIP, 105.0, tang.agents.STRIP)
-                    cut(mut v, "saved$i", strip) { mut v => let _ = draw_saved(mut v, tang.look.Look {}, s.apps.editor, path, ui.Rect.new(0.0, 6.0, strip.w, 18.0)) }
+                    if !tang.editor.is_note_path(path) {
+                        let strip = ui.Rect.new(area.x, area.y - tang.agents.STRIP, area.w, tang.agents.STRIP)
+                        cut(mut v, "crumbs$i", strip) { mut v =>
+                            let dark = tang.look.Look {}
+                            let at = draw_saved(mut v, dark, s.apps.editor, path, ui.Rect.new(14.0, 6.0, strip.w - 28.0, 18.0))
+                            let trail = fitting_crumbs(mut v, s.apps.agents.file_crumbs(path), at.w, ui.Font { size_pt: 14.0, face: TEXT })
+                            let name = s.apps.editor.place_name(path)
+                            draw_where(mut v, dark, trail, if name.is_empty() { "" } else { "›  $name" }, at, if i == s.active { WHITE } else { DIM })
+                        }
+                    } else {
+                        let strip = ui.Rect.new(area.x + area.w - 200.0, area.y - tang.agents.STRIP, 105.0, tang.agents.STRIP)
+                        cut(mut v, "saved$i", strip) { mut v => let _ = draw_saved(mut v, tang.look.Look {}, s.apps.editor, path, ui.Rect.new(0.0, 6.0, strip.w, 18.0)) }
+                    }
                     if i == s.active && s.top.dialog is .Nothing { cut(mut v, "over$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.agents.draw_over(mut v, look, s.apps.agents) } }
                 }
                 if s.has_files(i) {

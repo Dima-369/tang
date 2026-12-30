@@ -10,7 +10,10 @@ pub const BAR: f32 = 38.0
 /// The line with the project and the thread, above the titles of the tabs.
 pub const HEAD: f32 = 38.0
 pub const STRIP: f32 = 28.0
-/// The title of the terminal in the bar of the tabs.
+const TAB_FONT: ui.Font = ui.Font { size_pt: 15.0, face: tang.paint.TEXT }
+const TAB_PAD: f32 = 10.0
+const TAB_EDGE: f32 = 1.0
+const STATUS_W: f32 = 19.0
 /// The title of the terminal when it is only a sign.
 const SIGN_W: f32 = 44.0
 const SECOND: u64 = 1_000_000_000
@@ -58,8 +61,11 @@ pub enum TabKind {
     Note { path: str, title: str }
 }
 
+struct TitleSize { text: str = "", w: f32 = 0.0 }
+
 pub struct Tab {
     pub kind: TabKind
+    title_size: TitleSize = TitleSize {}
     pub at: u64 = 0
     pub scroll: f32 = 0.0
     pub to: f32 = 0.0
@@ -76,8 +82,7 @@ pub struct Tab {
     /// A file has to be opened, at this line. 0 is where the cursor was.
     pub asks: bool = false
     pub line: u64 = 0
-    /// How many lines the file has, and why it can not be read.
-    pub lines: u64 = 0
+    /// Why the file can not be read.
     pub error: str = ""
     pub follows: bool = false
     /// The files have to go to this path.
@@ -117,10 +122,6 @@ pub enum Dialog {
     /// The search in the open tab.
     Find
 }
-
-/// A row of the sidebar: a project or one of its threads.
-@derive(Copy, Eq)
-pub struct Cell { pub project: u64, pub thread: Option<u64>, pub at: ui.Rect }
 
 pub struct State {
     pub home: str
@@ -172,6 +173,7 @@ pub struct State {
     pub is_active: bool = true
     /// The changes are side by side, in all projects.
     pub splits: bool = false
+    pinned_size: TitleSize = TitleSize {}
     /// Where the mouse holds the thumb of the scrollbar.
     grab: Option<f32> = .None
     wheel_rest: f32 = 0.0
@@ -214,18 +216,33 @@ pub fn State.title(s: State, i: u64) -> str {
     let t = s.threads[i]
     if !t.name.is_empty() { return t.name.clone() }
     if !t.title.is_empty() { return t.title.clone() }
+    if t.codex is .Some(_) { return "Codex" }
     let n: u64 = 1
     for k in 0..i { if s.threads[k].dir == t.dir { n += 1 } }
     "Terminal $n"
 }
 
 /// The terminal has a sign which says enough: the logo of Claude, the star of another agent or an emoji.
-pub fn tab_sign(t: tang.agents.threads.Thread) -> bool { t.mark == .Works || t.mark == .Waits || (t.mark == .Other && t.glyph != "⏸") }
+pub fn tab_sign(t: tang.agents.threads.Thread) -> bool {
+    t.codex is .None && (t.mark == .Works || t.mark == .Waits || (t.mark == .Other && t.glyph != "⏸"))
+}
+
+fn State.pinned_title(s: State, i: u64) -> str {
+    let title = s.title(i)
+    if s.threads[i].codex is .Some(status) && status.progress is .Some(n) { "$n% · $title" } else { title }
+}
 
 /// How wide the tab of the terminal is, 0 for a project without one.
 pub fn State.pinned_w(s: State) -> f32 {
     let .Some(i) = s.thread_at(s.pick) else { return 0.0 }
-    if tab_sign(s.threads[i]) { SIGN_W } else { std.f32.min(s.title(i).len().to_f32() * 7.6 + 24.0, 140.0) }
+    if tab_sign(s.threads[i]) { return SIGN_W }
+    let icon = if s.threads[i].codex is .Some(_) { STATUS_W } else { 0.0 }
+    std.f32.min(title_w(s.pinned_title(i), s.pinned_size) + icon, 140.0)
+}
+
+fn title_w(title: str, size: TitleSize) -> f32 {
+    let text = if title == size.text { size.w } else { title.len().to_f32() * 7.6 }
+    std.f32.ceil(text) + TAB_PAD * 2.0 + TAB_EDGE
 }
 
 pub fn State.is_strong(s: State, i: u64) -> bool { s.threads[i].mark == .Works || s.threads[i].unread }
@@ -233,31 +250,6 @@ pub fn State.is_strong(s: State, i: u64) -> bool { s.threads[i].mark == .Works |
 pub fn State.side_w(s: State) -> f32 { if s.is_beside { std.f32.min(190.0, s.area.w * 0.6) } else if s.area.w < 900.0 { 95.0 } else { 190.0 } }
 
 pub fn State.shows_side(s: State) -> bool { !s.is_beside || (s.focus == .Sidebar && s.is_active) }
-
-/// The rows of the sidebar without scrolling, and where they end.
-pub fn State.cells(s: State) -> (Vec<Cell>, f32) {
-    let rows: u64 = s.projects.len() + s.threads.len()
-    let pad: f32 = if rows.to_f32() * 27.0 + s.projects.len().to_f32() * 8.0 > s.area.h { 3.0 } else { 6.0 }
-    let w = s.side_w() - 8.0
-    let y: f32 = 4.0
-    let out: Vec<Cell> = []
-    for p in 0..s.projects.len() {
-        let h = 17.0 + pad * 2.0
-        out.push(Cell { project: p, thread: .None, at: ui.Rect.new(4.0, y, w, h) })
-        y += h
-        if !s.projects[p].folded {
-            for i in s.threads_of(s.projects[p].dir) {
-                let h = 15.0 + pad * 2.0
-                out.push(Cell { project: p, thread: .Some(i), at: ui.Rect.new(4.0, y, w, h) })
-                y += h
-            }
-        }
-        y += 9.0
-    }
-    (out, y)
-}
-
-pub fn State.key_of(s: State, c: Cell) -> str { if c.thread is .Some(i) { s.threads[i].id.clone() } else { s.projects[c.project].dir.clone() } }
 
 /// What t and c go through: the threads, and a project only when it shows none.
 pub fn State.rows(s: State) -> Vec<str> {
@@ -314,12 +306,14 @@ fn State.select(mut s: State, key: str) {
         if s.focus != .Sidebar { s.focus = s.shown() }
     } else if s.focus == .Terminal { s.focus = .Sidebar }
     // The row stays in sight.
-    let (cells, end) = s.cells()
-    for c in cells {
-        if s.key_of(c) != key { continue }
-        s.side_scroll = std.f32.max(std.f32.min(s.side_scroll, c.at.y - 30.0), c.at.y + c.at.h + 30.0 - s.area.h)
+    let side = s.sidebar()
+    for i in 0..side.cells.len() {
+        if s.side_key(side.cells[i]) != key { continue }
+        let y = side.rows.top(i)
+        s.side_scroll = std.f32.max(std.f32.min(s.side_scroll, y - 30.0), y + side.rows.h(i) + 30.0 - s.area.h)
+        break
     }
-    s.side_scroll = std.f32.max(std.f32.min(s.side_scroll, end - s.area.h), 0.0)
+    s.side_scroll = side.scroll(s.side_scroll, s.area.h)
 }
 
 /// After something was closed or folded the selection is on a row again.
@@ -746,7 +740,7 @@ pub fn tab_icon(t: Tab) -> str {
     }
 }
 /// The icon with its gap.
-const ICON_W: f32 = 21.0
+fn tab_icon_w(t: Tab) -> f32 { if tab_icon(t).is_empty() { 0.0 } else { 21.0 } }
 
 /// Those of the tabs which are seen, their bar is always dark.
 pub fn State.tab_icons(s: State) -> Vec<str> { if s.desk() is .Some(d) { [if tab_icon(t).is_empty() { "" } else { "dark ${tab_icon(t)}" } for t in s.desks[d].tabs] } else { [] } }
@@ -807,7 +801,10 @@ pub fn State.take(mut s: State, done: tang.agents.work.Done) -> bool {
                 s.projects[p].has_binary = has_binary
             }
         }
-        .Files { dir, paths } => if s.dialog is .Pick { use, .. } && use == .File && s.dir() == dir { s.offer([tang.pick.Row { text: p.clone(), value: p.clone() } for p in paths]) }
+        .Files { dir, paths, error } => if s.dialog is .Pick { use, .. } && use == .File && s.dir() == dir {
+            s.offer([tang.pick.Row { text: p.clone(), value: p.clone() } for p in paths])
+            if !error.is_empty() { s.asks.push(tang.frame.fail(error)) }
+        }
         .Dirs { paths } => if s.dialog is .Pick { use, .. } && use == .Project { s.offer([tang.pick.Row { text: s.short(p), value: p.clone() } for p in paths if s.project_at(p) is .None]) }
         .Add { dir, is_dir } => if is_dir { s.add_and_select(dir) } else { s.asks.push(tang.frame.fail("No directory: ${s.short(dir)}")) }
         .Reverted { dir, error } => {
@@ -820,6 +817,19 @@ pub fn State.take(mut s: State, done: tang.agents.work.Done) -> bool {
 }
 
 pub fn State.short(s: State, path: str) -> str { if path.starts_with("${s.home}/") { "~${path[s.home.len()..path.len()]}" } else { path.clone() } }
+
+pub fn State.file_crumbs(s: State, path: str) -> Vec<str> {
+    let dir = s.dir()
+    let prefix = if dir == "/" { "/" } else { "$dir/" }
+    let parts: Vec<str> = []
+    let tail = s.short(path)
+    if !dir.is_empty() && path.starts_with(prefix) {
+        parts.push(if dir == "/" { "/" } else { name_of(dir) })
+        tail = path[prefix.len()..path.len()].clone()
+    } else if tail.starts_with("/") { parts.push("/") }
+    for name in tail.split("/") { if !name.is_empty() { parts.push(name.clone()) } }
+    parts
+}
 
 /// True while the user can see this thread.
 pub fn State.is_seen(s: State, id: str) -> bool { s.pick == id && s.now.saturating_sub(s.shown_at) < 3 * SECOND && s.places().term.w > 0.0 }
@@ -836,6 +846,7 @@ fn State.take_seen(mut s: State, all: Vec<tang.agents.work.Seen>, error: str) ->
     s.has_polled = true
     for i in 0..s.threads.len() {
         let was = s.threads[i].mark
+        let was_claude = s.threads[i].is_claude
         let there = false
         for x in all {
             if x.id != s.threads[i].id { continue }
@@ -846,11 +857,15 @@ fn State.take_seen(mut s: State, all: Vec<tang.agents.work.Seen>, error: str) ->
             s.is_dirty = s.is_dirty || s.threads[i].title != title || s.threads[i].session != session
         }
         // A new one is only there after its terminal is connected.
-        if !there && !s.threads[i].is_new { s.threads[i].mark = .Gone; any = any || was != .Gone }
+        if !there && !s.threads[i].is_new {
+            s.threads[i].mark = .Gone
+            s.threads[i].codex = .None
+            any = any || was != .Gone
+        }
         let id = s.threads[i].id.clone()
         if was == .Works && s.threads[i].mark != .Works && there && !s.is_seen(id) {
             let (cwd, session) = (s.threads[i].cwd.clone(), s.threads[i].session.clone())
-            if session.is_empty() { s.has_news(i) } else { s.ask_work(.Compacted { id, cwd, session }) }
+            if !was_claude || session.is_empty() { s.has_news(i) } else { s.ask_work(.Compacted { id, cwd, session }) }
             any = true
         }
     }
@@ -891,7 +906,7 @@ fn State.new_note(mut s: State) {
     s.go(.Tabs)
 }
 
-/// The text in the open tab with its place, when it is seen: one of Cmd N or a file, which has its path above it.
+/// The text in the open tab with its place, when it is seen: a note or a file with breadcrumbs above it.
 pub fn State.shown_text(s: State) -> Option<(str, ui.Rect)> {
     let d = s.desk()?
     let at = s.places().tabs
@@ -920,13 +935,12 @@ pub fn State.take_line(mut s: State) -> Option<u64> {
 }
 
 /// Where the cursor of the open file is, from 0. True when it is new.
-pub fn State.put_place(mut s: State, at: u64, lines: u64, error: str) -> bool {
+pub fn State.put_place(mut s: State, at: u64, error: str) -> bool {
     let .Some(d) = s.desk() else { return false }
     let k = s.desks[d].tab
     let t = s.desks[d].tabs[k]
-    if t.at == at && t.lines == lines && t.error == error { return false }
+    if t.at == at && t.error == error { return false }
     s.desks[d].tabs[k].at = at
-    s.desks[d].tabs[k].lines = lines
     s.desks[d].tabs[k].error = error.clone()
     true
 }

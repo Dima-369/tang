@@ -4,6 +4,7 @@ namespace tang.agents.work
 /// The processes and the changed directories, `native/agents.h`. Safe on every thread.
 pub shareable extern service Native {
     fn below(pid: u32, mut out: [u32]) -> u64 = "fx_agents_below"
+    fn executable(mut out: [u8]) -> u64 = "fx_agents_executable"
     fn watch(dirs: [u8]) = "fx_agents_watch"
     fn changed(mut out: [u8]) -> u64 = "fx_agents_changed"
 }
@@ -55,7 +56,22 @@ pub enum Job {
 }
 
 /// A session of tmux and what runs in it.
-pub struct Seen { pub id: str, pub pid: u32 = 0, pub command: str = "", pub title: str = "", pub is_claude: bool = false, pub is_busy: bool = false, pub session: str = "", pub cwd: str = "", pub name: str = "" }
+pub struct Seen {
+    pub id: str
+    pub pid: u32 = 0
+    pub command: str = ""
+    pub title: str = ""
+    pane: str = ""
+    has_pipe: bool = false
+    pub codex: Option<tang.agents.status.Status> = .None
+    pub is_claude: bool = false
+    pub is_busy: bool = false
+    pub session: str = ""
+    pub cwd: str = ""
+    pub name: str = ""
+}
+
+pub fn Seen.is_codex(s: Seen) -> bool { s.command == "codex" }
 
 pub struct Changed { pub path: str, pub added: u64 = 0, pub removed: u64 = 0, pub is_binary: bool = false }
 
@@ -76,7 +92,7 @@ pub enum Done {
     Compacted { id: str, was: bool }
     Looked { dir: str, look: Look }
     Numbers { dir: str, added: u64, removed: u64, has_binary: bool }
-    Files { dir: str, paths: Vec<str> }
+    Files { dir: str, paths: Vec<str>, error: str }
     Dirs { paths: Vec<str> }
     Add { dir: str, is_dir: bool }
     Reverted { dir: str, error: str }
@@ -218,27 +234,56 @@ priv fn ask_claude(home: str, mut s: Seen) needs { std.sys.Fs, Native } {
     }
 }
 
-/// One line of `list-panes`: "id|pid|command|host|title".
+/// The title is last because it can contain pipes.
 pub fn seen_of(line: str) -> Option<Seen> {
     let f: Vec<str> = []
     let rest = line.clone()
-    for _ in 0..4 {
+    for _ in 0..7 {
         let at = std.text.find(rest, "|") catch { _ => return .None }
         f.push(rest[0..at].clone())
         rest = rest[at + 1..rest.len()].clone()
     }
     // tmux gives a new terminal the name of the Mac.
     let title = if rest == f[3] || f[3].starts_with("$rest.") || rest.starts_with("${f[3]}.") { "" } else { rest }
-    .Some(Seen { id: f[0].clone(), pid: (std.text.parse_u64(f[1]) catch { _ => 0 }).to_u32(), command: f[2].clone(), title })
+    .Some(Seen {
+        id: f[0].clone()
+        pid: (std.text.parse_u64(f[1]) catch { _ => 0 }).to_u32()
+        command: f[2].clone()
+        title
+        pane: f[4].clone()
+        has_pipe: f[5] == "1"
+        codex: tang.agents.status.from_wire(f[6])
+    })
+}
+
+/// The pipe runs outside the client, so an unattached pane also keeps its latest state.
+priv fn watch_codex(tmux: str, socket: str, pane: str) needs { std.sys.Process, Native } {
+    let path: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = { let room: [u8] = path.slice_mut(0, 4096); Native.executable(mut room) }
+    if n == 0 { return }
+    let app = std.text.from_utf8_lossy(path[0..n])
+    let args: Vec<str> = [app, "--agent-status", socket.clone(), pane.clone()]
+    let words: Vec<str> = [tang.files.quoted(arg.replace("%", "%%").replace("#", "##")) for arg in args]
+    let command = "exec ${std.text.join(words, " ")}"
+    let pipe = "pipe-pane -O ${tang.files.quoted(command)}"
+    let _ = run(tmux, ["-L", socket.clone(), "if-shell", "-F", "-t", pane.clone(), "#{==:#{pane_pipe},0}", pipe], "")
 }
 
 priv fn poll(tmux: str, socket: str, home: str) -> Done needs { std.sys.Process, std.sys.Fs, Native } {
     let all: Vec<Seen> = []
-    match run(tmux, ["-u", "-L", socket.clone(), "list-panes", "-a", "-F", "#{session_name}|#{pane_pid}|#{pane_current_command}|#{host}|#{pane_title}"], "") {
+    let columns = "#{session_name}|#{pane_pid}|#{pane_current_command}|#{host}|#{pane_id}|#{pane_pipe}|#{${tang.agents.status.PANE_OPTION}}|#{pane_title}"
+    match run(tmux, ["-u", "-L", socket.clone(), "list-panes", "-a", "-F", columns], "") {
         .Ok(text) => for line in text.split("\n") {
             if seen_of(line) is .Some(s) {
                 let one = s.clone()
-                ask_claude(home, mut one)
+                if one.id.starts_with("agent-") && one.is_codex() && !one.has_pipe { watch_codex(tmux, socket, one.pane) }
+                if !one.is_codex() {
+                    if one.codex is .Some(_) {
+                        let option = tang.agents.status.PANE_OPTION
+                        let _ = run(tmux, ["-L", socket.clone(), "if-shell", "-F", "-t", one.pane.clone(), "#{!=:#{pane_current_command},codex}", "set-option -pqu $option"], "")
+                    }
+                    ask_claude(home, mut one)
+                }
                 all.push(move one)
             }
         }
@@ -305,9 +350,11 @@ priv fn work(job: Job, socket: str, home: str, tmux: str, git_program: str) -> O
         .Look { dir } => .Some(.Looked { dir: dir.clone(), look: look(git_program, dir) })
         .Numbers { dir } => .Some(numbers(git_program, dir))
         .Files { dir } => {
-            let paths: Vec<str> = []
-            if git(git_program, dir, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]) is .Ok(x) { for n in x.split("\u{0}") { if !n.is_empty() { paths.push(n.clone()) } } }
-            .Some(.Files { dir: dir.clone(), paths })
+            if git(git_program, dir, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]) is .Ok(x) {
+                return .Some(.Files { dir: dir.clone(), paths: [name.clone() for name in x.split("\u{0}") if !name.is_empty()], error: "" })
+            }
+            let .Files { paths, error, .. } = tang.finder.search(.Files { id: 0, dir: dir.clone(), shows: tang.finder.Shows {}, is_home: dir == home }) else { return .None }
+            .Some(.Files { dir: dir.clone(), paths: move paths, error: move error })
         }
         .Dirs => {
             let paths: Vec<str> = []

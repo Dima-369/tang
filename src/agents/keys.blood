@@ -322,7 +322,10 @@ fn State.on_side(mut s: State, does: OnSide) {
         .TermEscape => if s.term_at(s.pick) is .Some(i) { s.give(i, .Key(vt.KeyEvent { key: .Escape })); s.go(.Terminal) }
         .TermUp => if s.term_at(s.pick) is .Some(i) { s.give(i, .Key(vt.KeyEvent { key: .PageUp })) }
         .TermDown => if s.term_at(s.pick) is .Some(i) { s.give(i, .Key(vt.KeyEvent { key: .PageDown })) }
-        .TermPaste => if s.term_at(s.pick) is .Some(_) { let id = s.pick.clone(); s.wishes.push(.Paste { term: id }) }
+        .TermPaste => {
+            if s.shown() == .Tabs && s.tab_term() is .Some(_) { s.go(.Tabs) } else { s.go_terminal() }
+            if s.typed_term() is .Some(term) { s.wishes.push(.Paste { term }) }
+        }
         .TermClose => if s.term_at(s.pick) is .Some(_) { s.ask_close() }
     }
 }
@@ -369,9 +372,15 @@ fn State.unfold_of(mut s: State, id: str) {
 fn State.fold(mut s: State, does: bool) {
     let dir = s.dir()
     let .Some(p) = s.project_at(dir) else { return }
+    s.fold_project(p, does)
+}
+
+fn State.fold_project(mut s: State, p: u64, does: bool) {
     if s.projects[p].folded == does { return }
     s.projects[p].folded = does
     s.is_dirty = true
+    let dir = s.projects[p].dir.clone()
+    if dir != s.dir() { return }
     if does { s.select(dir) } else if s.pick == dir {
         let all = s.threads_of(dir)
         if !all.is_empty() { let id = s.threads[all[0]].id.clone(); s.select(id) }
@@ -426,14 +435,17 @@ fn State.next_tab(mut s: State, right: bool) {
     let at = if s.shown() == .Terminal { 0 } else { s.desks[d].tab + first }
     let to = (at + (if right { 1 } else { n - 1 })) % n
     if to < first { s.go(.Terminal); return }
-    s.desks[d].tab = to - first
+    s.show_tab(to - first)
+}
+
+fn State.show_tab(mut s: State, i: u64) {
+    let .Some(d) = s.desk() else { return }
+    s.desks[d].tab = i
     s.is_dirty = true
     s.go(.Tabs)
 }
 
-fn State.to_changes(mut s: State) {
-    if s.desk() is .Some(d) { s.desks[d].tab = 0; s.is_dirty = true; s.go(.Tabs) }
-}
+fn State.to_changes(mut s: State) { s.show_tab(0) }
 
 fn State.close_tab(mut s: State) {
     let .Some(d) = s.desk() else { return }
@@ -733,7 +745,7 @@ pub fn State.tab_places(s: State, bar: ui.Rect) -> Vec<(Option<u64>, ui.Rect)> {
         out.push((Option<u64>.None, ui.Rect.new(x, bar.y, s.pinned_w(), BAR)))
         x += s.pinned_w()
     }
-    let all: Vec<f32> = [std.f32.min(s.tab_title(k.dir, t).len().to_f32() * 7.6 + 24.0 + (if tab_icon(t).is_empty() { 0.0f32 } else { ICON_W }), 260.0) for t in k.tabs]
+    let all: Vec<f32> = [std.f32.min(title_w(s.tab_title(k.dir, t), t.title_size) + tab_icon_w(t), 260.0) for t in k.tabs]
     // The last ones are only seen when they fit, so the open one moves into sight.
     let end = x
     for i in 0..k.tab + 1 { end += all[i] }
@@ -749,29 +761,14 @@ fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
     s.grab = .None
     let at = s.places()
     if is_in(at.side, ev.x, ev.y) {
-        s.go(.Sidebar)
-        let (cells, _) = s.cells()
-        for c in cells {
-            let place = ui.Rect.new(at.side.x + c.at.x, at.side.y + c.at.y - s.side_scroll, c.at.w, c.at.h)
-            if !is_in(place, ev.x, ev.y) { continue }
-            let key = s.key_of(c)
-            if c.thread is .None {
-                let folded = s.projects[c.project].folded
-                if s.rows().contains(key) && s.pick != key && !folded { s.select(key) } else { s.select(key); s.fold(!folded) }
-            } else {
-                s.select(key)
-                if clicks > 1 { s.go(.Terminal) }
-            }
-            return
-        }
+        s.side_down(ev.x - at.side.x, ev.y - at.side.y, clicks)
         return
     }
     if is_in(at.bar, ev.x, ev.y) {
         for (tab, place) in s.tab_places(at.bar) {
             if !is_in(place, ev.x, ev.y) { continue }
             let .Some(i) = tab else { s.go(.Terminal); return }
-            if s.desk() is .Some(d) { s.desks[d].tab = i; s.is_dirty = true }
-            s.go(.Tabs)
+            s.show_tab(i)
             return
         }
         s.go(s.shown())
@@ -857,8 +854,8 @@ fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, precise: bool) {
     let at = s.places()
     let by = if precise { dy } else { dy * ROW * 3.0 }
     if is_in(at.side, ev.x, ev.y) {
-        let (_, end) = s.cells()
-        s.side_scroll = std.f32.max(std.f32.min(s.side_scroll + by, end - s.area.h), 0.0)
+        let b = s.sidebar()
+        s.side_scroll = b.scroll(b.scroll(s.side_scroll, at.side.h) + by, at.side.h)
         return
     }
     for (id, box) in s.seen_terms() {

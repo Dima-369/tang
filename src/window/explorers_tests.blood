@@ -95,6 +95,16 @@ test "2 opens a pane beside the agents, from the sidebar, the changes and the fi
     }
 }
 
+test "cmd t stays in the Agents sidebar, terminal and changes" {
+    for way in 0..3u64 {
+        let s = app()
+        if way == 1 { s.apps.agents.open_terminal("/a"); assert s.apps.agents.focus == .Terminal }
+        if way == 2 { cmd(mut s, 'e'); assert s.apps.agents.focus == .Tabs }
+        cmd(mut s, 't')
+        assert s.panes.len() == 1 && s.program() == .Agents
+    }
+}
+
 test "the tab comes back with its place" {
     let s = app()
     cmd(mut s, 'o')
@@ -216,7 +226,7 @@ test "a file in a tab is a real text: it is typed in, enter does nothing and esc
     file(mut s, 2)
     assert tab(s) == "x.txt" && s.edits() && s.program() == .Agents
     let .Some(d) = s.apps.agents.desk() else { assert false; return }
-    assert s.apps.agents.desks[d].tabs[1].at == 1 && s.apps.agents.desks[d].tabs[1].lines == 3
+    assert s.apps.agents.desks[d].tabs[1].at == 1
     text(mut s, "u2w ")
     key(mut s, .Enter)
     key(mut s, .Escape)

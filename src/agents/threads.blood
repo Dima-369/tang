@@ -28,6 +28,7 @@ pub struct Thread {
     pub unread: bool = false
     /// Claude Code runs in it now.
     pub is_claude: bool = false
+    pub codex: Option<tang.agents.status.Status> = .None
     /// When it became unread.
     pub news_at: u64 = 0
     /// The last tab is seen, not the terminal.
@@ -73,6 +74,18 @@ priv fn is_letter(ch: str) -> bool { ch.len() == 3 && ch.byte(0) >= 0xE3 && ch.b
 
 fn is_shell(command: str) -> bool { match command { "fish" | "zsh" | "bash" | "sh" | "-fish" | "-zsh" | "-bash" | "-sh" | "login" | "" => true, _ => false } }
 
+/// tmux can report Claude's Kitty graphics query as the pane title.
+priv fn kitty_title(title: str) -> bool {
+    if !title.starts_with("G") { return false }
+    let end = std.text.find(title, ";") catch { _ => title.len() }
+    if end <= 1 { return false }
+    let header = title[1..end].clone()
+    for pair in header.split(",") {
+        if pair.len() < 2 || !std.text.is_ascii_alpha(pair.byte(0)) || pair.byte(1) != '=' { return false }
+    }
+    true
+}
+
 /// The state which Claude writes counts more than the sign in the title.
 pub fn mark_of(glyph: str, s: tang.agents.work.Seen) -> Mark {
     if glyph.starts_with("⏳") || glyph == "⏸" { return .Other }
@@ -90,19 +103,34 @@ pub fn mark_of(glyph: str, s: tang.agents.work.Seen) -> Mark {
 
 /// True when something has changed which is seen or saved.
 pub fn Thread.take(mut t: Thread, s: tang.agents.work.Seen) -> bool {
-    let glyph = ""
-    let title = s.title.clone()
-    if split_glyph(s.title) is .Some(p) {
-        glyph = p.0.clone()
-        title = p.1.clone()
+    let glyph = t.glyph.clone()
+    let title = t.title.clone()
+    if !kitty_title(s.title) {
+        glyph = ""
+        title = s.title.clone()
+        if split_glyph(s.title) is .Some(p) {
+            glyph = p.0.clone()
+            title = p.1.clone()
+        }
     }
+    let codex = if s.is_codex() { Option<tang.agents.status.Status>.Some(s.codex ?? tang.agents.status.from_title(glyph, title)) } else { Option<tang.agents.status.Status>.None }
     let mark = mark_of(glyph, s)
+    if codex is .Some(status) {
+        mark = match status.state {
+            .Working => .Works
+            .Idle | .Done | .Clear => .Waits
+            .Waiting | .Failed => .Other
+        }
+        glyph = if status.state == .Waiting { "!" } else if status.state == .Failed { "×" } else { "" }
+        if tang.agents.status.title_waits(title) { title = if t.codex is .Some(_) { t.title.clone() } else { "" } }
+    }
     // The frames of a spinner are one sign, else each of them is a change.
     if mark != .Other { glyph = "" }
-    let any = t.mark != mark || t.glyph != glyph || t.title != title || t.is_claude != s.is_claude || (s.is_claude && t.session != s.session) || t.is_new
+    let any = t.mark != mark || t.glyph != glyph || t.title != title || t.codex != codex || t.is_claude != s.is_claude || (s.is_claude && t.session != s.session) || t.is_new
     t.mark = mark
     t.glyph = glyph
     t.title = title
+    t.codex = codex
     t.is_new = false
     t.is_claude = s.is_claude
     if s.is_claude {
@@ -139,7 +167,8 @@ pub fn of_lines(lines: Vec<str>) -> Saved {
             "project" => if f.len() >= 3 { out.projects.push(Project { dir: f[1].clone(), folded: f[2] == "1" }) }
             "closed" => if f.len() >= 2 { out.closed.push(f[1].clone()) }
             "thread" => if f.len() >= 8 && is_id(f[1]) {
-                out.threads.push(Thread { id: f[1].clone(), dir: f[2].clone(), used: std.text.parse_u64(f[3]) catch { _ => 0 }, session: f[4].clone(), cwd: f[5].clone(), name: f[6].clone(), title: f[7].clone(), shows_tabs: f.len() >= 9 && f[8] == "tabs", tab: if f.len() >= 10 { std.text.parse_u64(f[9]) catch { _ => 0 } } else { 0 } })
+                let title = if kitty_title(f[7]) { "" } else { f[7].clone() }
+                out.threads.push(Thread { id: f[1].clone(), dir: f[2].clone(), used: std.text.parse_u64(f[3]) catch { _ => 0 }, session: f[4].clone(), cwd: f[5].clone(), name: f[6].clone(), title, shows_tabs: f.len() >= 9 && f[8] == "tabs", tab: if f.len() >= 10 { std.text.parse_u64(f[9]) catch { _ => 0 } } else { 0 } })
             }
             "tab" => if f.len() >= 4 { out.tabs.push(Kept { dir: f[1].clone(), kind: f[2].clone(), value: f[3].clone(), at: if f.len() >= 6 { std.text.parse_u64(f[4]) catch { _ => 0 } } else { 0 }, is_shown: f.len() >= 6 && f[5] == "1", name: if f.len() >= 7 { f[6].clone() } else { "" } }) }
             "split" => out.splits = true

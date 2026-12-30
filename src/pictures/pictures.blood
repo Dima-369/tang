@@ -293,7 +293,12 @@ fn icons_of(mut keys: Vec<str>, p: tang.explorer.Explorer, list: ui.Rect, previe
 fn need_icons(mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
     let keys: Vec<str> = [tang.icons.MARK.clone(), tang.icons.CORNER_DOC.clone(), tang.icons.CORNER_VIDEO.clone()]
     for key in tang.bar.keys(d.app) { keys.push(key.clone()) }
-    for key in d.app.apps.agents.tab_icons() { if !key.is_empty() && !keys.contains(key) { keys.push(key.clone()) } }
+    for pane in d.app.panes {
+        if pane.program != .Agents { continue }
+        for key in d.app.apps.agents.tab_icons() { if !key.is_empty() && !keys.contains(key) { keys.push(key.clone()) } }
+        for key in d.app.apps.agents.side_icons() { if !keys.contains(key) { keys.push(key.clone()) } }
+        break
+    }
     for i in 0..d.app.panes.len() {
         let (list, preview) = d.app.areas(i)
         icons_of(mut keys, d.app.apps.files.all[d.app.shown(i)], list, preview)

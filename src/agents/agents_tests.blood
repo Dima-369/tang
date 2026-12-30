@@ -70,12 +70,52 @@ test "marks come from the state of Claude, then from the title" {
 }
 
 test "a line of tmux is read, the name of the Mac is no title" {
-    let .Some(s) = tang.agents.work.seen_of("agent-1|42|zsh|mac.local|✳ a|b") else { assert false; return }
+    let .Some(s) = tang.agents.work.seen_of("agent-1|42|zsh|mac.local|%0|0||✳ a|b") else { assert false; return }
     assert (s.id, s.pid) == ("agent-1", 42u32)
     assert s.title == "✳ a|b"
-    let .Some(t) = tang.agents.work.seen_of("agent-1|42|zsh|mac.local|mac.local") else { assert false; return }
+    let .Some(t) = tang.agents.work.seen_of("agent-1|42|zsh|mac.local|%0|0||mac.local") else { assert false; return }
     assert t.title.is_empty()
     assert tang.agents.work.seen_of("") is .None
+}
+
+test "Codex reports outrank the spinner in the terminal title" {
+    let t = tang.agents.threads.Thread { id: "agent-1", dir: "/a" }
+    let .Some(a) = tang.agents.work.seen_of("agent-1|42|codex|mac.local|%0|1|working 42|⠋ Fix it | a") else { assert false; return }
+    let _ = t.take(a)
+    assert t.mark == .Works && t.title == "Fix it | a"
+    assert t.codex is .Some(tang.agents.status.Status { state: .Working, progress: .Some(42) })
+    let .Some(b) = tang.agents.work.seen_of("agent-1|42|codex|mac.local|%0|1|blocked|Fix it | a") else { assert false; return }
+    let _ = t.take(b)
+    assert t.mark == .Other && t.glyph == "!"
+    let _ = t.take(seen("agent-1", "", "zsh"))
+    assert t.mark == .Shell && t.codex is .None
+}
+
+test "the Codex status reader only keeps valid root reports" {
+    let reader = tang.agents.status.Reader {}
+    let wires: Vec<str> = []
+    let parts: Vec<str> = [
+        "some output\x1b]75",
+        "01;state=working:app=codex:progress=42\x1b",
+        "\\more output\x1b]7501;state=done:app=codex:id=task\x07",
+        "\x1b]7501;state=blocked:app=another\x07\x1b]7501;state=blocked:app=codex\x07",
+        "\x1b]7501;state=clear\x1b\\",
+    ]
+    for part in parts {
+        for i in 0..part.len() { if reader.push(part.byte(i)) is .Some(status) { wires.push(status.wire()) } }
+    }
+    assert wires == ["working 42", "blocked", ""]
+}
+
+test "a Kitty graphics query cannot replace a terminal title" {
+    let query = "Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA"
+    let t = tang.agents.threads.Thread { id: "agent-1", dir: "/a", title: "Ferries wait for the tide" }
+    let _ = t.take(seen("agent-1", query, "node", true, true))
+    assert t.title == "Ferries wait for the tide" && t.mark == .Works
+    let _ = t.take(seen("agent-1", "Git: stage changes", "git"))
+    assert t.title == "Git: stage changes"
+    let saved = tang.agents.threads.of_lines(["thread\tagent-1\t/a\t0\t\t\t\t$query"])
+    assert saved.threads[0].title.is_empty()
 }
 
 test "what is saved is read again, and only own names go to tmux" {
@@ -155,6 +195,72 @@ test "h folds and selects the project, n shows its threads again" {
     assert s.rows() == ["/a", "agent-3", "/c"]
     text(mut s, "n")
     assert s.pick == "agent-1"
+}
+
+priv fn click_side(mut s: tang.agents.State, project: u64, kind: tang.agents.SideKind, x: f32) {
+    let b = s.sidebar()
+    let side = s.places().side
+    for i in 0..b.cells.len() {
+        if b.cells[i].project != project || b.cells[i].kind != kind { continue }
+        let y = side.y + b.rows.top(i) - b.scroll(s.side_scroll, side.h) + 10.0
+        let _ = s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: side.x + x, y, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
+        return
+    }
+    assert false
+}
+
+test "threads, file tabs and git changes have distinct targets in the tree" {
+    let s = start()
+    let a = s.need_desk("/a")
+    let b = s.need_desk("/b")
+    s.desks[a].tabs.push(tang.agents.Tab { kind: .File { path: "/a/one" } })
+    s.desks[a].tabs.push(tang.agents.Tab { kind: .File { path: "/a/two" } })
+    s.desks[b].tabs.push(tang.agents.Tab { kind: .Term { id: "tab-9" } })
+    s.projects[0].added = 24
+    s.projects[0].removed = 6
+    let rows = s.sidebar()
+    assert [c.kind for c in rows.cells if c.project == 1] == [.Project, .Thread { index: 2 }, .Tab { desk: b, index: 1 }]
+    click_side(mut s, 0, .Tab { desk: a, index: 2 }, 55.0)
+    assert s.pick == "agent-1" && s.shown() == .Tabs && s.desks[a].tab == 2
+    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Tab { desk: a, index: 2 }]
+    click_side(mut s, 0, .Thread { index: 0 }, 55.0)
+    assert s.shown() == .Terminal && s.focus == .Sidebar
+    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Thread { index: 0 }]
+    click_side(mut s, 0, .Project, 175.0)
+    assert s.pick == "agent-1" && s.shown() == .Tabs && s.desks[a].tab == 0
+    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)].is_empty()
+    s.projects[1].folded = true
+    assert [c.kind for c in s.sidebar().cells if c.project == 1] == [.Project, .Tab { desk: b, index: 1 }]
+    click_side(mut s, 1, .Project, 28.0)
+    assert s.pick == "agent-3" && !s.projects[1].folded
+    click_side(mut s, 1, .Tab { desk: b, index: 1 }, 55.0)
+    assert s.dir() == "/b" && s.shown() == .Tabs && s.desks[b].tab == 1
+    assert s.wishes.is_empty()
+    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Tab { desk: b, index: 1 }]
+}
+
+test "pasting from the sidebar focuses the visible terminal and queues its paste" {
+    let s = start()
+    let cmd = ui.Mods { cmd: true }
+    key(mut s, .Char { ch: 'v' }, cmd)
+    assert s.focus == .Terminal
+    assert s.wishes[0] is .Paste { term: "agent-1" }
+    s.wishes.clear()
+
+    let d = s.need_desk("/a")
+    s.desks[d].tabs.push(tang.agents.Tab { kind: .Term { id: "tab-9" } })
+    s.show_tab(1)
+    s.go(.Sidebar)
+    key(mut s, .Char { ch: 'v' }, cmd)
+    assert s.focus == .Tabs
+    assert s.wishes[0] is .Paste { term: "tab-9" }
+}
+
+test "file breadcrumbs start at the project or the home directory" {
+    let s = start()
+    assert s.file_crumbs("/a/src/Größe.blood") == ["a", "src", "Größe.blood"]
+    assert s.file_crumbs("/home/Downloads/test.txt") == ["~", "Downloads", "test.txt"]
+    assert s.file_crumbs("/another.txt") == ["/", "another.txt"]
 }
 
 test "closing asks, and only this thread is ended" {
@@ -244,10 +350,13 @@ test "a click on a title, the terminal stays at the left of many tabs" {
     let s = start()
     key(mut s, .Enter)
     for i in 0..20u64 { s.open_file("/a/a-long-name-of-a-file-$i.kt", 1) }
+    let .Some(d) = s.desk() else { assert false; return }
+    s.desks[d].tabs[20].title_size = tang.agents.TitleSize { text: "a-long-name-of-a-file-19.kt", w: 157.2 }
     let bar = s.places().bar
     let all = s.tab_places(bar)
     assert all.len() == 22 && all[0].0 is .None && all[0].1.x == bar.x
     let last = all[21].1
+    assert last.w == 200.0
     assert last.x + last.w <= bar.x + bar.w + 0.5
     let _ = s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: bar.x + 5.0, y: bar.y + 5.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
     assert s.focus == .Terminal
@@ -692,6 +801,9 @@ test "the tab of the terminal is only a sign when it has one, else the short tit
     s.threads[i].mark = .Shell
     s.threads[i].title = "a very long title of a terminal which nobody needs"
     assert s.pinned_w() == 140.0 && s.tab_places(s.places().bar)[1].1.x == s.places().bar.x + 140.0
+    s.threads[i].title = "Fix it"
+    s.threads[i].codex = .Some(tang.agents.status.Status { state: .Working, progress: .Some(42) })
+    assert s.pinned_title(i) == "42% · Fix it" && s.pinned_w() > 85.0
     s.select("/c")
     assert s.pinned_w() == 0.0
 }

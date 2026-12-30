@@ -59,7 +59,7 @@ pub fn args_of(job: Job) -> Vec<str> {
         let longest = ""
         for w in words { if w.len() > longest.len() { longest = w.clone() } }
         for a in ["--line-number", "--no-heading", "--with-filename", "--null", if is_exact { "--case-sensitive" } else { "--ignore-case" }, "--fixed-strings", "--color=never", "--max-count=500", "--max-columns=2000", "--max-columns-preview", "--max-filesize=20M", "-e", longest] { args.push(a.clone()) }
-    } else { args.push("--files") }
+    } else { args.push("--files"); args.push("--null") }
     args.push("--no-messages")
     if shows.ignored { args.push("--no-ignore") }
     if shows.hidden { for a in ["--hidden", "--glob", "!.git"] { args.push(a.clone()) } }
@@ -85,7 +85,7 @@ pub fn search(job: Job) -> Done needs { std.sys.Process, std.sys.Fs } {
             .Err(error) => .Files { id, paths: [], code: -1, error }
             .Ok((out, code)) => {
                 let paths: Vec<str> = []
-                for p in out.split("\n") {
+                for p in out.split("\u{0}") {
                     if p.is_empty() { continue }
                     paths.push(if p.starts_with("./") { p[2..p.len()].clone() } else { p.clone() })
                     if paths.len() >= FILES_MAX { break }

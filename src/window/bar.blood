@@ -103,6 +103,9 @@ pub fn logo(s: tang.spotify.State) -> str {
 
 pub fn keys(s: tang.app.App) -> Vec<str> {
     let out: Vec<str> = [HELP.clone(), KNIGHT.clone(), FEEDS.clone(), CLAUDE.clone(), CLAUDE_DONE.clone(), CLAUDE_ON.clone(), logo(s.spotify)]
+    if s.look.is_light && s.apps.agents.is_open {
+        for key in [CLAUDE, CLAUDE_DONE, CLAUDE_ON] { out.push("dark $key") }
+    }
     for (key, _) in sound_icons(s.sound) { out.push(key.clone()) }
     out
 }
@@ -157,8 +160,24 @@ priv const CLAUDE: str = "claude FE9A00"
 priv const CLAUDE_DONE: str = "claude 99A1AF"
 priv const CLAUDE_ON: str = "claude FFFFFF"
 
+fn logos(d: tang.paint.Desk, prefix: str) -> tang.agents.Logos {
+    tang.agents.Logos { works: d.icons.get_cloned_str("$prefix$CLAUDE"), waits: d.icons.get_cloned_str("$prefix$CLAUDE_DONE"), picked: d.icons.get_cloned_str("$prefix$CLAUDE_ON") }
+}
+
 /// For the threads of the agents.
-pub fn images(d: tang.paint.Desk) -> tang.agents.Images { tang.agents.Images { works: d.icons.get_cloned_str(CLAUDE), waits: d.icons.get_cloned_str(CLAUDE_DONE), picked: d.icons.get_cloned_str(CLAUDE_ON), stripes: d.art.stripes, tabs: [if key.is_empty() { Option<ui.ImageId>.None } else { d.icons.get_cloned_str(key) } for key in d.app.apps.agents.tab_icons()] } }
+pub fn images(d: tang.paint.Desk) -> tang.agents.Images {
+    let side = std.Map.new<str, ui.ImageId>()
+    for key in d.app.apps.agents.side_icons() {
+        if d.icons.get_cloned_str(key) is .Some(id) { side.insert(key.clone(), id) }
+    }
+    tang.agents.Images {
+        logos: logos(d, "")
+        dark_logos: logos(d, if d.app.look.is_light { "dark " } else { "" })
+        stripes: d.art.stripes
+        tabs: [if key.is_empty() { Option<ui.ImageId>.None } else { d.icons.get_cloned_str(key) } for key in d.app.apps.agents.tab_icons()]
+        side
+    }
+}
 
 fn draw_agents(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.agents.State, at: ui.Rect) {
     let x = at.x

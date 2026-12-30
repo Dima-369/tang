@@ -48,6 +48,19 @@ test "Hacker News goes into the comments and back, and each key is drawn before 
 
 priv fn give(mut d: tang.paint.Desk, kind: ui.InputKind) { d.app.take(ui.InputEvent { kind: kind.clone(), x: 600.0, y: 300.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }) }
 
+test "drawing a line selection on the last empty line counts one line" {
+    let d = desk()
+    d.app.apps.editor.open_copy("one\n")
+    let _ = d.app.tick(1, 0.016)
+    d.app.apps.editor.pages[0].vim.mode = .VisualLine
+    d.app.apps.editor.pages[0].vim.cursor = 4
+    d.app.apps.editor.pages[0].vim.anchor = 4
+    assert d.app.apps.editor.pages[0].vim.selection() == .Some((4u64, 4u64))
+    let w = ui.Scene.open<tang.app.Msg>(512, 1280.0, 769.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(d, mut shell, ui.OutlineText {}, tang.paint.draw)
+}
+
 test "Escape out of the comments shows the list of Hacker News where it was, without moving" {
     let d = desk()
     d.app.switch_to(.HackerNews)

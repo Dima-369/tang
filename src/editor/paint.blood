@@ -2,8 +2,8 @@
 namespace tang.editor.paint
 
 const BACK: u32 = 0x2B2B2B
-/// The line of the cursor. The light mode knows it by this number.
-const OWN: u32 = 0x000001
+/// The same lift from BACK as in Zed's JetBrains New Dark theme.
+const OWN: u32 = 0x333437
 const INK: u32 = 0xF3F4F6
 const SELECTION: u32 = 0x214283
 const FOUND: u32 = 0x32593D
@@ -261,7 +261,8 @@ priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vi
         if vim.selection() is .Some((from, to)) {
             // Letters, not bytes. Of a large selection only the bytes are known at once.
             let count = if to - from < 1_000_000 { std.text.char_count(vim.text.text(from, to)) } else { to - from }
-            let lines = vim.text.line_of(std.num.max(to, 1) - 1) - vim.text.line_of(from) + 1
+            let last = if to > from { to - 1 } else { from }
+            let lines = vim.text.line_of(last) - vim.text.line_of(from) + 1
             let text = "$count chars   $lines ${if lines == 1 { "line" } else { "lines" }}"
             let w = v.measure_text(text, ui.Font { size_pt: 14.0, face: tang.paint.TEXT }) + 14.0
             let on = tang.paint.boxed(mut v, DARK, ui.Rect.new(box.w - w - 4.0, 4.0, w, 24.0), tang.paint.BLUE, 4.0)

@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <os/lock.h>
 #include "clips.h"
 
@@ -10,8 +11,7 @@
 static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
 static NSMutableArray<NSData *> *waiting;
 static dispatch_source_t timer;
-// Only for the queue. NSPasteboard is one object for the whole program and ends it when two threads use it at once, and the main
-// thread reads it for each paste.
+// Only for the history queue. The image check opens its own reference.
 static PasteboardRef own;
 
 // False when another copy came between, then it is looked at again.
@@ -53,23 +53,43 @@ static NSData *packed(NSString *text) {
     return all;
 }
 
-static NSPasteboard *board_of(const uint8_t *name, uint64_t len) {
+static OSStatus open_board(const uint8_t *name, uint64_t len, PasteboardRef *board) {
     NSString *other = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
-    return other.length ? [NSPasteboard pasteboardWithName:other] : NSPasteboard.generalPasteboard;
+    if (len && !other.length) return paramErr;
+    return PasteboardCreate(len ? (__bridge CFStringRef)other : kPasteboardClipboard, board);
+}
+
+static BOOL only_image(PasteboardRef board) {
+    PasteboardSynchronize(board);
+    ItemCount count = 0;
+    if (PasteboardGetItemCount(board, &count) != noErr) return NO;
+    BOOL image = NO;
+    for (CFIndex i = 1; i <= (CFIndex)count; i++) {
+        PasteboardItemID item;
+        CFArrayRef found = NULL;
+        if (PasteboardGetItemIdentifier(board, i, &item) != noErr || PasteboardCopyItemFlavors(board, item, &found) != noErr) return NO;
+        for (NSString *name in (NSArray *)CFBridgingRelease(found)) {
+            UTType *type = [UTType typeWithIdentifier:name];
+            if ([type conformsToType:UTTypePlainText]) return NO;
+            if ([type conformsToType:UTTypeImage]) image = YES;
+        }
+    }
+    return image && !(PasteboardSynchronize(board) & kPasteboardModified);
 }
 
 int32_t fx_clip_is_image(const uint8_t *name, uint64_t len) {
     @autoreleasepool {
-        NSPasteboard *board = board_of(name, len);
-        if ([board availableTypeFromArray:@[ NSPasteboardTypeString ]]) return 0;
-        return [board canReadItemWithDataConformingToTypes:NSImage.imageTypes];
+        PasteboardRef board = NULL;
+        if (open_board(name, len, &board) != noErr) return 0;
+        BOOL image = only_image(board);
+        CFRelease(board);
+        return image;
     }
 }
 
 void fx_clips_watch(const uint8_t *name, uint64_t len) {
     if (timer) return;
-    NSString *other = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
-    if (PasteboardCreate(other.length ? (__bridge CFStringRef)other : kPasteboardClipboard, &own) != noErr) return;
+    if (open_board(name, len, &own) != noErr) return;
     // What was there before the start is not new.
     PasteboardSynchronize(own);
     waiting = [NSMutableArray new];
