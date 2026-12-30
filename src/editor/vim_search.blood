@@ -62,7 +62,24 @@ pub fn Vim.put_search(mut v: Vim, faces: Faces, all: Vec<str>, older: bool) {
     v.search_again(faces)
 }
 
-/// The answer to `Want.Field`.
+/// The single-line field of a panel, rather than the text below it.
+pub fn Vim.panel_field(v: Vim) -> Option<tang.app.Line> {
+    if v.is_secret { return .None }
+    if v.search.is_open { .Some(v.search.query.clone()) }
+    else if v.replace.is_open { .Some(if v.replace.in_with { v.replace.with.clone() } else { v.replace.query.clone() }) }
+    else { .None }
+}
+
+pub fn Vim.put_panel_field(mut v: Vim, faces: Faces, line: tang.app.Line, is_new: bool) {
+    if is_new { v.put_field(faces, line); return }
+    if v.search.is_open { v.search.query = line.clone() }
+    else if v.replace.is_open {
+        v.replace.is_fresh = false
+        if v.replace.in_with { v.replace.with = line.clone() } else { v.replace.query = line.clone() }
+    }
+}
+
+/// A changed text of a panel.
 pub fn Vim.put_field(mut v: Vim, faces: Faces, line: tang.app.Line) {
     if v.search.is_open {
         v.search.query = line.clone()
@@ -93,7 +110,6 @@ fn Vim.search_key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
             v.search.is_chosen = true
             v.go(v.search.hits[v.search.at].from)
         }
-        .F { n: 3 } => v.wants.push(.Field { title: "Search", line: v.search.query.clone() })
         .Char { ch } if mods.cmd && ch == 'v' => v.wants.push(.Paste)
         .Char { ch } if mods.cmd && ch == 'a' => v.search.query.select_all()
         .Char { ch } if mods.cmd && (ch == 'c' || ch == 'x') => if v.search.query.copied(ch == 'x') is .Some(text) {

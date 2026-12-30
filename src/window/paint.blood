@@ -147,13 +147,40 @@ fn icon(mut v: ui.View<tang.app.Msg>, d: Desk, id: str, clip: ui.Rect, at: ui.Re
     if d.icons.get_cloned_str(key) is .Some(image) { picture(mut v, id, clip, at, image) }
 }
 
-fn with_cursor(l: tang.app.Line) -> str { "${l.text[0..l.at]}▏${l.text[l.at..l.text.len()]}" }
-
-/// The text of a field with its cursor, or all of it selected.
+/// Draw the cursor separately: inserting a glyph shifts and changes the kerning of the text.
 fn write_line(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, line: tang.app.Line, at: ui.Rect, has_keys: bool, color: u32, font: ui.Font = ui.Font { size_pt: 14.0, face: TEXT }) {
+    if at.w <= 2.0 || at.h <= 2.0 { return }
     let is_all = has_keys && line.is_all
+    let pos = std.text.floor_char_boundary(line.text, std.num.min(line.at, line.text.len()))
+    let caret = std.f32.min(v.measure_text(line.text[0..pos], font), at.w - 2.0)
     if is_all { let w = std.f32.min(v.measure_text(line.text, font) + 4.0, at.w); fill(mut v, look, ui.Rect.new(at.x - 2.0, at.y - 1.0, w, at.h + 1.0), CHOSEN, 3.0) }
-    write(mut v, look, if has_keys && !is_all { with_cursor(line) } else { line.text.clone() }, at, color, font)
+    if has_keys && line.vim is .Some(.Visual { from, to }) {
+        let x = std.f32.min(v.measure_text(line.text[0..std.text.floor_char_boundary(line.text, std.num.min(from, line.text.len()))], font), at.w)
+        let z = std.f32.min(v.measure_text(line.text[0..std.text.floor_char_boundary(line.text, std.num.min(to, line.text.len()))], font), at.w)
+        fill(mut v, look, ui.Rect.new(at.x + x, at.y, z - x, at.h), CHOSEN, 2.0)
+    }
+    if has_keys && line.vim == .Some(tang.app.FieldMode.Normal) {
+        let to = std.num.min(pos + 1, line.text.len())
+        while to < line.text.len() && !std.text.is_char_boundary(line.text, to) { to += 1 }
+        let w = std.f32.min(std.f32.max(v.measure_text(line.text[pos..to], font), 7.0), at.w - caret)
+        fill(mut v, look, ui.Rect.new(at.x + caret, at.y, w, at.h), CHOSEN, 1.0)
+    }
+    write(mut v, look, line.text, at, color, font)
+    if has_keys && !is_all && (line.vim is .None || line.vim == .Some(tang.app.FieldMode.Insert)) {
+        fill_exact(mut v, ui.Rect.new(at.x + caret, at.y + 1.0, 1.5, at.h - 2.0), look.ink(color))
+    }
+    if has_keys {
+        for (pos, keys) in line.hints {
+            if pos > line.text.len() || !std.text.is_char_boundary(line.text, pos) { continue }
+            let x = v.measure_text(line.text[0..pos], font)
+            let w = v.measure_text(keys, font) + 6.0
+            if x + w > at.w { continue }
+            let rect = ui.Rect.new(at.x + x, at.y, w, at.h)
+            let tag = boxed_exact(mut v, look, rect, 0xFFD166, 2.0)
+            write(mut v, tag, keys, rect, 0x1D2938, ui.Font { size_pt: 12.0, face: ui.FACE_BOLD, align: .Center })
+        }
+    }
+
 }
 
 /// Darkens all behind the dialog and draws its box.

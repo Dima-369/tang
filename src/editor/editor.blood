@@ -96,8 +96,6 @@ pub fn Doc.name(d: Doc) -> str { tang.files.last(d.path) }
 @derive(Eq)
 pub enum Purpose {
     Clipboard
-    /// Into the field with the cursor, see `tang.app.App.typed`.
-    Field
     /// The names of a directory, in the dialog of `src/window/names.blood`.
     Names
     App { program: tang.app.Program, tag: str }
@@ -105,8 +103,6 @@ pub enum Purpose {
     Shown
     /// The text of a file which is not there yet.
     NewFile { path: str }
-    /// Into the panel of the text below it, a file or else the dialog below.
-    Panel { path: str }
 }
 
 pub struct Page {
@@ -490,7 +486,6 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
             .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
             .Help => asks.push(.Help)
             .Window { key } => asks.push(.Window { key: key.clone() })
-            .Field { title, line } => s.open_line(title, line.text, line.at, .Panel { path: path.clone() })
             .Link { url } => asks.push(.Open { path: url.clone() })
             .Disk if s.docs[i].is_note() => {}
             .Enter if in_tab => {}
@@ -873,17 +868,6 @@ pub fn State.open_copy(mut s: State, selected: str, language: str = "", has_numb
     s.pages.push(Page { title, hint: "copy", vim: move vim, purpose: .Clipboard, loads: is_new })
 }
 
-/// A field with one line in the normal mode, the cursor is where it was.
-pub fn State.open_field(mut s: State, title: str, text: str, at: u64) { s.open_line(title, text, at, .Field) }
-
-priv fn State.open_line(mut s: State, title: str, text: str, at: u64, purpose: Purpose) {
-    let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
-    vim.is_one_line = true
-    vim.types_enter = false
-    vim.cursor = at
-    s.pages.push(Page { title: title.clone(), hint: "back into the field", vim: move vim, purpose: purpose.clone() })
-}
-
 /// For an app: its text comes back with `tang.frame.Apps.written`.
 pub fn State.open_text(mut s: State, title: str, text: str, program: tang.app.Program, tag: str, is_secret: bool = false) {
     // A secret text is mostly opened to read it.
@@ -939,7 +923,7 @@ pub fn names_box(w: f32, h: f32) -> ui.Rect {
 pub fn page_box(i: u64, purpose: Purpose, w: f32, h: f32) -> ui.Rect {
     if purpose is .Names { return names_box(w, h) }
     let wide = std.f32.min(std.f32.max(w * 0.6, 800.0), w - 24.0) * (1.0 - 0.04 * i.to_f32())
-    let high = if purpose is .Field || purpose is .Panel { .. } { 170.0 } else { h * 0.7 * (1.0 - 0.04 * i.to_f32()) }
+    let high = h * 0.7 * (1.0 - 0.04 * i.to_f32())
     ui.Rect.new((w - wide) / 2.0, (h - high) / 2.0, wide, high)
 }
 
@@ -972,22 +956,16 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
             .Help => asks.push(.TextHelp)
             // The panes are behind it.
             .Window { key } => if !"124".contains(key) { asks.push(.Window { key: key.clone() }) }
-            .Field { title, line } => { s.open_line(title, line.text, line.at, .Panel { path: "" }); return asks }
             .Link { url } => asks.push(.Open { path: url.clone() })
             .Enter => {
                 let text = s.pages[i].vim.text.text(0, s.pages[i].vim.text.len())
-                let at = s.pages[i].vim.cursor
                 if s.pages[i].purpose is .Names { asks.push(.Named { text }); return asks }
                 let .Ok(page) = try s.pages.pop() else { return asks }
                 match page.purpose {
                     .Clipboard => { asks.push(if page.vim.is_secret { tang.frame.copied_secret() } else { told(text, false) }); asks.push(if page.vim.is_secret { .CopySecret { text } } else { .Copy { text } }) }
-                    .Field => asks.push(.Typed { text, at })
                     .Shown | .Names => {}
                     .NewFile { path } => asks.push(.Create { path: path.clone(), text })
-                    .Panel { path } => {
-                        let line = tang.app.Line { text, at }
-                        if path.is_empty() { if i > 0 { s.pages[i - 1].vim.put_field(s.faces, line) } } else if s.find(path) is .Some(k) { s.docs[k].vim.put_field(s.faces, line) }
-                    }
+
                     .App { program, tag } => asks.push(.Written { program, tag: tag.clone(), text })
                 }
                 return asks

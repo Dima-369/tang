@@ -78,3 +78,44 @@ test "all fields of an email can be selected" {
     cmd(mut s, 'c')
     assert s.wishes == [Wish.Copy { text: "a\nb" }] && s.apps.mail.letter.text.is_all
 }
+
+
+test "F3 uses the same normal keys for search and for an app field" {
+    let s = with_files()
+    letters(mut s, "b")
+    letters(mut s, "b")
+    let k = s.shown(0)
+    let f3 = ui.InputEvent { kind: .Key { key: .F { n: 3 }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }
+    s.input(f3)
+    assert s.apps.files.all[k].files.search.vim == .Some(FieldMode.Normal) && !s.page_on_top() && s.program() == .Files
+    letters(mut s, "deua")
+    assert s.apps.files.all[k].files.search.text == "ab"
+    s.switch_to(.Browser)
+    letters(mut s, "o")
+    s.apps.browser.line = Line.of("Marokko Reise")
+    s.input(f3)
+    letters(mut s, "dru")
+    letters(mut s, "x")
+    assert s.apps.browser.line.text == "Marokko xReise"
+    assert s.apps.browser.line.vim == .Some(FieldMode.Insert) && s.program() == .Browser && !s.page_on_top()
+}
+
+test "inline normal editing preserves UTF-8 cursors and supports undo and clipboard" {
+    let s = with_files()
+    s.open(.Rename { from: "/home/pics/a.txt" })
+    s.top.line = Line.of("März Reise")
+    let f3 = ui.InputEvent { kind: .Key { key: .F { n: 3 }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 }
+    s.input(f3)
+    letters(mut s, "dnhu")
+    letters(mut s, "ö")
+    assert s.top.line.text == "öMärz Reise"
+    cmd(mut s, 'z')
+    assert s.top.line.text == "März Reise"
+    cmd(mut s, 'a')
+    cmd(mut s, 'x')
+    assert s.top.line.text.is_empty() && s.wishes[0] == Wish.Copy { text: "März Reise" }
+    cmd(mut s, 'v')
+    assert s.wishes[1] == Wish.PasteField
+    s.paste_field("A\nB")
+    assert s.top.line.text == "A B" && !s.page_on_top()
+}

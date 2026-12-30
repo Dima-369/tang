@@ -125,18 +125,36 @@ test "a file which changed on the disk is read again only without edits" {
     assert content(s, 0) == "isk"
 }
 
-test "F3 edits a field in the vim dialog, enter takes it back" {
+test "F3 enters normal mode directly in a field" {
     let s = app()
     text(mut s, "u")
     assert s.top.dialog is .Rename { .. }
     key(mut s, .F { n: 3 })
-    assert s.page_on_top()
+    assert !s.page_on_top() && s.top.line.vim == .Some(tang.app.FieldMode.Normal)
     text(mut s, "dux")
-    key(mut s, .Escape)
-    key(mut s, .Enter)
-    assert !s.page_on_top()
     assert s.top.line.text == "xone.txt" && s.top.line.at == 1
-    assert s.top.dialog is .Rename { .. }
+    assert s.top.line.vim == .Some(tang.app.FieldMode.Insert)
+    key(mut s, .Escape)
+    assert s.top.line.vim == .Some(tang.app.FieldMode.Normal)
+    key(mut s, .Escape)
+    assert s.top.line.vim is .None
+    assert s.top.dialog is .Rename { .. } && !s.page_on_top()
+}
+
+test "F3 edits the search field of a document without opening a page" {
+    let s = app()
+    s.do_ask(.Edit { path: "/x/y.txt" })
+    answer(mut s, "/x/y.txt", "one two three", 1)
+    text(mut s, "b")
+    assert s.apps.editor.docs[0].vim.search.is_open
+    text(mut s, "two")
+    key(mut s, .F { n: 3 })
+    assert !s.page_on_top() && s.apps.editor.docs[0].vim.search.query.vim == .Some(tang.app.FieldMode.Normal)
+    text(mut s, "dux")
+    assert s.apps.editor.docs[0].vim.search.query.text == "xtwo"
+    assert content(s, 0) == "one two three"
+    key(mut s, .Enter)
+    assert !s.apps.editor.docs[0].vim.search.is_open && !s.page_on_top()
 }
 
 test "binary files and other encodings are refused, line endings are remembered" {

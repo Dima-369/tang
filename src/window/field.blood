@@ -41,7 +41,159 @@ fn App.field_key(mut s: App, ev: ui.InputEvent) -> bool {
 
 /// The clipboard, in one line.
 pub fn App.paste_field(mut s: App, text: str) {
+    if s.inline_field_paste(text) { return }
     let .Some(line) = s.line_with_keys() else { return }
     line.type_in(text.trim().replace("\n", " "))
     s.put_line(line, true)
+}
+
+
+/// The fields of the editor panels also use the window's inline editor.
+@derive(Copy, Eq)
+enum FieldPlace { Page { index: u64 }, Document { index: u64 }, Aside, Window }
+
+fn App.field_place(s: App) -> FieldPlace {
+    if s.page_on_top() && !s.apps.editor.pages.is_empty() {
+        let i = s.apps.editor.pages.len() - 1
+        if s.apps.editor.pages[i].vim.panel_field() is .Some(_) { return .Page { index: i } }
+    }
+    if s.top.dialog is .Nothing && s.leader is .Off && !s.page_on_top() {
+        if s.searches_aside() && s.apps.editor.aside[0].vim.panel_field() is .Some(_) { return .Aside }
+        if s.edits() && s.edited(s.active) is .Some((path, _)) && s.apps.editor.find(path) is .Some(i) {
+            if s.apps.editor.docs[i].vim.panel_field() is .Some(_) { return .Document { index: i } }
+        }
+    }
+    .Window
+}
+
+fn App.inline_line(s: App, place: FieldPlace) -> Option<Line> {
+    match place {
+        .Page { index } => s.apps.editor.pages[index].vim.panel_field()
+        .Document { index } => s.apps.editor.docs[index].vim.panel_field()
+        .Aside => s.apps.editor.aside[0].vim.panel_field()
+        .Window => {
+            if s.hides_field() { return .None }
+            // The body of a mail has a multiline editor of its own.
+            if s.top.dialog is .Nothing && s.program() == .Mail && s.apps.mail.dialog is .Write && s.apps.mail.letter.field == 3 { return .None }
+            s.line_with_keys()
+        }
+    }
+}
+
+fn App.put_inline(mut s: App, place: FieldPlace, line: Line, is_new: bool) {
+    match place {
+        .Page { index } => s.apps.editor.pages[index].vim.put_panel_field(s.apps.editor.faces, line, is_new)
+        .Document { index } => s.apps.editor.docs[index].vim.put_panel_field(s.apps.editor.faces, line, is_new)
+        .Aside => s.apps.editor.aside[0].vim.put_panel_field(s.apps.editor.faces, line, is_new)
+        .Window => s.put_line(line, is_new)
+    }
+}
+
+priv fn inline_of(line: Line) -> tang.editor.vim.Vim {
+    let v = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(line.text)))
+    v.is_one_line = true
+    v.types_enter = false
+    v.cursor = std.text.floor_char_boundary(line.text, std.num.min(line.at, line.text.len()))
+    v
+}
+
+priv fn inline_line_of(v: tang.editor.vim.Vim) -> Line {
+    let mode: FieldMode = if v.mode == .Insert { .Insert } else if v.selection() is .Some((from, to)) { .Visual { from, to } } else { .Normal }
+    let hints: Vec<(u64, str)> = []
+    if v.jump is .Hint { typed } {
+        for i in 0..v.targets.len() {
+            let keys = tang.editor.vim.hint(i, v.targets.len())
+            if keys.starts_with(typed) { hints.push((v.targets[i].at, std.text.ascii_upper_str(keys))) }
+        }
+    }
+    Line { text: v.text.text(0, v.text.len()), at: v.cursor, vim: .Some(mode), hints }
+}
+
+priv fn App.sync_inline(mut s: App, place: FieldPlace, before: Line, move v: tang.editor.vim.Vim) {
+    let line = inline_line_of(v)
+    line.vim_id = s.field_vim_id
+    s.put_inline(place, line, line.text != before.text)
+    s.field_vim = .Some(move v)
+}
+
+/// F3 switches a field to the same normal keys as the text editor, without a second dialog.
+fn App.inline_field_key(mut s: App, ev: ui.InputEvent) -> bool {
+    let place = s.field_place()
+    let .Some(line) = s.inline_line(place) else { s.field_vim = .None; return false }
+    let f3 = ev.kind is .Key { key: .F { n: 3 }, .. }
+    if f3 {
+        if ev.kind is .Key { repeat: true, .. } { return true }
+        let v = if line.vim is .Some(_) && line.vim_id == s.field_vim_id && s.field_vim is .Some(_) {
+            let .Some(old) = std.mem.take(mut s.field_vim) else { return true }
+            if old.text.text(0, old.text.len()) == line.text && old.cursor == line.at { old } else { inline_of(line) }
+        } else { s.field_vim_id += 1; inline_of(line) }
+        v.to_normal()
+        s.sync_inline(place, line, move v)
+        return true
+    }
+    if line.vim is .None { s.field_vim = .None; return false }
+    if line.vim_id != s.field_vim_id {
+        line.vim = .None
+        line.vim_id = 0
+        line.hints.clear()
+        s.field_vim = .None
+        s.put_inline(place, line, false)
+        return false
+    }
+    let .Some(v) = std.mem.take(mut s.field_vim) else {
+        line.vim = .None
+        line.vim_id = 0
+        line.hints.clear()
+        s.put_inline(place, line, false)
+        return false
+    }
+    if v.text.text(0, v.text.len()) != line.text || v.cursor != line.at { v = inline_of(line) }
+    // Enter and Tab are still for the containing form, not a second dialog.
+    let window_key = if ev.kind is .Key { key, .. } { ev.mods.cmd && is_window_key(key, ev.mods) && !"acvxz".contains(std.text.lower(letter_of(key))) } else { false }
+    if window_key || ev.kind is .Key { key: .Enter | .Tab, .. } || ev.kind is .Down { .. } || ev.kind is .Blur {
+        line.vim = .None
+        line.vim_id = 0
+        line.hints.clear()
+        s.put_inline(place, line, false)
+        return false
+    }
+    if !(ev.kind is .Key { .. } || ev.kind is .Text { .. }) { s.field_vim = .Some(move v); return false }
+    let input = ev.clone()
+    if ev.kind is .Text { text } { input.kind = .Text { text: text.replace("\r", " ").replace("\n", " ") } }
+    if ev.kind is .Key { key: .Char { ch: 'x' }, .. } && ev.mods.cmd { v.cut() } else { v.input(s.apps.editor.faces, input) }
+    let leave = false
+    for want in std.mem.take(mut v.wants) {
+        match want {
+            .Escape => leave = true
+            .Copy { text, .. } => s.wishes.push(.Copy { text: text.clone() })
+            .Paste => s.wishes.push(.PasteField)
+            .Say { text, is_error } => s.do_ask(.Say { text: text.clone(), is_error })
+            _ => {}
+        }
+    }
+    // Panels of the full editor do not fit in a one-line field.
+    if v.search.is_open || v.replace.is_open || !(v.menu is .None) {
+        s.say("This is a single-line field")
+        v.search.is_open = false
+        v.replace.is_open = false
+        v.menu = .None
+    }
+    if leave {
+        let edited = inline_line_of(v)
+        edited.vim = .None
+        edited.hints.clear()
+        s.put_inline(place, edited, edited.text != line.text)
+    } else { s.sync_inline(place, line, move v) }
+    true
+}
+
+fn App.inline_field_paste(mut s: App, text: str) -> bool {
+    let place = s.field_place()
+    let .Some(line) = s.inline_line(place) else { return false }
+    if line.vim is .None || line.vim_id != s.field_vim_id { return false }
+    let .Some(v) = std.mem.take(mut s.field_vim) else { return false }
+    if v.text.text(0, v.text.len()) != line.text || v.cursor != line.at { v = inline_of(line) }
+    v.paste(s.apps.editor.faces, text)
+    s.sync_inline(place, line, move v)
+    true
 }

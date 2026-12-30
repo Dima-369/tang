@@ -17,6 +17,7 @@ priv const LEFT: f32 = 5.0
 priv const CARET_END: f32 = LEFT + 17.0
 priv const RIGHT: f32 = 8.0
 priv const GIT_HEIGHT: f32 = 17.0
+priv const GIT_INSET: f32 = 5.0
 
 priv fn has_diff(p: tang.agents.threads.Project) -> bool { p.added > 0 || p.removed > 0 || p.has_binary }
 
@@ -76,7 +77,7 @@ fn State.side_down(mut s: State, x: f32, y: f32, clicks: u32) {
         .Project => {
             let w = s.side_w()
             let git = git_badges(s.projects[c.project], w)
-            let on_git = !git.badges.is_empty() && x >= git.x - 2.0 && x < w - RIGHT + 2.0
+            let on_git = !git.badges.is_empty() && x >= git.x - 2.0 && x < w - RIGHT - GIT_INSET + 2.0
                 && (b.rows.h(i) == PROJECT_ROW || y + s.side_scroll - b.rows.top(i) >= PROJECT_ROW - 2.0)
             let folded = s.projects[c.project].folded
             if !on_git && c.has_threads && (folded || x < CARET_END) {
@@ -113,22 +114,23 @@ fn State.side_selected(s: State, c: SideCell) -> bool {
     match c.kind {
         .Project => {
             let p = s.projects[c.project]
-            if p.dir != s.dir() { return false }
-            if s.shown() == .Terminal { return p.folded }
+            if p.dir != s.dir() || s.pick != p.dir { return false }
             if s.desk() is .Some(d) { s.desks[d].tab == 0 } else { true }
         }
-        .Thread { index } => !s.projects[c.project].folded && s.shown() == .Terminal && s.threads[index].id == s.pick
+        .Thread { index } => !s.projects[c.project].folded && s.threads[index].id == s.pick
         .Tab { desk, index } => s.shown() == .Tabs && s.desk() == .Some(desk) && s.desks[desk].tab == index
     }
 }
 
-fn State.side_selection(s: State, c: SideCell, has_keys: bool) -> SideSelection {
-    if !s.side_selected(c) { .None } else if has_keys { .Filled } else { .Outline }
+fn State.side_selection(s: State, c: SideCell) -> SideSelection {
+    if !s.side_selected(c) { return .None }
+    if c.kind is .Tab { .. } && s.thread_at(s.pick) is .Some(_) { return .Outline }
+    .Filled
 }
 
 priv fn side_icon(s: State, c: SideCell) -> str {
     match c.kind {
-        .Project => if has_diff(s.projects[c.project]) { "git-compare 05DF71" } else { "" }
+        .Project => ""
         .Tab { desk, index } => tab_icon(s.desks[desk].tabs[index])
         .Thread { index } => if s.threads[index].mark == .Shell { "square-terminal 99A1AF" } else { "" }
     }
@@ -158,15 +160,15 @@ priv fn count_text(n: u64, room: f32) -> str {
 priv struct GitBadges { x: f32, badges: Vec<(str, f32, u32, u32)> }
 
 priv fn git_badges(p: tang.agents.threads.Project, w: f32, light: bool = false) -> GitBadges {
-    let right = w - RIGHT
+    let right = w - RIGHT - GIT_INSET
     if !has_diff(p) { return GitBadges { x: right, badges: [] } }
     if p.added == 0 && p.removed == 0 {
-        return GitBadges { x: right - 58.0, badges: [("Binary", 41.0, GRAY, if light { 0xECE8E4 } else { 0x353535 })] }
+        return GitBadges { x: right - 41.0, badges: [("Binary", 41.0, GRAY, if light { 0xECE8E4 } else { 0x353535 })] }
     }
     let room = std.f32.max((right - (if w < 120.0 { 32.0f32 } else { 70.0f32 })) / 2.0, 9.0)
     let (a, r) = (count_text(p.added, room), count_text(p.removed, room))
     let (aw, rw) = (std.f32.min(a.len().to_f32() * 6.5 + 14.0, room), std.f32.min(r.len().to_f32() * 6.5 + 14.0, room))
-    GitBadges { x: right - aw - rw - 21.0, badges: [
+    GitBadges { x: right - aw - rw - 4.0, badges: [
         ("+$a", aw, 0x05DF71, if light { 0xE0EFDC } else { 0x25382A }),
         ("−$r", rw, 0xFFA2A2, if light { 0xFBDDD8 } else { 0x462C2E })
     ] }
@@ -186,7 +188,6 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
     let regular = ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR, explicit_face: true }
     let previous: Option<u64> = .None
     let card = look
-    let back: u32 = 0
     for (i, start) in side.rows.seen(scroll, s.area.h) {
         let c = side.cells[i]
         let p = s.projects[c.project]
@@ -204,25 +205,27 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
             let top = std.f32.floor(side.rows.top(first) - scroll)
             let height = side.rows.top(last) + side.rows.h(last) - side.rows.top(first)
             let base: u32 = if look.is_light { 0xFFFAF5 } else { 0x292624 }
-            back = tang.paint.mix(base, look.of(color), if active { 0.15 } else { 0.09 })
+            let back = tang.paint.mix(base, look.of(color), if active { 0.15 } else { 0.09 })
             card = tang.paint.boxed_exact(mut v, look, ui.Rect.new(LEFT, top, right - LEFT, height), back, 5.0)
-            tang.paint.fill_exact(mut v, ui.Rect.new(LEFT, top + 2.0, 2.0, height - 4.0), tang.paint.mix(back, card.ink(color), 0.72), 1.0)
+            if !s.side_selected(SideCell { project: c.project, kind: .Project }) { tang.paint.fill_exact(mut v, ui.Rect.new(LEFT, top + 2.0, 2.0, height - 4.0), tang.paint.mix(back, card.ink(color), 0.72), 1.0) }
         }
-        let selection = s.side_selection(c, has_keys)
-        let at = ui.Rect.new(leaf, y + 1.0, right - leaf - 3.0, h - 2.0)
+        let selection = s.side_selection(c)
+        let at = if c.kind == .Project { ui.Rect.new(LEFT, y, right - LEFT, h) }
+        else { ui.Rect.new(leaf, y + 1.0, right - leaf - 3.0, h - 2.0) }
         let on = match selection {
             .None => card
             .Filled => {
-                let picked = tang.paint.mix(back, card.ink(color), if look.is_light { 0.22 } else { 0.24 })
+                let picked = if look.is_light { 0x1D2938u32 } else { 0x3D5A80u32 }
                 tang.paint.boxed_exact(mut v, look, at, picked, 4.0)
             }
             .Outline => {
-                // When the right side has the keys, keep the visible row outlined, like Kotlin Explorer.
+                // The tab is secondary to its picked thread.
                 let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: 4.0, border_w: 2.0, border_color: ui.Color.from_rgb(card.ink(ORANGE), 1.0) })
                 card
             }
         }
-        let name_ink = if selection == .Outline { 0xFFB86A } else { tang.paint.INK }
+        let name_ink = if selection == .Filled { tang.look.ON } else if selection == .Outline { 0xFFB86A } else { tang.paint.INK }
+        let bold = ui.Font { size_pt: 13.0, face: ui.FACE_BOLD, explicit_face: true }
         match c.kind {
             .Project => {
                 let git = git_badges(p, w, look.is_light)
@@ -236,16 +239,15 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                             news = news || s.threads[t].unread
                         }
                     }
-                    let ink = if busy { 0xFF8904u32 } else if news { 0x51A2FFu32 } else { GRAY }
+                    let ink = if busy { 0xFF8904u32 } else if news { 0x51A2FFu32 } else if selection == .Filled { 0xFFC183u32 } else { GRAY }
                     tang.paint.write(mut v, on, if p.folded { "▶" } else { "▼" }, ui.Rect.new(x - 1.0, y + 4.0, 10.0, 18.0), ink, ui.Font { size_pt: 9.5 })
                     x += 11.0
                 }
                 let end = if stacked || git.badges.is_empty() { right - 3.0 } else { git.x - 4.0 }
-                tang.paint.write(mut v, on, name_of(p.dir), ui.Rect.new(x, y + 4.0, end - x, 18.0), if selection == .Outline { name_ink } else { color }, regular, .None, 75.0)
+                tang.paint.write(mut v, on, name_of(p.dir), ui.Rect.new(x, y + 4.0, end - x, 18.0), if selection != .None { name_ink } else { color }, if selection == .Filled { bold } else { regular }, .None, 75.0)
                 if !git.badges.is_empty() {
                     let top = y + (if stacked { PROJECT_ROW - 2.0 } else { 4.0 })
-                    if pic is .Some(image) { pictures.push((ui.Rect.new(git.x, top + 1.0, 14.0, 14.0), image)) }
-                    let left = git.x + 17.0
+                    let left = git.x
                     for (word, wide, ink, back) in git.badges {
                         let at = ui.Rect.new(left, top, wide, GIT_HEIGHT)
                         let pill = tang.paint.boxed_exact(mut v, look, at, back, 4.0)
@@ -271,7 +273,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                     let mark = if t.mark == .Other { tang.agents.threads.Mark.Gone } else { t.mark }
                     marks.push((icon, mark, on.ink(color)))
                 }
-                let face = if s.is_strong(index) { ui.Font { size_pt: 13.0, face: ui.FACE_BOLD } } else { regular }
+                let face = if selection == .Filled || s.is_strong(index) { bold } else { regular }
                 tang.paint.write(mut v, on, s.title(index), ui.Rect.new(label, text_y, end - label, 18.0), name_ink, face)
             }
             .Tab { desk, index } => {

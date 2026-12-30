@@ -109,6 +109,8 @@ pub struct App {
     pub wishes: Vec<Wish> = []
     pub to_terminal: Vec<ui.InputEvent> = []
     pub apps: tang.frame.Apps
+    field_vim: Option<tang.editor.vim.Vim> = .None
+    field_vim_id: u64 = 0
     pub sound: tang.sound.Player = tang.sound.Player {}
     pub spotify: tang.spotify.State = tang.spotify.State {}
     pub home: str
@@ -179,7 +181,6 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .EditSites => s.edit_sites()
         .OpenSite { k } => s.open_site(k)
         .Written { program, tag, text } => if tag == SITE { s.add_site(text) } else { s.apps.written(program, tag, text) }
-        .Typed { text, at } => s.typed(text, at)
         .Leader { first, key } => s.leader_key(first, key)
         .Saved { path } => s.saved(path)
         .Form { form } => s.open_form(form.clone())
@@ -426,7 +427,7 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
             s.apps.agents.to_tabs()
         }
     }
-    if s.field_key(ev) || s.edit_input(ev) || s.form_input(ev) { return }
+    if s.inline_field_key(ev) || s.field_key(ev) || s.edit_input(ev) || s.form_input(ev) { return }
     let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.top.dialog is .Nothing && s.leader is .Off
     if in_terminal {
         match ev.kind {

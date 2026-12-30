@@ -230,13 +230,13 @@ test "threads, file tabs and git changes have distinct targets in the tree" {
     assert !s.projects[0].folded && s.pick == "agent-1"
     click_side(mut s, 0, .Tab { desk: a, index: 2 }, 55.0)
     assert s.pick == "agent-1" && s.shown() == .Tabs && s.desks[a].tab == 2
-    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Tab { desk: a, index: 2 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Thread { index: 0 }, .Tab { desk: a, index: 2 }]
     click_side(mut s, 0, .Thread { index: 0 }, 55.0)
     assert s.shown() == .Terminal && s.focus == .Sidebar
     assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Thread { index: 0 }]
     click_side(mut s, 0, .Project, 175.0)
     assert s.pick == "agent-1" && s.shown() == .Tabs && s.desks[a].tab == 0
-    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Project]
+    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Thread { index: 0 }]
     s.projects[1].folded = true
     assert [c.kind for c in s.sidebar().cells if c.project == 1] == [.Project, .Tab { desk: b, index: 1 }]
     click_side(mut s, 1, .Project, 28.0)
@@ -244,22 +244,26 @@ test "threads, file tabs and git changes have distinct targets in the tree" {
     click_side(mut s, 1, .Tab { desk: b, index: 1 }, 55.0)
     assert s.dir() == "/b" && s.shown() == .Tabs && s.desks[b].tab == 1
     assert s.wishes.is_empty()
-    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Tab { desk: b, index: 1 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Thread { index: 2 }, .Tab { desk: b, index: 1 }]
 }
 
-test "the shown row is outlined when the terminal or tabs have the keys" {
+test "the picked thread stays filled when the terminal or tabs have the keys" {
     let s = start()
-    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, true) == .Filled] == [.Thread { index: 0 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c) == .Filled] == [.Thread { index: 0 }]
     s.go(.Terminal)
-    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, false) == .Outline] == [.Thread { index: 0 }]
-    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, false) == .Filled].is_empty()
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c) == .Filled] == [.Thread { index: 0 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c) == .Outline].is_empty()
     s.select("agent-2")
     s.go(.Terminal)
-    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, false) == .Outline] == [.Thread { index: 1 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c) == .Filled] == [.Thread { index: 1 }]
+    s.to_changes()
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c) == .Filled] == [.Thread { index: 1 }]
     s.open_file("/a/x.kt", 1)
-    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, false) == .Outline] == [.Tab { desk: s.desk() ?? 99, index: 1 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c) == .Filled] == [.Thread { index: 1 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c) == .Outline] == [.Tab { desk: s.desk() ?? 99, index: 1 }]
     s.go(.Sidebar)
-    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, true) == .Filled] == [.Tab { desk: s.desk() ?? 99, index: 1 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c) == .Filled] == [.Thread { index: 1 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c) == .Outline] == [.Tab { desk: s.desk() ?? 99, index: 1 }]
 }
 
 test "pasting from the sidebar focuses the visible terminal and queues its paste" {

@@ -77,36 +77,6 @@ fn App.saved(mut s: App, path: str) {
     }
 }
 
-/// The field which has the cursor.
-fn App.field(s: App) -> Option<(str, Line)> {
-    match s.top.dialog {
-        .Rename { .. } => .Some(("Rename", s.top.line.clone()))
-        .Create { .. } => .Some(("New file", s.top.line.clone()))
-        .MarkKind => .Some(("Mark files by extension", s.top.line.clone()))
-        .Transfer { .. } => .Some(("Path", s.top.line.clone()))
-        .Pick { .. } => .Some((s.top.title.clone(), s.top.line.clone()))
-        .Filter { is_name } => .Some((filter_title(is_name), s.top.line.clone()))
-        .Help => .Some(("Query", s.top.line.clone()))
-        .Form => if s.hides_field() { .None } else if s.form_field() is .Some(line) { .Some((if s.top.form is .Some(f) { f.title.clone() } else { "" }, line)) } else { .None }
-        .Keys(_) => .Some(("Leader", s.top.line.clone()))
-        .Nothing => if s.in_file_list() && s.apps.files.all[s.shown(s.active)].files.is_searching { .Some(("Search", s.apps.files.all[s.shown(s.active)].files.search.clone())) } else { .None }
-        _ => .None
-    }
-}
-
-/// From the vim dialog back into the field.
-fn App.typed(mut s: App, text: str, at: u64) {
-    let line = Line { text: text.clone(), at }
-    match s.top.dialog {
-        .Form => s.put_form_field(line)
-        .Nothing => { let k = s.shown(s.active); s.apps.files.all[k].files.search = move line; s.apps.files.searched(k) }
-        _ => {
-            s.top.line = move line
-            s.line_changed()
-        }
-    }
-}
-
 /// The field of the dialog has another text.
 fn App.line_changed(mut s: App) {
     match s.top.dialog {
@@ -130,10 +100,6 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
         let asks = s.apps.editor.page_input(ev, s.w, s.h)
         s.do_asks(asks)
         if s.top.dialog is .Names { .. } { if s.page_on_top() { s.follow_names() } else { s.close() } }
-        return true
-    }
-    if ev.kind is .Key { key: .F { n: 3 }, .. } && s.leader is .Off && s.field() is .Some((title, line)) {
-        s.apps.editor.open_field(title, line.text, line.at)
         return true
     }
     if !(s.top.dialog is .Nothing) || !(s.leader is .Off) { return false }
