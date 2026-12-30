@@ -247,6 +247,21 @@ test "threads, file tabs and git changes have distinct targets in the tree" {
     assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Tab { desk: b, index: 1 }]
 }
 
+test "the shown row is outlined when the terminal or tabs have the keys" {
+    let s = start()
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, true) == .Filled] == [.Thread { index: 0 }]
+    s.go(.Terminal)
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, false) == .Outline] == [.Thread { index: 0 }]
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, false) == .Filled].is_empty()
+    s.select("agent-2")
+    s.go(.Terminal)
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, false) == .Outline] == [.Thread { index: 1 }]
+    s.open_file("/a/x.kt", 1)
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, false) == .Outline] == [.Tab { desk: s.desk() ?? 99, index: 1 }]
+    s.go(.Sidebar)
+    assert [c.kind for c in s.sidebar().cells if s.side_selection(c, true) == .Filled] == [.Tab { desk: s.desk() ?? 99, index: 1 }]
+}
+
 test "pasting from the sidebar focuses the visible terminal and queues its paste" {
     let s = start()
     let cmd = ui.Mods { cmd: true }
@@ -478,6 +493,16 @@ priv fn with_diff() -> tang.agents.State {
     s
 }
 priv fn at(s: tang.agents.State) -> str { let .Some(d) = s.desk() else { return "" }; s.desks[d].text(s.desks[d].tabs[s.desks[d].tab].at) }
+
+test "a mouse wheel moves the changes by its points, like a trackpad" {
+    for precise in [true, false] {
+        let s = with_diff()
+        let page = tang.agents.page_of(s.places().tabs)
+        let _ = s.input(ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 40.0, precise }, x: page.x + 9.0, y: page.y + 9.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
+        let .Some(d) = s.desk() else { assert false; return }
+        assert s.desks[d].tabs[0].scroll == 40.0
+    }
+}
 
 test "changes: jumps, folding and the file of a line" {
     let s = with_diff()
