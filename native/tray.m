@@ -7,6 +7,7 @@ static const CGFloat SIDE = 22;
 
 static NSStatusItem *items[ICONS];
 static int32_t clicked = -1;
+static int32_t wants_agents = 0;
 
 @interface FxTray : NSObject
 @end
@@ -40,6 +41,22 @@ void fx_tray(uint32_t which, const uint8_t *svg, uint64_t len, const uint8_t *ti
         }
         items[which].button.toolTip = [[NSString alloc] initWithBytes:tip length:tip_len encoding:NSUTF8StringEncoding];
     }
+}
+
+// Hammerspoon posts it for a global key, the window is in front by then.
+int32_t fx_tray_wants_agents(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"tang.agents" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            wants_agents = 1;
+            // The loop of the app sleeps until an event of the window comes.
+            [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0]
+                     atStart:NO];
+        }];
+    });
+    int32_t wants = wants_agents;
+    wants_agents = 0;
+    return wants;
 }
 
 int32_t fx_tray_clicked(void) {

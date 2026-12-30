@@ -5,6 +5,7 @@ namespace tang.tray
 pub extern service Native {
     fn show(which: u32, svg: [u8], tip: [u8]) = "fx_tray"
     fn clicked() -> i32 = "fx_tray_clicked"
+    fn wants_agents() -> i32 = "fx_tray_wants_agents"
 }
 
 @derive(Copy, Eq, Show) pub enum Icon { Sound, Spotify, Mail, Agents }
@@ -56,7 +57,7 @@ fn drawing(icon: Icon) -> str {
 /// What is there now, None is not there.
 pub struct Tray { seen: [Option<str>; 4] = [.None, .None, .None, .None] }
 
-/// In every round. True when someone has clicked.
+/// In every round. True when someone has clicked, or a global key of Hammerspoon wants the agents app as the only pane.
 pub fn Tray.serve(mut t: Tray, mut s: tang.app.App, is_on: bool) -> bool needs { Native } {
     for k in 0..ALL.len() {
         let next: Option<str> = if is_on { tip(s, ALL[k]) } else { .None }
@@ -66,8 +67,13 @@ pub fn Tray.serve(mut t: Tray, mut s: tang.app.App, is_on: bool) -> bool needs {
         Native.show(k.to_u32(), svg[0..svg.len()], text[0..text.len()])
         t.seen[k] = next
     }
+    let wants_agents = Native.wants_agents() == 1
+    if wants_agents {
+        s.show_app(.Agents)
+        s.single_pane()
+    }
     let at = Native.clicked()
-    if at < 0 { return false }
+    if at < 0 { return wants_agents }
     click(mut s, ALL[at.to_u64()])
     true
 }
