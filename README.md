@@ -51,9 +51,9 @@ It needs less than a minute. With a name it makes only that one, like `tools/rea
 
 <img src="docs/pdf.webp" alt="The pages of a PDF beside the files">
 
-### The weeks of the calendar
+### Agents in terminals, with their files and changes in tabs
 
-<img src="docs/calendar.webp" alt="The calendar with its weeks, all events are invented">
+<img src="docs/agents.webp" alt="An agent in its terminal, the first tab, beside the changes and a file, its talk is invented">
 
 ## What it can do
 

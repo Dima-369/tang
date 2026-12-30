@@ -102,8 +102,13 @@ fn App.next_pane(mut s: App) {
 fn App.open_pane(mut s: App) {
     if s.panes.len() >= 4 { s.say("No room for another pane", true) } else {
         s.apps.files.held.clear()
-        s.add_pane(.Files, s.apps.files.all[s.shown(s.active)].files.twin())
+        // Beside the agents comes the app which was there before them. For the files it is what was selected then, not what a tab shows.
+        let is_agents = s.program() == .Agents
+        let before: Program = .Files
+        if is_agents { for p in s.ring { if p != .Agents { before = p; break } } }
+        s.add_pane(.Files, if is_agents { s.own_files(s.active).twin() } else { s.apps.files.all[s.shown(s.active)].files.twin() })
         s.active = s.panes.len() - 1
+        if before != .Files { s.switch_to(before); return }
         s.ask_list(s.active)
     }
 }

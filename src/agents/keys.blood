@@ -56,13 +56,15 @@ const EVERYWHERE: [tang.keys.Key<Everywhere>; 9] = [
     tang.keys.Key { on: "⌘ ⌥ ←", text: "Previous tab", does: .TabLeft },
 ]
 
-@derive(Copy, Eq) enum OnSide { Down, Up, MoveDown, MoveUp, NextStrong, LastStrong, Enter, Terminal, Hints, New, Jump, Search, Fold, Unfold, Rename, Close, CloseProject, Add, Tabs, Reload, Show, TermEscape, TermUp, TermDown, TermPaste, TermClose }
+@derive(Copy, Eq) enum OnSide { Down, Up, MoveDown, MoveUp, ProjectUp, ProjectDown, NextStrong, LastStrong, Enter, Terminal, Hints, New, Jump, Search, Fold, Unfold, Rename, Close, CloseProject, Add, Tabs, Reload, Show, TermEscape, TermUp, TermDown, TermPaste, TermClose }
 
-const SIDE: [tang.keys.Key<OnSide>; 26] = [
+const SIDE: [tang.keys.Key<OnSide>; 28] = [
     tang.keys.Key { on: "t", text: "Next thread", does: .Down, also: "↓" },
     tang.keys.Key { on: "c", text: "Previous thread", does: .Up, also: "↑" },
     tang.keys.Key { on: "⌘ ⌥ ↓", text: "Move the thread or the project down", does: .MoveDown },
     tang.keys.Key { on: "⌘ ⌥ ↑", text: "Move the thread or the project up", does: .MoveUp },
+    tang.keys.Key { on: "g", text: "Move the project up, also from one of its threads", does: .ProjectUp },
+    tang.keys.Key { on: "r", text: "Move the project down", does: .ProjectDown },
     tang.keys.Key { on: "m", text: "Next thread which works or has something new", does: .NextStrong },
     tang.keys.Key { on: "v", text: "Previous thread which works or has something new", does: .LastStrong },
     tang.keys.Key { on: "↵", text: "Go into the terminal, or the tabs of a project", does: .Enter },
@@ -73,11 +75,11 @@ const SIDE: [tang.keys.Key<OnSide>; 26] = [
     tang.keys.Key { on: "s", text: "Search the open tabs and their texts", does: .Search },
     tang.keys.Key { on: "h", text: "Fold the project", does: .Fold },
     tang.keys.Key { on: "n", text: "Unfold the project", does: .Unfold },
-    tang.keys.Key { on: "r", text: "Rename the thread", does: .Rename },
+    tang.keys.Key { on: "e", text: "Rename the thread", does: .Rename },
     tang.keys.Key { on: "d", text: "Close the thread", does: .Close },
     tang.keys.Key { on: "x", text: "Close the project", does: .CloseProject },
     tang.keys.Key { on: "a", text: "Add a project", does: .Add },
-    tang.keys.Key { on: "g", text: "Go into the tabs", does: .Tabs },
+    tang.keys.Key { on: "i", text: "Go into the tabs", does: .Tabs },
     tang.keys.Key { on: "u", text: "Read the changes again", does: .Reload },
     tang.keys.Key { on: "f", text: "Show the project in the file explorer", does: .Show },
     tang.keys.Key { on: "⌘ l", text: "Escape for the program", does: .TermEscape, also: "⌘ ⎋" },
@@ -292,6 +294,8 @@ fn State.on_side(mut s: State, does: OnSide) {
     match does {
         .MoveDown => s.reorder(true)
         .MoveUp => s.reorder(false)
+        .ProjectUp => { let dir = s.dir(); s.move_project(dir, false) }
+        .ProjectDown => { let dir = s.dir(); s.move_project(dir, true) }
         .Down => s.step(1)
         .Up => s.step(-1)
         .NextStrong => s.to_strong(1)
@@ -380,9 +384,13 @@ fn State.reorder(mut s: State, down: bool) {
         let all = s.threads_of(s.threads[i].dir)
         let k = all.index_of(i) catch { _ => 0 }
         if down && k + 1 < all.len() { s.threads.swap(i, all[k + 1]) } else if !down && k > 0 { s.threads.swap(i, all[k - 1]) }
-    } else if s.project_at(s.pick) is .Some(p) {
-        if down && p + 1 < s.projects.len() { s.projects.swap(p, p + 1) } else if !down && p > 0 { s.projects.swap(p, p - 1) }
-    }
+        s.is_dirty = true
+    } else { let dir = s.pick.clone(); s.move_project(dir, down) }
+}
+
+fn State.move_project(mut s: State, dir: str, down: bool) {
+    let .Some(p) = s.project_at(dir) else { return }
+    if down && p + 1 < s.projects.len() { s.projects.swap(p, p + 1) } else if !down && p > 0 { s.projects.swap(p, p - 1) }
     s.is_dirty = true
 }
 
@@ -725,7 +733,7 @@ pub fn State.tab_places(s: State, bar: ui.Rect) -> Vec<(Option<u64>, ui.Rect)> {
         out.push((Option<u64>.None, ui.Rect.new(x, bar.y, s.pinned_w(), BAR)))
         x += s.pinned_w()
     }
-    let all: Vec<f32> = [std.f32.min(s.tab_title(k.dir, t).len().to_f32() * 7.6 + 24.0, 260.0) for t in k.tabs]
+    let all: Vec<f32> = [std.f32.min(s.tab_title(k.dir, t).len().to_f32() * 7.6 + 24.0 + (if tab_icon(t).is_empty() { 0.0f32 } else { ICON_W }), 260.0) for t in k.tabs]
     // The last ones are only seen when they fit, so the open one moves into sight.
     let end = x
     for i in 0..k.tab + 1 { end += all[i] }

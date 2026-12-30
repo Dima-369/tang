@@ -3,7 +3,7 @@
 
     tools/readme-pictures.py [NAME ...] [--app PATH]
 
-NAME is panes, editor, pdf or calendar, without one all are made. The app is ./tang, build it first with tools/build.sh.
+NAME is panes, editor, pdf or agents, without one all are made. The app is ./tang, build it first with tools/build.sh.
 Needs ImageMagick. Every picture has its own new home directory, so nothing of yours is read or written.
 """
 import argparse, datetime, http.server, json, os, shutil, subprocess, sys, tempfile, threading, urllib.parse
@@ -21,7 +21,7 @@ PICTURES = {
     "panes": ("dark", CALENDAR, "spc w f c a n _ l e a v e ms:900 ret ms:700 2 ms:400 spc t k ms:2500 2 ms:500 spc d ms:500 t ret ms:900"),
     "editor": ("dark", "", "spc w f c a n _ l e a v e ms:900 ret ms:700 b ms:300 t u r n ms:600"),
     "pdf": ("dark", "", "ret ms:400 t ms:1800"),
-    "calendar": ("dark", CALENDAR, "spc t k ms:2500"),
+    "agents": ("dark", '[agents]\ncommand = "sh ~/agent.sh"\n', "f3 ms:3500 esc cmd:e ms:1500 ctrl:t ret ms:900 cmd:o ms:900 cmd:g ms:1500"),
 }
 
 
@@ -72,6 +72,22 @@ class Google(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = answer
 
 
+def project(home):
+    """A repository with changes, and an agent which only prints an invented talk."""
+    os.makedirs(f"{home}/.claude/sessions")
+    shutil.copy(f"{ROOT}/tools/pictures/agent.sh", f"{home}/agent.sh")
+    git = ["git", "-C", f"{home}/Harbour", "-c", "user.name=T", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "The tides"]):
+        subprocess.run(git + args, check=True)
+    path = f"{home}/Harbour/src/tides.blood"
+    before = open(path).read()
+    after = before.replace("const WINDOW_MIN: u32 = 120\n", "const WINDOW_MIN: u32 = 120\n/// The ferry needs this much water under it.\nconst LEAST_M: f32 = 3.5\n").replace("/// The ferry needs three metres under it.\n", "").replace("turn.height_m < 3.0", "turn.height_m < LEAST_M")
+    with open(path, "w") as f:
+        f.write(after)
+    with open(f"{home}/.config/tang/agents", "w") as f:
+        f.write(f"project\t{home}/Harbour\t0\n")
+
+
 def take(name, app, port, work):
     mode, more, keys = PICTURES[name]
     home = os.path.join(work, name)
@@ -79,6 +95,8 @@ def take(name, app, port, work):
     shutil.copytree(f"{ROOT}/tools/pictures/Harbour", f"{home}/Harbour")
     # As .blood it would be compiled with the app.
     os.rename(f"{home}/Harbour/src/tides.txt", f"{home}/Harbour/src/tides.blood")
+    if name == "agents":
+        project(home)
     with open(f"{home}/.config/tang/settings.toml", "w") as f:
         f.write(f'[look]\nmode = "{mode}"\n{more}')
     shot = f"{home}/shot.png"

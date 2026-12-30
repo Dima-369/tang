@@ -268,7 +268,10 @@ fn plan_film(mut d: tang.paint.Desk, mut b: Busy, mut sh: ui.Window, films: tang
 fn need_icon(mut d: tang.paint.Desk, mut sh: ui.Window, key: str) needs { ui.WindowHost, tang.mac.Pictures } {
     if d.icons.get_cloned_str(key) is .Some(_) { return }
     let is_big = key.starts_with("big ")
-    let made = tang.mac.svg(tang.icons.svg(if is_big { key[4..key.len()].clone() } else { key.clone() }, d.app.look.is_light), if is_big { 72 } else { 48 })
+    // For what is dark in both modes, like the tabs of the agents.
+    let is_dark = key.starts_with("dark ")
+    let name = if is_big { key[4..key.len()].clone() } else if is_dark { key[5..key.len()].clone() } else { key.clone() }
+    let made = tang.mac.svg(tang.icons.svg(name, d.app.look.is_light && !is_dark), if is_big { 72 } else { 48 })
     let id = if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }
     d.icons.insert(key.clone(), id)
 }
@@ -290,6 +293,7 @@ fn icons_of(mut keys: Vec<str>, p: tang.explorer.Explorer, list: ui.Rect, previe
 fn need_icons(mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
     let keys: Vec<str> = [tang.icons.MARK.clone(), tang.icons.CORNER_DOC.clone(), tang.icons.CORNER_VIDEO.clone()]
     for key in tang.bar.keys(d.app) { keys.push(key.clone()) }
+    for key in d.app.apps.agents.tab_icons() { if !key.is_empty() && !keys.contains(key) { keys.push(key.clone()) } }
     for i in 0..d.app.panes.len() {
         let (list, preview) = d.app.areas(i)
         icons_of(mut keys, d.app.apps.files.all[d.app.shown(i)], list, preview)

@@ -22,9 +22,8 @@ pub fn stripes_svg() -> str {
 /// The terminals, the changes and the files are dark in both modes.
 priv const DARK: tang.look.Look = tang.look.Look { is_light: false }
 
-/// The logo of Claude: while it works, while it waits and on the row with the keys. And the tile of the stripes.
-@derive(Copy)
-pub struct Images { pub works: Option<ui.ImageId> = .None, pub waits: Option<ui.ImageId> = .None, pub picked: Option<ui.ImageId> = .None, pub stripes: ui.ImageId = ui.ImageId.none() }
+/// The logo of Claude: while it works, while it waits and on the row with the keys. And the tile of the stripes, and the icons of the tabs.
+pub struct Images { pub works: Option<ui.ImageId> = .None, pub waits: Option<ui.ImageId> = .None, pub picked: Option<ui.ImageId> = .None, pub stripes: ui.ImageId = ui.ImageId.none(), pub tabs: Vec<Option<ui.ImageId>> = [] }
 
 /// None when it is not Claude, or as long as the picture is not there.
 fn Images.of(l: Images, t: tang.agents.threads.Thread, is_on: bool) -> Option<ui.ImageId> {
@@ -70,8 +69,8 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
         let others = ui.Rect.new(at.bar.x + pinned, at.bar.y, std.f32.max(at.bar.w - pinned, 1.0), BAR)
         let keys = term_keys || tab_keys
         if s.head_h() > 0.0 { tang.paint.cut_on(mut v, "$id-head", ui.Rect.new(at.bar.x, s.area.y, at.bar.w, HEAD), .Some(0x1E1F22)) { mut v => draw_names(mut v, DARK, s, code, at.bar.w, keys, images) } }
-        if pinned > 0.0 { tang.paint.cut_on(mut v, "$id-pinned", first, .Some(0x1E1F22)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, first.w, 0.0, keys, images) } }
-        tang.paint.cut_on(mut v, "$id-bar", others, .Some(0x1E1F22)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, others.w, pinned, keys, images) }
+        if pinned > 0.0 { tang.paint.cut_on(mut v, "$id-pinned", first, .Some(if s.shown() == .Terminal { term_back } else { 0x1E1F22 })) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, first.w, 0.0, keys, images, term_back) } }
+        tang.paint.cut_on(mut v, "$id-bar", others, .Some(0x1E1F22)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, others.w, pinned, keys, images, term_back) }
         if at.tabs.w > 0.0 && s.tab_term() is .None && (!s.has_guest() || s.desks[d].tabs[s.desks[d].tab].kind is .File { .. }) {
             let body = body_of(at.tabs)
             tang.paint.cut_on(mut v, "$id-page", body, .Some(tab_back)) { mut v => draw_page(mut v, DARK, s, code, d, body.w, body.h, tab_keys, images.stripes) }
@@ -93,12 +92,14 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
     if cells.is_empty() { tang.paint.write(mut v, look, "A adds a project", ui.Rect.new(12.0, 10.0, w - 20.0, 20.0), GRAY) }
     let targets = if s.hints { s.targets() } else { [] }
     let tags: Vec<tang.paint.Tag> = []
+    let own = s.dir()
     let picked = if s.thread_at(s.pick) is .Some(_) { s.pick.clone() } else { s.dir() }
     let marks: Vec<(ui.Rect, tang.agents.threads.Mark, u32, Option<ui.ImageId>)> = []
     for k in 0..cells.len() {
         let c = cells[k]
         let p = s.projects[c.project]
-        let color = PROJECTS[c.project % 6]
+        // While the keys are in the terminal or a tab only its project has its color.
+        let color = if s.focus == .Sidebar || p.dir == own { PROJECTS[c.project % 6] } else { GRAY }
         let at = ui.Rect.new(c.at.x, c.at.y - s.side_scroll, c.at.w, c.at.h)
         let key = s.key_of(c)
         let is_picked = key == picked
@@ -150,6 +151,16 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                     tang.paint.write(mut v, on, info, ui.Rect.new(right - room, y, room, 17.0), ink, ui.Font { size_pt: 13.0, align: .Right })
                     right -= room
                 }
+            }
+            // The files, texts and terminals in tabs, so that none is forgotten. The changes are always there.
+            let tabs = if s.desk_at(p.dir) is .Some(d) { s.desks[d].tabs.len() - 1 } else { 0 }
+            if tabs > 0 {
+                let room = "$tabs".len().to_f32() * 8.0
+                tang.paint.write(mut v, on, "$tabs", ui.Rect.new(right - room, y, room, 17.0), ink, ui.Font { size_pt: 13.0, align: .Right })
+                let box = ui.Rect.new(right - room - 15.0, y + 3.5, 12.0, 11.0)
+                let _ = v.paint_rect(ui.PaintRect { at: box, fill: ui.Color.clear(), radius: 2.5, border_w: 1.2, border_color: tang.paint.rgb(DARK, ink) })
+                tang.paint.fill(mut v, DARK, ui.Rect.new(box.x + 1.0, box.y + 3.5, box.w - 2.0, 1.2), ink)
+                right = box.x - 4.0
             }
             tang.paint.write(mut v, on, name_of(p.dir), ui.Rect.new(x, y, right - x, 17.0), ink, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD })
             // How much of the changes is new and how much is gone.
@@ -226,17 +237,18 @@ fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code
 // The tabs.
 
 /// The part of the bar from `left` on, `w` wide: only the title of the terminal, or those of the tabs, which are cut at it.
-fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64, full: f32, w: f32, left: f32, has_keys: bool, images: Images) {
+fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64, full: f32, w: f32, left: f32, has_keys: bool, images: Images, term_back: u32) {
     tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, BAR), 0x1E1F22)
     let k = s.desks[d]
     let is_terminal = s.shown() == .Terminal
+    let icons: Vec<(u64, ui.Rect, ui.ImageId)> = []
     let is_pinned = left == 0.0 && s.thread_at(s.pick) is .Some(_)
     for (tab, place) in s.tab_places(ui.Rect.new(0.0, 0.0, full, BAR)) {
         if (tab is .None) != is_pinned { continue }
         let at = ui.Rect.new(place.x - left, 0.0, place.w, BAR)
         let is_open = if tab is .Some(i) { !is_terminal && i == k.tab } else { is_terminal }
         let ink: u32 = if is_open { 0xF1F1F1 } else { GRAY }
-        if is_open { tang.paint.fill(mut v, look, at, if has_keys { 0x7A2E0E } else { 0x2B2D30 }) }
+        if is_open { tang.paint.fill(mut v, look, at, if tab is .None { term_back } else if has_keys { 0x7A2E0E } else { 0x2B2D30 }) }
         tang.paint.fill(mut v, look, ui.Rect.new(at.x + at.w - 1.0, 0.0, 1.0, BAR), 0x3A3C40)
         let title = if tab is .Some(i) { s.tab_title(k.dir, k.tabs[i]) } else {
             let .Some(i) = s.thread_at(s.pick) else { continue }
@@ -248,11 +260,18 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
             }
             s.title(i)
         }
-        tang.paint.write(mut v, look, title, ui.Rect.new(at.x + 10.0, 10.0, at.w - 14.0, 18.0), ink, ui.Font { size_pt: 15.0 })
+        let gap: f32 = 0.0
+        if tab is .Some(i) && !tab_icon(k.tabs[i]).is_empty() {
+            gap = ICON_W
+            if i < images.tabs.len() { if images.tabs[i] is .Some(image) { icons.push((i, ui.Rect.new(at.x + 9.0, 10.0, 17.0, 17.0), image)) } }
+        }
+        tang.paint.write(mut v, look, title, ui.Rect.new(at.x + 10.0 + gap, 10.0, at.w - 14.0 - gap, 18.0), ink, ui.Font { size_pt: 15.0 })
     }
-    tang.paint.fill(mut v, look, ui.Rect.new(0.0, BAR - 1.0, w, 1.0), 0x3A3C40)
+    // The open tab of the terminal is one area with it, so there is no line between them.
+    if !(is_pinned && is_terminal) { tang.paint.fill(mut v, look, ui.Rect.new(0.0, BAR - 1.0, w, 1.0), 0x3A3C40) }
     // With two panes the names are above, and the window marks the pane with the keys.
     if has_keys && !s.is_beside { tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, 2.0), ORANGE) }
+    for (i, at, image) in icons { tang.paint.picture(mut v, "tab-icon$i", ui.Rect.new(0.0, 0.0, w, BAR), at, image) }
 }
 
 /// How many cells the text takes, one for each letter.
@@ -309,7 +328,7 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code:
     }
     let .Some(l) = k.look else { tang.paint.write(mut v, look, "Reading ...", ui.Rect.new(14.0, 14.0, w - 28.0, 20.0), GRAY); return }
     if l.root.is_empty() { tang.paint.write(mut v, look, "Not a git repository", ui.Rect.new(14.0, 14.0, w - 28.0, 20.0), GRAY, tang.paint.NAME); return }
-    if n == 0 { draw_commit(mut v, look, l, w); return }
+    if n == 0 { draw_clean(mut v, look, l, w, full); return }
     // The head of the file stays while its lines go by.
     let first = std.num.min(t.line_of((t.scroll / ROW).to_u64()), n - 1)
     let top = k.spots[first]
@@ -443,50 +462,11 @@ fn draw_head(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: tang.agents.
     tang.paint.write(mut v, look, tang.files.parent(f.path) ?? "", ui.Rect.new(x + status_w, y + 2.0, left - status_w, 18.0), GRAY)
 }
 
-/// The last commit, while nothing is uncommitted.
-fn draw_commit(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.agents.work.Look, full: f32) {
-    let w = std.f32.min(full - 28.0, 660.0)
-    if l.commits.is_empty() { tang.paint.write(mut v, look, "No commits yet", ui.Rect.new(14.0, 14.0, w, 20.0), GRAY, tang.paint.NAME); return }
-    let c = l.commits[0]
-    let shown = std.num.min(l.committed.len(), 12)
-    let most: u64 = 1
-    let (added, removed) = (0u64, 0u64)
-    for f in l.committed { most = std.num.max(most, f.added + f.removed); added += f.added; removed += f.removed }
-    let y: f32 = 14.0
-    tang.paint.write(mut v, look, "Everything committed", ui.Rect.new(14.0, y, w, 20.0), GRAY, ui.Font { size_pt: 16.0 })
-    y += 32.0
-    let extra: f32 = if l.committed.len() > shown { 25.0 } else { 0.0 }
-    let card = ui.Rect.new(14.0, y, w, 98.0 + shown.to_f32() * 25.0 + extra)
-    let _ = v.paint_rect(ui.PaintRect { at: card, fill: tang.paint.rgb(DARK, 0x26282C), radius: 8.0, border_w: 1.0, border_color: tang.paint.rgb(DARK, 0x3A3C40) })
-    let x = card.x + 14.0
-    let state = if l.ahead > 0 { "${l.ahead} unpushed" } else { "committed" }
-    tang.paint.write(mut v, look, state, ui.Rect.new(x, y + 12.0, 110.0, 18.0), if l.ahead > 0 { 0xFFD230 } else { 0x00C950 })
-    tang.paint.write(mut v, look, l.branch, ui.Rect.new(x + 110.0, y + 12.0, w - 220.0, 18.0), 0xC4B4FF)
-    tang.paint.write(mut v, look, c.short, ui.Rect.new(card.x + w - 114.0, y + 12.0, 100.0, 18.0), GRAY, ui.Font { size_pt: 14.0, align: .Right })
-    tang.paint.write(mut v, look, c.subject, ui.Rect.new(x, y + 38.0, w - 28.0, 22.0), 0xE5E7EB, ui.Font { size_pt: 17.0 })
-    tang.paint.write(mut v, look, "${c.age}  ·  ${l.committed.len()} ${if l.committed.len() == 1 { "file" } else { "files" }}  ·  +$added −$removed", ui.Rect.new(x, y + 62.0, w - 28.0, 18.0), GRAY)
-    y += 88.0
-    for i in 0..shown {
-        let f = l.committed[i]
-        tang.paint.write(mut v, look, f.path, ui.Rect.new(x, y + 3.0, w - 210.0, 18.0), 0xBCBEC3)
-        tang.paint.write(mut v, look, if f.is_binary { "binary" } else { "+${f.added} −${f.removed}" }, ui.Rect.new(card.x + w - 184.0, y + 3.0, 88.0, 18.0), GRAY, ui.Font { size_pt: 13.0, align: .Right })
-        let bar: f32 = 72.0 * (f.added + f.removed).to_f32() / most.to_f32()
-        let green = if f.added + f.removed == 0 { 0.0f32 } else { bar * f.added.to_f32() / (f.added + f.removed).to_f32() }
-        tang.paint.fill(mut v, look, ui.Rect.new(card.x + w - 88.0, y + 10.0, green, 4.0), 0x00C950, 1.0)
-        tang.paint.fill(mut v, look, ui.Rect.new(card.x + w - 88.0 + green, y + 10.0, bar - green, 4.0), 0xFB2C36, 1.0)
-        y += 25.0
-    }
-    if extra > 0.0 { tang.paint.write(mut v, look, "and ${l.committed.len() - shown} more", ui.Rect.new(x, y + 3.0, w - 28.0, 18.0), GRAY); y += 25.0 }
-    y += 26.0
-    for i in 1..l.commits.len() {
-        let p = l.commits[i]
-        tang.paint.fill(mut v, look, ui.Rect.new(x + 1.0, y + 6.0, 7.0, 7.0), 0xA684FF, 3.5)
-        if i + 1 < l.commits.len() { tang.paint.fill(mut v, look, ui.Rect.new(x + 4.0, y + 15.0, 1.0, 14.0), 0xA684FF) }
-        tang.paint.write(mut v, look, p.subject, ui.Rect.new(x + 20.0, y, w - 160.0, 18.0), 0xBCBEC3)
-        tang.paint.write(mut v, look, p.age, ui.Rect.new(card.x + w - 124.0, y, 110.0, 18.0), GRAY, ui.Font { size_pt: 14.0, align: .Right })
-        y += 25.0
-    }
-    tang.paint.write(mut v, look, "⌘N opens the clipboard in a new tab,  + a terminal,  SPC T G finds a file", ui.Rect.new(x, y + 12.0, w, 18.0), GRAY)
+/// Nothing is uncommitted.
+fn draw_clean(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.agents.work.Look, w: f32, h: f32) {
+    let y = std.f32.floor(h / 2.0) - 26.0
+    tang.paint.write(mut v, look, "No changes", ui.Rect.new(0.0, y, w, 24.0), GRAY, ui.Font { size_pt: 17.0, align: .Center })
+    if l.ahead > 0 { tang.paint.write(mut v, look, "${l.ahead} unpushed", ui.Rect.new(0.0, y + 28.0, w, 18.0), 0xFFD230, ui.Font { size_pt: 14.0, align: .Center }) }
 }
 
 // The dialogs.

@@ -353,7 +353,7 @@ test "a thread which has finished out of sight is unread" {
 priv fn with_diff() -> tang.agents.State {
     let s = start()
     let _ = s.take(.Looked { dir: "/a", look: tang.agents.work.Look { root: "/a", branch: "main", files: tang.agents.diff.parse(DIFF) } })
-    text(mut s, "g")
+    text(mut s, "i")
     s
 }
 priv fn at(s: tang.agents.State) -> str { let .Some(d) = s.desk() else { return "" }; s.desks[d].text(s.desks[d].tabs[s.desks[d].tab].at) }
@@ -427,7 +427,7 @@ test "long lines of the changes go on in the next rows until space h t" {
     let s = start()
     let long = std.text.join(Vec.filled(200, "words"), " ")
     let _ = s.take(.Looked { dir: "/a", look: tang.agents.work.Look { root: "/a", branch: "main", files: tang.agents.diff.parse("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,2 @@\n+$long\n+b\n") } })
-    text(mut s, "g")
+    text(mut s, "i")
     let .Some(d) = s.desk() else { assert false; return }
     let code = tang.editor.face.Face.fixed(0, 7.0)
     let _ = s.tick(20_000_000_000, 0.016, area(), code)
@@ -484,7 +484,7 @@ priv fn scrolled(s: tang.agents.State) -> f32 { let .Some(d) = s.desk() else { r
 test "the cursor stays in the middle of the changes, the wheel leaves it, also when they are read again" {
     let s = start()
     let _ = s.take(.Looked { dir: "/a", look: many(300) })
-    text(mut s, "g")
+    text(mut s, "i")
     let h = tang.agents.page_of(s.places().tabs).h
     text(mut s, "ttt")
     rest(mut s)
@@ -546,7 +546,7 @@ test "side by side a line is as high as the longer one of both" {
     let long = ""
     for _ in 0..60 { long.push("word ") }
     let _ = s.take(.Looked { dir: "/a", look: tang.agents.work.Look { root: "/a", branch: "main", files: tang.agents.diff.parse("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-$long\n+word\n") } })
-    text(mut s, "g")
+    text(mut s, "i")
     assert s.leader("p")
     rest(mut s)
     let .Some(d) = s.desk() else { assert false; return }
@@ -694,4 +694,20 @@ test "the tab of the terminal is only a sign when it has one, else the short tit
     assert s.pinned_w() == 140.0 && s.tab_places(s.places().bar)[1].1.x == s.places().bar.x + 140.0
     s.select("/c")
     assert s.pinned_w() == 0.0
+}
+
+test "g and r move the project, also from one of its threads" {
+    let s = start()
+    let first = s.projects[0].dir.clone()
+    let threads = [t.id.clone() for t in s.threads]
+    let pick = s.pick.clone()
+    assert s.projects.len() > 1 && s.dir() == first && s.thread_at(pick) is .Some(_)
+    text(mut s, "r")
+    assert s.projects[1].dir == first && s.pick == pick && [t.id.clone() for t in s.threads] == threads
+    text(mut s, "g")
+    assert s.projects[0].dir == first
+    text(mut s, "g")
+    assert s.projects[0].dir == first
+    text(mut s, "e")
+    assert s.dialog is .Rename { .. }
 }

@@ -152,7 +152,7 @@ pub struct State {
     changed: Vec<(str, Vec<u64>)> = []
     /// The one which was closed last, with its first row on the screen and how much of it was hidden.
     pub left: Option<(str, u64, f32)> = .None
-    /// The files in the tabs of the agents.
+    /// The files and texts in the tabs of the agents.
     pub tabs: Vec<str> = []
     /// Those which could not be read, and why.
     failed: std.Map<str, str> = std.Map.new<str, str>()
@@ -280,11 +280,16 @@ pub fn State.fill_notes(mut s: State, text: str) {
 priv fn note_vim(text: str) -> tang.editor.vim.Vim {
     let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text)))
     vim.language = "markdown"
+    vim.has_numbers = true
     vim
 }
 
 /// One of the last time, with its text.
-pub fn State.restore_note(mut s: State, path: str, text: str) { s.docs.push(Doc { path: path.clone(), vim: note_vim(text), is_loading: false }) }
+pub fn State.restore_note(mut s: State, path: str, text: str) {
+    let vim = note_vim(text)
+    vim.show(s.faces, s.places.get(path) ?? 0)
+    s.docs.push(Doc { path: path.clone(), vim: move vim, is_loading: false })
+}
 
 /// The begin of the first line with a text, for the title of its tab.
 pub fn State.note_title(s: State, path: str) -> str {
@@ -407,10 +412,13 @@ pub fn State.unsaved(s: State) -> Vec<str> {
     out
 }
 
-/// Where the cursor is in the open files, for the next start.
-pub fn State.cursors(s: State) -> Vec<(str, u64)> {
+/// Where the cursor is in the open files, for the next start. Also in those tabs which nobody looked at since the last one,
+/// `are_tabs_known` is false until the agents have read which there are.
+pub fn State.cursors(s: State, are_tabs_known: bool) -> Vec<(str, u64)> {
     let out: Vec<(str, u64)> = []
-    for d in s.docs { if !d.is_guide() && !d.is_note() { out.push((d.path.clone(), if d.is_loading { s.places.get(d.path) ?? 0 } else { d.vim.cursor })) } }
+    for (path, at) in s.places.entries() { if s.find(path) is .None && (!are_tabs_known || s.tabs.contains(path)) { out.push((path.clone(), at)) } }
+    out.sort_by({ (a: (str, u64), b: (str, u64)) -> std.Ordering => a.0.cmp(b.0) })
+    for d in s.docs { if !d.is_guide() { out.push((d.path.clone(), if d.is_loading { s.places.get(d.path) ?? 0 } else { d.vim.cursor })) } }
     out
 }
 

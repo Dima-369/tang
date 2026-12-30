@@ -88,7 +88,7 @@ test "2 opens a pane beside the agents, from the sidebar, the changes and the fi
         if way == 1 { cmd(mut s, 'e') } else if way == 2 { cmd(mut s, 'o') }
         text(mut s, "2")
         assert s.panes.len() == 2 && s.program() == .Files
-        assert s.apps.files.all[s.shown(1)].files.dir == (if way == 2 { "/a" } else { "/home/own" })
+        assert s.apps.files.all[s.shown(1)].files.dir == "/home/own"
         s.close_pane()
         tick(mut s)
         assert s.own_files(0).dir == "/home/own"
@@ -129,7 +129,7 @@ test "cmd n is a tab with the clipboard which gets the keys and is never unsaved
     text(mut s, "2w ")
     assert note_text(s) == "2w \n  one two\nthree" && tab(s) == "2w" && s.panes.len() == 1
     // Nothing asks for it, it is no file.
-    assert s.apps.editor.unsaved().is_empty() && s.apps.editor.may_quit() && s.apps.editor.cursors().is_empty() && s.apps.editor.changes().is_empty()
+    assert s.apps.editor.unsaved().is_empty() && s.apps.editor.may_quit() && s.apps.editor.changes().is_empty()
     assert s.apps.editor.jobs.is_empty()
     // Out of typing, then out of the tab.
     key(mut s, .Escape)
@@ -138,7 +138,7 @@ test "cmd n is a tab with the clipboard which gets the keys and is never unsaved
     assert s.edits() && count(s) == 2
     key(mut s, .Escape)
     assert !s.edits() && s.apps.agents.focus == .Sidebar && count(s) == 2
-    text(mut s, "g")
+    text(mut s, "i")
     assert s.edits()
     // The keys after Space are those of the text.
     key(mut s, .Space)
@@ -171,7 +171,7 @@ test "a held cmd n makes one tab, the keys of the agents work in it and cmd w ta
     note(mut s, "")
     assert count(s) == 3 && tab(s) == "untitled" && s.apps.editor.docs.len() == 2
     cmd(mut s, 'e')
-    assert !s.edits() && tab(s) == "Uncommitted Changes" && s.apps.editor.docs.len() == 2
+    assert !s.edits() && tab(s) == "Changes" && s.apps.editor.docs.len() == 2
     s.apps.agents.next_tab(true)
     tick(mut s)
     assert s.edits() && tab(s) == "first"
@@ -306,4 +306,36 @@ test "ctrl t goes to the next change of the file, and the search has its text" {
     let hits: u64 = 0
     for r in s.apps.agents.list.rows { if r.detail == "x.txt:2" && r.text == "two" { hits += 1 } }
     assert hits > 0
+}
+
+test "the cursor of each tab is there after two restarts, also of those which nobody looked at" {
+    let s = app()
+    file(mut s, 3)
+    note(mut s, "one\ntwo\nthree")
+    text(mut s, "tt")
+    let .Some(k) = s.apps.editor.find("/a/x.txt") else { assert false; return }
+    let at = s.apps.editor.docs[k].vim.cursor
+    let notes = s.apps.agents.notes()
+    let .Some(n) = s.apps.editor.find(notes[0]) else { assert false; return }
+    let own = s.apps.editor.docs[n].vim.cursor
+    assert at == 8 && own == 8
+    for _ in 0..2u64 {
+        let session = tang.session.of(s, tang.look.Mode {})
+        let again = tang.app.App.new("/home", "/home/own", "mine")
+        tang.session.put(session, mut again, mut tang.look.Mode {})
+        // The first save can be before the tabs are known.
+        assert again.apps.editor.cursors(false).len() == 2
+        again.apps.agents.load(s.apps.agents.saved(), [])
+        s = move again
+        tick(mut s)
+        assert s.apps.editor.cursors(true).len() == 2
+    }
+    s.apps.editor.restore_note(notes[0], "one\ntwo\nthree")
+    let .Some(m) = s.apps.editor.find(notes[0]) else { assert false; return }
+    assert s.apps.editor.docs[m].vim.cursor == own && s.apps.editor.docs[m].vim.has_numbers
+    s.apps.agents.open_file("/a/x.txt", 0)
+    tick(mut s)
+    answer(mut s, "/a/x.txt", "one\ntwo\nthree", 1)
+    let .Some(f) = s.apps.editor.find("/a/x.txt") else { assert false; return }
+    assert s.apps.editor.docs[f].vim.cursor == at
 }

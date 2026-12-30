@@ -735,12 +735,28 @@ pub fn Desk.len(d: Desk) -> u64 {
     if t.kind is .Changes { d.spots.len() } else { 0 }
 }
 
+/// The icon of a tab with its color for `tang.icons`, like in the file explorer. The changes have none.
+pub fn tab_icon(t: Tab) -> str {
+    match t.kind {
+        .Changes => ""
+        .File { path } => tang.icons.key_of(tang.files.Entry { name: tang.files.last(path), kind: .Text })
+        .Term { .. } => "file-terminal 99A1AF"
+        .Files { .. } => tang.icons.key_of(tang.files.Entry { name: "", kind: .Directory })
+        .Note { .. } => "file-text 99A1AF"
+    }
+}
+/// The icon with its gap.
+const ICON_W: f32 = 21.0
+
+/// Those of the tabs which are seen, their bar is always dark.
+pub fn State.tab_icons(s: State) -> Vec<str> { if s.desk() is .Some(d) { [if tab_icon(t).is_empty() { "" } else { "dark ${tab_icon(t)}" } for t in s.desks[d].tabs] } else { [] } }
+
 pub fn State.tab_title(s: State, dir: str, t: Tab) -> str {
     match t.kind {
         .Changes => {
-            let .Some(i) = s.desk_at(dir) else { return "Uncommitted Changes" }
-            let .Some(l) = s.desks[i].look else { return "Uncommitted Changes" }
-            if l.root.is_empty() { "No Git Repository" } else if l.files.is_empty() { "No Uncommitted Changes" } else if l.files.len() == 1 { "Uncommitted Changes (1 file)" } else { "Uncommitted Changes (${l.files.len()} files)" }
+            let .Some(i) = s.desk_at(dir) else { return "Changes" }
+            let .Some(l) = s.desks[i].look else { return "Changes" }
+            if l.root.is_empty() { "No Git" } else if l.files.is_empty() { "No Changes" } else { "Changes (${l.files.len()})" }
         }
         .File { path } => tang.files.last(path)
         .Term { id } => {

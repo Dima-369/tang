@@ -369,3 +369,18 @@ test "F3 goes into the project of the files, from elsewhere into the downloads" 
     key(mut s, .F { n: 3 })
     assert s.program() == .Agents && s.apps.agents.goes_to == "/home/Downloads"
 }
+
+test "2 beside the agents opens the app before them, or the files as they were" {
+    let s = start()
+    text(mut s, "t")
+    let name = s.apps.files.all[s.shown(0)].files.name()
+    s.switch_to(.Agents)
+    s.open_pane()
+    assert s.panes.len() == 2 && s.active == 1 && s.program() == .Files
+    assert s.panes[0].program == .Agents && s.apps.files.all[s.shown(1)].files.want == name && !name.is_empty()
+    s = start()
+    s.switch_to(.Mail)
+    s.switch_to(.Agents)
+    s.open_pane()
+    assert s.panes[0].program == .Agents && s.panes[1].program == .Mail && s.active == 1
+}

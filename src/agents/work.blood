@@ -59,15 +59,11 @@ pub struct Seen { pub id: str, pub pid: u32 = 0, pub command: str = "", pub titl
 
 pub struct Changed { pub path: str, pub added: u64 = 0, pub removed: u64 = 0, pub is_binary: bool = false }
 
-pub struct Past { pub hash: str, pub short: str, pub subject: str, pub age: str }
-
 pub struct Look {
     /// Empty when it is not in a repository.
     pub root: str = ""
     pub branch: str = ""
     pub files: Vec<tang.agents.diff.File> = []
-    pub commits: Vec<Past> = []
-    pub committed: Vec<Changed> = []
     /// Commits which are not on the server, -1 without one.
     pub ahead: i64 = -1
     pub ms: u64 = 0
@@ -132,17 +128,6 @@ pub fn numstat(text: str) -> Vec<Changed> {
     out
 }
 
-/// The last commits from `%x1e%H%x00%h%x00%s%x00%cr`.
-pub fn past_of(text: str) -> Vec<Past> {
-    let out: Vec<Past> = []
-    for part in text.split("\u{1e}") {
-        let f: Vec<str> = []
-        for x in part.split("\u{0}") { f.push(x.trim().clone()) }
-        if f.len() >= 4 { out.push(Past { hash: f[0].clone(), short: f[1].clone(), subject: f[2].clone(), age: f[3].clone() }) }
-    }
-    out
-}
-
 /// Without a commit there is nothing to compare with but an empty tree.
 priv fn base(program: str, dir: str) -> str needs { std.sys.Process } {
     if git(program, dir, ["rev-parse", "--verify", "-q", "HEAD"]) is .Ok(_) { "HEAD" } else { "4b825dc642cb6eb9a060e54bf8d69288fbee4904" }
@@ -179,11 +164,7 @@ priv fn look(program: str, dir: str) -> Look needs { std.sys.Process, std.sys.Fs
     }
     out.files.sort_by({ (a: tang.agents.diff.File, b: tang.agents.diff.File) -> std.Ordering => a.path.cmp(b.path) })
     if out.files.is_empty() && from == "HEAD" {
-        if git(program, root, ["log", "-4", "--no-show-signature", "--format=%x1e%H%x00%h%x00%s%x00%cr"]) is .Ok(x) { out.commits = past_of(x) }
         out.ahead = std.text.parse_i64(line_of(git(program, root, ["rev-list", "--count", "@{upstream}..HEAD"]))) catch { _ => -1 }
-        if !out.commits.is_empty() {
-            if git(program, root, ["show", "-m", "--first-parent", "--no-show-signature", "--format=", "--numstat", "-M", out.commits[0].hash.clone()]) is .Ok(x) { out.committed = numstat(x) }
-        }
     }
     out.ms = (std.sys.Clock.now() - began) / 1_000_000
     out
