@@ -1,6 +1,6 @@
 # tang
 
-A port of Kotlin Explorer (`~/Developer/kotlin-emacs`) to Blood 0.0.26. Look, keys, texts and behavior are copied from there.
+A port of Kotlin Explorer (`~/Developer/kotlin-emacs`) to Blood 0.0.27. Look, keys, texts and behavior are copied from there.
 Read the Kotlin code of a feature first. Never read or change its `CustomSettings.kt`, never restart that app.
 
 ## Rules
@@ -163,7 +163,7 @@ place which decides how long the window sleeps. The parts of the window: `pictur
 - What belongs to a dialog but is drawn by itself needs `tang.paint.above`, else it is behind the dialog.
 - `ui.Font { size_pt, face, align }` with `ui.FACE_MONO`, `FACE_BOLD`, `FACE_SEMIBOLD`. Names are 14 pt, texts 13, code 11.5.
 - Text is measured in `main.blood` with `sh.measure_text`, not while drawing. Mono text needs only one width.
-- At most 256 pictures are on the GPU, 200 of them are thumbnails.
+- At most 200 thumbnails are on the GPU. Blood takes 1024 pictures, before 0.0.27 it were 256.
 - Movements glide: `x += (to - x) * (1 - exp(-18 * min(dt, 0.02)))`.
 - Lists in the settings are lines in a text between ''' (`sites`, `core/src/browser/sites.blood`), one space between the parts, never aligned, checked line by line with their line in the file. No repeated `[[table]]` for new ones.
 - Settings: a new key is one `Field` in `src/settings/docs.blood` with its type, default, limits and text. The check of the file and the explanation beside it (Space H S) both come from there. It is read through `Reader` in `src/settings/settings.blood`. A wrong type, a value out of range or an unknown key is an error with its line, then the last good settings stay. A message never holds a value, it could be a password.
