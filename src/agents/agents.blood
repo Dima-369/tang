@@ -9,6 +9,8 @@ pub const ROW: f32 = 22.0
 pub const BAR: f32 = 38.0
 /// The line with the project and the thread, above the titles of the tabs.
 pub const HEAD: f32 = 38.0
+/// Around the sidebar and what is beside it, the frame of the one with the keys is in it.
+const GAP: f32 = 7.0
 pub const STRIP: f32 = 28.0
 const TAB_FONT: ui.Font = ui.Font { size_pt: 15.0, face: tang.paint.TEXT }
 const TAB_PAD: f32 = 10.0
@@ -173,6 +175,8 @@ pub struct State {
     pub is_beside: bool = false
     /// The pane with this app is the active one.
     pub is_active: bool = true
+    /// How much of the light is on what is beside the sidebar, in percent. It glides when the keys go there or back.
+    lit: f32 = 0.0
     /// The changes are side by side, in all projects.
     pub splits: bool = false
     pinned_size: TitleSize = TitleSize {}
@@ -253,6 +257,11 @@ fn State.is_compact(s: State) -> bool { s.is_beside || (s.area.w > 0.0 && s.area
 
 pub fn State.side_w(s: State) -> f32 { if s.is_compact() { std.f32.min(190.0, s.area.w * 0.6) } else { 190.0 } }
 
+/// The sidebar and what is beside it are two cards, only the narrow layout has no room for that.
+fn State.gap(s: State) -> f32 { if s.is_compact() { 0.0 } else { GAP } }
+
+fn State.side_h(s: State) -> f32 { std.f32.max(s.area.h - s.gap() * 2.0, 1.0) }
+
 pub fn State.shows_side(s: State) -> bool { !s.is_compact() || (s.focus == .Sidebar && s.is_active) }
 
 /// What t and c go through: the threads, and a project only when it shows none.
@@ -315,10 +324,10 @@ fn State.select(mut s: State, key: str) {
     for i in 0..side.cells.len() {
         if s.side_key(side.cells[i]) != key { continue }
         let y = side.rows.top(i)
-        s.side_scroll = std.f32.max(std.f32.min(s.side_scroll, y - 30.0), y + side.rows.h(i) + 30.0 - s.area.h)
+        s.side_scroll = std.f32.max(std.f32.min(s.side_scroll, y - 30.0), y + side.rows.h(i) + 30.0 - s.side_h())
         break
     }
-    s.side_scroll = side.scroll(s.side_scroll, s.area.h)
+    s.side_scroll = side.scroll(s.side_scroll, s.side_h())
 }
 
 /// After something was closed or folded the selection is on a row again.
@@ -499,9 +508,10 @@ pub fn State.places(s: State) -> Places {
     let a = s.area
     let none = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     let w = if s.shows_side() { s.side_w() } else { 0.0 }
-    let side = ui.Rect.new(a.x, a.y, w, a.h)
+    let gap = s.gap()
+    let side = ui.Rect.new(a.x + gap, a.y + gap, w, s.side_h())
     let top = s.head_h()
-    let rest = ui.Rect.new(a.x + w, a.y + top, std.f32.max(a.w - w, 1.0), std.f32.max(a.h - top, 1.0))
+    let rest = ui.Rect.new(a.x + w + gap * 2.0, a.y + gap + top, std.f32.max(a.w - w - gap * 3.0, 1.0), std.f32.max(a.h - top - gap * 2.0, 1.0))
     let bar = ui.Rect.new(rest.x, rest.y, rest.w, BAR)
     if s.shown() == .Terminal { Places { side, bar, term: s.under_side(body_of(rest)), tabs: none } } else { Places { side, bar, term: none, tabs: rest } }
 }
@@ -570,7 +580,7 @@ fn State.need_term(mut s: State, id: str) -> Option<u64> {
     pane.cursor_blink_enabled = false
     let none: Vec<ui.terminal.PaneAction> = []
     pane.feed(LOOK, s.now, mut none)
-    pane.feed(DULL, s.now, mut none)
+    pane.feed(BRIGHT, s.now, mut none)
     pane.handle_input(.Focus(false), s.now, mut none)
     s.terms.push(Term { id: id.clone(), pane: move pane })
     .Some(s.terms.len() - 1)
@@ -1104,6 +1114,8 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, code: tang.edi
     if s.ticked == now { return false }
     s.ticked = now
     let any = s.set_area(area)
+    let lit: f32 = if s.is_active && s.focus != .Sidebar { 100.0 } else { 0.0 }
+    if s.lit != lit { s.lit = tang.pick.glide(s.lit, lit, dt); any = true }
     if s.dialog is .Pick { .. } { any = s.list.settle(tang.pick_view.place(area).list.h, dt) || any }
     if s.thread_at(s.pick) is .Some(i) {
         if now.saturating_sub(s.picked_at) > SECOND {
@@ -1135,8 +1147,6 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, code: tang.edi
         if s.terms[i].has_keys != has {
             s.terms[i].has_keys = has
             s.give(i, .Focus(has))
-            let none: Vec<ui.terminal.PaneAction> = []
-            s.terms[i].pane.feed(if has { BRIGHT } else { DULL }, now, mut none)
             any = true
         }
         if s.terms[i].pane.has_pending_snapshot() { s.terms[i].pane.flush_snapshot(); any = true }
@@ -1146,7 +1156,7 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, code: tang.edi
     }
     any = s.wrap_lines(code) || any
     if s.side_wheel.active() {
-        if s.shows_side() { any = s.side_wheel.step(mut s.side_scroll, s.sidebar().most(s.area.h), dt) || any } else { s.side_wheel.stop() }
+        if s.shows_side() { any = s.side_wheel.step(mut s.side_scroll, s.sidebar().most(s.side_h()), dt) || any } else { s.side_wheel.stop() }
     }
     s.settle(dt) || any
 }
@@ -1185,7 +1195,7 @@ fn State.settle(mut s: State, dt: f32) -> bool {
 
 /// How long nothing has to be done, in milliseconds.
 pub fn State.rest(s: State) -> u64 {
-    if s.is_moving || s.side_wheel.active() || !s.wishes.is_empty() { return 8 }
+    if s.is_moving || (s.lit > 0.0 && s.lit < 100.0) || s.side_wheel.active() || !s.wishes.is_empty() { return 8 }
     if s.open_jobs > 0 { return 12 }
     let wait = 2_000u64
     wait = std.num.min(wait, (s.polled + s.pause()).saturating_sub(s.now) / 1_000_000 + 1)

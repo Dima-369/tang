@@ -349,3 +349,20 @@ test "the cursor of each tab is there after two restarts, also of those which no
     let .Some(f) = s.apps.editor.find("/a/x.txt") else { assert false; return }
     assert s.apps.editor.docs[f].vim.cursor == at
 }
+
+test "the terminal of the agents shows that it has the keys after another pane and after a dialog" {
+    let s = app()
+    s.apps.agents.open_terminal("/a")
+    s.open_pane()
+    tick(mut s)
+    s.apps.agents.has_keys = false
+    assert s.program() == .Files && !s.apps.agents.is_active
+    s.next_pane()
+    tick(mut s)
+    assert s.program() == .Agents && s.apps.agents.has_keys
+    s.apps.agents.go(.Sidebar)
+    text(mut s, "?")
+    assert !(s.top.dialog is .Nothing) && !s.apps.agents.has_keys
+    key(mut s, .Escape)
+    assert s.top.dialog is .Nothing && s.apps.agents.has_keys
+}

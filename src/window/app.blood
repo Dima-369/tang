@@ -245,6 +245,8 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     if s.top.dialog is .Crop { .. } { any = s.top.crop.glide(now, dt) || any }
     s.settle_explorers()
     s.apps.agents.set_beside(s.panes.len() > 1)
+    // Also a notification can bring its pane to the front.
+    if s.program() == .Agents && !s.apps.agents.is_active { s.apps.agents.has_keys = true }
     s.apps.agents.is_active = s.program() == .Agents
     for i in 0..s.panes.len() {
         if s.leads_app(i) { any = s.apps.tick(s.panes[i].program, now, dt, s.app_area(i)) || any }
@@ -418,6 +420,8 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
         if pane < s.panes.len() && program != .Files && program != .Terminal {
             let _ = s.apps.input(program, ui.InputEvent { kind: .Blur, x: 0.0, y: 0.0, rect: ev.rect, mods: ui.Mods {}, time_ns: ev.time_ns }, s.app_area(pane))
         }
+        // The cursor of the terminal shows it at once, not only after the next key.
+        if s.program() == .Agents && s.top.dialog is .Nothing { s.apps.agents.has_keys = true }
     }
 }
 

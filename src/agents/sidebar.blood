@@ -70,7 +70,7 @@ fn State.side_down(mut s: State, x: f32, y: f32, clicks: u32) {
     s.side_wheel.stop()
     s.go(.Sidebar)
     let b = s.sidebar()
-    s.side_scroll = b.scroll(s.side_scroll, s.area.h)
+    s.side_scroll = b.scroll(s.side_scroll, s.side_h())
     let .Some(i) = b.rows.at(y + s.side_scroll) else { return }
     let c = b.cells[i]
     match c.kind {
@@ -99,7 +99,18 @@ fn State.side_down(mut s: State, x: f32, y: f32, clicks: u32) {
             s.show_tab(index)
         }
     }
-    s.side_scroll = s.sidebar().scroll(s.side_scroll, s.area.h)
+    s.side_scroll = s.sidebar().scroll(s.side_scroll, s.side_h())
+}
+
+/// Where the project of the picked thread is in the sidebar, as far as it is seen: its top and its height.
+fn State.side_active(s: State) -> (f32, f32) {
+    let b = s.sidebar()
+    let .Some(p) = s.project_at(s.dir()) else { return (0.0, 0.0) }
+    let (first, last) = b.projects[p]
+    let scroll = b.scroll(s.side_scroll, s.side_h())
+    let top = std.f32.max(std.f32.floor(b.rows.top(first) - scroll), 0.0)
+    let end = std.f32.min(b.rows.top(last) + b.rows.h(last) - scroll, s.side_h())
+    (top, std.f32.max(end - top, 0.0))
 }
 
 fn State.side_key(s: State, c: SideCell) -> str {
@@ -139,9 +150,9 @@ priv fn side_icon(s: State, c: SideCell) -> str {
 pub fn State.side_icons(s: State) -> Vec<str> {
     if !s.shows_side() || s.area.w <= 0.0 { return [] }
     let b = s.sidebar()
-    let y = b.scroll(s.side_scroll, s.area.h)
+    let y = b.scroll(s.side_scroll, s.side_h())
     let keys: Vec<str> = []
-    for (i, _) in b.rows.seen(y, s.area.h) {
+    for (i, _) in b.rows.seen(y, s.side_h()) {
         let icon = side_icon(s, b.cells[i])
         if !icon.is_empty() && !keys.contains(icon) { keys.push(icon.clone()) }
     }
@@ -177,7 +188,7 @@ priv fn git_badges(p: tang.agents.threads.Project, w: f32, light: bool = false) 
 fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_keys: bool, images: Images) {
     let side = s.sidebar()
     let w = s.side_w()
-    let scroll = side.scroll(s.side_scroll, s.area.h)
+    let scroll = side.scroll(s.side_scroll, s.side_h())
     if side.cells.is_empty() { tang.paint.write(mut v, look, "A adds a project", ui.Rect.new(12.0, 10.0, w - 20.0, 20.0), GRAY) }
     let targets = if s.hints { s.targets() } else { [] }
     let tags: Vec<tang.paint.Tag> = []
@@ -188,7 +199,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
     let regular = ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR, explicit_face: true }
     let previous: Option<u64> = .None
     let card = look
-    for (i, start) in side.rows.seen(scroll, s.area.h) {
+    for (i, start) in side.rows.seen(scroll, s.side_h()) {
         let c = side.cells[i]
         let p = s.projects[c.project]
         let y = std.f32.floor(start)
@@ -197,7 +208,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
         let text_y = mid - 9.0
         let right = w - RIGHT
         let active = p.dir == own
-        let color = if s.focus == .Sidebar || active { PROJECTS[c.project % 6] } else { GRAY }
+        let color = PROJECTS[c.project % 6]
         let pic = images.side.get_cloned_str(side_icon(s, c))
         if previous != .Some(c.project) {
             previous = .Some(c.project)
@@ -287,11 +298,11 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
             if to == key { tags.push(tang.paint.Tag { keys: std.text.ascii_upper_str(letter), x: right - 17.0, y, h: std.f32.min(h, PROJECT_ROW) }); break }
         }
     }
-    if has_keys { tang.paint.fill_exact(mut v, ui.Rect.new(w - 3.0, 0.0, 3.0, s.area.h), ORANGE) }
-    let clip = ui.Rect.new(0.0, 0.0, w, s.area.h)
+    if has_keys && s.is_compact() { tang.paint.fill_exact(mut v, ui.Rect.new(w - 3.0, 0.0, 3.0, s.side_h()), ORANGE) }
+    let clip = ui.Rect.new(0.0, 0.0, w, s.side_h())
     for i in 0..pictures.len() { let (at, image) = pictures[i]; tang.paint.picture(mut v, "tree-icon$i", clip, at, image) }
     for i in 0..marks.len() { let (at, mark, ink) = marks[i]; draw_mark(mut v, "tree-mark$i", at, mark, ink) }
-    if !tags.is_empty() { tang.paint.draw_tags(mut v, tags, 0, ui.Size { w, h: s.area.h }) }
+    if !tags.is_empty() { tang.paint.draw_tags(mut v, tags, 0, ui.Size { w, h: s.side_h() }) }
 }
 
 priv fn draw_unread(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, mid: f32) {

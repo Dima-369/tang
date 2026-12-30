@@ -868,3 +868,20 @@ test "g and r move the project, also from one of its threads" {
     text(mut s, "e")
     assert s.dialog is .Rename { .. }
 }
+
+test "the sidebar and the terminal are cards with a gap, and the light goes to the one with the keys" {
+    let s = start()
+    s.set_area(area())
+    let at = s.places()
+    assert at.side.x > area().x && at.side.y > area().y && at.side.y + at.side.h < area().y + area().h
+    assert at.bar.x > at.side.x + at.side.w && at.term.x + at.term.w < area().x + area().w
+    rest(mut s)
+    assert s.lit == 0.0
+    s.go(.Terminal)
+    rest(mut s)
+    // The terminal keeps its size, else tmux would write everything anew.
+    assert s.lit == 100.0 && s.places().term == at.term
+    s.go(.Sidebar)
+    rest(mut s)
+    assert s.lit == 0.0
+}
