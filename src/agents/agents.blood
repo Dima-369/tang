@@ -14,6 +14,7 @@ const TAB_FONT: ui.Font = ui.Font { size_pt: 15.0, face: tang.paint.TEXT }
 const TAB_PAD: f32 = 10.0
 const TAB_EDGE: f32 = 1.0
 const STATUS_W: f32 = 19.0
+const COMPACT_WIDTH: f32 = 900.0
 /// The title of the terminal when it is only a sign.
 const SIGN_W: f32 = 44.0
 const SECOND: u64 = 1_000_000_000
@@ -248,9 +249,11 @@ fn title_w(title: str, size: TitleSize) -> f32 {
 
 pub fn State.is_strong(s: State, i: u64) -> bool { s.threads[i].mark == .Works || s.threads[i].unread }
 
-pub fn State.side_w(s: State) -> f32 { if s.is_beside { std.f32.min(190.0, s.area.w * 0.6) } else if s.area.w < 900.0 { 95.0 } else { 190.0 } }
+fn State.is_compact(s: State) -> bool { s.is_beside || (s.area.w > 0.0 && s.area.w < COMPACT_WIDTH) }
 
-pub fn State.shows_side(s: State) -> bool { !s.is_beside || (s.focus == .Sidebar && s.is_active) }
+pub fn State.side_w(s: State) -> f32 { if s.is_compact() { std.f32.min(190.0, s.area.w * 0.6) } else { 190.0 } }
+
+pub fn State.shows_side(s: State) -> bool { !s.is_compact() || (s.focus == .Sidebar && s.is_active) }
 
 /// What t and c go through: the threads, and a project only when it shows none.
 pub fn State.rows(s: State) -> Vec<str> {
@@ -489,8 +492,8 @@ pub struct Places {
 /// What is beside the sidebar: the terminal of the thread, which is the first tab, or a tab of the project.
 pub fn State.shown(s: State) -> Focus { if s.thread_at(s.pick) is .Some(i) { if s.threads[i].shows_tabs { .Tabs } else { .Terminal } } else { .Tabs } }
 
-/// How high the line with the names of the project and the thread is, 0 when there is only one pane.
-pub fn State.head_h(s: State) -> f32 { if s.is_beside && s.desk() is .Some(_) { HEAD } else { 0.0 } }
+/// The height of the project and thread names above the tabs.
+pub fn State.head_h(s: State) -> f32 { if s.is_compact() && s.desk() is .Some(_) { HEAD } else { 0.0 } }
 
 pub fn State.places(s: State) -> Places {
     let a = s.area
@@ -503,8 +506,8 @@ pub fn State.places(s: State) -> Places {
     if s.shown() == .Terminal { Places { side, bar, term: s.under_side(body_of(rest)), tabs: none } } else { Places { side, bar, term: none, tabs: rest } }
 }
 
-/// Beside another pane the sidebar comes and goes above the terminal, else its program would wrap all its lines each time.
-fn State.under_side(s: State, at: ui.Rect) -> ui.Rect { if s.is_beside { ui.Rect.new(s.area.x, at.y, s.area.w, at.h) } else { at } }
+/// The overlay can come and go without changing the terminal grid.
+fn State.under_side(s: State, at: ui.Rect) -> ui.Rect { if s.is_compact() { ui.Rect.new(s.area.x, at.y, s.area.w, at.h) } else { at } }
 
 pub fn body_of(tabs: ui.Rect) -> ui.Rect { ui.Rect.new(tabs.x, tabs.y + BAR, tabs.w, std.f32.max(tabs.h - BAR, 1.0)) }
 /// The lines of the diff or file, below the strip with the summary.
@@ -705,14 +708,22 @@ fn State.switch_split(mut s: State) {
     s.lay_out_again()
 }
 
-/// Half of the window is too narrow for two sides.
-fn State.is_split(s: State) -> bool { s.splits && !s.is_beside }
+fn State.is_split(s: State) -> bool { s.splits && !s.is_compact() }
+
+fn State.set_area(mut s: State, area: ui.Rect) -> bool {
+    if s.area == area { return false }
+    let split = s.is_split()
+    s.area = area
+    if s.is_split() != split { s.lay_out_again() }
+    true
+}
 
 /// Another pane was opened, or the last one closed.
 pub fn State.set_beside(mut s: State, is_beside: bool) {
     if s.is_beside == is_beside { return }
+    let split = s.is_split()
     s.is_beside = is_beside
-    if s.splits { s.lay_out_again() }
+    if s.is_split() != split { s.lay_out_again() }
 }
 
 priv fn State.lay_out_again(mut s: State) {
@@ -1092,8 +1103,7 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, code: tang.edi
     // Two panes can show it, the terminals have the size of the first one.
     if s.ticked == now { return false }
     s.ticked = now
-    let any = false
-    if s.area.w != area.w || s.area.h != area.h || s.area.x != area.x { s.area = area; any = true }
+    let any = s.set_area(area)
     if s.dialog is .Pick { .. } { any = s.list.settle(tang.pick_view.place(area).list.h, dt) || any }
     if s.thread_at(s.pick) is .Some(i) {
         if now.saturating_sub(s.picked_at) > SECOND {

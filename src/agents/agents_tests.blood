@@ -225,6 +225,7 @@ test "threads, file tabs and git changes have distinct targets in the tree" {
     click_side(mut s, 0, .Project, 14.0)
     assert s.projects[0].folded
     assert [c.kind for c in s.sidebar().cells if c.project == 0] == [.Project, .Tab { desk: a, index: 1 }, .Tab { desk: a, index: 2 }]
+    assert [c.project for c in s.sidebar().cells if s.side_selected(c)] == [0]
     click_side(mut s, 0, .Project, 28.0)
     assert !s.projects[0].folded && s.pick == "agent-1"
     click_side(mut s, 0, .Tab { desk: a, index: 2 }, 55.0)
@@ -235,7 +236,7 @@ test "threads, file tabs and git changes have distinct targets in the tree" {
     assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Thread { index: 0 }]
     click_side(mut s, 0, .Project, 175.0)
     assert s.pick == "agent-1" && s.shown() == .Tabs && s.desks[a].tab == 0
-    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)].is_empty()
+    assert [c.kind for c in s.sidebar().cells if s.side_selected(c)] == [.Project]
     s.projects[1].folded = true
     assert [c.kind for c in s.sidebar().cells if c.project == 1] == [.Project, .Tab { desk: b, index: 1 }]
     click_side(mut s, 1, .Project, 28.0)
@@ -440,13 +441,17 @@ test "a new thread is in the project and gets the keys" {
 
 test "hints and the last thread" {
     let s = start()
+    assert s.targets()[0] == ("d", "agent-2")
+    for (_, id) in s.targets() { assert id != "agent-1" }
     text(mut s, "l")
     assert s.takes_text()
-    text(mut s, "t")
+    text(mut s, "h")
     assert s.pick == "agent-3"
     let t: u32 = 't'
     key(mut s, .Char { ch: t }, ui.Mods { cmd: true, shift: true })
     assert s.pick == "agent-2"
+    s.select("/c")
+    for (_, dir) in s.targets() { assert dir != "/c" }
 }
 
 test "a thread which has finished out of sight is unread" {
@@ -694,24 +699,24 @@ test "the scrollbar of the changes is dragged, and space p is only for them" {
     assert scrolled(s) == 0.0
 }
 
-test "beside another pane the names are above the tabs, and the sidebar is only there with the keys" {
-    let s = start()
-    let before = s.places()
-    assert s.head_h() == 0.0 && before.side.w == s.side_w()
-    s.is_beside = true
-    s.area = ui.Rect.new(600.0, 0.0, 600.0, 700.0)
-    let at = s.places()
-    assert s.focus == .Sidebar && at.side.w == 190.0 && at.bar.x == 790.0
-    assert at.bar.y == s.area.y + tang.agents.HEAD
-    // The terminal stays as wide as without the sidebar, so its program does not wrap again.
-    let term = at.term
-    assert term == ui.Rect.new(600.0, tang.agents.HEAD + tang.agents.BAR, 600.0, 700.0 - tang.agents.HEAD - tang.agents.BAR)
-    s.go(.Terminal)
-    assert s.places().side.w == 0.0 && s.places().term == term && s.places().bar.x == 600.0
-    // Also when the other pane has the keys.
-    s.go(.Sidebar)
-    s.is_active = false
-    assert s.places().side.w == 0.0
+test "a narrow window and a pane beside another use the sidebar overlay" {
+    for (beside, x, width) in [(true, 1000.0f32, 1000.0f32), (false, 0.0f32, 640.0f32)] {
+        let s = start()
+        let before = s.places()
+        assert s.head_h() == 0.0 && before.side.w == s.side_w()
+        s.set_beside(beside)
+        assert s.set_area(ui.Rect.new(x, 0.0, width, 700.0))
+        let at = s.places()
+        assert s.focus == .Sidebar && at.side.w == 190.0 && at.bar.x == x + 190.0
+        assert at.bar.y == s.area.y + tang.agents.HEAD
+        let term = at.term
+        assert term == ui.Rect.new(x, tang.agents.HEAD + tang.agents.BAR, width, 700.0 - tang.agents.HEAD - tang.agents.BAR)
+        s.go(.Terminal)
+        assert s.places().side.w == 0.0 && s.places().term == term && s.places().bar.x == x
+        s.go(.Sidebar)
+        s.is_active = false
+        assert s.places().side.w == 0.0
+    }
 }
 
 test "the keys of the tabs work from the sidebar, and each thread has its own open tab" {
@@ -753,7 +758,7 @@ test "cmd option down and up move the thread in the sidebar" {
     assert s.threads[0].id == "agent-1"
 }
 
-test "beside another pane the changes are never side by side, alone they are again" {
+test "compact Agents keeps the side by side preference and restores it when wide" {
     let s = with_diff()
     let .Some(d) = s.desk() else { assert false; return }
     let before = s.desks[d].spots.len()
@@ -763,6 +768,10 @@ test "beside another pane the changes are never side by side, alone they are aga
     // Space P does not change what was chosen.
     assert s.leader("p") && s.splits && !s.desks[d].splits
     s.set_beside(false)
+    assert s.desks[d].splits && s.desks[d].spots.len() == before - 1
+    assert s.set_area(ui.Rect.new(0.0, 32.0, 899.0, 800.0))
+    assert s.splits && !s.desks[d].splits && s.desks[d].spots.len() == before
+    assert s.set_area(ui.Rect.new(0.0, 32.0, 900.0, 800.0))
     assert s.desks[d].splits && s.desks[d].spots.len() == before - 1
 }
 

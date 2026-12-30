@@ -260,14 +260,24 @@ test "l jumps to a letter, with hints when there are more" {
     assert v.jump is .Off
 }
 
-test "jump hints leave room for their two letters" {
+test "jump hints pack as close as their labels allow and keep their targets" {
+    let single = of("a a a a a")
+    keys(mut single, "la")
+    assert single.targets.len() == 5 && single.targets[1].x - single.targets[0].x == 20.0
     let v = of("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\naaaaaa")
     keys(mut v, "la")
-    assert v.targets.len() > 2
+    let n = v.targets.len()
+    let letters = tang.editor.vim.hint(0, n).len()
+    let width = tang.editor.vim.hint_width(letters)
+    assert letters == 2 && v.targets[1].x - v.targets[0].x == 30.0
     for i in 1..v.targets.len() {
         let (before, current) = (v.targets[i - 1], v.targets[i])
-        assert before.y != current.y || current.x - before.x >= 50.0
+        assert before.y != current.y || current.x - before.x >= width + 1.0
+        assert current.x - tang.editor.vim.HINT_PAD + width <= v.area.w
     }
+    let at = v.targets[3].at
+    keys(mut v, tang.editor.vim.hint(3, n))
+    assert v.cursor == at
 }
 
 test "b finds the lines with all words, Escape goes back and Enter stays" {

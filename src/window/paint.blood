@@ -98,9 +98,12 @@ fn write_exact(mut v: ui.View<tang.app.Msg>, text: str, at: ui.Rect, color: u32,
 fn frame(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, color: u32, w: f32) {
     let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: 6.0, border_w: w, border_color: rgb(look, color) })
 }
-fn write(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, at: ui.Rect, color: u32, font: ui.Font = ui.Font { size_pt: 14.0 }, comes: Option<(u32, f32)> = .None) {
+fn write(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, at: ui.Rect, color: u32, font: ui.Font = ui.Font { size_pt: 14.0 }, comes: Option<(u32, f32)> = .None, minimum: f32 = 0.0) {
     let shown = if font.face == ui.FACE_REGULAR && !font.explicit_face { ui.Font { face: TEXT, ..font } } else { font }
-    if at.w > 1.0 { let _ = v.paint_text(text, ui.PaintText { at, color: ui.Color.from_rgb(if comes is .Some((ground, by)) { mix(ground, look.ink(color), by) } else { look.ink(color) }, 1.0), font: shown }) }
+    if at.w > 1.0 {
+        let ink = look.ink(color, minimum)
+        let _ = v.paint_text(text, ui.PaintText { at, color: ui.Color.from_rgb(if comes is .Some((ground, by)) { mix(ground, ink, by) } else { ink }, 1.0), font: shown })
+    }
 }
 
 /// A picture which may reach over the edges of `clip`: it hangs on the right and lower end of boxes which end where it ends.
@@ -232,9 +235,10 @@ const TAG_FONT: ui.Font = ui.Font { size_pt: 18.6, face: ui.FACE_BOLD, letter_sp
 /// The amber tags of Kotlin Explorer, the same in both modes. The first `typed` letters are pressed already and fade.
 /// `mono` is the slot of the font in a text of code. It has no bold letters, so they are drawn twice.
 fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.Size, mono: Option<u8> = .None, compact: bool = false) {
-    let style = if compact { ui.Font { size_pt: 16.0, ..TAG_FONT } } else { TAG_FONT }
+    let style = if compact { ui.Font { size_pt: 14.0, letter_spacing: 0.0, ..TAG_FONT } } else { TAG_FONT }
     let font = if mono is .Some(slot) { ui.Font { face: slot, explicit_face: true, ..style } } else { style }
     let h: f32 = if compact { 19.0 } else { 22.0 }
+    let pad = if compact { tang.editor.vim.HINT_PAD } else { 5.0 }
     let ink: u32 = 0x422006
     // Texts are above all paints of their group, so tags which overlap are in groups above each other.
     let boxes: Vec<ui.Rect> = []
@@ -242,8 +246,8 @@ fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.
     let last: u64 = 0
     for i in 0..tags.len() {
         let t = tags[i]
-        let w = v.measure_text(std.text.ascii_upper_str(t.keys), font) - (if t.keys.is_empty() { 0.0f32 } else { 0.65f32 })
-        let at = ui.Rect.new(t.x - 5.0, t.y + (t.h - h) / 2.0, w + 10.0, h)
+        let w = if compact { tang.editor.vim.hint_width(t.keys.len()) } else { v.measure_text(std.text.ascii_upper_str(t.keys), font) + 10.0 - (if t.keys.is_empty() { 0.0f32 } else { 0.65f32 }) }
+        let at = ui.Rect.new(t.x - pad, t.y + (t.h - h) / 2.0, w, h)
         let layer: u64 = 0
         if i > 0 {
             let b = boxes[i - 1]
@@ -262,7 +266,7 @@ fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.
                 let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(0xF9CB4F, 1.0), radius: 5.0, border_w: 1.0, border_color: ui.Color.from_rgb(0xDD9C35, 1.0) })
                 let keys = std.text.ascii_upper_str(tags[i].keys)
                 let n = std.num.min(typed, keys.len())
-                let x = at.x + 5.0
+                let x = at.x + pad
                 for (part, alpha) in [(keys[0..n].clone(), 0.35f32), (keys[n..keys.len()].clone(), 1.0f32)] {
                     if part.is_empty() { continue }
                     let w = v.measure_text(part, font)

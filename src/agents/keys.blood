@@ -157,7 +157,7 @@ pub fn State.leader(mut s: State, keys: str) -> bool {
         .PickFile => { let dir = s.dir(); if !dir.is_empty() { s.open_pick("Find a file of ${name_of(dir)}", .File); s.ask_work(.Files { dir }) } }
         .CloseTab => s.close_tab()
         .FoldAll => if s.sees_changes() { s.fold_all() } else { s.asks.push(tang.frame.say("⌘ E shows the uncommitted changes, there Space Z folds all files")) }
-        .Split => if s.is_beside { s.asks.push(tang.frame.say("Side by side needs the whole window, there is another pane")) } else if s.sees_changes() { s.switch_split() } else { s.asks.push(tang.frame.say("⌘ E shows the uncommitted changes, there Space P puts them side by side")) }
+        .Split => if s.is_compact() { s.asks.push(tang.frame.say("Side by side needs a wide window with one pane")) } else if s.sees_changes() { s.switch_split() } else { s.asks.push(tang.frame.say("⌘ E shows the uncommitted changes, there Space P puts them side by side")) }
         .CopyPath => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.copied(s.short(p))) }
         .ShowFile => if s.path() is .Some(p) { s.show_files(p, true) }
         .Revert => s.ask_revert()
@@ -181,7 +181,7 @@ fn State.to_edge(mut s: State, end: bool) {
 
 /// `area` is below the title of the pane.
 pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
-    s.area = area
+    let _ = s.set_area(area)
     match ev.kind {
         .Blur => s.has_keys = false
         .Text { .. } | .Key { .. } | .Down { .. } | .Focus => s.has_keys = true
@@ -228,8 +228,9 @@ priv fn letters(text: str) -> Vec<str> {
 /// The hint keys: first the threads in their order, then the projects which show none.
 pub fn State.targets(s: State) -> Vec<(str, str)> {
     let rows = s.rows()
-    let all: Vec<str> = [r.clone() for r in rows if !r.starts_with("/")]
-    for r in rows { if r.starts_with("/") { all.push(r.clone()) } }
+    let active = s.dir()
+    let all: Vec<str> = [r.clone() for r in rows if !r.starts_with("/") && r != s.pick]
+    for r in rows { if r.starts_with("/") && r != active { all.push(r.clone()) } }
     [(HINTS[i..i + 1].clone(), all[i].clone()) for i in 0..std.num.min(all.len(), HINTS.len())]
 }
 

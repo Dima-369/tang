@@ -108,9 +108,14 @@ fn State.side_key(s: State, c: SideCell) -> str {
 
 fn State.side_selected(s: State, c: SideCell) -> bool {
     match c.kind {
-        .Thread { index } => s.shown() == .Terminal && s.threads[index].id == s.pick
+        .Project => {
+            let p = s.projects[c.project]
+            if p.dir != s.dir() { return false }
+            if s.shown() == .Terminal { return p.folded }
+            if s.desk() is .Some(d) { s.desks[d].tab == 0 } else { true }
+        }
+        .Thread { index } => !s.projects[c.project].folded && s.shown() == .Terminal && s.threads[index].id == s.pick
         .Tab { desk, index } => s.shown() == .Tabs && s.desk() == .Some(desk) && s.desks[desk].tab == index
-        _ => false
     }
 }
 
@@ -218,7 +223,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                     x += 11.0
                 }
                 let end = if stacked || git.badges.is_empty() { right - 3.0 } else { git.x - 4.0 }
-                tang.paint.write(mut v, on, name_of(p.dir), ui.Rect.new(x, y + 4.0, end - x, 18.0), color, regular)
+                tang.paint.write(mut v, on, name_of(p.dir), ui.Rect.new(x, y + 4.0, end - x, 18.0), color, regular, .None, 75.0)
                 if !git.badges.is_empty() {
                     let top = y + (if stacked { PROJECT_ROW - 2.0 } else { 4.0 })
                     if pic is .Some(image) { pictures.push((ui.Rect.new(git.x, top + 1.0, 14.0, 14.0), image)) }

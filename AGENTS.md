@@ -122,7 +122,7 @@ Its I/O is a part of its own beside it (`chess/serve`, `mail/run`, `agents/serve
 - Rows of different heights: `tang.scroll.Rows` knows where each one is, which are seen and which one is below the mouse. No app counts that itself. `land` ends inside the list without gliding, and Hacker News goes back to where its list was.
 - A secret text is marked itself: `is_secret` of `open_text` and `open_copy`, `Ask.CopySecret` for a copy. Then it is never in a history, in a search
   which is kept, or sent to DeepL, whichever app it came from.
-- No app writes its name at the top. Its area begins at the upper edge, only the editor has a line above it. The agents beside another pane show the project and the thread there (`draw_names`). Their sidebar is only seen there while it has the keys, and covers the terminal instead of making it narrower.
+- No app writes its name at the top. Its area begins at the upper edge, only the editor has a line above it. Agents shows the project and thread above the tabs when there is another pane or its area is narrower than 900 points (`draw_names`). In this layout its sidebar covers the terminal while it has the keys.
 - A dialog above another one makes that one darker: `over_all` and `shaded` do it. The lower one stays seen.
 
 ## The main loop

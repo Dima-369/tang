@@ -150,10 +150,10 @@ const ON_BOX: f32 = 60.0
 
 /// The same for a text, so that it can be read on what is behind it. A color which is not one of `INKS` is made readable
 /// too, but each time anew.
-pub fn Look.ink(l: Look, c: u32) -> u32 {
-    if l.ground is .Box { color } { return tang.apca.readable(l.of(c), [color], ON_BOX) }
-    for i in 0..INKS.len { if INKS[i].0 == c { return TABLE[i * WAYS + way(l.ground, l.is_light)] } }
-    tang.apca.readable(l.of(c), grounds(l.ground, l.is_light).view_of(), LEAST)
+pub fn Look.ink(l: Look, c: u32, minimum: f32 = 0.0) -> u32 {
+    if l.ground is .Box { color } { return tang.apca.readable(l.of(c), [color], std.f32.max(ON_BOX, minimum)) }
+    for i in 0..INKS.len { if INKS[i].0 == c && INKS[i].1 >= minimum { return TABLE[i * WAYS + way(l.ground, l.is_light)] } }
+    tang.apca.readable(l.of(c), grounds(l.ground, l.is_light).view_of(), std.f32.max(LEAST, minimum))
 }
 
 /// For the texts on another ground, like those of the selected row.
