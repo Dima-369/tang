@@ -57,10 +57,13 @@ pub fn Scroll.reveal(mut s: Scroll, top: f32, h: f32, room: f32) {
 /// `most` is the last place, the height of all without the room. True when it has moved.
 pub fn Scroll.tick(mut s: Scroll, dt: f32, most: f32) -> bool {
     let before = s.y
+    let end = std.f32.max(most, 0.0)
     s.speed = speed(s.speed, s.held, dt)
-    if s.speed != 0.0 { s.y += s.speed * dt; s.goal = s.y }
-    s.goal = std.f32.max(std.f32.min(s.goal, most), 0.0)
-    s.y = if std.mem.replace(mut s.lands, false) || s.speed != 0.0 { s.goal } else { tang.pick.glide(s.y, s.goal, dt) }
+    if s.speed != 0.0 { s.goal = s.y + s.speed * dt }
+    s.goal = std.f32.max(std.f32.min(s.goal, end), 0.0)
+    let to = if std.mem.replace(mut s.lands, false) || s.speed != 0.0 { s.goal } else { tang.pick.glide(s.y, s.goal, dt) }
+    s.y = std.f32.max(std.f32.min(to, end), 0.0)
+    if (s.y == 0.0 && s.speed < 0.0) || (s.y == end && s.speed > 0.0) { s.speed = 0.0 }
     s.y != before
 }
 

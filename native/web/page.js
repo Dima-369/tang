@@ -1,5 +1,11 @@
 // Runs in every page, in a world of its own: the page sees neither `tang` nor its variables.
 window.tang = (() => {
+    function stopOverscroll() {
+        document.documentElement?.style.setProperty('overscroll-behavior-y', 'none', 'important');
+    }
+    if (document.documentElement) stopOverscroll();
+    else document.addEventListener('DOMContentLoaded', stopOverscroll, {once: true});
+
     const CLICKABLE = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[onclick],[contenteditable=""],[contenteditable=true],' +
         '[role=button],[role=link],[role=tab],[role=checkbox],[role=menuitem],[role=option],[role=combobox],[role=textbox],label[for]';
     const LETTERS = 'uhetonasidcrlgpfmwvbkxjyqz';

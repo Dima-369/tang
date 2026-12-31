@@ -1,0 +1,157 @@
+namespace tang.telegram
+
+priv struct Boxes { side: ui.Rect, search: ui.Rect, rows: ui.Rect, chat: ui.Rect, body: ui.Rect, compose: ui.Rect }
+
+priv fn boxes(s: State, a: ui.Rect) -> Boxes {
+    let narrow = a.w < 680.0
+    let side_w = if narrow { if s.in_chat { 0.0f32 } else { a.w } } else { std.f32.min(320.0, a.w * 0.34) }
+    let side = ui.Rect.new(a.x, a.y, side_w, a.h)
+    let search = ui.Rect.new(a.x + 12.0, a.y + 9.0, std.f32.max(side_w - 24.0, 0.0), 46.0)
+    let rows = ui.Rect.new(a.x + 6.0, a.y + 62.0, std.f32.max(side_w - 16.0, 0.0), std.f32.max(a.h - 68.0, 0.0))
+    let gap = if side_w > 0.0 && side_w < a.w { 8.0f32 } else { 0.0f32 }
+    let chat = ui.Rect.new(a.x + side_w + gap, a.y, std.f32.max(a.w - side_w - gap, 0.0), a.h)
+    let body = ui.Rect.new(chat.x, chat.y + 38.0, chat.w, std.f32.max(chat.h - 76.0, 0.0))
+    let compose = ui.Rect.new(chat.x + 10.0, chat.y + chat.h - 32.0, std.f32.min(144.0, chat.w - 20.0), 24.0)
+    Boxes { side, search, rows, chat, body, compose }
+}
+
+priv fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, faces: tang.editor.vim.Faces, p: tang.frame.Place) {
+    let b = boxes(s, p.area)
+    if b.side.w > 32.0 {
+        tang.paint.fill(mut v, look, b.side, tang.paint.DEEP, 8.0)
+        let label = if s.forum.is_empty() { "Search chats" } else { "Search topics" }
+        tang.paint.draw_field(mut v, look, b.search, label, s.line, "", p.has_keys && s.searching, true)
+        tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(b.rows.x + b.rows.w + 2.0, b.rows.y, 6.0, b.rows.h), s.list.height(), s.list.scroll))
+        if s.list.shown.is_empty() && b.rows.h > 20.0 {
+            let text = if !s.error.is_empty() { s.error.clone() } else if s.waiting || !s.ready { "Connecting to Telegram…" } else if !s.line.text.is_empty() { "No matches" } else { "No chats" }
+            tang.paint.write(mut v, look, text, ui.Rect.new(b.rows.x + 7.0, b.rows.y + 5.0, b.rows.w - 14.0, 40.0), tang.paint.DIM)
+        }
+    }
+    if b.chat.w > 32.0 && s.at is .Some(_) {
+        tang.paint.fill(mut v, look, b.chat, tang.paint.DEEP, 8.0)
+        tang.paint.write(mut v, look, s.title, ui.Rect.new(b.chat.x + 14.0, b.chat.y + 10.0, b.chat.w - 28.0, 20.0), tang.paint.WHITE, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD })
+        if b.compose.w > 20.0 && b.chat.h > 76.0 {
+            let on = tang.paint.ground(mut v, look, b.compose, .Selected, 5.0)
+            tang.paint.write(mut v, on, if s.sending { "Sending…" } else { "Write message" }, b.compose, tang.paint.INK, ui.Font { size_pt: 13.0, align: .Center })
+            if !s.error.is_empty() { tang.paint.write(mut v, look, s.error, ui.Rect.new(b.compose.x + b.compose.w + 10.0, b.compose.y + 3.0, b.chat.w - b.compose.w - 30.0, 20.0), 0xFF6467) }
+        }
+        if s.history is .None && b.body.h > 20.0 { tang.paint.write(mut v, look, if s.error.is_empty() { "Loading messages…" } else { s.error.clone() }, b.body, tang.paint.DIM) }
+    }
+    if b.rows.w > 0.0 && b.rows.h > 0.0 {
+        tang.paint.cut(mut v, "telegram-chats", b.rows) { mut v => tang.paint.draw_rows(mut v, look, s.list, ui.Size { w: b.rows.w, h: b.rows.h }) }
+    }
+    if b.body.w > 32.0 && b.body.h > 15.0 {
+        if s.history is .Some(h) { tang.editor.paint.draw_vim(mut v, "telegram-messages", h.vim, faces, tang.editor.text_area(tang.editor.glance.area_of(b.body), false), false) }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Act { Search, Before, Next, Take, Back, Write, Mark, Refresh }
+
+const KEYS: [tang.keys.Key<Act>; 12] = [
+    tang.keys.Key { on: "/", text: "Search chats or topics", does: .Search },
+    tang.keys.Key { on: "c", text: "Move up", does: .Before },
+    tang.keys.Key { on: "t", text: "Move down", does: .Next },
+    tang.keys.Key { on: "↑", text: "Move up", does: .Before },
+    tang.keys.Key { on: "↓", text: "Move down", does: .Next },
+    tang.keys.Key { on: "↵", text: "Open the selected chat", does: .Take },
+    tang.keys.Key { on: "⎋", text: "Back to chats", does: .Back },
+    tang.keys.Key { on: "⇥", text: "Back to chats", does: .Back },
+    tang.keys.Key { on: "o", text: "Write a message", does: .Write },
+    tang.keys.Key { on: "m", text: "Mark the conversation as read", does: .Mark },
+    tang.keys.Key { on: "g", text: "Refresh chats and messages", does: .Refresh },
+    tang.keys.Key { on: "⌘ r", text: "Refresh chats and messages", does: .Refresh },
+]
+
+priv fn State.act(mut s: State, does: Act) -> Vec<tang.frame.Ask> {
+    match does {
+        .Search => { s.in_chat = false; s.searching = true }
+        .Before | .Next => {
+            let down = does == .Next
+            if s.in_chat {
+                s.line_at += if down { 3.0 } else { -3.0 }
+                s.scrolls = true
+            } else { s.list.move_by(if down { 1 } else { -1 }) }
+        }
+        .Take => if !s.in_chat { s.take() }
+        .Back => if s.searching {
+            s.searching = false
+            s.line = tang.app.Line {}
+            s.list.search("")
+        } else if s.in_chat { s.in_chat = false } else if !s.forum.is_empty() {
+            s.forum = ""
+            s.line = tang.app.Line {}
+            s.list_chats()
+        }
+        .Write => {
+            let .Some(place) = s.at else { return [] }
+            if !s.in_chat || !s.ready || s.sending { return [] }
+            let draft = if s.draft_at == .Some(place.clone()) { s.draft.clone() } else { "" }
+            return [.Write { title: "Message to ${s.title}", text: draft, tag: std.json.encode(place), is_secret: true }]
+        }
+        .Mark => {
+            let .Some(place) = s.at else { return [] }
+            if s.in_chat && s.ready && s.outgoing is .None { s.outgoing = .Some(.Mark { place: place.clone() }) }
+        }
+        .Refresh => {
+            s.connect = !s.ready && !s.waiting
+            s.error = ""
+            s.gets_chats = true
+            s.gets_topics = true
+            s.gets_history = true
+        }
+    }
+    []
+}
+
+priv fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {
+    let b = boxes(s, area)
+    match ev.kind {
+        .Text { text } if s.searching => { s.line.type_in(text.replace("\n", " ")); s.list.search(s.line.text) }
+        .Text { text } => if tang.keys.find(KEYS, text) is .Some(does) { return s.act(does) }
+        .Key { key, .. } => {
+            if tang.app.find_key(KEYS, key, ev.mods) is .Some(does) { return s.act(does) }
+            if s.searching { s.line.key(key, ev.mods); s.list.search(s.line.text) }
+        }
+        .Down { button: .Left, .. } => {
+            if tang.app.inside(b.search, ev.x, ev.y) { s.in_chat = false; s.searching = true }
+            if tang.app.inside(b.rows, ev.x, ev.y) && s.list.click(ev.y - b.rows.y) { s.take() }
+            if tang.app.inside(b.body, ev.x, ev.y) && s.at is .Some(_) { s.in_chat = true; s.searching = false }
+            if tang.app.inside(b.compose, ev.x, ev.y) && s.at is .Some(_) { s.in_chat = true; s.searching = false; return s.act(.Write) }
+        }
+        .Wheel { dy, .. } => {
+            if tang.app.inside(b.rows, ev.x, ev.y) { s.list.wheel(dy) }
+            if tang.app.inside(b.body, ev.x, ev.y) { s.line_at += dy / tang.editor.vim.ROW; s.scrolls = true }
+        }
+        _ => {}
+    }
+    []
+}
+
+priv fn State.tick(mut s: State, a: ui.Rect, faces: tang.editor.vim.Faces, dt: f32) -> bool {
+    let b = boxes(s, a)
+    let moved = std.mem.replace(mut s.scrolls, false)
+    if b.body.w > 32.0 && b.body.h > 15.0 && s.history is .Some(_) {
+        let h = s.history.take() ?? tang.editor.glance.Glance.of("", std.bytes.of_str("").view_of())
+        h.place(faces, b.body, s.line_at)
+        s.line_at = std.f32.max(std.f32.min(s.line_at, (h.height() - b.body.h) / tang.editor.vim.ROW), 0.0)
+        s.history = .Some(h)
+    }
+    let glide = b.rows.w > 0.0 && s.list.settle(b.rows.h, dt)
+    glide || moved
+}
+
+pub fn app() -> tang.frame.Entry {
+    tang.frame.Entry {
+        name: "telegram", title: "Telegram", on: "␣ t c", about: "Switch to Telegram App"
+        keys: { => [tang.keys.group("Telegram", KEYS)] }
+        draw: { mut v, look, a, at => draw(mut v, look, a.telegram, a.editor.faces, at) }
+        input: { mut a, ev, area => a.telegram.input(ev, area) }
+        tick: { mut a, beat, area => a.telegram.tick(area, a.editor.faces, beat.dt) }
+        rest: { _a => tang.app.LONG }
+        takes_text: .Some({ a => a.telegram.searching })
+        field: .Some({ a => if a.telegram.searching { .Some(a.telegram.line.clone()) } else { .None } })
+        put_field: .Some({ mut a, line, is_new => a.telegram.line = line.clone(); if is_new { a.telegram.list.search(line.text) } })
+        written: .Some({ mut a, tag, text => a.telegram.written(tag, text) })
+    }
+}

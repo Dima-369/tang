@@ -879,11 +879,13 @@ pub fn State.open_copy(mut s: State, selected: str, language: str = "", has_numb
 /// For an app: its text comes back with `tang.frame.Apps.written`.
 pub fn State.open_text(mut s: State, title: str, text: str, program: tang.app.Program, tag: str, is_secret: bool = false) {
     // A secret text is mostly opened to read it.
-    let vim = if is_secret { tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text))) } else { tang.editor.vim.Vim.typing(text) }
+    let writes_message = program == .Telegram
+    let vim = if is_secret && !writes_message { tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text))) } else { tang.editor.vim.Vim.typing(text) }
     // The name of a tab or the line of a site, so Enter takes it at once.
     vim.is_one_line = program == .Browser
     vim.is_secret = is_secret
-    s.pages.push(Page { title: title.clone(), hint: "take", vim: move vim, purpose: .App { program, tag: tag.clone() } })
+    if writes_message { vim.types_enter = false }
+    s.pages.push(Page { title: title.clone(), hint: if writes_message { "send" } else { "take" }, vim: move vim, purpose: .App { program, tag: tag.clone() } })
 }
 
 /// A text to read and copy from, with the cursor at `at`.

@@ -1,0 +1,194 @@
+/// The chat list and the selected conversation. The worker owns the connection.
+namespace tang.telegram
+
+@derive(std.Json)
+pub struct Chat {
+    pub id: str
+    pub name: str
+    pub unread_count: u64 = 0
+    pub muted: bool = false
+    pub archived: bool = false
+    pub is_forum: bool = false
+}
+
+@derive(std.Json)
+pub struct Message {
+    text: Option<str> = .None
+    date: str = ""
+    out: bool = false
+    sender_name: Option<str> = .None
+    media_label: Option<str> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct Place { id: str, topic: str = "" }
+
+@derive(Eq)
+enum Work { Chats, Topics { chat: str }, History { place: Place }, Send { place: Place, text: str }, Mark { place: Place } }
+
+enum Answer {
+    Ready
+    Stopped { error: str }
+    Chats { chats: Vec<Chat> }
+    Topics { chat: str, topics: Vec<Chat> }
+    History { place: Place, messages: Vec<Message> }
+    Sent { place: Place }
+    Marked
+    Failed { work: Work, error: str }
+    Update { kind: str, chat: str }
+}
+
+fn args_of(work: Work) -> Vec<str> {
+    let args: Vec<str> = []
+    let place = match work {
+        .Chats => return ["--list-contacts"]
+        .Topics { chat } => return ["--list-topics", "--user-ids", chat.clone()]
+        .History { place } => { args = ["--get-chat-history", "--history-limit", "80"]; place.clone() }
+        .Send { place, text } => { args = ["--message=$text"]; place.clone() }
+        .Mark { place } => { args = ["--mark-read"]; place.clone() }
+    }
+    args.push("--user-ids")
+    args.push(place.id.clone())
+    if !place.topic.is_empty() { args.push("--topic-id"); args.push(place.topic.clone()) }
+    args
+}
+
+fn answer(work: Work, text: str, good: bool) -> Answer {
+    if !good { return .Failed { work: work.clone(), error: "Telegram request failed" } }
+    let bad = Answer.Failed { work: work.clone(), error: "Telegram sent an unreadable response" }
+    match work {
+        .Chats => .Chats { chats: std.json.decode<Vec<Chat>>(text) catch { _ => return bad } }
+        .Topics { chat } => .Topics { chat: chat.clone(), topics: std.json.decode<Vec<Chat>>(text) catch { _ => return bad } }
+        .History { place } => .History { place: place.clone(), messages: std.json.decode<Vec<Message>>(text) catch { _ => return bad } }
+        .Send { place, .. } => .Sent { place: place.clone() }
+        .Mark { .. } => .Marked
+    }
+}
+
+pub struct State {
+    pub is_open: bool = false
+    pub connect: bool = true
+    pub waiting: bool = false
+    ready: bool = false
+    chats: Vec<Chat> = []
+    topics: Vec<Chat> = []
+    forum: str = ""
+    list: tang.pick.List = tang.pick.List {}
+    line: tang.app.Line = tang.app.Line {}
+    searching: bool = false
+    at: Option<Place> = .None
+    title: str = ""
+    in_chat: bool = false
+    history: Option<tang.editor.glance.Glance> = .None
+    line_at: f32 = 0.0
+    scrolls: bool = false
+    gets_chats: bool = true
+    gets_topics: bool = false
+    gets_history: bool = false
+    outgoing: Option<Work> = .None
+    sending: bool = false
+    draft: str = ""
+    draft_at: Option<Place> = .None
+    error: str = ""
+    pub unread: u64 = 0
+}
+
+fn State.next(mut s: State) -> Option<Work> {
+    if !s.ready { return .None }
+    if s.outgoing is .Some(_) { return std.mem.replace(mut s.outgoing, .None) }
+    if std.mem.replace(mut s.gets_topics, false) && !s.forum.is_empty() { return .Some(.Topics { chat: s.forum.clone() }) }
+    if std.mem.replace(mut s.gets_history, false) { if s.at is .Some(place) { return .Some(.History { place: place.clone() }) } }
+    if std.mem.replace(mut s.gets_chats, false) { return .Some(.Chats) }
+    .None
+}
+
+fn State.list_chats(mut s: State) {
+    let was = if s.list.row() is .Some(r) { r.value.clone() } else { "" }
+    let all = if s.forum.is_empty() { s.chats } else { s.topics }
+    s.list.rows = [tang.pick.Row { text: c.name.clone(), detail: if c.unread_count > 0 { "${c.unread_count}" } else { "" }, value: c.id.clone() } for c in all]
+    s.list.search(s.line.text)
+    for i in 0..s.list.shown.len() { if s.list.rows[s.list.shown[i]].value == was { s.list.at = i; break } }
+}
+
+fn State.hear(mut s: State, a: Answer) {
+    if a is .Update { kind, chat } {
+        if kind == "new_message" || kind == "read" || kind == "deleted" || kind == "edited" || kind == "reconnected" {
+            s.gets_chats = true
+            if !s.forum.is_empty() && (chat == s.forum || chat.is_empty()) { s.gets_topics = true }
+            if s.at is .Some(p) { if chat == p.id || chat.is_empty() { s.gets_history = true } }
+        }
+        return
+    }
+    s.waiting = false
+    match a {
+        .Ready => { s.ready = true; s.error = ""; s.gets_chats = true; s.gets_topics = true; s.gets_history = true }
+        .Stopped { error } => { s.ready = false; s.error = error.clone(); s.sending = false; s.outgoing = .None; s.unread = 0 }
+        .Chats { chats } => {
+            s.chats = chats.clone()
+            s.unread = 0
+            for c in s.chats { if !c.muted && !c.archived { s.unread = s.unread.saturating_add(c.unread_count) } }
+            if s.forum.is_empty() { s.list_chats() }
+        }
+        .Topics { chat, topics } => if s.forum == chat { s.topics = topics.clone(); s.list_chats() }
+        .History { place, messages } => if s.at == .Some(place.clone()) {
+            let text: Vec<str> = []
+            for m in messages {
+                let who = if m.out { "You" } else { m.sender_name ?? s.title.clone() }
+                let date = if m.date.len() >= 16 { "${tang.cut.part(m.date, 0, 10)} ${tang.cut.part(m.date, 11, 16)}" } else { m.date.clone() }
+                let body = m.text ?? ""
+                text.push("$who   $date\n$body${if m.media_label is .Some(label) { if body.is_empty() { label.clone() } else { "\n$label" } } else { "" }}")
+            }
+            let data = std.bytes.of_str(std.text.join(text, "\n\n"))
+            let g = tang.editor.glance.Glance.of("", data.view_of())
+            g.vim.has_numbers = false
+            s.history = .Some(g)
+            s.error = ""
+        }
+        .Sent { place } => {
+            s.sending = false
+            s.draft = ""
+            s.draft_at = .None
+            s.gets_chats = true
+            if s.at == .Some(place.clone()) { s.gets_history = true; s.line_at = 0.0 }
+        }
+        .Marked => { s.gets_chats = true; s.gets_topics = true }
+        .Failed { work, error } => { if work is .Send { .. } { s.sending = false }; s.error = error.clone() }
+        .Update { .. } => {}
+    }
+}
+
+fn State.take(mut s: State) {
+    let .Some(row) = s.list.row() else { return }
+    if s.forum.is_empty() {
+        for c in s.chats {
+            if c.id != row.value || !c.is_forum { continue }
+            s.forum = c.id.clone()
+            s.topics = []
+            s.list = tang.pick.List {}
+            s.line = tang.app.Line {}
+            s.searching = false
+            s.in_chat = false
+            s.gets_topics = true
+            return
+        }
+    }
+    let at = if s.forum.is_empty() { Place { id: row.value.clone() } } else { Place { id: s.forum.clone(), topic: row.value.clone() } }
+    if s.at != .Some(at.clone()) {
+        s.at = .Some(at)
+        s.title = row.text.clone()
+        s.gets_history = true
+        s.history = .None
+        s.line_at = 0.0
+    }
+    s.in_chat = true
+    s.searching = false
+}
+
+fn State.written(mut s: State, tag: str, text: str) {
+    let p = std.json.decode<Place>(tag) catch { _ => return }
+    if text.trim().is_empty() || s.sending || s.outgoing is .Some(_) { return }
+    s.draft_at = .Some(p.clone())
+    s.draft = text.clone()
+    s.sending = true
+    s.outgoing = .Some(.Send { place: p, text: text.clone() })
+}

@@ -304,7 +304,34 @@ fn page_of(d: Desk, pdf: tang.explorer.Pdf, i: u64) -> Option<tang.shelf.Picture
     if now is .None && !pdf.was.is_empty() { d.pages.get(tang.pdfs.page_key(pdf.was, i)) } else { now }
 }
 
-/// What is in the preview: a text, a directory or a picture.
+priv fn draw_zip(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, p: tang.explorer.Explorer, key: str, id: str, area: ui.Rect) {
+    let text = tang.explorer.text_box(area)
+    if text.w <= 12.0 { return }
+    let .Some(e) = p.files.entry() else { return }
+    let size = tang.files.human(p.files.all[e].size)
+    let top = 4.0 - p.files.line * tang.explorer.LINE
+    cut(mut v, "zip$id", text) { mut v =>
+        let label = std.f32.min(72.0, text.w * 0.35)
+        let value = text.w - label
+        write(mut v, look, "File size", ui.Rect.new(0.0, top, label, 20.0), DIM)
+        write(mut v, look, size, ui.Rect.new(label, top, value, 20.0), INK)
+        if p.zip_key != key {
+            write(mut v, look, "Loading ZIP preview…", ui.Rect.new(0.0, top + 28.0, text.w, 20.0), DIM)
+        } else if p.zip is .Some(z) {
+            write(mut v, look, "Files", ui.Rect.new(0.0, top + 28.0, label, 20.0), DIM)
+            write(mut v, look, "${z.count}, ${tang.files.human(z.total)} unpacked", ui.Rect.new(label, top + 28.0, value, 20.0), INK)
+            if !z.largest.is_empty() { write(mut v, look, "Largest", ui.Rect.new(0.0, top + 56.0, label, 20.0), DIM) }
+            for k in 0..z.largest.len() {
+                let item = z.largest[k]
+                let y = top + 56.0 + k.to_f32() * tang.explorer.LINE
+                let name = std.text.join(item.name.split("\n"), " ")
+                write(mut v, look, "${tang.files.human(item.size)}  $name", ui.Rect.new(label, y, value, 20.0), INK)
+            }
+        } else { write(mut v, look, "ZIP preview unavailable", ui.Rect.new(0.0, top + 28.0, text.w, 20.0), DIM) }
+    }
+}
+
+/// What is in the preview: a text, directory, ZIP or picture.
 fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.explorer.Explorer, i: str, preview: ui.Rect) {
     let f = p.files
     if p.pdf.is_on() {
@@ -314,6 +341,7 @@ fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: t
         return
     }
     if p.video.is_on() { draw_video(mut v, look, d, f, p.video, i, preview); return }
+    if tang.zip.key(f) is .Some(key) { draw_zip(mut v, look, p, key, i, preview); return }
     if f.kind() == .Directory {
         let text = tang.explorer.text_box(preview)
         cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, "", ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }

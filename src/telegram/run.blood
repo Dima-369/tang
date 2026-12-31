@@ -1,0 +1,186 @@
+/// The JSON lines of the Telegram sender. One worker owns the daemon and its pipes.
+namespace tang.telegram
+
+pub shareable extern service Native {
+    fn open() -> i32 = "fx_telegram_open"
+    fn wake() = "fx_telegram_wake"
+    fn drain() -> i32 = "fx_telegram_drain"
+    fn close() = "fx_telegram_close"
+}
+
+const READ_NS: u64 = 100_000_000
+const START_NS: u64 = 30_000_000_000
+const ASK_NS: u64 = 25_000_000_000
+const MAX_LINE: u64 = 16 * 1024 * 1024
+
+@derive(std.Json)
+priv struct Wire {
+    ready: bool = false
+    update: str = ""
+    chat_id: Option<str> = .None
+    id: u64 = 0
+    out: Option<str> = .None
+    done: bool = false
+    exit: u64 = 0
+}
+
+@derive(std.Json)
+priv struct Command { id: u64, args: Vec<str> }
+@derive(Copy, std.Json)
+priv struct Cancel { cancel: u64 }
+
+enum Job { Start { dir: str, run: u64 }, Ask { work: Work }, Stop }
+struct Notice { run: u64, answer: Answer }
+
+pub linear struct Runner { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Notice>, wake: Option<ui.FdWake>, dir: str = "", started: bool = false, run: u64 = 0 }
+
+pub fn Runner.start(sh: ui.Window) -> Runner needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, Native, ui.WindowHost } {
+    let done = std.sync.Channel.unbounded<Notice>()
+    let lane = tang.worker.Lane.new<Job>()
+    let fd = Native.open()
+    let wake = if fd >= 0 { sh.watch_fd(fd) } else { Option<ui.FdWake>.None }
+    lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e => worker(e.jobs, e.done); e.close() }))
+    Runner { lane: move lane, done: move done, wake }
+}
+
+pub fn Runner.stop(move r: Runner) needs { Native, ui.WindowHost } {
+    let Runner { lane, done, wake, .. } = move r
+    std.sync.Channel.close(done)
+    lane.stop()
+    std.sync.Channel.release(move done)
+    if wake is .Some(w) { let last = w; last.close() }
+    Native.close()
+}
+
+pub fn Runner.rest(r: Runner) -> u64 { if r.started && r.wake is .None { 100 } else { tang.app.LONG } }
+
+pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bool) -> bool needs { Native, ui.WindowHost } {
+    if Native.drain() != 0 { if r.wake is .Some(w) { let _ = w.rearm() } }
+    let changed = false
+    let dir = if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
+    if !wants || dir != r.dir {
+        if r.started { r.lane.ask(.Stop); r.started = false; s.hear(.Stopped { error: "" }); s.connect = true; changed = true }
+        r.dir = dir.clone()
+    }
+    loop {
+        let next = r.done.try_recv()
+        let .Ok(n) = move next else { break }
+        if !r.started || n.run != r.run { continue }
+        if n.answer is .Stopped { .. } { r.started = false }
+        s.hear(n.answer)
+        changed = true
+    }
+    if !wants { return changed }
+    if !r.started && s.connect {
+        s.connect = false
+        if !r.lane.is_running() || dir.is_empty() { s.hear(.Stopped { error: "Set the Telegram sender directory in Settings" }); return true }
+        r.started = true
+        r.run += 1
+        s.waiting = true
+        r.lane.ask(.Start { dir, run: r.run })
+        changed = true
+    }
+    if r.started && !s.waiting { if s.next() is .Some(work) { s.waiting = true; r.lane.ask(.Ask { work: work.clone() }); changed = true } }
+    changed
+}
+
+priv fn command(dir: str) -> std.sys.Command {
+    let c = std.sys.command("$dir/venv/bin/python")
+    for arg in ["$dir/telegram_file_sender.py", "--daemon", "--config", "$dir/config.json"] { std.sys.arg(mut c, arg) }
+    c.cwd = dir.clone()
+    c
+}
+
+priv fn deliver(done: std.sync.Sink<Notice>, run: u64, move a: Answer) -> bool needs { Native } {
+    if done.send(Notice { run, answer: move a }) is .Err(_) { return false }
+    Native.wake()
+    true
+}
+
+priv fn worker(jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Native } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        let .Start { dir, run } = job else { continue }
+        if !(std.sys.Fs.exists("$dir/venv/bin/python") catch { _ => false }) || !(std.sys.Fs.exists("$dir/config.json") catch { _ => false }) {
+            let _ = deliver(done, run, .Stopped { error: "Telegram sender not found. Check its directory in Settings." })
+            continue
+        }
+        let c = std.sys.spawn_io(command(dir), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }) catch {
+            _ => { let _ = deliver(done, run, .Stopped { error: "Could not start the Telegram sender" }); continue }
+        }
+        let error = listen(mut c, jobs, done, run)
+        c.close_stdin()
+        let ended = c.wait_within(400_000_000) catch { _ => .None }
+        if ended is .Some(_) { let _ = c.wait() catch { _ => std.sys.Exit.Unknown } } else { c.abort() }
+        if !error.is_empty() { let _ = deliver(done, run, .Stopped { error }) }
+    }
+}
+
+priv struct Pending { id: u64, work: Work, text: str = "", since: u64 }
+
+priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64) -> str needs { std.sys.Clock, Native } {
+    let buf = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let looked: u64 = 0
+    let pending: Option<Pending> = .None
+    let id: u64 = 0
+    let began = std.sys.Clock.now()
+    let ready = false
+    while !jobs.is_closed() {
+        if jobs.try_recv() is .Ok(job) {
+            match job {
+                .Stop => return ""
+                .Start { .. } => {}
+                .Ask { work } => {
+                    id += 1
+                    let line = "${std.json.encode(Command { id, args: args_of(work) })}\n"
+                    if (try c.write_all(line[0..line.len()])) is .Err(_) { return "Telegram sender disconnected" }
+                    pending = .Some(Pending { id, work: work.clone(), since: std.sys.Clock.now() })
+                }
+            }
+        }
+        chunk.clear()
+        let n = c.read_stdout_within(mut chunk, READ_NS) catch {
+            e => if e.kind == .TimedOut || e.kind == .WouldBlock { 0 } else { return "Telegram sender disconnected" }
+        }
+        if n == 0 && (c.try_wait() catch { _ => .None }) is .Some(_) { return "Telegram sender stopped. Check that its session is logged in." }
+        buf.push_bytes(chunk.view_of())
+        if buf.len() - at > MAX_LINE { return "Telegram sender response is too large" }
+        while looked < buf.len() {
+            let end = std.bytes.find_byte(buf.view_of(), looked, buf.len(), '\n')
+            looked = std.num.min(end + 1, buf.len())
+            if end == buf.len() { break }
+            let line = std.text.from_utf8_lossy(buf.view_range(at, end))
+            at = end + 1
+            let w = std.json.decode<Wire>(line) catch { _ => continue }
+            if w.ready {
+                ready = true
+                if !deliver(done, run, .Ready) { return "" }
+            } else if !w.update.is_empty() {
+                if !deliver(done, run, .Update { kind: w.update.clone(), chat: w.chat_id ?? "" }) { return "" }
+            } else if pending is .Some(p) && p.id == w.id {
+                if w.done {
+                    if !deliver(done, run, answer(p.work, p.text, w.exit == 0)) { return "" }
+                    pending = .None
+                } else if w.out is .Some(text) { pending = .Some(Pending { text: text.clone(), ..p.clone() }) }
+            }
+        }
+        let rest = buf.len() - at
+        if at > 0 && at >= rest {
+            buf.copy_within(0, at, rest)
+            buf.truncate(rest)
+            looked -= at
+            at = 0
+        }
+        let now = std.sys.Clock.now()
+        if !ready && now - began > START_NS { return "Telegram sender did not connect. Check that its session is logged in." }
+        if pending is .Some(p) && now - p.since > ASK_NS {
+            let line = "${std.json.encode(Cancel { cancel: p.id })}\n"
+            if (try c.write_all(line[0..line.len()])) is .Err(_) { return "Telegram sender disconnected" }
+            if !deliver(done, run, .Failed { work: p.work.clone(), error: "Telegram request timed out" }) { return "" }
+            pending = .None
+        }
+    }
+    ""
+}

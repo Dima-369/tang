@@ -391,6 +391,32 @@ test "a click on a title, the terminal stays at the left of many tabs" {
     assert s.focus == .Tabs && open_tab(s) == 20
 }
 
+test "right click closes a saved file and shows a dirty file for one confirmation" {
+    let app = tang.app.App.new("/home", "/a", "")
+    let s = start()
+    let .Some(d) = s.desk() else { assert false; return }
+    s.open_file("/a/dirty.txt", 0)
+    s.open_file("/a/saved.txt", 0)
+    s.go(.Terminal)
+    app.apps.agents = move s
+    let vim = tang.editor.vim.Vim.typing("original")
+    vim.input(app.apps.editor.faces, ui.InputEvent { kind: .Text { text: "edit" }, x: 0.0, y: 0.0, rect: area(), mods: ui.Mods {}, time_ns: 0 })
+    app.apps.editor.docs.push(tang.editor.Doc { path: "/a/dirty.txt", vim, is_loading: false })
+    for (index, path) in [(2u64, "/a/saved.txt"), (1u64, "/a/dirty.txt")] {
+        let bar = app.apps.agents.places().bar
+        for (k, tab) in app.apps.agents.tab_places(bar) {
+            if k != .Some(index) { continue }
+            let asks = app.apps.agents.input(ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, x: tab.x + 5.0, y: tab.y + 5.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
+            assert asks == [tang.frame.Ask.CloseText { path: path.clone() }]
+            for ask in asks { app.do_ask(ask) }
+            break
+        }
+        assert app.apps.agents.desks[d].tabs.len() == 2
+    }
+    assert app.apps.agents.shown() == .Tabs
+    assert app.apps.editor.docs[0].question == .Discard
+}
+
 test "a picture in the clipboard is Ctrl V for the program, an empty one nothing" {
     let s = start()
     s.metrics = .Some(ui.terminal.CellMetrics.default_mono())

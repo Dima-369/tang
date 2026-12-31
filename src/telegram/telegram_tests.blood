@@ -1,0 +1,50 @@
+namespace tang.telegram
+
+pub fn example(mut s: State) {
+    s.hear(.Ready)
+    s.hear(.Chats { chats: [Chat { id: "42", name: "Erika Ü", unread_count: 2 }, Chat { id: "314", name: "Forum", is_forum: true }] })
+    s.take()
+    s.hear(.History { place: Place { id: "42" }, messages: [Message { text: .Some("Ein Text mit 日本 und 📦."), date: "2026-12-30T11:02:00Z", sender_name: .Some("Erika Ü") }] })
+}
+
+test "Telegram handles chat, forum and message responses from the sender" {
+    let s = State {}
+    s.hear(.Ready)
+    let data = "[{\"id\":\"42\",\"name\":\"Erika Ü\",\"unread_count\":2,\"last_message\":null},{\"id\":\"21\",\"name\":\"Quiet\",\"unread_count\":40,\"muted\":true},{\"id\":\"314\",\"name\":\"Forum\",\"is_forum\":true}]"
+    s.hear(answer(.Chats, data, true))
+    assert s.unread == 2 && s.list.shown.len() == 3
+    s.list.search("Forum")
+    s.take()
+    assert s.forum == "314" && s.at is .None
+    assert s.next() == .Some(.Topics { chat: "314" })
+    s.hear(answer(.Topics { chat: "314" }, "[{\"id\":\"7\",\"name\":\"General\"}]", true))
+    s.take()
+    let place = Place { id: "314", topic: "7" }
+    assert s.next() == .Some(.History { place: place.clone() })
+    s.hear(.History { place: Place { id: "42" }, messages: [] })
+    assert s.history is .None
+    s.hear(answer(.History { place: place.clone() }, "[{\"id\":88,\"text\":null,\"media_label\":\"Photo\"}]", true))
+    assert s.history is .Some(_)
+    let tag = std.json.encode(place)
+    s.written(tag, "--literal text")
+    let .Some(send) = s.next() else { assert false; return }
+    assert args_of(send) == ["--message=--literal text", "--user-ids", "314", "--topic-id", "7"]
+    s.hear(answer(send, "", false))
+    assert s.draft == "--literal text" && !s.sending
+    s.written(tag, "Retry")
+    assert s.next() == .Some(.Send { place: place.clone(), text: "Retry" })
+    s.hear(.Sent { place })
+    assert s.draft.is_empty() && !s.sending
+}
+
+test "Telegram pushes refresh the active chat and unread counts" {
+    let s = State {}
+    example(mut s)
+    s.gets_history = false
+    s.gets_chats = false
+    s.waiting = true
+    s.hear(.Update { kind: "new_message", chat: "99" })
+    assert s.gets_chats && !s.gets_history && s.waiting
+    s.hear(.Update { kind: "reconnected", chat: "" })
+    assert s.gets_history && s.waiting
+}

@@ -55,6 +55,20 @@ test "it glides to a goal, also to one behind the end" {
     assert s.goal == 460.0
 }
 
+test "scroll deltas never show content past either end" {
+    let s = tang.scroll.Scroll {}
+    s.by(-200.0)
+    let _ = s.tick(0.016, 300.0)
+    assert s.y == 0.0
+    s.by(700.0)
+    let _ = s.tick(0.016, 300.0)
+    assert s.y == 300.0
+    s.hold("t")
+    let _ = s.tick(0.016, 300.0)
+    s.release("t")
+    assert s.y == 300.0 && !s.moves()
+}
+
 test "rows of different heights are found, seen and centered" {
     let r = tang.scroll.Rows.at_top(10.0)
     for h in [20.0f32, 40.0, 30.0] { r.add(h, 5.0) }

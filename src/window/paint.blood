@@ -210,12 +210,24 @@ fn shaded(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, key: str, body: (m
 }
 
 /// The field of Kotlin Explorer: a small label, the text and a line below.
-fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, label: str, line: tang.app.Line, count: str, has_keys: bool) {
+fn draw_field(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, label: str, line: tang.app.Line, count: str, has_keys: bool, is_search: bool = false) {
     let blue: u32 = 0x51A2FF
     write(mut v, look, label, ui.Rect.new(at.x, at.y - 1.0, at.w, 18.0), if has_keys { blue } else { DIM })
-    write_line(mut v, look, line, ui.Rect.new(at.x, at.y + 20.0, at.w - 110.0, 20.0), has_keys, INK, NAME)
-    write(mut v, look, count, ui.Rect.new(at.x + at.w - 104.0, at.y + 20.0, 104.0, 20.0), DIM, ui.Font { size_pt: 15.0, align: .Right })
+    let indent = if is_search && at.w >= 42.0 { 23.0f32 } else { 0.0f32 }
+    if indent > 0.0 { search_icon(mut v, look, at.x + 1.0, at.y + 22.0, if has_keys { blue } else { DIM }) }
+    let counter = ui.Font { size_pt: 15.0, align: .Right }
+    let count_w = if count.is_empty() { 0.0f32 } else { std.f32.min(v.measure_text(count, counter) + 2.0, at.w / 2.0) }
+    write_line(mut v, look, line, ui.Rect.new(at.x + indent, at.y + 20.0, at.w - indent - count_w - 6.0, 20.0), has_keys, INK, NAME)
+    if count_w > 0.0 { write(mut v, look, count, ui.Rect.new(at.x + at.w - count_w, at.y + 20.0, count_w, 20.0), DIM, counter) }
     fill(mut v, look, ui.Rect.new(at.x, at.y + 44.0, at.w, 2.0), if has_keys { blue } else { RIM })
+}
+
+priv fn search_icon(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, y: f32, color: u32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, 12.0, 12.0), fill: ui.Color.clear(), radius: 6.0, border_w: 1.5, border_color: rgb(look, color) })
+    for k in 0..5u64 {
+        let step = k.to_f32() * 0.9
+        fill(mut v, look, ui.Rect.new(x + 9.5 + step, y + 9.5 + step, 2.0, 2.0), color, 0.8)
+    }
 }
 
 /// Of a dialog.

@@ -785,10 +785,17 @@ fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
     if is_in(at.bar, ev.x, ev.y) {
         for (tab, place) in s.tab_places(at.bar) {
             if !is_in(place, ev.x, ev.y) { continue }
+            if button == .Right {
+                let .Some(i) = tab else { return }
+                let .Some(d) = s.desk() else { return }
+                if s.desks[d].tabs[i].kind is .File { path } { s.asks.push(.CloseText { path: path.clone() }) }
+                return
+            }
             let .Some(i) = tab else { s.go(.Terminal); return }
             s.show_tab(i)
             return
         }
+        if button == .Right { return }
         s.go(s.shown())
         return
     }

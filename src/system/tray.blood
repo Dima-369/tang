@@ -8,9 +8,9 @@ pub extern service Native {
     fn wanted() -> i32 = "fx_tray_wanted"
 }
 
-@derive(Copy, Eq, Show) pub enum Icon { Sound, Spotify, Mail, Agents }
+@derive(Copy, Eq, Show) pub enum Icon { Sound, Spotify, Mail, Agents, Telegram }
 /// macOS puts each new one on the left.
-const ALL: [Icon; 4] = [.Sound, .Spotify, .Mail, .Agents]
+const ALL: [Icon; 5] = [.Sound, .Spotify, .Mail, .Agents, .Telegram]
 
 /// The text for the mouse, None when the icon is not there.
 pub fn tip(s: tang.app.App, icon: Icon) -> Option<str> {
@@ -21,6 +21,7 @@ pub fn tip(s: tang.app.App, icon: Icon) -> Option<str> {
             if !t.is_playing { .None } else if t.artist.is_empty() { .Some(t.name.clone()) } else { .Some("${t.name} · ${t.artist}") }
         }
         .Mail => if s.apps.mail.is_stuck() { .Some("No new mails can be read: ${s.apps.mail.sync_why}") } else if s.apps.mail.has_unread() { .Some("Unread mails") } else { .None }
+        .Telegram => if s.apps.telegram.unread > 0 { .Some("Telegram · ${s.apps.telegram.unread} unread") } else { .None }
         .Agents => {
             let .Some(i) = s.apps.agents.newest() else { return .None }
             .Some(s.apps.agents.title(i))
@@ -52,6 +53,7 @@ pub fn click(mut s: tang.app.App, icon: Icon) {
         .Sound => if !(s.top.dialog is .Sound) { s.open(.Sound) }
         .Spotify => if !s.sees_spotify() { s.open(.Spotify) }
         .Mail => s.show_app(.Mail)
+        .Telegram => s.show_app(.Telegram)
         .Agents => {
             let id = if s.apps.agents.newest() is .Some(i) { s.apps.agents.threads[i].id.clone() } else { "" }
             s.show_app(.Agents)
@@ -61,7 +63,7 @@ pub fn click(mut s: tang.app.App, icon: Icon) {
 }
 
 /// White on the blue of Kotlin Explorer, the two logos have their own circle.
-fn drawing(icon: Icon, is_stuck: bool) -> str {
+fn drawing(icon: Icon, is_stuck: bool, unread: u64 = 0) -> str {
     let head = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'>"
     let blue = "$head<rect width='22' height='22' rx='5' fill='#155DFC'/><g transform='translate(2 2) scale(.75)' fill='#fff'>"
     match icon {
@@ -72,11 +74,16 @@ fn drawing(icon: Icon, is_stuck: bool) -> str {
         .Mail => "$blue<path d='M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-.4 4.25-7.07 4.42c-.32.2-.74.2-1.06 0L4.4 8.25c-.25-.16-.4-.43-.4-.72 0-.67.73-1.07 1.3-.72L12 11l6.7-4.19c.57-.35 1.3.05 1.3.72 0 .29-.15.56-.4.72z'/></g></svg>"
         .Spotify => tang.icons.svg("spotify 1ED760", false)
         .Agents => "$head<circle cx='11' cy='11' r='11' fill='#D97757'/><g transform='translate(1.1 1.1) scale(1.2375)'>${tang.icons.claude("fff")}</g></svg>"
+        .Telegram => {
+            let count = if unread > 99 { "99+" } else { "$unread" }
+            let font: u64 = if count.len() > 2 { 6 } else { 8 }
+            "$head<circle cx='9.5' cy='12.5' r='9' fill='#168AC6'/><path fill='#fff' d='M3.4 12l12-5-2.1 11-3.6-3-1.8 1.6.4-3.4 5.1-4.1-6.2 3.8z'/><circle cx='16.5' cy='5.5' r='5.3' fill='#155DFC'/><text x='16.5' y='8.2' fill='#fff' text-anchor='middle' font-family='sans-serif' font-size='$font' font-weight='700'>$count</text></svg>"
+        }
     }
 }
 
 /// What is there now, None is not there.
-pub struct Tray { seen: [Option<str>; 4] = [.None, .None, .None, .None] }
+pub struct Tray { seen: [Option<str>; 5] = [.None, .None, .None, .None, .None] }
 
 /// In every round. True when someone has clicked, or a global key of Hammerspoon wants something.
 pub fn Tray.serve(mut t: Tray, mut s: tang.app.App, is_on: bool) -> bool needs { Native } {
@@ -84,7 +91,7 @@ pub fn Tray.serve(mut t: Tray, mut s: tang.app.App, is_on: bool) -> bool needs {
         let next: Option<str> = if is_on { tip(s, ALL[k]) } else { .None }
         if next == t.seen[k] { continue }
         let text = next ?? ""
-        let svg = if next is .None { "" } else { drawing(ALL[k], s.apps.mail.is_stuck()) }
+        let svg = if next is .None { "" } else { drawing(ALL[k], s.apps.mail.is_stuck(), s.apps.telegram.unread) }
         Native.show(k.to_u32(), svg[0..svg.len()], text[0..text.len()])
         t.seen[k] = next
     }
