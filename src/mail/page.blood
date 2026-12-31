@@ -1,0 +1,82 @@
+/// The preview of a mail as a page of WebKit, `tang.browser` has the page itself.
+namespace tang.mail
+
+/// What the answer of a script is for.
+@derive(Copy, Eq)
+pub enum Reply { Nothing, Hints, Pick, Selected }
+
+/// The shown mail is a page, not the words of `sheet`.
+pub fn State.shows_page(s: State) -> bool { if s.body is .Some(x) { s.is_web && !x.page.is_empty() } else { false } }
+
+/// Where the page is, below the names. Also while the next mail is read from the disk.
+pub fn State.page_box(s: State, area: ui.Rect) -> Option<ui.Rect> {
+    let is_next = s.is_web && s.body is .None && s.waits && !s.is_fetching
+    if s.sheet.words.is_empty() || !(is_next || s.shows_page()) { return .None }
+    let box = s.preview_box(area)
+    let top = std.f32.min(s.sheet.line + 8.0, box.h * 0.6)
+    .Some(ui.Rect.new(box.x + 4.0, box.y + top, std.f32.max(box.w - 8.0, 1.0), std.f32.max(box.h - top - 4.0, 1.0)))
+}
+
+/// A dialog of the app lies over the page and gets the mouse.
+pub fn State.covers(s: State) -> bool { !(s.dialog is .Nothing) }
+
+fn State.script(mut s: State, js: str, what: Reply) { s.scripts.push((js.clone(), what)) }
+
+fn State.hold(mut s: State, ch: str) {
+    if s.held == ch { return }
+    s.held = ch.clone()
+    if !s.shows_page() { return }
+    let speed = match ch { "t" => tang.scroll.SPEED, "c" => -tang.scroll.SPEED, "m" => tang.scroll.FAST, _ => -tang.scroll.FAST }
+    s.script("tang.hold(${speed.to_i64()})", .Nothing)
+}
+fn State.let_go(mut s: State) {
+    if !s.held.is_empty() && s.shows_page() { s.script("tang.hold(0)", .Nothing) }
+    s.held = ""
+}
+
+fn State.step(mut s: State, by: f32) {
+    if s.shows_page() { s.script("tang.scroll('${if by < 0.0 { "up" } else { "down" }}')", .Nothing); return }
+    s.y += by
+    s.keep_y()
+}
+
+fn State.close_hints(mut s: State) {
+    if !(s.hints is .Off) && s.shows_page() { s.script("tang.clear()", .Nothing) }
+    s.hints = .Off
+}
+
+pub fn State.page_said(mut s: State, what: Reply, text: str) -> Vec<tang.frame.Ask> {
+    match what {
+        .Nothing => {}
+        .Hints => if text == "none" { s.hints = .Off; return [tang.frame.say("No links are visible")] }
+        .Pick => if text != "open" { s.hints = .Off }
+        .Selected => return if text.is_empty() || text == "none" { [tang.frame.say("No text of the email is selected")] } else { [.Copy { text: text.clone() }, tang.frame.copied(text)] }
+    }
+    []
+}
+
+pub fn State.page_clicked(mut s: State) {
+    s.close_hints()
+    s.is_searching = false
+    s.in_preview = true
+}
+
+/// Its process has ended, the other way to show it always works.
+pub fn State.page_failed(mut s: State) -> Vec<tang.frame.Ask> {
+    s.hints = .Off
+    s.is_web = false
+    s.needs_sheet = true
+    [tang.frame.fail("The email can not be shown as a page, so its text is shown")]
+}
+
+/// From the page to the text and back, also for all other emails.
+fn State.next_look(mut s: State) -> Vec<tang.frame.Ask> {
+    let .Some(x) = s.body else { return [] }
+    if x.html.is_empty() { return [tang.frame.say("Email has no HTML")] }
+    s.close_hints()
+    s.let_go()
+    s.is_web = !s.is_web
+    s.y = 0.0
+    s.needs_sheet = true
+    []
+}

@@ -382,9 +382,18 @@ fn State.fold_project(mut s: State, p: u64, does: bool) {
     s.is_dirty = true
     let dir = s.projects[p].dir.clone()
     if dir != s.dir() { return }
-    if does { s.select(dir) } else if s.pick == dir {
-        let all = s.threads_of(dir)
-        if !all.is_empty() { let id = s.threads[all[0]].id.clone(); s.select(id) }
+    if does {
+        if s.thread_at(s.pick) is .Some(i) {
+            let last: u64 = 0
+            for t in s.threads { last = std.num.max(last, t.used) }
+            s.threads[i].used = last + 1
+        }
+        s.select(dir)
+    } else if s.pick == dir {
+        // The one which was shown before it was folded.
+        let last: Option<u64> = .None
+        for i in s.threads_of(dir) { if last is .Some(k) { if s.threads[i].used > s.threads[k].used { last = .Some(i) } } else { last = .Some(i) } }
+        if last is .Some(i) { let id = s.threads[i].id.clone(); s.select(id) }
     }
 }
 
@@ -766,7 +775,7 @@ fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
         s.side_down(ev.x - at.side.x, ev.y - at.side.y, clicks)
         return
     }
-    if is_in(s.name_box(), ev.x, ev.y) {
+    if is_in(s.head_box(), ev.x, ev.y) {
         s.go(.Sidebar)
         // It is scrolled to the row.
         let id = s.pick.clone()

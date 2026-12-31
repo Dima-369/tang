@@ -50,6 +50,8 @@ pub struct Shown {
     pub doc: tang.mail.html.Doc = tang.mail.html.Doc {}
     pub plain: str = ""
     pub html: str = ""
+    /// The HTML with its own pictures in it.
+    pub page: str = ""
     pub files: Vec<tang.mail.mime.File> = []
 }
 
@@ -62,6 +64,8 @@ pub enum News {
     Gone { folder: str, uids: Vec<u64> }
     Updated { folder: str, at: i64 }
     Busy { is_on: bool }
+    /// The folders were read, or `why` not.
+    Synced { why: str }
     /// The mail is on the disk now, or `why` not.
     Body { folder: str, uid: u64, why: str }
     Done { deed: tang.mail.box.Deed, folder: str, uid: u64, target: str, why: str, was_gone: bool }
@@ -84,6 +88,8 @@ priv struct Known {
     seen: Vec<u64>
 }
 
+const REFUSED_NS: u64 = 900_000_000_000
+
 priv struct Net {
     account: Account = Account { email: tang.settings.Email {}, dir: "" }
     imap: tang.mail.imap.Imap = tang.mail.imap.none()
@@ -95,6 +101,7 @@ priv struct Net {
     is_closed: bool = false
     /// Not again and again with a wrong password, some servers lock the account.
     refused: str = ""
+    refused_at: u64 = 0
     /// The last trouble, a lost network is not told every two minutes.
     told: str = ""
 }
@@ -167,17 +174,19 @@ priv fn Net.connect(mut n: Net) needs { std.sys.Clock, tang.mail.net.Post } fail
         if alive { return }
         n.imap.drop()
     }
-    if !n.refused.is_empty() { fail tang.mail.wire.Fail { msg: n.refused.clone(), is_login: true } }
+    // It can also have been a trouble of the server.
+    if !n.refused.is_empty() && now - n.refused_at < REFUSED_NS { fail tang.mail.wire.Fail { msg: n.refused.clone(), is_login: true } }
     let password = tang.mail.net.secret(n.account.email.password)
     if password.is_empty() { fail tang.mail.wire.Fail { msg: "The keychain has no password with this name", is_login: true } }
     let made = try tang.mail.imap.login(n.account.email.imap, n.account.email.imap_port, n.user(), password)
     match move made {
         .Ok(i) => n.imap = move i
         .Err(f) => {
-            if f.is_login { n.refused = f.msg.clone() }
+            if f.is_login { n.refused = f.msg.clone(); n.refused_at = now }
             fail tang.mail.wire.Fail { msg: f.msg.clone(), is_login: f.is_login, is_lost: f.is_lost }
         }
     }
+    n.refused = ""
     n.used = std.sys.Clock.now()
 }
 priv fn Net.user(n: Net) -> str { if n.account.email.user.is_empty() { n.account.email.address.clone() } else { n.account.email.user.clone() } }
@@ -540,6 +549,7 @@ priv fn Net.sync_all(mut n: Net, folders: Vec<str>, is_asked: bool, jobs: std.sy
         }
     }
     say(out, .Busy { is_on: false })
+    if !n.is_closed { say(out, .Synced { why: why.clone() }) }
     if !why.is_empty() && !n.is_closed && (is_asked || why != n.told) { say(out, .Say { text: why.clone(), is_error: true }) }
     n.told = why
 }
@@ -611,7 +621,7 @@ pub fn serve_disk(jobs: std.sync.Receiver<Errand>, out: std.sync.Sink<News>) nee
                 let doc = tang.mail.html.read(b.html)
                 // Also when nothing of the HTML can be read.
                 if doc.blocks.is_empty() { doc = tang.mail.html.plain(b.plain.trim()) }
-                say(out, .Shown { of: Shown { folder, uid, doc, plain: b.plain.clone(), html: b.html.clone(), files: b.files.clone() } })
+                say(out, .Shown { of: Shown { folder, uid, doc, plain: b.plain.clone(), html: b.html.clone(), page: if b.html.is_empty() { "" } else { page_of(data.view_of()) }, files: b.files.clone() } })
             }
             .Save { dir, folder, uid, home, subject } => {
                 let data = std.sys.Fs.read(mail_path(dir, folder, uid)) catch { _ => [] }

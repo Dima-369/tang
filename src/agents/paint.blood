@@ -1,7 +1,7 @@
 /// Draws the agents app, with the colors of Kotlin Explorer.
 namespace tang.agents
 
-const ORANGE: u32 = 0xFF6900
+pub const ORANGE: u32 = 0xFF6900
 const PROJECTS: [u32; 6] = [0xE7000B, 0x5EA500, 0x155DFC, 0xD08700, 0x9810FA, 0x0092B8]
 pub const ADDED: u32 = 0x73BD79
 pub const REMOVED: u32 = 0xA855F7
@@ -20,9 +20,9 @@ pub fn stripes_svg() -> str {
 /// The whole app is dark in both modes, like its terminals.
 priv const DARK: tang.look.Look = tang.look.Look { is_light: false }
 
-/// The logo of Claude while it works, waits and has the keys.
+/// The logo of Claude while it waits, and with the keys. A thread which works is a turning half circle.
 @derive(Copy)
-pub struct Logos { pub works: Option<ui.ImageId> = .None, pub waits: Option<ui.ImageId> = .None, pub picked: Option<ui.ImageId> = .None }
+pub struct Logos { pub waits: Option<ui.ImageId> = .None, pub picked: Option<ui.ImageId> = .None }
 
 pub struct Images {
     pub logos: Logos = Logos {}
@@ -33,7 +33,7 @@ pub struct Images {
 
 /// None when it is not Claude, or as long as the picture is not there.
 fn Logos.of(l: Logos, t: tang.agents.threads.Thread, is_on: bool) -> Option<ui.ImageId> {
-    if !t.is_claude || (t.mark != .Works && t.mark != .Waits) { .None } else if is_on { l.picked } else if t.mark == .Works { l.works } else { l.waits }
+    if !t.is_claude || t.mark != .Waits { .None } else if is_on { l.picked } else { l.waits }
 }
 
 fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, area: ui.Rect, has_keys: bool, id: str, images: Images) {
@@ -76,7 +76,7 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
         let first = ui.Rect.new(at.bar.x, at.bar.y, pinned, BAR)
         let others = ui.Rect.new(at.bar.x + pinned, at.bar.y, std.f32.max(at.bar.w - pinned, 1.0), BAR)
         let keys = term_keys || tab_keys
-        if s.head_h() > 0.0 { tang.paint.cut_on(mut v, "$id-head", ui.Rect.new(at.bar.x, s.area.y, at.bar.w, HEAD), .Some(0x1E1F22)) { mut v => draw_names(mut v, DARK, s, at.bar, code, keys, images) } }
+        if s.head_h() > 0.0 { tang.paint.cut_on(mut v, "$id-head", ui.Rect.new(at.bar.x, s.area.y, at.bar.w, HEAD), .Some(0x1E1F22)) { mut v => draw_names(mut v, DARK, s, at.bar.w, code, keys, images) } }
         if pinned > 0.0 { tang.paint.cut_on(mut v, "$id-pinned", first, .Some(if s.shown() == .Terminal { term_back } else { 0x1E1F22 })) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, first.w, 0.0, keys, images, term_back) } }
         tang.paint.cut_on(mut v, "$id-bar", others, .Some(0x1E1F22)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, others.w, pinned, keys, images, term_back) }
         if at.tabs.w > 0.0 && s.tab_term() is .None && (!s.has_guest() || s.desks[d].tabs[s.desks[d].tab].kind is .File { .. }) {
@@ -95,11 +95,11 @@ pub fn draw_over(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, h
 }
 
 /// The color between the cards.
-const BEHIND: u32 = 0x0C0C0E
+pub const BEHIND: u32 = 0x0C0C0E
 
 /// How much the card without the keys is covered.
 const VEIL: f32 = 0.38
-const FRAME: f32 = 3.0
+pub const FRAME: f32 = 3.0
 
 priv fn veil(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, alpha: f32) {
     if at.w > 0.0 && at.h > 0.0 && alpha > 0.0 { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, alpha) }) }
@@ -111,7 +111,8 @@ priv fn draw_cards(mut v: ui.View<tang.app.Msg>, s: State) {
     let lit = s.lit / 100.0
     let head = s.head_h()
     let main = ui.Rect.new(at.bar.x, at.bar.y - head, at.bar.w, s.side_h())
-    veil(mut v, main, BEHIND, (1.0 - lit) * VEIL)
+    // Beside another pane the window does it for all of them.
+    if !s.is_compact() || s.is_active { veil(mut v, main, BEHIND, (1.0 - lit) * VEIL) }
     if s.is_compact() { return }
     // The project of the thread stays as it is.
     let side = at.side
@@ -131,41 +132,53 @@ priv fn draw_cards(mut v: ui.View<tang.app.Msg>, s: State) {
     }
 }
 
-fn draw_mark(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, mark: tang.agents.threads.Mark, color: u32) {
+const WORKS: u32 = 0xFE9A00
+
+fn draw_mark(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, mark: tang.agents.threads.Mark, color: u32, turn: u64) {
+    if mark == .Works {
+        v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
+            v.canvas("turns", ui.Size { w: at.w, h: at.h }) { mut c, _ =>
+                let ink = tang.paint.rgb(DARK, WORKS)
+                let mid = ui.canvas.Pt.new(8.0, 8.0)
+                let from = 6.2831853 * turn.to_f32() / TURNS.to_f32() + 1.5707963
+                c.arc(mid, 5.7, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.4, ink })
+                // As wide as its radius is long, so it is a filled half.
+                c.arc(mid, 2.6, from, from + 3.14159265, ui.canvas.StrokeStyle { width: 5.2, ink })
+            }
+        }
+        return
+    }
     v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
         v.canvas_static("mark", ui.Size { w: at.w, h: at.h }) { mut c =>
             let ink = tang.paint.rgb(DARK, color)
             let mid = ui.canvas.Pt.new(8.0, 8.0)
             match mark {
-                // ✳ has eight arms and ✶ is a full star with six.
-                .Waits | .Works => {
-                    let n: u64 = if mark == .Waits { 4 } else { 3 }
-                    let width: f32 = if mark == .Waits { 1.3 } else { 2.4 }
-                    for k in 0..n {
-                        let turn = 3.14159265 * k.to_f32() / n.to_f32() + (if mark == .Works { 1.5707963f32 } else { 0.0f32 })
-                        let (x, y) = (std.f32.cos(turn) * 6.0, std.f32.sin(turn) * 6.0)
-                        c.line(ui.canvas.Pt.new(8.0 - x, 8.0 - y), ui.canvas.Pt.new(8.0 + x, 8.0 + y), ui.canvas.StrokeStyle { width, ink })
+                .Waits => {
+                    for k in 0..4 {
+                        let angle = 3.14159265 * k.to_f32() / 4.0
+                        let (x, y) = (std.f32.cos(angle) * 6.0, std.f32.sin(angle) * 6.0)
+                        c.line(ui.canvas.Pt.new(8.0 - x, 8.0 - y), ui.canvas.Pt.new(8.0 + x, 8.0 + y), ui.canvas.StrokeStyle { width: 1.3, ink })
                     }
                 }
                 .Shell => c.arc(mid, 4.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.5, ink })
                 .Runs => c.tri_solid(ui.canvas.Pt.new(4.5, 3.0), ui.canvas.Pt.new(4.5, 13.0), ui.canvas.Pt.new(13.0, 8.0), ink, 0)
                 .Gone => for x in [5.5f32, 10.5] { c.line(ui.canvas.Pt.new(x, 3.5), ui.canvas.Pt.new(x, 12.5), ui.canvas.StrokeStyle { width: 2.6, ink }) }
-                .Other => {}
+                .Works | .Other => {}
             }
         }
     }
 }
 
 /// The project in its color of the sidebar and the whole name of the thread.
-fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, bar: ui.Rect, code: tang.editor.face.Face, has_keys: bool, images: Images) {
-    let w = bar.w
+fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, w: f32, code: tang.editor.face.Face, has_keys: bool, images: Images) {
     let dir = s.dir()
     let k = s.project_at(dir) ?? 0
     let color = PROJECTS[k % 6]
     tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, HEAD), 0x1E1F22)
     let name = name_of(dir)
-    let box = s.name_box()
-    let pill = ui.Rect.new(box.x - bar.x, box.y - s.area.y, box.w, box.h)
+    // The only font which can be measured while drawing.
+    let wide = std.f32.min(code.x_of(bytes(name), name.len()), w * 0.45)
+    let pill = ui.Rect.new(10.0, 7.0, wide + 20.0, HEAD - 14.0)
     let ground = tang.paint.mix(0x232323, color, if has_keys { 0.6 } else { 0.3 })
     tang.paint.fill(mut v, look, pill, ground, 7.0)
     tang.paint.write(mut v, look.on(.Box { color: ground }), name, ui.Rect.new(pill.x + 10.0, pill.y + 3.0, pill.w - 14.0, 18.0), 0xFFFFFF, ui.Font { size_pt: CODE_PT, face: code.slot, explicit_face: true })
@@ -178,14 +191,14 @@ fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, bar:
     let left = x + (if is_sign && t.glyph.len() > 3 { 30.0f32 } else { 23.0f32 })
     tang.paint.write(mut v, look, s.title(i), ui.Rect.new(left, 9.0, w - left - 12.0, 20.0), if has_keys { 0xF1F1F1 } else { GRAY }, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD })
     let place = ui.Rect.new(x, HEAD / 2.0 - 8.0, 16.0, 16.0)
-    if images.logos.of(t, false) is .Some(image) { tang.paint.picture(mut v, "mark", ui.Rect.new(0.0, 0.0, w, HEAD), place, image) } else if !is_sign { draw_mark(mut v, "mark", place, if t.mark == .Other { .Gone } else { t.mark }, sign) }
+    if images.logos.of(t, false) is .Some(image) { tang.paint.picture(mut v, "mark", ui.Rect.new(0.0, 0.0, w, HEAD), place, image) } else if !is_sign { draw_mark(mut v, "mark", place, if t.mark == .Other { .Gone } else { t.mark }, sign, s.turn) }
 }
 
 // The tabs.
 
 fn status_ink(status: tang.agents.status.Status, normal: u32) -> u32 {
     match status.state {
-        .Working => 0xFE9A00
+        .Working => WORKS
         .Waiting => 0xFFD230
         .Done => 0x86EFAC
         .Failed => 0xFCA5A5
@@ -200,6 +213,7 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
     let is_terminal = s.shown() == .Terminal
     let icons: Vec<(u64, ui.Rect, ui.ImageId)> = []
     let sign: Option<(u64, ui.Rect, bool, u32)> = .None
+    let turns: Option<ui.Rect> = .None
     let is_pinned = left == 0.0 && s.thread_at(s.pick) is .Some(_)
     for (tab, place) in s.tab_places(ui.Rect.new(0.0, 0.0, full, BAR)) {
         if (tab is .None) != is_pinned { continue }
@@ -219,7 +233,7 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
             }
             if t.codex is .Some(status) {
                 gap = STATUS_W
-                tang.paint.write(mut v, look, status.icon(), ui.Rect.new(at.x + TAB_PAD - 1.0, 9.0, 15.0, 20.0), status_ink(status, ink), ui.Font { size_pt: 15.0, align: .Center })
+                if t.mark == .Works { turns = .Some(ui.Rect.new(at.x + TAB_PAD - 2.0, BAR / 2.0 - 8.0, 16.0, 16.0)) } else { tang.paint.write(mut v, look, status.icon(), ui.Rect.new(at.x + TAB_PAD - 1.0, 9.0, 15.0, 20.0), status_ink(status, ink), ui.Font { size_pt: 15.0, align: .Center }) }
             }
             s.pinned_title(i)
         }
@@ -234,11 +248,12 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
     // The open tab of the terminal is one area with it, so there is no line between them.
     if !(is_pinned && is_terminal) { tang.paint.fill(mut v, look, ui.Rect.new(0.0, BAR - 1.0, w, 1.0), 0x3A3C40) }
     if s.is_compact() { tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, TAB_EDGE), 0x3A3C40) }
+    if turns is .Some(at) { draw_mark(mut v, "turns", at, .Works, 0, s.turn) }
     if sign is .Some((i, at, is_on, ink)) {
         let t = s.threads[i]
         let place = ui.Rect.new((at.w - TAB_EDGE) / 2.0 - 9.0, BAR / 2.0 - 9.0, 18.0, 18.0)
         if images.logos.of(t, is_on) is .Some(image) { tang.paint.picture(mut v, "sign", at, place, image) }
-        else { draw_mark(mut v, "sign", ui.Rect.new(place.x + 1.0, place.y + 1.0, 16.0, 16.0), t.mark, ink) }
+        else { draw_mark(mut v, "sign", ui.Rect.new(place.x + 1.0, place.y + 1.0, 16.0, 16.0), t.mark, ink, s.turn) }
     }
     for (i, at, image) in icons { tang.paint.picture(mut v, "tab-icon$i", ui.Rect.new(0.0, 0.0, w, BAR), at, image) }
 }

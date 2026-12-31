@@ -47,7 +47,7 @@ static NSString *text_of(const uint8_t *p, uint64_t len) { return [[NSString all
 
 @interface FxWeb : WKWebView
 @property uint32_t tab;
-@property BOOL takesKeys, isDark;
+@property BOOL takesKeys, isDark, isLetter;
 @end
 
 @implementation FxWeb
@@ -148,6 +148,13 @@ static void darken(FxWeb *w) {
     return nil;
 }
 - (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)a decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    if (((FxWeb *)w).isLetter) {
+        // The email itself and places in it. A click goes out, all else (forms, frames, moving on by itself) goes nowhere.
+        BOOL is_own = [a.request.URL.scheme isEqualToString:@"about"];
+        if (!is_own && a.navigationType == WKNavigationTypeLinkActivated) push(FX_WEB_NEW_TAB, ((FxWeb *)w).tab, 0, 0, a.request.URL.absoluteString);
+        decide(is_own ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+        return;
+    }
     // Cmd and the middle button open a link beside the page, like everywhere.
     BOOL beside = a.navigationType == WKNavigationTypeLinkActivated && ((a.modifierFlags & NSEventModifierFlagCommand) || a.buttonNumber == 4);
     if (beside) push(FX_WEB_NEW_TAB, ((FxWeb *)w).tab, 0, 0, a.request.URL.absoluteString);
@@ -220,11 +227,9 @@ static WKWebsiteDataStore *store_of(NSString *login) {
     return stores[login] = store;
 }
 
-uint32_t fx_web_open(const uint8_t *login, uint64_t len) {
+static uint32_t open_view(WKWebViewConfiguration *own_config) {
     static uint32_t last;
     @autoreleasepool {
-        WKWebViewConfiguration *own_config = [config copy];
-        own_config.websiteDataStore = store_of(text_of(login, len));
         FxWeb *w = [[FxWeb alloc] initWithFrame:NSMakeRect(0, 0, 1000, 700) configuration:own_config];
         w.tab = ++last;
         w.navigationDelegate = guide;
@@ -243,6 +248,41 @@ uint32_t fx_web_open(const uint8_t *login, uint64_t len) {
         tabs[@(w.tab)] = w;
         return w.tab;
     }
+}
+
+uint32_t fx_web_open(const uint8_t *login, uint64_t len) {
+    @autoreleasepool {
+        WKWebViewConfiguration *own_config = [config copy];
+        own_config.websiteDataStore = store_of(text_of(login, len));
+        return open_view(own_config);
+    }
+}
+
+uint32_t fx_web_open_letter(void) {
+    @autoreleasepool {
+        WKWebViewConfiguration *own_config = [config copy];
+        own_config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        own_config.defaultWebpagePreferences = [WKWebpagePreferences new];
+        own_config.defaultWebpagePreferences.allowsContentJavaScript = NO;
+        uint32_t tab = open_view(own_config);
+        FxWeb *w = tabs[@(tab)];
+        w.isLetter = YES;
+        w.allowsBackForwardNavigationGestures = NO;
+        // An email with dark colors of its own would be inverted to light ones.
+        w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        return tab;
+    }
+}
+
+void fx_web_load_text(uint32_t tab, const uint8_t *html, uint64_t len) {
+    @autoreleasepool {
+        [tabs[@(tab)] loadData:[NSData dataWithBytes:html length:len] MIMEType:@"text/html" characterEncodingName:@"utf-8" baseURL:[NSURL URLWithString:@"about:blank"]];
+    }
+}
+
+void fx_web_paper(uint32_t tab, int32_t is_dark) {
+    // Without it a dark email begins with a white flash.
+    [tabs[@(tab)] setValue:@(!is_dark) forKey:@"drawsBackground"];
 }
 
 void fx_web_keyboard(uint32_t tab, int32_t on) {
@@ -292,9 +332,9 @@ void fx_web_show(uint32_t tab, float x, float y, float width, float height) {
     if (w.hidden) w.hidden = NO;
 }
 
-void fx_web_hide_others(uint32_t one, uint32_t other) {
+void fx_web_hide_others(uint32_t one, uint32_t other, uint32_t third) {
     for (FxWeb *w in tabs.objectEnumerator) {
-        if (w.tab != one && w.tab != other && !w.hidden) w.hidden = YES;
+        if (w.tab != one && w.tab != other && w.tab != third && !w.hidden) w.hidden = YES;
     }
 }
 

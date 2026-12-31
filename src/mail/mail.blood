@@ -66,7 +66,15 @@ pub struct State {
     pub trouble: str = ""
     /// The last error of the server, longer than the note has room for.
     pub problem: str = ""
-    pub is_plain: bool = false
+    /// HTML is shown as a page of WebKit, else as text.
+    pub is_web: bool = true
+    /// The preview has the whole place of the app.
+    pub is_wide: bool = false
+    /// For the page, it does them in the next round.
+    pub scripts: Vec<(str, Reply)> = []
+    /// Why the last reading of the server failed and since when, 0 when it is fine.
+    pub sync_why: str = ""
+    sync_failed: i64 = 0
     pub sheet: Sheet = Sheet {}
     sheet_w: f32 = 0.0
     pub needs_sheet: bool = false
@@ -104,7 +112,12 @@ pub struct State {
     area: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
 }
 
+const STUCK: i64 = 600
+
 pub fn State.new(home: str) -> State { State { home: home.clone() } }
+
+/// No new mails come. A short loss of the network does not count.
+pub fn State.is_stuck(s: State) -> bool { s.sync_failed > 0 && s.wall - s.sync_failed >= STUCK }
 
 /// Any mail of the inbox, also before its list was shown.
 pub fn State.has_unread(s: State) -> bool {
@@ -126,10 +139,11 @@ pub fn State.takes_text(s: State) -> bool { s.is_searching || !(s.dialog is .Not
 
 pub fn State.list_box(s: State, area: ui.Rect) -> ui.Rect {
     // With two panes there is less room, then the preview gets more of it.
-    let part: f32 = if area.w < 900.0 { 0.34 } else { 0.5 }
+    let part: f32 = if area.w < 900.0 { 0.34 } else if s.is_web { 0.425 } else { 0.5 }
     ui.Rect.new(area.x + 12.0, area.y + TOP, (area.w - 24.0) * part - 12.0, std.f32.max(area.h - TOP - 8.0, 1.0))
 }
 pub fn State.preview_box(s: State, area: ui.Rect) -> ui.Rect {
+    if s.is_wide { return ui.Rect.new(area.x + 12.0, area.y + 8.0, std.f32.max(area.w - 24.0, 1.0), std.f32.max(area.h - 16.0, 1.0)) }
     let list = s.list_box(area)
     let x = list.x + list.w + 12.0
     ui.Rect.new(x, list.y, std.f32.max(area.x + area.w - 12.0 - x, 1.0), list.h - 4.0)
@@ -156,7 +170,7 @@ fn State.place(s: State, key: str) -> Option<(u64, u64)> {
 pub fn State.set_account(mut s: State, email: tang.settings.Email) -> bool {
     if s.email == email { return false }
     let letter = std.mem.replace(mut s.letter, Letter {})
-    let next = State { home: s.home.clone(), email: email.clone(), is_open: s.is_open, icons: s.icons.clone(), widths: std.mem.replace(mut s.widths, tang.mail.layout.Widths.new()), wall: s.wall, today: s.today, area: s.area, last: s.last.clone() }
+    let next = State { home: s.home.clone(), email: email.clone(), is_open: s.is_open, icons: s.icons.clone(), widths: std.mem.replace(mut s.widths, tang.mail.layout.Widths.new()), is_web: s.is_web, wall: s.wall, today: s.today, area: s.area, last: s.last.clone() }
     if s.dialog is .Write { next.letter = move letter; next.dialog = .Write }
     s = next
     if s.has_account() {
@@ -235,20 +249,19 @@ pub fn State.pills(s: State, m: tang.mail.box.Mail) -> Vec<(str, u32)> {
 fn State.selected(mut s: State) {
     let key = s.current()
     if key == s.looks_at { return }
+    s.let_go()
+    s.close_hints()
     s.looks_at = key.clone()
     s.body = .None
     s.sheet = Sheet {}
     s.trouble = ""
-    s.is_plain = false
     s.needs_sheet = true
     s.y = 0.0
     s.speed = 0.0
-    s.held = ""
-    s.hints = .Off
     s.waits = false
     s.is_fetching = false
     s.center()
-    if key.is_empty() { s.in_preview = false; return }
+    if key.is_empty() { s.in_preview = false; s.is_wide = false; return }
     let .Some((b, i)) = s.place(key) else { return }
     let folder = s.boxes[b].name.clone()
     let uid = s.boxes[b].mails[i].uid
@@ -364,6 +377,10 @@ pub fn State.hear(mut s: State, move x: tang.mail.post.News) -> Vec<tang.frame.A
             }
         }
         .Updated { folder, at } => { let b = s.box_of(folder); if b != NO { s.boxes[b].updated = at }; s.problem = "" }
+        .Synced { why } => {
+            s.sync_failed = if why.is_empty() { 0 } else if s.sync_failed == 0 { s.wall } else { s.sync_failed }
+            s.sync_why = why
+        }
         .Busy { is_on } => s.is_busy = is_on
         .Body { folder, uid, why } => {
             if tang.mail.box.key_of(folder, uid) == s.looks_at && s.body is .None {
@@ -436,7 +453,7 @@ pub fn State.tick(mut s: State, _now: u64, dt: f32, area: ui.Rect) -> bool {
         any = true
     }
     if s.dialog is .Choose { .. } { any = s.list.settle(tang.pick_view.place(area).list.h, dt) || any }
-    s.speed = tang.scroll.speed(s.speed, if s.in_preview { s.held } else { "" }, dt)
+    s.speed = tang.scroll.speed(s.speed, if s.in_preview && !s.shows_page() { s.held } else { "" }, dt)
     if s.speed != 0.0 {
         s.y += s.speed * dt
         s.keep_y()
@@ -475,7 +492,7 @@ pub fn State.work(s: State) -> Option<str> {
 }
 
 /// How long nothing has to be done, in milliseconds.
-pub fn State.rest(s: State) -> u64 { if s.glides || s.speed != 0.0 || !s.held.is_empty() { 8 } else if s.waits || s.needs_sheet { 12 } else if s.is_busy || s.turn > 0.0 { tang.app.FRAME } else { 2_000 } }
+pub fn State.rest(s: State) -> u64 { if s.glides || s.speed != 0.0 || (!s.held.is_empty() && !s.shows_page()) { 8 } else if s.waits || s.needs_sheet { 12 } else if s.is_busy || s.turn > 0.0 { tang.app.FRAME } else { 2_000 } }
 
 // The input.
 
@@ -499,7 +516,7 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
         .KeyUp { key } => {
             let ch = ""
             if key is .Char { ch: c } { std.text.push_scalar(mut ch, c) }
-            if std.text.ascii_lower_str(ch) == s.held { s.held = "" }
+            if std.text.ascii_lower_str(ch) == s.held { s.let_go() }
             if ch == "y" { s.last_marked = "" }
             []
         }
@@ -507,7 +524,7 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
         .Wheel { .. } if s.dialog is .Choose { .. } => s.dialog_mouse(ev, area)
         .Down { .. } => { s.click(ev.x, ev.y, area); [] }
         .Wheel { dy, .. } => {
-            if !(s.dialog is .Nothing) {} else if inside(s.list_box(area), ev.x, ev.y) {
+            if !(s.dialog is .Nothing) {} else if !s.is_wide && inside(s.list_box(area), ev.x, ev.y) {
                 let most = std.f32.max(s.places.tall - s.list_box(area).h, 0.0)
                 s.glides = false
                 s.scroll = std.f32.max(std.f32.min(s.scroll + dy, most), 0.0)
@@ -518,13 +535,13 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
             }
             []
         }
-        .Blur => { s.held = ""; [] }
+        .Blur => { s.let_go(); [] }
         _ => []
     }
 }
 
 fn State.click(mut s: State, x: f32, y: f32, area: ui.Rect) {
-    if !(s.dialog is .Nothing) || !(s.hints is .Off) { return }
+    if !(s.dialog is .Nothing) || !(s.hints is .Off) || s.is_wide { return }
     let list = s.list_box(area)
     s.is_searching = false
     if inside(list, x, y) {

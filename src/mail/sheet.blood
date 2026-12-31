@@ -31,7 +31,7 @@ pub fn State.lay_out(mut s: State) -> bool {
     rows.push(("Datum", tang.mail.box.date_long(m.day, m.minute)))
     let files: Vec<str> = []
     if s.body is .Some(x) { for f in x.files { files.push(f.name.clone()) } }
-    let doc = if s.body is .Some(x) { if s.is_plain { tang.mail.html.plain(x.plain) } else { x.doc.clone() } } else { tang.mail.html.Doc {} }
+    let doc = if s.shows_page() { tang.mail.html.Doc {} } else if s.body is .Some(x) { x.doc.clone() } else { tang.mail.html.Doc {} }
 
     let missing = tang.mail.layout.missing(doc, s.widths)
     s.widths.missing(tang.mail.layout.TITLE, m.title(), mut missing)
@@ -130,8 +130,6 @@ pub fn State.link_tags(s: State) -> Vec<(str, f32, f32, u64)> {
 }
 fn State.address_of(s: State, link: u64) -> str {
     let .Some(x) = s.body else { return "" }
-    // The plain text has its own links.
-    if s.is_plain { let d = tang.mail.html.plain(x.plain); return if link >= 1 && link <= d.links.len() { d.links[link - 1].clone() } else { "" } }
     if link >= 1 && link <= x.doc.links.len() { x.doc.links[link - 1].clone() } else { "" }
 }
 

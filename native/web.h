@@ -9,13 +9,18 @@ enum { FX_WEB_URL = 1, FX_WEB_TITLE, FX_WEB_LOADING, FX_WEB_LOADED, FX_WEB_FAILE
 int32_t fx_web_attach(void);
 // Each login has its own cookies, the empty one is shared by all others.
 uint32_t fx_web_open(const uint8_t *login, uint64_t len);
+// The page of an email: no scripts of its own, no cookies, no files, and its links are events of a new tab.
+uint32_t fx_web_open_letter(void);
+void fx_web_load_text(uint32_t tab, const uint8_t *html, uint64_t len);
+// What is behind a page without a color.
+void fx_web_paper(uint32_t tab, int32_t is_dark);
 void fx_web_close(uint32_t tab);
 int32_t fx_web_load(uint32_t tab, const uint8_t *url, uint64_t len);
 // -1 back, 1 forward, 0 again.
 void fx_web_go(uint32_t tab, int32_t where);
 void fx_web_show(uint32_t tab, float x, float y, float w, float h);
-// Only these two stay seen, 0 is none.
-void fx_web_hide_others(uint32_t one, uint32_t other);
+// Only these stay seen, 0 is none.
+void fx_web_hide_others(uint32_t one, uint32_t other, uint32_t third);
 // The mouse is for the app: everywhere, or in the rectangle.
 void fx_web_cover(int32_t all, float x, float y, float w, float h);
 void fx_web_keyboard(uint32_t tab, int32_t on);

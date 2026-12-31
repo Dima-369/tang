@@ -1,0 +1,66 @@
+/// The email in the preview of the mail app: a page of WebKit without scripts and cookies of its own.
+namespace tang.browser
+
+/// Like in Kotlin Explorer: an email is made for white paper, so it is inverted, but not its pictures.
+const DARK_CSS: str = "html { background-color: #000 !important } body { filter: invert(1) hue-rotate(180deg) } body img, body video, body picture, body svg image, body [style*=\"background-image\"], body [background] { filter: invert(1) hue-rotate(180deg) }"
+
+struct Letter {
+    view: u32 = 0
+    /// The mail which is loaded.
+    key: str = ""
+    is_dark: bool = false
+    /// What the scripts are for whose answers are still to come.
+    asked: Vec<(u64, tang.mail.Reply)> = []
+}
+
+fn letter_html(page: str, is_dark: bool) -> str {
+    "<!DOCTYPE html><meta charset=\"utf-8\"><style id=\"tang-dark\" media=\"${if is_dark { "all" } else { "not all" }}\">$DARK_CSS</style>$page"
+}
+
+/// The email is where its preview is. Its page when it is seen, else 0.
+fn Pages.place_letter(mut p: Pages, mut s: tang.mail.State, area: Option<ui.Rect>) -> u32 needs { Web } {
+    let scripts = std.mem.replace(mut s.scripts, [])
+    let .Some(all) = area else { return 0 }
+    let .Some(at) = s.page_box(all) else { return 0 }
+    if s.body is .Some(x) {
+        if p.letter.view == 0 { p.letter.view = Web.open_letter() }
+        let is_new = p.letter.key != s.looks_at
+        if is_new || p.letter.is_dark != p.is_dark { Web.paper(p.letter.view, if p.is_dark { 1 } else { 0 }) }
+        if is_new {
+            p.letter.key = s.looks_at.clone()
+            let html = letter_html(x.page, p.is_dark)
+            Web.load_text(p.letter.view, html[0..html.len()])
+        } else if p.letter.is_dark != p.is_dark {
+            p.ask_letter("document.getElementById('tang-dark').media = '${if p.is_dark { "all" } else { "not all" }}'", .Nothing)
+        }
+        p.letter.is_dark = p.is_dark
+    }
+    // The last email stays until the next one is read, so nothing flickers.
+    if p.letter.view == 0 { return 0 }
+    for (js, what) in scripts { p.ask_letter(js, what) }
+    Web.show(p.letter.view, at.x, at.y, at.w, at.h)
+    p.letter.view
+}
+
+fn Pages.ask_letter(mut p: Pages, js: str, what: tang.mail.Reply) needs { Web } {
+    p.last += 1
+    if what != .Nothing { p.letter.asked.push((p.last, what)) }
+    let script = "return $js"
+    Web.eval(p.letter.view, p.last, script[0..script.len()])
+}
+
+fn Pages.hear_letter(mut p: Pages, mut s: tang.mail.State, kind: Kind, request: u64, is_fine: bool, text: str) -> Vec<tang.frame.Ask> {
+    match kind {
+        .NewTab => return s.open_link(text)
+        .Clicked => s.page_clicked()
+        .Failed => { p.letter.key = ""; return s.page_failed() }
+        .Answer => for i in 0..p.letter.asked.len() {
+            if p.letter.asked[i].0 != request { continue }
+            let what = p.letter.asked[i].1
+            let _ = try p.letter.asked.remove(i)
+            return s.page_said(what, if is_fine { text } else { "none" })
+        }
+        _ => {}
+    }
+    []
+}

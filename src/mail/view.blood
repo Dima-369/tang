@@ -102,6 +102,12 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
     if !s.has_account() { draw_welcome(mut v, look, s, area); return }
     let list = s.list_box(area)
     let preview = s.preview_box(area)
+    if s.is_wide {
+        tang.paint.frame(mut v, look, preview, tang.paint.BLUE, 2.0)
+        tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(preview.x + preview.w - 9.0, preview.y + 4.0, 6.0, preview.h - 8.0), s.sheet.h, s.y))
+        draw_preview(mut v, look, s, preview, id)
+        return
+    }
     let x = area.x + 12.0
     let w = area.w - 24.0
     let third = w / 3.0
@@ -117,7 +123,7 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
     tang.paint.draw_field(mut v, look, ui.Rect.new(x + third, y, third, 46.0), "Suche", s.search, count, has_keys && s.is_searching)
     let when = updated(s)
     let right = x + w
-    if when.is_empty() { tang.paint.write(mut v, look, "Reload for latest emails", ui.Rect.new(right - 190.0, y + 20.0, 190.0, 20.0), tang.paint.AMBER, ui.Font { size_pt: 15.0, align: .Right }) } else { tang.paint.write(mut v, look, when, ui.Rect.new(right - 190.0, y + 20.0, 190.0, 20.0), tang.paint.INK, ui.Font { size_pt: 15.0, align: .Right }) }
+    if when.is_empty() { tang.paint.write(mut v, look, "Reload for latest emails", ui.Rect.new(right - 190.0, y + 20.0, 190.0, 20.0), tang.paint.AMBER, ui.Font { size_pt: 15.0, align: .Right }) } else { tang.paint.write(mut v, look, when, ui.Rect.new(right - 190.0, y + 20.0, 190.0, 20.0), if s.is_stuck() { 0xFF6467 } else { tang.paint.INK }, ui.Font { size_pt: 15.0, align: .Right }) }
     if !marks.is_empty() {
         let text = "${marks.len()} selected"
         let wide = s.widths.text(tang.mail.layout.PLAIN, text) + 10.0
@@ -147,6 +153,10 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
     }
     if s.shown.is_empty() { return }
     tang.paint.cut(mut v, "${id}list", list) { mut v => draw_list(mut v, look, s, list) }
+    draw_preview(mut v, look, s, preview, id)
+}
+
+priv fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, preview: ui.Rect, id: str) {
     tang.paint.cut(mut v, "${id}mail", ui.Rect.new(preview.x + 2.0, preview.y + 2.0, preview.w - 12.0, preview.h - 4.0)) { mut v => draw_mail(mut v, look, s, preview.w - 12.0, preview.h - 4.0) }
 }
 
@@ -240,6 +250,8 @@ priv fn draw_mail(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
     }
     tang.paint.fill(mut v, look, ui.Rect.new(12.0, sheet.line + dy, w - 24.0, 1.0), tang.paint.RIM)
     let top = sheet.body + dy
+    // The page is above it and draws its own hints.
+    if s.shows_page() { return }
     if s.body is .None {
         let text = if !s.trouble.is_empty() { "Failed to load the email: ${s.trouble}" } else if s.is_fetching { "Loading..." } else { "" }
         tang.paint.write(mut v, look, text, ui.Rect.new(20.0, top, w - 40.0, 22.0), if s.trouble.is_empty() { tang.paint.DIM } else { 0xFF6467 }, tang.paint.NAME)

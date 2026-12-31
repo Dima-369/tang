@@ -240,7 +240,7 @@ test "threads, file tabs and git changes have distinct targets in the tree" {
     s.projects[1].folded = true
     assert [c.kind for c in s.sidebar().cells if c.project == 1] == [.Project, .Tab { desk: b, index: 1 }]
     click_side(mut s, 1, .Project, 28.0)
-    assert s.pick == "agent-3" && !s.projects[1].folded
+    assert s.pick == "agent-1" && !s.projects[1].folded
     click_side(mut s, 1, .Tab { desk: b, index: 1 }, 55.0)
     assert s.dir() == "/b" && s.shown() == .Tabs && s.desks[b].tab == 1
     assert s.wishes.is_empty()
@@ -886,17 +886,17 @@ test "the sidebar and the terminal are cards with a gap, and the light goes to t
     assert s.lit == 0.0
 }
 
-test "a click on the project above the tabs opens the sidebar at the thread" {
+test "a click on the names above the tabs opens the sidebar at the thread" {
     let s = start()
     s.set_beside(true)
     let _ = s.tick(20_000_000_000, 0.016, area(), tang.editor.face.Face.fixed(0, 7.0))
     s.go(.Terminal)
-    let box = s.name_box()
-    assert box.w == 27.0 && s.places().side.w == 0.0
-    let at = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: box.x + 30.0, y: box.y + 5.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }
+    let box = s.head_box()
+    assert box.h == tang.agents.HEAD && s.places().side.w == 0.0
+    let at = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: box.x + box.w - 5.0, y: box.y + box.h + 5.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }
     let _ = s.input(at, area())
     assert s.focus == .Terminal
-    at.x = box.x + 5.0
+    at.y = box.y + 5.0
     let _ = s.input(at, area())
     assert s.focus == .Sidebar && s.places().side.w > 0.0 && s.pick == "agent-1"
 }
@@ -913,8 +913,14 @@ test "a click in the sidebar gives the keys to the thread only when the sidebar 
         assert s.pick == "agent-2" && s.focus == (if beside { tang.agents.Focus.Terminal } else { .Sidebar })
         // Folding is for the sidebar itself.
         s.go(.Sidebar)
-        s.side_down(3.0, b.rows.top(0) + 5.0, 1)
+        s.side_down(60.0, b.rows.top(0) + 5.0, 1)
         assert s.projects[0].folded && s.focus == .Sidebar
+        // Its thread is back with it.
+        s.side_down(60.0, b.rows.top(0) + 5.0, 1)
+        assert !s.projects[0].folded && s.pick == "agent-2" && s.focus == .Sidebar
+        // Another project does not take the selection.
+        for i in 0..b.cells.len() { if s.side_key(b.cells[i]) == "/b" { s.side_down(60.0, b.rows.top(i) + 5.0, 1) } }
+        assert s.projects[1].folded && s.pick == "agent-2"
     }
 }
 
@@ -937,4 +943,13 @@ test "the picked thread is unread too when nobody looks at its terminal, and als
         let _ = s.tick(20_200_000_000, 0.016, area(), code)
         assert !s.threads[0].unread
     }
+}
+
+test "a folded project shows a sign for each thread, first those which work or are unread" {
+    let s = start()
+    s.threads[1].mark = .Works
+    assert s.folded_signs("/a", 5) == ([tang.agents.Folded.Works, .Rest], 0)
+    s.threads[0].unread = true
+    assert s.folded_signs("/a", 5) == ([tang.agents.Folded.Works, .News], 0)
+    assert s.folded_signs("/a", 1) == ([tang.agents.Folded.Works], 1)
 }

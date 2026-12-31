@@ -62,15 +62,22 @@ test "a key has the name which the tables use, and Shift only matters when a row
     assert find_key(WINDOW, .Char { ch: 'q' }, ui.Mods { cmd: true, shift: true }) == .Some(InWindow.Quit) && find_key(WINDOW, .Char { ch: 'q' }, ui.Mods {}) is .None
 }
 
-test "two panes have a bar below the active one, more have a frame" {
+test "panes beside each other are cards, agents in a narrow window too" {
     let s = App.new("/home", "/home/a", "")
     s.w = 1000.0
     s.h = 600.0
+    assert !s.has_cards() && s.pane_rect(0).x == 0.0
     s.in_window(.Open)
-    let bar = s.pane_mark()
-    assert bar.x == 500.0 && bar.h == 6.0 && bar.y + bar.h == 600.0 - tang.bar.H
-    s.in_window(.Open)
-    assert s.pane_mark() == s.pane_rect(2)
+    assert s.has_cards() && !s.is_orange()
+    let (a, b) = (s.pane_rect(0), s.pane_rect(1))
+    assert a.x == tang.agents.GAP && b.x == a.x + a.w + tang.agents.GAP
+    let one = App.new("/home", "/home/a", "")
+    one.w = 800.0
+    one.h = 600.0
+    one.switch_to(.Agents)
+    assert one.has_cards() && one.is_orange()
+    one.w = 1000.0
+    assert !one.has_cards()
 }
 
 namespace tang.frame

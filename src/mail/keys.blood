@@ -4,6 +4,7 @@ namespace tang.mail
 /// Text for the field which has the keys.
 pub fn State.type_in(mut s: State, text: str) -> Vec<tang.frame.Ask> {
     if s.hints is .On { typed } {
+        if s.shows_page() { s.script("tang.pick(${std.json.encode(std.text.ascii_lower_str(text))})", .Pick); return [] }
         let now = "$typed${std.text.ascii_upper_str(text)}"
         let fits = false
         for (keys, _, _, link) in s.link_tags() {
@@ -107,9 +108,9 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Vec<ta
     if mods.cmd && key is .Char { .. } { return if tang.app.find_key(KEYS, key, mods) is .Some(does) { s.run(does) } else { [] } }
     if !(s.hints is .Off) {
         match key {
-            .Escape => s.hints = .Off
-            .Down => { s.y += 60.0; s.keep_y() }
-            .Up => { s.y -= 60.0; s.keep_y() }
+            .Escape => s.close_hints()
+            .Down => s.step_hints(60)
+            .Up => s.step_hints(-60)
             _ => {}
         }
         return []
@@ -139,9 +140,15 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Vec<ta
     []
 }
 
+/// The hints of a page stay where they were, so they are made anew.
+fn State.step_hints(mut s: State, by: i64) {
+    if !s.shows_page() { s.step(by.to_f32()); return }
+    s.script("(scrollBy({top: $by, behavior: 'instant'}), tang.show())", .Hints)
+}
+
 /// Space D and Space B.
 pub fn State.to_edge(mut s: State, end: bool) {
-    if s.in_preview { s.speed = 0.0; s.y = if end { 1.0e9 } else { 0.0 }; s.keep_y() } else { s.go(if end { s.shown.len().saturating_sub(1) } else { 0 }) }
+    if s.in_preview && s.shows_page() { s.script("tang.scroll('${if end { "bottom" } else { "top" }}')", .Nothing) } else if s.in_preview { s.speed = 0.0; s.y = if end { 1.0e9 } else { 0.0 }; s.keep_y() } else { s.go(if end { s.shown.len().saturating_sub(1) } else { 0 }) }
 }
 
 /// Space T E while it is open already.
@@ -170,27 +177,27 @@ fn State.enter(mut s: State) -> Vec<tang.frame.Ask> {
     if s.shown.is_empty() { return [] }
     if !s.in_preview { s.in_preview = true; return [] }
     let .Some(x) = s.body else { return [] }
-    let text = if s.is_plain { x.plain.clone() } else { x.doc.written(false) }
+    let text = x.doc.written(false)
     if text.trim().is_empty() { return [tang.frame.say("Email has no content")] }
     s.errands.push(.Text { dir: s.dir.clone(), text })
     []
 }
 
 fn State.scroll_key(mut s: State, ch: str) {
-    if s.in_preview { s.held = ch.clone(); return }
+    if s.in_preview { s.hold(ch); return }
     match ch { "t" => s.go(s.at + 1), "c" => s.go(s.at.saturating_sub(1)), "m" => s.go(s.at + 6), _ => s.go(s.at.saturating_sub(6)) }
 }
 
 @derive(Copy, Eq)
 enum Does {
     Search, Clear, Unread, Folder, Down, Up, Down6, Up6, LineDown, LineUp, Enter, Escape, Reload, Download, Mark, MarkAll, Trash, Move, ToInbox
-    Forget, Attachments, Copy, FolderPath, Links, Plain, Page, New, Forward, Login, Paste, Missing, Top, Bottom
+    Forget, Attachments, Copy, CopyText, FolderPath, Links, Look, Wide, Page, New, Forward, Login, Paste, Missing, Top, Bottom
     Reply { all: bool }
     /// For the help only: the dialog to write takes it, or the window.
     InDialog, InWindow
 }
 
-const KEYS: [tang.keys.Key<Does>; 39] = [
+const KEYS: [tang.keys.Key<Does>; 40] = [
     tang.keys.Key { on: "b", text: "Focus search", does: .Search },
     tang.keys.Key { on: "q", text: "Clear query", does: .Clear },
     tang.keys.Key { on: "l", text: "Show only unread emails", does: .Unread },
@@ -213,11 +220,12 @@ const KEYS: [tang.keys.Key<Does>; 39] = [
     tang.keys.Key { on: "D", text: "Remove email from the cache", does: .Forget },
     tang.keys.Key { on: "a", text: "Download attachments to Downloads", does: .Attachments },
     tang.keys.Key { on: "j", text: "Copy from email", does: .Copy },
+    tang.keys.Key { on: "⌘ c", text: "Copy the text which the mouse has selected in the email", does: .CopyText },
     tang.keys.Key { on: "h", text: "Copy email folder path from server", does: .FolderPath },
     tang.keys.Key { on: "g", text: "Show link hints in preview, type the letters to open a link", does: .Links },
     tang.keys.Key { on: "i", text: "Link hints in preview, the arrow keys scroll", does: .Links },
-    tang.keys.Key { on: "e", text: "Switch the preview between HTML and plain text", does: .Plain },
-    tang.keys.Key { on: "f", text: "Open selected email in browser, this loads its images", does: .Page },
+    tang.keys.Key { on: "e", text: "Switch the preview between web page and text", does: .Look },
+    tang.keys.Key { on: "f", text: "Open selected email in browser", does: .Page },
     tang.keys.Key { on: "n", text: "Write an email", does: .New },
     tang.keys.Key { on: "R", text: "Reply", does: .Reply { all: false } },
     tang.keys.Key { on: "A", text: "Reply to all", does: .Reply { all: true } },
@@ -225,7 +233,7 @@ const KEYS: [tang.keys.Key<Does>; 39] = [
     tang.keys.Key { on: "⌘ ↵", text: "Send the written email, after a question", does: .InDialog },
     tang.keys.Key { on: "p", text: "Test the email login", does: .Login },
     tang.keys.Key { on: "⌘ v", text: "Paste into the field, else open the pasted path in the file explorer", does: .Paste },
-    tang.keys.Key { on: "o", text: "", does: .Missing },
+    tang.keys.Key { on: "o", text: "Show the email large or beside the list", does: .Wide },
     tang.keys.Key { on: "k", text: "", does: .Missing },
     tang.keys.Key { on: "↖", text: "", does: .Top, also: "␣ d" },
     tang.keys.Key { on: "↘", text: "", does: .Bottom, also: "␣ b" },
@@ -236,10 +244,10 @@ pub fn keys() -> Vec<tang.keys.Group> { [tang.keys.group("Email App", KEYS)] }
 
 fn State.run(mut s: State, does: Does) -> Vec<tang.frame.Ask> {
     match does {
-        .Escape => { s.in_preview = false; s.held = ""; s.speed = 0.0 }
+        .Escape => { s.let_go(); s.speed = 0.0; if s.is_wide { s.is_wide = false } else { s.in_preview = false } }
         .Enter => return s.enter()
-        .LineDown => if s.in_preview { s.y += 60.0; s.keep_y() } else { s.go(s.at + 1) }
-        .LineUp => if s.in_preview { s.y -= 60.0; s.keep_y() } else { s.go(s.at.saturating_sub(1)) }
+        .LineDown => if s.in_preview { s.step(60.0) } else { s.go(s.at + 1) }
+        .LineUp => if s.in_preview { s.step(-60.0) } else { s.go(s.at.saturating_sub(1)) }
         .Top => s.to_edge(false)
         .Bottom => s.to_edge(true)
         .Down => s.scroll_key("t")
@@ -276,20 +284,15 @@ fn State.run(mut s: State, does: Does) -> Vec<tang.frame.Ask> {
             for f in s.folders { all.push(tang.pick.Row { text: tang.mail.imap.shown_name(f.name), value: f.name.clone() }) }
             s.choose("Copy server email folder path", all, .Server)
         }
-        .Plain => {
-            let .Some(x) = s.body else { return [] }
-            if x.html.is_empty() { return [tang.frame.say("Email has no HTML")] }
-            if x.plain.is_empty() { return [tang.frame.say("The email has no plain text")] }
-            s.is_plain = !s.is_plain
-            s.y = 0.0
-            s.needs_sheet = true
-            return [tang.frame.say(if s.is_plain { "Emails are shown as plain text" } else { "Emails are shown from HTML" })]
-        }
         .Page => {
             let .Some(x) = s.body else { return [tang.frame.fail("No email selected")] }
             if x.html.is_empty() { return [tang.frame.say("Email has no HTML")] }
             s.errands.push(.Page { dir: s.dir.clone(), folder: x.folder.clone(), uid: x.uid })
         }
+        .Look => return s.next_look()
+        .Wide => { if s.shown.is_empty() { return [tang.frame.fail("No email selected")] }; s.is_wide = !s.is_wide; if s.is_wide { s.in_preview = true } }
+        .CopyText => if s.shows_page() { s.script("String(getSelection())", .Selected) } else { return [tang.frame.say("Press j to copy from the email")] }
+        .Links if s.shows_page() => { s.let_go(); s.hints = .On { typed: "" }; s.script("tang.show()", .Hints) }
         .Links => if s.link_tags().is_empty() { return [tang.frame.say("No links are visible")] } else { s.held = ""; s.speed = 0.0; s.hints = .On { typed: "" } }
     }
     []

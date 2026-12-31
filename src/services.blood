@@ -99,10 +99,10 @@ pub fn Services.serve(mut all: Services, mut s: tang.app.App, settings: tang.set
 pub fn Services.serve_browser(mut all: Services, mut s: tang.app.App, mut sh: ui.Window) -> bool needs { System } {
     let asks: Vec<tang.frame.Ask> = []
     let home = s.home.clone()
-    let at = tang.browser.Where { area: area_of(s, .Browser), sites: area_of(s, .Sites), picks_site: s.top.dialog is .Sites, is_covered: s.is_covered(), notes: s.notes_area(), is_dark: !s.look.is_light }
-    let (changed, clicked) = all.web.serve(mut s.apps.browser, mut s.apps.sites, mut sh, home, at, s.now, mut asks)
+    let at = tang.browser.Where { area: area_of(s, .Browser), sites: area_of(s, .Sites), mail: if s.apps.mail.has_account() { area_of(s, .Mail) } else { .None }, picks_site: s.top.dialog is .Sites, is_covered: s.is_covered(), notes: s.notes_area(), is_dark: !s.look.is_light }
+    let (changed, clicked) = all.web.serve(mut s.apps.browser, mut s.apps.sites, mut s.apps.mail, mut sh, home, at, s.now, mut asks)
     for ask in asks { s.do_ask(ask) }
-    let to: tang.app.Program = if clicked == .Sites { .Sites } else { .Browser }
+    let to: tang.app.Program = if clicked == .Sites { .Sites } else if clicked == .Mail { .Mail } else { .Browser }
     if clicked != .Nothing && s.program() != to { s.show_app(to) }
     changed
 }

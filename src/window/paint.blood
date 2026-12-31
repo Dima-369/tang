@@ -409,10 +409,9 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(look, BG)), clip_children: true })
     v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
         tang.bar.draw(mut v, look, s)
+        if s.has_cards() { fill_exact(mut v, ui.Rect.new(0.0, 0.0, s.w, s.h - tang.bar.H), behind(look)) }
         for i in 0..s.panes.len() {
-            let at = s.pane_rect(i)
-            if at.x > 0.0 { fill(mut v, look, ui.Rect.new(at.x - 0.5, at.y, 1.0, at.h), RIM) }
-            if at.y > 0.0 { fill(mut v, look, ui.Rect.new(at.x, at.y - 0.5, at.w, 1.0), RIM) }
+            if s.has_cards() { fill(mut v, look, s.pane_rect(i), BG) }
             if s.panes[i].program == .Files { draw_files(mut v, look, d, i) } else if s.has_app(i) {
                 let all = s.pane_rect(i)
                 if s.panes[i].program != .Editor { continue }
@@ -432,7 +431,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             } else {
                 let all = s.pane_rect(i)
                 write(mut v, look, "Terminal", ui.Rect.new(all.x + 12.0, all.y + 10.0, all.w - 24.0, 17.0), if i == s.active { WHITE } else { DIM })
-                if i == s.active { frame(mut v, look, ui.Rect.new(all.x + 4.0, all.y + 32.0, all.w - 8.0, all.h - 36.0), if s.types_in_terminal { BLUE } else { RIM }, if s.types_in_terminal { 2.0 } else { 1.0 }) }
+                if !s.has_cards() { frame(mut v, look, ui.Rect.new(all.x + 4.0, all.y + 32.0, all.w - 8.0, all.h - 36.0), if s.types_in_terminal { BLUE } else { RIM }, if s.types_in_terminal { 2.0 } else { 1.0 }) }
             }
         }
         tang.bar.draw_icons(mut v, look, d)
@@ -477,13 +476,9 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 }
             }
         }
-        // In a group of its own, so that it is above the panes. Two of them need only a bar.
-        let half = s.half_mark()
-        if s.panes.len() > 2 {
-            cut(mut v, "active", s.pane_mark()) { mut v => let at = s.pane_mark(); frame(mut v, look, ui.Rect.new(1.0, 1.0, at.w - 2.0, at.h - 2.0), MARK, 3.0) }
-        }
-        let bar: Option<ui.Rect> = if half is .Some(_) { half } else if s.panes.len() == 2 { .Some(s.pane_mark()) } else { .None }
-        if bar is .Some(at) { cut(mut v, "half", at) { mut v => fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } }
+        // In a group of its own, so that it is above the panes.
+        if s.has_cards() { cut(mut v, "cards", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => frame_panes(mut v, look, s) } }
+        if s.half_mark() is .Some(at) { cut(mut v, "half", at) { mut v => fill(mut v, look, ui.Rect.new(0.0, 0.0, at.w, at.h), MARK) } }
         if s.searched() is .Some((path, _)) && s.apps.editor.find(path) is .Some(k) {
             above(mut v, "search") { mut v => tang.editor.paint.draw_window(mut v, "find", s.apps.editor.docs[k].vim, s.apps.editor.faces, s.apps.editor.docs[k].vim.stage, s.top.dialog is .Nothing && s.apps.editor.pages.is_empty()) }
         } else if s.searches_aside() {
@@ -516,6 +511,31 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             .Move if s.is_dragging() || s.has_app(s.active) || s.top.dialog is .Crop { .. } || s.top.trim.is_held => ui.Reply<tang.app.Msg>.Send(tang.app.Msg.Input { ev: e.clone() })
             _ => .Pass
         }
+    }
+}
+
+/// The color between the cards.
+priv fn behind(look: tang.look.Look) -> u32 { if look.is_light { 0xD1D5DC } else { tang.agents.BEHIND } }
+
+/// The pane with the keys has a frame, the others are paler.
+priv fn frame_panes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
+    // Only one card is orange, the one with the keys.
+    let is_side = s.program() == .Agents && s.apps.agents.has_side_above()
+    for i in 0..s.panes.len() {
+        let at = s.pane_rect(i)
+        if i != s.active {
+            let is_dark = s.panes[i].program == .Editor || s.panes[i].program == .Agents
+            let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(if is_dark { tang.agents.BEHIND } else { behind(look) }, 0.3) })
+        }
+        let edge = tang.agents.FRAME
+        let around = ui.Rect.new(at.x - edge, at.y - edge, at.w + edge * 2.0, at.h + edge * 2.0)
+        // The first one is not seen, it only makes the corners of the card round.
+        let _ = v.paint_rect(ui.PaintRect { at: around, fill: ui.Color.clear(), radius: 9.0, border_w: edge, border_color: ui.Color.from_rgb(behind(look), 1.0) })
+        if i == s.active { let _ = v.paint_rect(ui.PaintRect { at: around, fill: ui.Color.clear(), radius: 9.0, border_w: edge, border_color: ui.Color.from_rgb(if is_side { 0x6A7282 } else if s.is_orange() { tang.agents.ORANGE } else { MARK }, 1.0) }) }
+    }
+    if is_side {
+        let (at, edge) = (s.apps.agents.places().side, tang.agents.FRAME)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x - edge, at.y - edge, at.w + edge * 2.0, at.h + edge * 2.0), fill: ui.Color.clear(), radius: 9.0, border_w: edge, border_color: ui.Color.from_rgb(tang.agents.ORANGE, 1.0) })
     }
 }
 

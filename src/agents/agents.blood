@@ -10,13 +10,13 @@ pub const BAR: f32 = 38.0
 /// The line with the project and the thread, above the titles of the tabs.
 pub const HEAD: f32 = 38.0
 /// Around the sidebar and what is beside it, the frame of the one with the keys is in it.
-const GAP: f32 = 7.0
+pub const GAP: f32 = 7.0
 pub const STRIP: f32 = 28.0
 const TAB_FONT: ui.Font = ui.Font { size_pt: 15.0, face: tang.paint.TEXT }
 const TAB_PAD: f32 = 10.0
 const TAB_EDGE: f32 = 1.0
 const STATUS_W: f32 = 19.0
-const COMPACT_WIDTH: f32 = 900.0
+pub const COMPACT_WIDTH: f32 = 900.0
 /// The title of the terminal when it is only a sign.
 const SIGN_W: f32 = 44.0
 const SECOND: u64 = 1_000_000_000
@@ -181,8 +181,8 @@ pub struct State {
     pub is_watched: bool = true
     /// How much of the light is on what is beside the sidebar, in percent. It glides when the keys go there or back.
     lit: f32 = 0.0
-    /// How wide the name of the project above the tabs is, measured in `tick`.
-    name_w: f32 = 0.0
+    /// How far the half circle of a working thread is turned, in steps.
+    turn: u64 = 0
     /// The changes are side by side, in all projects.
     pub splits: bool = false
     pinned_size: TitleSize = TitleSize {}
@@ -267,6 +267,9 @@ pub fn State.side_w(s: State) -> f32 { if s.is_compact() { std.f32.min(190.0, s.
 fn State.gap(s: State) -> f32 { if s.is_compact() { 0.0 } else { GAP } }
 
 fn State.side_h(s: State) -> f32 { std.f32.max(s.area.h - s.gap() * 2.0, 1.0) }
+
+/// The sidebar lies over the terminal and has the keys.
+pub fn State.has_side_above(s: State) -> bool { s.is_compact() && s.shows_side() }
 
 pub fn State.shows_side(s: State) -> bool { !s.is_compact() || (s.focus == .Sidebar && s.is_active) }
 
@@ -511,11 +514,10 @@ pub fn State.shown(s: State) -> Focus { if s.thread_at(s.pick) is .Some(i) { if 
 /// The height of the project and thread names above the tabs.
 pub fn State.head_h(s: State) -> f32 { if s.is_compact() && s.desk() is .Some(_) { HEAD } else { 0.0 } }
 
-/// The project above the tabs. A click there opens the sidebar.
-fn State.name_box(s: State) -> ui.Rect {
-    if s.head_h() == 0.0 { return ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+/// The project and the thread above the tabs. A click there opens the sidebar.
+fn State.head_box(s: State) -> ui.Rect {
     let bar = s.places().bar
-    ui.Rect.new(bar.x + 10.0, s.area.y + 7.0, std.f32.min(s.name_w, bar.w * 0.45) + 20.0, HEAD - 14.0)
+    ui.Rect.new(bar.x, s.area.y, bar.w, s.head_h())
 }
 
 pub fn State.places(s: State) -> Places {
@@ -1115,6 +1117,10 @@ fn State.pause(s: State) -> u64 {
     2 * SECOND
 }
 
+/// One turn takes a second, so a few drawings are enough.
+priv const TURN_NS: u64 = 125_000_000
+const TURNS: u64 = 8
+
 /// True when it has to be drawn again.
 pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, code: tang.editor.face.Face) -> bool {
     s.now = now
@@ -1124,8 +1130,6 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, code: tang.edi
     if s.ticked == now { return false }
     s.ticked = now
     let any = s.set_area(area)
-    let name = name_of(s.dir())
-    s.name_w = code.x_of(std.bytes.of_str(name), name.len())
     let lit: f32 = if s.is_active && s.focus != .Sidebar { 100.0 } else { 0.0 }
     if s.lit != lit { s.lit = tang.pick.glide(s.lit, lit, dt); any = true }
     if s.dialog is .Pick { .. } { any = s.list.settle(tang.pick_view.place(area).list.h, dt) || any }
@@ -1170,7 +1174,14 @@ pub fn State.tick(mut s: State, now: u64, dt: f32, area: ui.Rect, code: tang.edi
     if s.side_wheel.active() {
         if s.shows_side() { any = s.side_wheel.step(mut s.side_scroll, s.sidebar().most(s.side_h()), dt) || any } else { s.side_wheel.stop() }
     }
+    let turn = now / TURN_NS % TURNS
+    if turn != s.turn && s.has_works() { s.turn = turn; any = true }
     s.settle(dt) || any
+}
+
+priv fn State.has_works(s: State) -> bool {
+    for t in s.threads { if t.mark == .Works { return true } }
+    false
 }
 
 /// The page of the open tab glides to its place.
@@ -1210,6 +1221,7 @@ pub fn State.rest(s: State) -> u64 {
     if s.is_moving || (s.lit > 0.0 && s.lit < 100.0) || s.side_wheel.active() || !s.wishes.is_empty() { return 8 }
     if s.open_jobs > 0 { return 12 }
     let wait = 2_000u64
+    if s.has_works() { wait = (TURN_NS - s.now % TURN_NS) / 1_000_000 + 1 }
     wait = std.num.min(wait, (s.polled + s.pause()).saturating_sub(s.now) / 1_000_000 + 1)
     for (id, _) in s.seen_terms() {
         if s.term_at(id) is .Some(i) { if s.terms[i].pane.next_tick_deadline_ns(s.now) is .Some(at) { wait = std.num.min(wait, at.saturating_sub(s.now) / 1_000_000 + 1) } }

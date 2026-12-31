@@ -1,24 +1,30 @@
 /// The panes: where they are, which program they show and which directory.
 namespace tang.app
 
+/// Each pane is a card with a gap around it. One alone needs none, only the agents in a narrow window: their frame says that
+/// the terminal has the keys.
+pub fn App.has_cards(s: App) -> bool { s.panes.len() > 1 || (s.program() == .Agents && s.w < tang.agents.COMPACT_WIDTH) }
+
 /// Two are side by side, the third is at the bottom right, the fourth at the bottom left.
 pub fn App.pane_rect(s: App, i: u64) -> ui.Rect {
     let whole = std.f32.max(s.h - tang.bar.H, 1.0)
-    let (w, h, n) = (s.w / 2.0, whole / 2.0, s.panes.len())
-    if n <= 1 { return ui.Rect.new(0.0, 0.0, s.w, whole) }
+    if !s.has_cards() { return ui.Rect.new(0.0, 0.0, s.w, whole) }
+    let gap = tang.agents.GAP
+    let (all_w, all_h) = (std.f32.max(s.w - gap * 2.0, 1.0), std.f32.max(whole - gap * 2.0, 1.0))
+    // At whole pixels, else the letters are blurred.
+    let (w, h) = (std.f32.max(std.f32.floor((all_w - gap) / 2.0), 1.0), std.f32.max(std.f32.floor((all_h - gap) / 2.0), 1.0))
+    let (right, low, n) = (gap * 2.0 + w, gap * 2.0 + h, s.panes.len())
+    if n == 1 { return ui.Rect.new(gap, gap, all_w, all_h) }
     match i {
-        0 => ui.Rect.new(0.0, 0.0, w, if n > 3 { h } else { whole })
-        1 => ui.Rect.new(w, 0.0, w, if n > 2 { h } else { whole })
-        2 => ui.Rect.new(w, h, w, h)
-        _ => ui.Rect.new(0.0, h, w, h)
+        0 => ui.Rect.new(gap, gap, w, if n > 3 { h } else { all_h })
+        1 => ui.Rect.new(right, gap, w, if n > 2 { h } else { all_h })
+        2 => ui.Rect.new(right, low, w, h)
+        _ => ui.Rect.new(gap, low, w, h)
     }
 }
 
-/// What shows the active pane: with two panes a bar at its lower end, with more its whole edge.
-pub fn App.pane_mark(s: App) -> ui.Rect {
-    let r = s.pane_rect(s.active)
-    if s.panes.len() == 2 { ui.Rect.new(r.x, r.y + r.h - 6.0, r.w, 6.0) } else { r }
-}
+/// The agents and a terminal in which is typed get the keys before tang, so their frame is orange.
+pub fn App.is_orange(s: App) -> bool { s.program() == .Agents || (s.program() == .Terminal && s.types_in_terminal) }
 
 /// The settings have two halves in one pane, this bar is below the one with the keys.
 pub fn App.half_mark(s: App) -> Option<ui.Rect> {

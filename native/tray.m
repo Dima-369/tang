@@ -31,14 +31,14 @@ void fx_tray(uint32_t which, const uint8_t *svg, uint64_t len, const uint8_t *ti
         if (!items[which]) {
             target = target ?: [FxTray new];
             NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-            NSImage *image = [[NSImage alloc] initWithData:[NSData dataWithBytes:svg length:len]];
-            image.size = NSMakeSize(SIDE, SIDE);
-            item.button.image = image;
             item.button.tag = which;
             item.button.target = target;
             item.button.action = @selector(click:);
             items[which] = item;
         }
+        NSImage *image = [[NSImage alloc] initWithData:[NSData dataWithBytes:svg length:len]];
+        image.size = NSMakeSize(SIDE, SIDE);
+        items[which].button.image = image;
         items[which].button.toolTip = [[NSString alloc] initWithBytes:tip length:tip_len encoding:NSUTF8StringEncoding];
     }
 }

@@ -20,7 +20,7 @@ pub fn tip(s: tang.app.App, icon: Icon) -> Option<str> {
             let .Some(t) = s.spotify.track() else { return .None }
             if !t.is_playing { .None } else if t.artist.is_empty() { .Some(t.name.clone()) } else { .Some("${t.name} · ${t.artist}") }
         }
-        .Mail => if s.apps.mail.has_unread() { .Some("Unread mails") } else { .None }
+        .Mail => if s.apps.mail.is_stuck() { .Some("No new mails can be read: ${s.apps.mail.sync_why}") } else if s.apps.mail.has_unread() { .Some("Unread mails") } else { .None }
         .Agents => {
             let .Some(i) = s.apps.agents.newest() else { return .None }
             .Some(s.apps.agents.title(i))
@@ -42,12 +42,14 @@ pub fn click(mut s: tang.app.App, icon: Icon) {
 }
 
 /// White on the blue of Kotlin Explorer, the two logos have their own circle.
-fn drawing(icon: Icon) -> str {
+fn drawing(icon: Icon, is_stuck: bool) -> str {
     let head = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'>"
     let blue = "$head<rect width='22' height='22' rx='5' fill='#155DFC'/><g transform='translate(2 2) scale(.75)' fill='#fff'>"
     match icon {
         // Both from the Material Icons (Apache License 2.0).
         .Sound => "$blue<path d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/></g></svg>"
+        // Red with a sign, no new mails come.
+        .Mail if is_stuck => "$head<rect width='22' height='22' rx='5' fill='#E7000B'/><path d='M11 5v7.5M11 16.4v.2' stroke='#fff' stroke-width='2.6' stroke-linecap='round'/></svg>"
         .Mail => "$blue<path d='M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-.4 4.25-7.07 4.42c-.32.2-.74.2-1.06 0L4.4 8.25c-.25-.16-.4-.43-.4-.72 0-.67.73-1.07 1.3-.72L12 11l6.7-4.19c.57-.35 1.3.05 1.3.72 0 .29-.15.56-.4.72z'/></g></svg>"
         .Spotify => tang.icons.svg("spotify 1ED760", false)
         .Agents => "$head<circle cx='11' cy='11' r='11' fill='#D97757'/><g transform='translate(1.1 1.1) scale(1.2375)'>${tang.icons.claude("fff")}</g></svg>"
@@ -63,7 +65,7 @@ pub fn Tray.serve(mut t: Tray, mut s: tang.app.App, is_on: bool) -> bool needs {
         let next: Option<str> = if is_on { tip(s, ALL[k]) } else { .None }
         if next == t.seen[k] { continue }
         let text = next ?? ""
-        let svg = if next is .None { "" } else { drawing(ALL[k]) }
+        let svg = if next is .None { "" } else { drawing(ALL[k], s.apps.mail.is_stuck()) }
         Native.show(k.to_u32(), svg[0..svg.len()], text[0..text.len()])
         t.seen[k] = next
     }

@@ -83,3 +83,68 @@ test "people of a line" {
     assert all.len() == 2 && all[0].email == "e@example.org" && all[1].email == "b@example.org"
     assert tang.mail.people("e@example.org, nobody") is .None
 }
+
+priv fn with_page(mut s: tang.mail.State) {
+    let _ = s.tick(0, 0.0, AREA)
+    let _ = s.hear(.Shown { of: tang.mail.post.Shown { folder: "INBOX", uid: 3, plain: "Kuchen", html: "<p>Kuchen</p>", page: "<p>Kuchen</p>" } })
+    // Without the widths of the letters nothing is laid out.
+    for _ in 0..3 {
+        for x in std.mem.replace(mut s.letters, std.Set.new<u64>()).items() { let (font, c) = tang.mail.layout.font_and_char(x); s.widths.put(font, c, 7.0) }
+        let _ = s.lay_out()
+    }
+}
+
+test "an email is a page, the keys of the preview go to it" {
+    let s = state()
+    with_page(mut s)
+    assert s.shows_page() && !(s.page_box(AREA) is .None)
+    enter(mut s)
+    press(mut s, "t")
+    press(mut s, "t")
+    assert s.scripts.len() == 1 && s.scripts[0].0.starts_with("tang.hold(") && s.current() == "3@INBOX"
+    press(mut s, "g")
+    assert s.scripts[1].0 == "tang.hold(0)" && s.scripts[2] == ("tang.show()", tang.mail.Reply.Hints)
+    press(mut s, "u")
+    assert s.scripts[3] == ("tang.pick(\"u\")", tang.mail.Reply.Pick) && s.dialog is .Nothing
+    let _ = s.page_said(.Pick, "done")
+    assert s.hints is .Off
+}
+
+test "e goes from the page to the text and back without a word" {
+    let s = state()
+    with_page(mut s)
+    let e = ui.InputEvent { kind: .Text { text: "e" }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 }
+    assert s.input(e, AREA).is_empty() && !s.shows_page() && s.page_box(AREA) is .None
+    assert s.input(e, AREA).is_empty() && s.shows_page()
+}
+
+test "o makes the email large and Escape first makes it small" {
+    let s = state()
+    with_page(mut s)
+    press(mut s, "o")
+    assert s.preview_box(AREA).w > 1300.0 && s.in_preview
+    key(mut s, .Escape, ui.Mods {})
+    assert s.preview_box(AREA).w < 900.0 && s.in_preview
+    key(mut s, .Escape, ui.Mods {})
+    assert !s.in_preview
+}
+
+test "a link of a page opens only the web or a new email" {
+    let s = state()
+    let _ = s.open_link("file:///etc/hosts")
+    assert s.links.is_empty()
+    let _ = s.open_link("https://example.org")
+    assert s.links == ["https://example.org"]
+}
+
+test "only a long failure of the server is shown" {
+    let s = state()
+    s.wall = 1000
+    let _ = s.hear(.Synced { why: "no network" })
+    assert !s.is_stuck()
+    s.wall = 1700
+    let _ = s.hear(.Synced { why: "no network" })
+    assert s.is_stuck()
+    let _ = s.hear(.Synced { why: "" })
+    assert !s.is_stuck()
+}

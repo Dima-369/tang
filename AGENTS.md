@@ -44,33 +44,18 @@ its tests are beside it.
 - The keys below a dialog are only those which nobody would guess. Enter to take, Escape to dismiss are never written there, the user knows them.
 - In each dialog `?` opens its keys and `j` copies its text, both from `dialog_help.blood`. A small box is only its `message_box`.
   In a dialog with a field letters are typed: a new one has to be named in `has_field`, which has no default on purpose.
-- A program for the user (git, zip, ffmpeg) is a `Plan` for `App.start_flow` (`src/tools/flow.blood`): it is in the process list, and `After` says what comes next.
-- A new file (`o`) is `window/create.blood`: the name is a dialog, the text a page of the editor (`Purpose.NewFile`). What tang makes or changes goes to `has_changed`, for Space T R.
-- Videos: `explorer/video.blood` is the state and the layout, `video_run.blood` asks ffprobe and takes the frames on threads.
-- The agents app shows one thing beside the sidebar: the terminal of the thread, which is the pinned first tab, or a tab of the project. `State.shown()` says which, `go` switches. The terminal is not in `Desk.tabs`.
-- A file in a tab of the agents is a `Doc` of the editor too, so it is saved, compared with the disk and asked about like in the Text Editor. `App.text_in` gives the open one with its place,
-  `App.serve_tab` opens it once it is seen, brings it to its line and gives it the changed lines of git (`Vim.changed`). `Doc` input with `in_tab`: Enter does nothing, Escape only leaves. Cmd W is `Ask.CloseText`, which asks when edits would be lost.
-- The tab of the terminal is a sign when the thread has one (`tab_sign`), else its short title. Codex adds its status icon and any progress percentage to the title. The stripes of the changes side by side are one picture, `Art.stripes`. Drawing them as lines was too slow.
-- Cmd N there is a text with the clipboard: a `Doc` of the editor whose path begins with `note:`. It is never unsaved: `editor/notes.blood` writes it to `~/.config/tang/notes` every second, the agents keep its tab. Cmd W deletes both.
-- The icons of the tabs are `tab_icon`, with "dark " before the key of `tang.icons`: what is dark in both modes keeps the bright colors. The sidebar and what is beside it are two cards (`draw_cards`): the one with the keys has an orange frame, the other one is paler, but never the project of the thread in the sidebar. `State.lit` glides between them. The cards keep their size, else tmux would write everything anew. The narrow layout has no gap and no frame. The whole app is dark in both modes, also the files in its tabs: their icons have "dark " before the key. The picked row has a contrasting blue fill in both focuses, but no bold text, which would move the letters on a click. An open file tab of a picked thread has an orange outline. A thread which ends its work is unread (blue dot, kept over a restart) unless its terminal is seen, the app has the keys and tang is in front (`is_seen`). The picked thread stays selected while its changes or file tabs are shown; the project row is selected only when the project itself is picked.
+- A file in a tab of the agents is a `Doc` of the editor too: saving, comparing with the disk and asking are not written twice.
+- The agents app is dark in both modes, also the files in its tabs (their icon keys begin with "dark "). Its cards never change their size with the focus, else tmux writes everything anew. No bold text for what is picked, it moves the letters.
 - `Engine.stop` only saves what was loaded. The agents are read when their app is shown for the first time, before that the file must stay as it is.
-- F3 sets `agents.goes_to`, `agents/serve.blood` finds the project around it once the threads are loaded.
+- Calendar: Google writes the times in the zone it is asked for, so there is no arithmetic with zones. Never test with a real calendar, `TANG_NET` leads to a fake one.
+- The Residence Tracker shares its file with Kotlin Explorer and never writes over a change of it.
+- Reddit is asked at most every 10 minutes.
 - Colors of texts: `tang.paint.write` makes every color readable by APCA (`core/src/apca.blood`), for the mode and the ground of its `look`. `INKS` in `core/src/look.blood` has the colors with
   their least contrast, the compiler makes the table. A row or pill behind texts is painted with `tang.paint.ground`: write its texts with the look it returns. A box of any other color (a button, the cursor)
   is `tang.paint.boxed`, which returns a look too, or the look is `look.on(.Box { color })`. Never `paint_text` yourself, `tools/check-colors.sh` looks for it.
 - An input is drawn before the next tick. So the window calls `App.take`, which makes the places anew. In a test of a drawn window use it too, not `App.input`.
-- The speed of held keys is only in `core/src/scroll.blood` (`SPEED`, `FAST`, `speed`), in points. Pixels of Kotlin Explorer are half as many points.
-- PDFs: `explorer/pdf.blood` is the state, `pdf_run.blood` reads the pages with PDFKit on a thread and lets LibreOffice make PDFs of office files
-  (kept in `~/.cache/tang/office`). `window/pages.blood` is the page selection (`g`). Ask `has_pages()`, which is also true for an office file, not `is_pdf()`.
-- The names of a directory as a text (`z w`): `core/src/names.blood` has what the text means and in which order it is renamed, `window/names.blood` the dialog.
-- Notifications are a list (`notes.blood`), `s.say(text, is_error)` adds one, the same text again only stays longer.
-- `notices` is the app of Space H E, `App.say` gives it each one, the last 100 stay until the end of tang. What scrolls beside a list is a `tang.scroll.Scroll` (`core/src/scroll.blood`): it glides, and gets faster while c, t, v or m is held.
-- Feeds (`feeds`): `model.blood` reads the lines of the settings and RSS and Atom with an own small reader. They are loaded every 3 hours, also while the app is not shown, so `Links.serve` is always called and does nothing without a feed. Of a feed which is new, what is older than 3 days counts as read. Reddit is asked at most every 10 minutes.
-- Calendar (`calendar`): `run.blood` has one thread for Google, so that changes arrive in their order. A change is shown at once with an ID of its own and goes back when Google refuses it, meanwhile no year is loaded. Google writes the times in the zone it is asked for, so there is no arithmetic with zones here, only for the end of a series, which is in UTC. `tools/google-login.py` makes the login. Never test with a real calendar, `TANG_NET` leads to a fake one.
-- Hacker News (`hackernews`): `model.blood` reads both servers, the comments are a flat list with `below`, so a folded thread is skipped by its number. An answer with an old `run` is dropped. Its texts are laid out with `tang.mail.html` and `tang.mail.layout`, like those of the mails. `Ask.Page` opens a page in the browser app.
 - What is filled in by the user is a `tang.form.Form` (`src/form`), the generic dialog: rows with texts, choices, days and checkboxes. An app returns `Ask.Form` and gets it back in `Apps.form_changed` and `Apps.formed` with its `tag`.
   With one red `Button` it is a question, with `is_list` only a list with a search. Do not write another dialog for these.
-- The Residence Tracker (`residence`): `trips.blood` counts, `rules.blood` has the countries in the order of `native/flags.png`, `run.blood` shares the file with Kotlin Explorer and never writes over a change of it.
 - The finances (`finance`): `calc.blood` and `debts.blood` count in whole cents, `sync.blood` keeps what the server does not have yet, `run.blood` has the thread and the cache `~/.config/tang/finance.json`. The server is real money: test only with an own server on 127.0.0.1 and `TANG_NET`, with made-up data, also in pictures.
 - KeePass (`keepass`): `native/keepass.m` reads and writes KDBX 3.1 and 4 and keeps the open database, `native/argon2.c` is the key of version 4. A question and its answer are JSON (`answer_to`).
   What it does not know in the XML stays as it is. A save checks that nobody else changed the file, reads the new one again before it counts, keeps the old one in `keepass-backups` (30) and renames it over the old.
@@ -81,36 +66,26 @@ its tests are beside it.
 - `tools/readme-pictures.py` makes the pictures of the README from the invented files in `tools/pictures/`. Run it when the look changes.
 - Requests to servers go through `tang.net.fetch` (`src/system/net.blood`), on a thread. For tests `TANG_NET=http://127.0.0.1:PORT` sends all of them to a server of this computer.
 - Slow work is behind a `tang.worker.Lane` (`src/system/worker.blood`): a queue with its threads. Never start a thread in another way.
-- The icons in the menu bar of macOS are in `tray.blood` (`look.menu_bar_icons`, off by default): `tip` says whether one is there, `click` what it does.
 - `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
-- The preview of a text and the editor share how rows are placed (`editor/vim.blood`), so Enter and Escape move nothing. A test holds that.
-- The search in a text is a window above all panes (`draw_window`, `Vim.stage` is the whole window). Then all clicks and the wheel are for it, see `App.searched`.
-- A text to read in another app is `State.show_aside` and `aside_input` of the editor, with all its movements and copies. The notifications use it.
-- The text input: `editor/vim.blood` (state and movements), `vim_edit`, `vim_search`, `vim_hints`, `vim_keys`, `vim_replace` (Cmd R, the pure part is `core/src/replace.blood`), `vim_menu` (lists over the text), `vim_context` (the menu of a right click),
-  `translate` (DeepL on a thread, tests use `TANG_DEEPL_URL`). What it can not do itself is a `Want`, `host.blood` does it.
+- The text input is `editor/vim*.blood`. What it can not do itself is a `Want`, `host.blood` does it. DeepL in tests: `TANG_DEEPL_URL`.
 - The colors: `native/syntax.c` on its own thread, a new language is a file in `native/grammars`, one in `native/tree-sitter/queries`, rules in `syntax_colors.h`
   and a line in `languages` and `language_of`. CSV and TSV have no parser, their columns are counted. Lines in the list of a search are asked for with `listed_parts`.
-- The trail of the cursor is `editor/smear.blood`, with the numbers of Kitty or Zed (`cursor_trail` in the settings). It only draws, the cursor itself is always at its place. It is a light veil: a solid one like in Neovide covers the text, the user does not want it.
-- Spotify: `core/src/spotify/spotify.blood` (what plays, the AppleScript) and `bridge.blood` (the talk with the extension) are pure, `src/spotify/run.blood`
-  has the threads, the socket (`native/spotify.m`, port 5077) and the files in `~/.config/tang/spotify`. `spicetify/tang-bridge.js` is installed with
-  `just spotify`, also after a change. For tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
+- Spotify: `just spotify` after a change of `spicetify/tang-bridge.js`. Tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
 - Every field is a `tang.app.Line`. F3 uses the text editor's normal mode in the same line, never a second dialog. The cursor is painted separately from the text. Cmd A, C, X and V are in `window/field.blood` for all of them: a new field of an app has to be named in `Apps.line` and `Apps.put_line`. Draw it with `write_line`.
-- `Z R` crops a picture: `core/src/crop.blood` is the rectangle in pixels of the picture, `window/crop.blood` the keys and the mouse, ImageMagick writes the new file.
-- `z v` trims (`window/trim.blood`, `core/src/trim.blood`). `native/video.m` gives single frames from macOS, reads on without jumps while it plays, and asks ffmpeg for what macOS can not read. Only one thread may use it.
-- `z d` opens a small window of its own above all apps (`native/drag.m`), files are dragged out of it into another app. It takes no keys and is never opened without the window of tang, so not in tests.
+- `native/video.m` may only be used by one thread.
 - `NSPasteboard` is one object for the whole program and only for the main thread. The history looks from its own queue, so it has a `PasteboardRef` of its own. Two threads with the same one end the program.
 - The clipboard history (`native/clips.m`, `system/clips.blood`, `core/src/clips.blood`) skips what password managers mark as concealed, before it reads the text. A secret which tang copies itself has to be marked the same way. Tests use another pasteboard with `TANG_PASTEBOARD`, never the one of the user, and end before Enter, which copies to the real one.
-- `Space H T` switches the wrapping: in the editor `Vim.wraps` with `Vim.left` hidden at the left, so an x of a row is minus `left` on the screen; in the agents app `State.wraps`, where `Tab.top`, `tall` and `line_of` know the rows of the lines (`agents/wrap.blood`). A line is not a row there.
 - Each text which is drawn begins at a whole pixel. So a row must not be split at the cursor, else the letters behind it move a bit with each step: `draw_block` draws the same row again in another color and shows only the place of the cursor. The letters are kerned and `-kern` of `font_features` does nothing, so `Face.kern` has the pairs, which `learn_text` measures when they are first on the screen. Every loop over widths has to add it, else the cursor drifts away from the letters.
 - What is painted after a child group (`cut`, `picture`) is not seen, so paint first and then the pictures.
-- The browser: `browser/browser.blood` is pure (tabs, keys, history), `run.blood` has the pages, `native/web.m` the views of WebKit and `native/web/page.js`
-- Space F is its own app (`Program.Sites`) with a second `tang.browser.State` (`is_sites`, `browser/site_app.blood`): one tab per site, ended five minutes after it was left. `Pages` serves both states, their pages can be seen beside each other. The zoom, the dark mode and the history go through `share`. The logos are in `browser/tiles.blood`.
+- The browser: a page is a view between the picture of the window and Blood's own view for overlays, so only what is drawn with `overlay: true`
+  (`over_all`, `above`, the notifications) is above it. `App.is_covered` says when the mouse is not for the page. Never log in, send or buy anything there for a test.
+- An email in the mail app is a page too (`browser/letter.blood`, `mail/page.blood`): no scripts of its own, no cookies, no files, links go out. Keep it so, everybody can send one. Pages are not in the pictures of `--headless-daemon`.
+- Space F is a second `tang.browser.State` (`is_sites`), `Pages` serves both.
 - A site of Space F with a `login` has cookies of its own (`store_of` in `native/web.m`). The store follows from the name, so another way to make it would log everybody out. Tabs opened from such a page keep its login.
 - The size of the window is `w.vp()`. `w.draft.vp()` is that of the last drawing and stays wrong after the start.
   what runs in every page in its own world (hints, scrolling). A page is a view between the picture of the window and Blood's own view for overlays: only
   what is drawn with `overlay: true` (`over_all`, `above`, the notifications) is above it, all else is behind it. `App.is_covered` says when the mouse is
   not for the page. Only the insert mode gives a page the keyboard. The tabs and the history are in `~/.config/tang/browser.json`. Never log in, send or buy anything there for a test.
-- The mail app is split the same way: `mail` (state and input), `keys`, `sheet`, `ask`, `letter`, `folders`.
 
 ## An app beside the files
 
@@ -119,11 +94,10 @@ Each app says in one place what it is: `pub fn app() -> tang.frame.Entry` in its
 lists the apps. The help, the keys of Space, the session and the panes are made from it, so there is no other list to change.
 Its I/O is a part of its own beside it (`chess/serve`, `mail/run`, `agents/serve`): a field of `Services`, with one call in `Services.serve`.
 
-- Rows of different heights: `tang.scroll.Rows` knows where each one is, which are seen and which one is below the mouse. No app counts that itself. `land` ends inside the list without gliding, and Hacker News goes back to where its list was.
 - A secret text is marked itself: `is_secret` of `open_text` and `open_copy`, `Ask.CopySecret` for a copy. Then it is never in a history, in a search
   which is kept, or sent to DeepL, whichever app it came from.
-- No app writes its name at the top. Its area begins at the upper edge, only the editor has a line above it. Agents shows the project and thread above the tabs when there is another pane or its area is narrower than 900 points (`draw_names`), a click on the project there opens the sidebar, and a click on a thread, tab or open project in it gives the keys to what is beside it. In this layout its sidebar covers the terminal while it has the keys.
-- A dialog above another one makes that one darker: `over_all` and `shaded` do it. The lower one stays seen.
+- Panes beside each other are cards with a gap (`pane_rect`, `has_cards`). The frame of the active one is blue, orange where the keys go to a program before tang (`is_orange`).
+- No app writes its name at the top. Its area begins at the upper edge, only the editor has a line above it. Agents has a narrow layout (another pane or below 900 points), there the sidebar covers the terminal.
 
 ## The main loop
 

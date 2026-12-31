@@ -4,11 +4,14 @@ namespace tang.browser
 pub extern service Web {
     fn attach() -> i32 = "fx_web_attach"
     fn open(login: [u8]) -> u32 = "fx_web_open"
+    fn open_letter() -> u32 = "fx_web_open_letter"
+    fn load_text(tab: u32, html: [u8]) = "fx_web_load_text"
+    fn paper(tab: u32, is_dark: i32) = "fx_web_paper"
     fn close(tab: u32) = "fx_web_close"
     fn load(tab: u32, url: [u8]) -> i32 = "fx_web_load"
     fn go(tab: u32, to: i32) = "fx_web_go"
     fn show(tab: u32, x: f32, y: f32, w: f32, h: f32) = "fx_web_show"
-    fn hide_others(one: u32, other: u32) = "fx_web_hide_others"
+    fn hide_others(one: u32, other: u32, third: u32) = "fx_web_hide_others"
     fn cover(all: i32, x: f32, y: f32, w: f32, h: f32) = "fx_web_cover"
     fn keyboard(tab: u32, on: i32) = "fx_web_keyboard"
     fn zoom(tab: u32, by: f32) = "fx_web_zoom"
@@ -22,7 +25,7 @@ pub extern service Web {
 }
 
 @derive(Copy, Eq)
-priv enum Kind { Nothing, Url, Title, Loading, Loaded, Failed, NewTab, Answer, Escape, Command, Clicked, Edit, Icon, Over }
+enum Kind { Nothing, Url, Title, Loading, Loaded, Failed, NewTab, Answer, Escape, Command, Clicked, Edit, Icon, Over }
 const KINDS: [Kind; 14] = [.Nothing, .Url, .Title, .Loading, .Loaded, .Failed, .NewTab, .Answer, .Escape, .Command, .Clicked, .Edit, .Icon, .Over]
 
 const KEEP_NS: u64 = 3_000_000_000
@@ -35,9 +38,10 @@ pub struct Pages {
     priv room: Vec<u8> = Vec.filled(65_536, 0u8)
     /// What the scripts are for whose answers are still to come.
     priv asked: Vec<(u64, What)> = []
-    priv last: u64 = 0
+    last: u64 = 0
     priv kept_at: u64 = 0
-    priv is_dark: bool = false
+    is_dark: bool = false
+    letter: Letter = Letter {}
 }
 
 /// What the window says about the place of the app.
@@ -45,6 +49,7 @@ pub struct Where {
     /// Nothing when no pane shows it. The browser and the sites of Space F can be seen beside each other.
     pub area: Option<ui.Rect>
     pub sites: Option<ui.Rect>
+    pub mail: Option<ui.Rect>
     /// The dialog with the sites is open.
     pub picks_site: bool
     /// Something of the window lies over the page and gets the mouse, all over it or only here.
@@ -125,10 +130,10 @@ priv fn save_page(s: State, html: str, home: str) -> tang.frame.Ask needs { std.
 }
 
 @derive(Copy, Eq)
-pub enum Clicked { Nothing, Browser, Sites }
+pub enum Clicked { Nothing, Browser, Sites, Mail }
 
 /// What the pages say. True when something has to be drawn, `clicked` when someone clicked into a page.
-priv fn hear(mut p: Pages, mut browser: State, mut sites: State, mut sh: ui.Window, home: str, mut asks: Vec<tang.frame.Ask>, mut clicked: Clicked) -> bool needs { Web, ui.WindowHost, std.sys.Fs, std.sys.Clock, tang.mac.Mac } {
+priv fn hear(mut p: Pages, mut browser: State, mut sites: State, mut mail: tang.mail.State, mut sh: ui.Window, home: str, mut asks: Vec<tang.frame.Ask>, mut clicked: Clicked) -> bool needs { Web, ui.WindowHost, std.sys.Fs, std.sys.Clock, tang.mac.Mac } {
     let any = false
     loop {
         let (len, view, request, code): (u64, u32, u64, i32) = (0, 0, 0, 0)
@@ -146,6 +151,10 @@ priv fn hear(mut p: Pages, mut browser: State, mut sites: State, mut sh: ui.Wind
         } else if sites.index(view) is .Some(k) {
             hear_one(mut p, mut sites, mut sh, home, mut asks, said, k)
             if said.kind == .Clicked { clicked = .Sites }
+        } else if view == p.letter.view {
+            let text = std.text.from_utf8_lossy(p.room[0..len])
+            asks.append_move(p.hear_letter(mut mail, said.kind, request, said.is_fine, text))
+            if said.kind == .Clicked { clicked = .Mail }
         }
     }
 }
@@ -233,7 +242,7 @@ priv fn upload(mut sh: ui.Window, text: str, edge: u32) -> ui.ImageId needs { ui
 }
 
 /// In every round. True when something has to be drawn, and whose pane has to get the keys.
-pub fn Pages.serve(mut p: Pages, mut s: State, mut sites: State, mut sh: ui.Window, home: str, at: Where, now: u64, mut asks: Vec<tang.frame.Ask>) -> (bool, Clicked) needs { Web, ui.WindowHost, std.sys.Fs, std.sys.Clock, tang.mac.Mac, tang.mac.Pictures } {
+pub fn Pages.serve(mut p: Pages, mut s: State, mut sites: State, mut mail: tang.mail.State, mut sh: ui.Window, home: str, at: Where, now: u64, mut asks: Vec<tang.frame.Ask>) -> (bool, Clicked) needs { Web, ui.WindowHost, std.sys.Fs, std.sys.Clock, tang.mac.Mac, tang.mac.Pictures } {
     let changed = false
     if sites.tiles.is_empty() && !sites.sites.is_empty() && (at.picks_site || !(at.sites is .None)) {
         for k in 0..TILES { sites.tiles.push(upload(mut sh, tile_svg(k), TILE_PX)) }
@@ -241,7 +250,7 @@ pub fn Pages.serve(mut p: Pages, mut s: State, mut sites: State, mut sh: ui.Wind
     }
     if !p.is_on {
         // Who does not use it does not pay for it.
-        if at.area is .None && at.sites is .None { return (changed, .Nothing) }
+        if at.area is .None && at.sites is .None && at.mail is .None { return (changed, .Nothing) }
         p.is_on = true
         let _ = Web.attach()
         let data = std.sys.Fs.read(path(home)) catch { _ => [] }
@@ -267,11 +276,12 @@ pub fn Pages.serve(mut p: Pages, mut s: State, mut sites: State, mut sh: ui.Wind
     changed = fulfil(mut p, mut s, mut sh) || changed
     changed = fulfil(mut p, mut sites, mut sh) || changed
     let clicked: Clicked = .Nothing
-    changed = hear(mut p, mut s, mut sites, mut sh, home, mut asks, mut clicked) || changed
+    changed = hear(mut p, mut s, mut sites, mut mail, mut sh, home, mut asks, mut clicked) || changed
     let one = place(mut p, mut s, mut sh, at.area, mut changed)
     let other = place(mut p, mut sites, mut sh, at.sites, mut changed)
-    Web.hide_others(one, other)
-    Web.cover(if at.is_covered || s.covers() { 1 } else { 0 }, at.notes.x, at.notes.y, at.notes.w, at.notes.h)
+    let third = p.place_letter(mut mail, at.mail)
+    Web.hide_others(one, other, third)
+    Web.cover(if at.is_covered || s.covers() || mail.covers() { 1 } else { 0 }, at.notes.x, at.notes.y, at.notes.w, at.notes.h)
     if now - p.kept_at > KEEP_NS { p.kept_at = now; p.keep(mut s, home) }
     (changed, clicked)
 }

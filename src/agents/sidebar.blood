@@ -14,7 +14,6 @@ struct Sidebar { cells: Vec<SideCell>, rows: tang.scroll.Rows, projects: Vec<(u6
 const PROJECT_ROW: f32 = 26.0
 priv const ITEM_ROW: f32 = 23.0
 priv const LEFT: f32 = 5.0
-priv const CARET_END: f32 = LEFT + 17.0
 priv const RIGHT: f32 = 8.0
 priv const GIT_HEIGHT: f32 = 17.0
 priv const GIT_INSET: f32 = 5.0
@@ -79,14 +78,10 @@ fn State.side_down(mut s: State, x: f32, y: f32, clicks: u32) {
             let git = git_badges(s.projects[c.project], w)
             let on_git = !git.badges.is_empty() && x >= git.x - 2.0 && x < w - RIGHT - GIT_INSET + 2.0
                 && (b.rows.h(i) == PROJECT_ROW || y + s.side_scroll - b.rows.top(i) >= PROJECT_ROW - 2.0)
-            let folded = s.projects[c.project].folded
-            if !on_git && c.has_threads && (folded || x < CARET_END) {
-                s.fold_project(c.project, !folded)
-                if folded { s.pick_project(c.project) }
-            } else {
+            if on_git {
                 s.pick_project(c.project)
-                if on_git { s.to_changes() } else if s.is_compact() && s.thread_at(s.pick) is .Some(_) { s.go(s.shown()) }
-            }
+                s.to_changes()
+            } else if c.has_threads { s.fold_project(c.project, !s.projects[c.project].folded) } else { s.pick_project(c.project) }
         }
         .Thread { index } => {
             let id = s.threads[index].id.clone()
@@ -186,6 +181,17 @@ priv fn git_badges(p: tang.agents.threads.Project, w: f32) -> GitBadges {
     ] }
 }
 
+@derive(Copy, Eq) enum Folded { Works, News, Rest }
+
+/// The threads of a folded project, at most `most`, and how many more there are.
+fn State.folded_signs(s: State, dir: str, most: u64) -> (Vec<Folded>, u64) {
+    let all: Vec<Folded> = [if s.threads[i].mark == .Works { Folded.Works } else if s.threads[i].unread { Folded.News } else { Folded.Rest } for i in s.threads_of(dir)]
+    let out: Vec<Folded> = []
+    for kind in [Folded.Works, .News, .Rest] { for x in all { if x == kind && out.len() < most { out.push(kind) } } }
+    let more = all.len() - out.len()
+    (out, more)
+}
+
 fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_keys: bool, images: Images) {
     let side = s.sidebar()
     let w = s.side_w()
@@ -241,20 +247,28 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 let git = git_badges(p, w)
                 let stacked = h > PROJECT_ROW
                 let x = LEFT + 6.0
-                let (busy, news) = (false, false)
-                if c.has_threads {
-                    if p.folded {
-                        for t in s.threads_of(p.dir) {
-                            busy = busy || s.threads[t].mark == .Works
-                            news = news || s.threads[t].unread
+                let end = if stacked || git.badges.is_empty() { right - 3.0 } else { git.x - 4.0 }
+                if c.has_threads && p.folded {
+                    // One sign for each hidden thread, those with something to see first. The name never moves, so all is at its right.
+                    let (signs, more) = s.folded_signs(p.dir, if stacked || git.badges.is_empty() { 5 } else { 2 })
+                    if more > 0 {
+                        end -= 17.0
+                        tang.paint.write(mut v, on, "+$more", ui.Rect.new(end, y + 5.0, 16.0, 16.0), if selection == .Filled { tang.look.ON } else { GRAY }, ui.Font { size_pt: 11.0, align: .Right })
+                    }
+                    end -= 3.0
+                    for k in 0..signs.len() {
+                        let sign = signs[signs.len() - 1 - k]
+                        end -= if sign == .Works { 16.0f32 } else { 10.0f32 }
+                        match sign {
+                            .Works => marks.push((ui.Rect.new(end - 1.0, y + 5.0, 16.0, 16.0), .Works, 0))
+                            .News => draw_unread(mut v, look, end + 1.0, y + 13.0, selection == .Filled)
+                            .Rest => tang.paint.fill_exact(mut v, ui.Rect.new(end + 2.0, y + 10.0, 6.0, 6.0), if selection == .Filled { 0xB8C7DA } else { 0x85858A }, 3.0)
                         }
                     }
-                    let ink = if busy { 0xFF8904u32 } else if news { 0x51A2FFu32 } else if selection == .Filled { 0xFFC183u32 } else { GRAY }
-                    tang.paint.write(mut v, on, if p.folded { "▶" } else { "▼" }, ui.Rect.new(x - 1.0, y + 4.0, 10.0, 18.0), ink, ui.Font { size_pt: 9.5 })
-                    x += 11.0
+                    end -= 12.0
+                    tang.paint.write(mut v, on, "▶", ui.Rect.new(end, y + 4.0, 10.0, 18.0), if selection == .Filled { tang.look.ON } else { GRAY }, ui.Font { size_pt: 9.5 })
+                    end -= 3.0
                 }
-                let end = if stacked || git.badges.is_empty() { right - 3.0 } else { git.x - 4.0 }
-                if news { draw_unread(mut v, look, end - 9.0, y + 13.0, selection == .Filled); end -= 13.0 }
                 tang.paint.write(mut v, on, name_of(p.dir), ui.Rect.new(x, y + 4.0, end - x, 18.0), if selection != .None { name_ink } else { color }, regular, .None, 75.0)
                 if !git.badges.is_empty() {
                     let top = y + (if stacked { PROJECT_ROW - 2.0 } else { 4.0 })
@@ -276,7 +290,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 let label = x + 20.0
                 let picture = images.logos.of(t, false)
                 if picture is .None { picture = pic }
-                if t.codex is .Some(status) {
+                if t.mark == .Works { marks.push((icon, .Works, 0)) } else if t.codex is .Some(status) {
                     tang.paint.write(mut v, on, status.icon(), ui.Rect.new(x, text_y, 16.0, 18.0), status_ink(status, color), ui.Font { size_pt: 14.0, align: .Center })
                 } else if t.mark == .Other && t.glyph != "⏸" {
                     tang.paint.write(mut v, on, t.glyph, ui.Rect.new(x, text_y, 22.0, 18.0), color, regular)
@@ -298,10 +312,9 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
             if to == key { tags.push(tang.paint.Tag { keys: std.text.ascii_upper_str(letter), x: right - 17.0, y, h: std.f32.min(h, PROJECT_ROW) }); break }
         }
     }
-    if has_keys && s.is_compact() { tang.paint.fill_exact(mut v, ui.Rect.new(w - 3.0, 0.0, 3.0, s.side_h()), ORANGE) }
     let clip = ui.Rect.new(0.0, 0.0, w, s.side_h())
     for i in 0..pictures.len() { let (at, image) = pictures[i]; tang.paint.picture(mut v, "tree-icon$i", clip, at, image) }
-    for i in 0..marks.len() { let (at, mark, ink) = marks[i]; draw_mark(mut v, "tree-mark$i", at, mark, ink) }
+    for i in 0..marks.len() { let (at, mark, ink) = marks[i]; draw_mark(mut v, "tree-mark$i", at, mark, ink, s.turn) }
     if !tags.is_empty() { tang.paint.draw_tags(mut v, tags, 0, ui.Size { w, h: s.side_h() }) }
 }
 
