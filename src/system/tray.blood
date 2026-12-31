@@ -5,7 +5,7 @@ namespace tang.tray
 pub extern service Native {
     fn show(which: u32, svg: [u8], tip: [u8]) = "fx_tray"
     fn clicked() -> i32 = "fx_tray_clicked"
-    fn wants_agents() -> i32 = "fx_tray_wants_agents"
+    fn wanted() -> i32 = "fx_tray_wanted"
 }
 
 @derive(Copy, Eq, Show) pub enum Icon { Sound, Spotify, Mail, Agents }
@@ -25,6 +25,25 @@ pub fn tip(s: tang.app.App, icon: Icon) -> Option<str> {
             let .Some(i) = s.apps.agents.newest() else { return .None }
             .Some(s.apps.agents.title(i))
         }
+    }
+}
+
+/// What the global keys of Hammerspoon ask for, in the order of tray.m.
+@derive(Copy, Eq, Show) pub enum Wanted { Agents, Downloads, KeePass }
+const WANTED: [Wanted; 3] = [.Agents, .Downloads, .KeePass]
+
+pub fn want(mut s: tang.app.App, what: Wanted) {
+    match what {
+        .Agents => {
+            s.show_app(.Agents)
+            s.single_pane()
+        }
+        // Its terminal, like F3.
+        .Downloads => {
+            s.apps.agents.goes_to = "${s.home}/Downloads"
+            s.show_app(.Agents)
+        }
+        .KeePass => s.show_app(.KeePass)
     }
 }
 
@@ -59,7 +78,7 @@ fn drawing(icon: Icon, is_stuck: bool) -> str {
 /// What is there now, None is not there.
 pub struct Tray { seen: [Option<str>; 4] = [.None, .None, .None, .None] }
 
-/// In every round. True when someone has clicked, or a global key of Hammerspoon wants the agents app as the only pane.
+/// In every round. True when someone has clicked, or a global key of Hammerspoon wants something.
 pub fn Tray.serve(mut t: Tray, mut s: tang.app.App, is_on: bool) -> bool needs { Native } {
     for k in 0..ALL.len() {
         let next: Option<str> = if is_on { tip(s, ALL[k]) } else { .None }
@@ -69,13 +88,10 @@ pub fn Tray.serve(mut t: Tray, mut s: tang.app.App, is_on: bool) -> bool needs {
         Native.show(k.to_u32(), svg[0..svg.len()], text[0..text.len()])
         t.seen[k] = next
     }
-    let wants_agents = Native.wants_agents() == 1
-    if wants_agents {
-        s.show_app(.Agents)
-        s.single_pane()
-    }
+    let wanted = Native.wanted()
+    if wanted >= 0 { want(mut s, WANTED[wanted.to_u64()]) }
     let at = Native.clicked()
-    if at < 0 { return wants_agents }
+    if at < 0 { return wanted >= 0 }
     click(mut s, ALL[at.to_u64()])
     true
 }

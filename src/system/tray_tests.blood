@@ -19,6 +19,20 @@ test "Only what is new has an icon in the menu bar, a click goes there" {
     assert tip(s, .Agents) == .Some("First")
 }
 
+test "The global keys show the agents alone, the terminal of the downloads and the passwords" {
+    let s = tang.app.App.new("/home/me", "/tmp", "")
+    s.open_pane()
+    let panes = s.panes.len()
+    assert panes > 1
+    want(mut s, .KeePass)
+    assert s.program() == .KeePass && s.panes.len() == panes
+    s.open(.Sound)
+    want(mut s, .Downloads)
+    assert s.top.dialog is .Nothing && s.program() == .Agents && s.apps.agents.goes_to == "/home/me/Downloads"
+    want(mut s, .Agents)
+    assert s.program() == .Agents && s.panes.len() == 1
+}
+
 test "An unread mail of the inbox counts, not one of another folder or in the trash" {
     let s = tang.app.App.new("/home/me", "/tmp", "")
     s.apps.mail.kinds.push(tang.settings.EmailFolder { name: "Inbox", kind: "inbox", server: ["INBOX"] })

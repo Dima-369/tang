@@ -7,7 +7,7 @@ static const CGFloat SIDE = 22;
 
 static NSStatusItem *items[ICONS];
 static int32_t clicked = -1;
-static int32_t wants_agents = 0;
+static int32_t wanted = -1;
 
 @interface FxTray : NSObject
 @end
@@ -43,20 +43,24 @@ void fx_tray(uint32_t which, const uint8_t *svg, uint64_t len, const uint8_t *ti
     }
 }
 
-// Hammerspoon posts it for a global key, the window is in front by then.
-int32_t fx_tray_wants_agents(void) {
+// Hammerspoon posts them for its global keys, the window is in front by then.
+int32_t fx_tray_wanted(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"tang.agents" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            wants_agents = 1;
-            // The loop of the app sleeps until an event of the window comes.
-            [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0]
-                     atStart:NO];
+        // The order of `Wanted` in tray.blood.
+        NSArray<NSString *> *names = @[@"tang.agents", @"tang.downloads", @"tang.keepass"];
+        [names enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop) {
+            [NSDistributedNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                wanted = (int32_t)i;
+                // The loop of the app sleeps until an event of the window comes.
+                [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0]
+                         atStart:NO];
+            }];
         }];
     });
-    int32_t wants = wants_agents;
-    wants_agents = 0;
-    return wants;
+    int32_t which = wanted;
+    wanted = -1;
+    return which;
 }
 
 int32_t fx_tray_clicked(void) {
