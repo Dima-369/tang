@@ -885,3 +885,56 @@ test "the sidebar and the terminal are cards with a gap, and the light goes to t
     rest(mut s)
     assert s.lit == 0.0
 }
+
+test "a click on the project above the tabs opens the sidebar at the thread" {
+    let s = start()
+    s.set_beside(true)
+    let _ = s.tick(20_000_000_000, 0.016, area(), tang.editor.face.Face.fixed(0, 7.0))
+    s.go(.Terminal)
+    let box = s.name_box()
+    assert box.w == 27.0 && s.places().side.w == 0.0
+    let at = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: box.x + 30.0, y: box.y + 5.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }
+    let _ = s.input(at, area())
+    assert s.focus == .Terminal
+    at.x = box.x + 5.0
+    let _ = s.input(at, area())
+    assert s.focus == .Sidebar && s.places().side.w > 0.0 && s.pick == "agent-1"
+}
+
+test "a click in the sidebar gives the keys to the thread only when the sidebar covers it" {
+    for beside in [false, true] {
+        let s = start()
+        s.set_beside(beside)
+        s.go(.Sidebar)
+        let b = s.sidebar()
+        for i in 0..b.cells.len() {
+            if s.side_key(b.cells[i]) == "agent-2" { s.side_down(60.0, b.rows.top(i) + 5.0, 1) }
+        }
+        assert s.pick == "agent-2" && s.focus == (if beside { tang.agents.Focus.Terminal } else { .Sidebar })
+        // Folding is for the sidebar itself.
+        s.go(.Sidebar)
+        s.side_down(3.0, b.rows.top(0) + 5.0, 1)
+        assert s.projects[0].folded && s.focus == .Sidebar
+    }
+}
+
+test "the picked thread is unread too when nobody looks at its terminal, and also after a restart" {
+    let code = tang.editor.face.Face.fixed(0, 7.0)
+    for case in 0..3 {
+        let s = start()
+        let _ = s.tick(20_000_000_000, 0.016, area(), code)
+        // Another app of macOS is in front, or a tab is seen, or its terminal.
+        if case == 0 { s.is_watched = false }
+        if case == 1 { s.show_tab(0) }
+        let _ = s.take(.Seen { all: [seen("agent-1", "⠐ a", "node")], error: "" })
+        let _ = s.take(.Seen { all: [seen("agent-1", "✳ a", "node")], error: "" })
+        let _ = s.tick(20_100_000_000, 0.016, area(), code)
+        assert s.threads[0].unread == (case < 2)
+        let saved = tang.agents.threads.of_lines(tang.agents.threads.to_lines(tang.agents.threads.Saved { threads: s.threads.clone() }))
+        assert saved.threads[0].unread == (case < 2)
+        s.is_watched = true
+        s.go(.Terminal)
+        let _ = s.tick(20_200_000_000, 0.016, area(), code)
+        assert !s.threads[0].unread
+    }
+}

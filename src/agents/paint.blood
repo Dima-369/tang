@@ -76,7 +76,7 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
         let first = ui.Rect.new(at.bar.x, at.bar.y, pinned, BAR)
         let others = ui.Rect.new(at.bar.x + pinned, at.bar.y, std.f32.max(at.bar.w - pinned, 1.0), BAR)
         let keys = term_keys || tab_keys
-        if s.head_h() > 0.0 { tang.paint.cut_on(mut v, "$id-head", ui.Rect.new(at.bar.x, s.area.y, at.bar.w, HEAD), .Some(0x1E1F22)) { mut v => draw_names(mut v, DARK, s, code, at.bar.w, keys, images) } }
+        if s.head_h() > 0.0 { tang.paint.cut_on(mut v, "$id-head", ui.Rect.new(at.bar.x, s.area.y, at.bar.w, HEAD), .Some(0x1E1F22)) { mut v => draw_names(mut v, DARK, s, at.bar, code, keys, images) } }
         if pinned > 0.0 { tang.paint.cut_on(mut v, "$id-pinned", first, .Some(if s.shown() == .Terminal { term_back } else { 0x1E1F22 })) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, first.w, 0.0, keys, images, term_back) } }
         tang.paint.cut_on(mut v, "$id-bar", others, .Some(0x1E1F22)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, others.w, pinned, keys, images, term_back) }
         if at.tabs.w > 0.0 && s.tab_term() is .None && (!s.has_guest() || s.desks[d].tabs[s.desks[d].tab].kind is .File { .. }) {
@@ -157,18 +157,18 @@ fn draw_mark(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, mark: tang.age
 }
 
 /// The project in its color of the sidebar and the whole name of the thread.
-fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, w: f32, has_keys: bool, images: Images) {
+fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, bar: ui.Rect, code: tang.editor.face.Face, has_keys: bool, images: Images) {
+    let w = bar.w
     let dir = s.dir()
     let k = s.project_at(dir) ?? 0
     let color = PROJECTS[k % 6]
     tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, HEAD), 0x1E1F22)
     let name = name_of(dir)
-    // The only font which can be measured while drawing.
-    let wide = std.f32.min(code.x_of(bytes(name), name.len()), w * 0.45)
-    let pill = ui.Rect.new(10.0, 7.0, wide + 20.0, HEAD - 14.0)
+    let box = s.name_box()
+    let pill = ui.Rect.new(box.x - bar.x, box.y - s.area.y, box.w, box.h)
     let ground = tang.paint.mix(0x232323, color, if has_keys { 0.6 } else { 0.3 })
     tang.paint.fill(mut v, look, pill, ground, 7.0)
-    tang.paint.write(mut v, look.on(.Box { color: ground }), name, ui.Rect.new(pill.x + 10.0, pill.y + 3.0, wide + 6.0, 18.0), 0xFFFFFF, ui.Font { size_pt: CODE_PT, face: code.slot, explicit_face: true })
+    tang.paint.write(mut v, look.on(.Box { color: ground }), name, ui.Rect.new(pill.x + 10.0, pill.y + 3.0, pill.w - 14.0, 18.0), 0xFFFFFF, ui.Font { size_pt: CODE_PT, face: code.slot, explicit_face: true })
     let .Some(i) = s.thread_at(s.pick) else { return }
     let t = s.threads[i]
     let sign = tang.paint.mix(0xCCCCCC, color, 0.4)

@@ -85,14 +85,15 @@ fn State.side_down(mut s: State, x: f32, y: f32, clicks: u32) {
                 if folded { s.pick_project(c.project) }
             } else {
                 s.pick_project(c.project)
-                if on_git { s.to_changes() }
+                if on_git { s.to_changes() } else if s.is_compact() && s.thread_at(s.pick) is .Some(_) { s.go(s.shown()) }
             }
         }
         .Thread { index } => {
             let id = s.threads[index].id.clone()
             s.select(id)
             s.go(.Terminal)
-            if clicks == 1 { s.go(.Sidebar) }
+            // The sidebar over the terminal is only there to pick something, so it goes away.
+            if clicks == 1 && !s.is_compact() { s.go(.Sidebar) }
         }
         .Tab { index, .. } => {
             s.pick_project(c.project)
@@ -240,8 +241,8 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 let git = git_badges(p, w)
                 let stacked = h > PROJECT_ROW
                 let x = LEFT + 6.0
+                let (busy, news) = (false, false)
                 if c.has_threads {
-                    let (busy, news) = (false, false)
                     if p.folded {
                         for t in s.threads_of(p.dir) {
                             busy = busy || s.threads[t].mark == .Works
@@ -253,6 +254,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                     x += 11.0
                 }
                 let end = if stacked || git.badges.is_empty() { right - 3.0 } else { git.x - 4.0 }
+                if news { draw_unread(mut v, look, end - 9.0, y + 13.0, selection == .Filled); end -= 13.0 }
                 tang.paint.write(mut v, on, name_of(p.dir), ui.Rect.new(x, y + 4.0, end - x, 18.0), if selection != .None { name_ink } else { color }, if selection == .Filled { bold } else { regular }, .None, 75.0)
                 if !git.badges.is_empty() {
                     let top = y + (if stacked { PROJECT_ROW - 2.0 } else { 4.0 })
@@ -270,7 +272,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 let x = leaf + 5.0
                 let icon = ui.Rect.new(x, mid - 8.0, 16.0, 16.0)
                 let end = right - 4.0
-                if t.unread { draw_unread(mut v, look, end - 7.0, mid); end -= 11.0 }
+                if t.unread { draw_unread(mut v, look, end - 9.0, mid, selection == .Filled); end -= 13.0 }
                 let label = x + 20.0
                 let picture = images.logos.of(t, false)
                 if picture is .None { picture = pic }
@@ -303,6 +305,6 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
     if !tags.is_empty() { tang.paint.draw_tags(mut v, tags, 0, ui.Size { w, h: s.side_h() }) }
 }
 
-priv fn draw_unread(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, mid: f32) {
-    tang.paint.fill(mut v, look, ui.Rect.new(x, mid - 3.5, 7.0, 7.0), 0x51A2FF, 3.5)
+priv fn draw_unread(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, x: f32, mid: f32, is_picked: bool) {
+    tang.paint.fill(mut v, look, ui.Rect.new(x, mid - 4.0, 8.0, 8.0), if is_picked { 0xFFFFFF } else { 0x51A2FF }, 4.0)
 }
