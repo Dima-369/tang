@@ -281,6 +281,7 @@ priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vi
     }
     tang.paint.cut(mut v, "$key top", box) { mut v =>
         draw_menu(mut v, DARK, vim, box.w)
+        draw_context(mut v, DARK, vim)
         if has_keys { draw_offers(mut v, vim, faces) }
         let is_jump = !(vim.jump is .Off)
         let is_leader = !(vim.leader is .Off)
@@ -546,6 +547,21 @@ priv fn draw_menu(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang.
         if first + k == m.at { tang.paint.fill(mut v, look, ui.Rect.new(box.x + 6.0, y, box.w - 12.0, tang.editor.vim.MENU_ROW), tang.paint.BLUE, 4.0) }
         tang.paint.write(mut v, look, m.rows[i].0, ui.Rect.new(box.x + 14.0, y + 3.0, 34.0, 22.0), INK, ui.Font { size_pt: 18.0 })
         tang.paint.write(mut v, look, m.rows[i].1, ui.Rect.new(box.x + 50.0, y + 5.0, box.w - 64.0, 18.0), INK, ui.Font { size_pt: 15.0 })
+    }
+}
+
+/// The menu of a right click, at the mouse.
+priv fn draw_context(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang.editor.vim.Vim) {
+    let .Some(c) = vim.context else { return }
+    let box = c.box()
+    tang.paint.fill(mut v, look, box, tang.paint.BG, 7.0)
+    tang.paint.frame(mut v, look, box, tang.paint.RIM, 1.0)
+    let font = ui.Font { size_pt: 14.0, face: tang.paint.TEXT }
+    for k in 0..c.rows.len() {
+        let at = ui.Rect.new(box.x + tang.editor.vim.CONTEXT_PAD, box.y + tang.editor.vim.CONTEXT_PAD + k.to_f32() * tang.editor.vim.CONTEXT_ROW, box.w - tang.editor.vim.CONTEXT_PAD * 2.0, tang.editor.vim.CONTEXT_ROW)
+        let on = tang.paint.ground(mut v, look, at, if k == c.at { .Selected } else { .Window }, 4.0)
+        tang.paint.write(mut v, on, c.rows[k].name(), ui.Rect.new(at.x + 9.0, at.y + 5.0, at.w - 60.0, 18.0), INK, font)
+        tang.paint.write(mut v, on, c.rows[k].key(), ui.Rect.new(at.x + at.w - 50.0, at.y + 5.0, 42.0, 18.0), tang.paint.DIM, ui.Font { align: .Right, ..font })
     }
 }
 

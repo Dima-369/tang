@@ -256,8 +256,8 @@ priv fn say_rounds(mut rounds: Vec<(f32, f32)>) needs { std.sys.Stdio } {
 priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.app.Msg>, mut d: tang.paint.Desk, sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Stdio } {
     match script.next(now) {
         .Nothing => {}
-        .Keys { events, mods } => {
-            for kind in events { d.app.take(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods, time_ns: now }) }
+        .Keys { events, mods, x, y } => {
+            for kind in events { d.app.take(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods, time_ns: now }) }
             w.invalidate()
         }
         .Inputs { inputs } => { for input in inputs { w.input_with(mut d, input, tang.paint.draw, on) } }
@@ -397,6 +397,8 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         makers.serve(mut busy, mut d, mut sh)
         changed = shell.serve(mut d, sh) || changed
         changed = list_news(mut d.app, mut services.folders) || changed
+        // A list which was just read again has its names in one line until now, that would be seen for a frame.
+        changed = fit_all(mut d.app, sh) || changed
         if changed { w.invalidate() }
         let kind = w.step_host_with(d, mut sh, tang.paint.draw)
         if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }

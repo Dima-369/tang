@@ -48,7 +48,6 @@ pub enum Job {
     Compacted { id: str, cwd: str, session: str }
     Look { dir: str }
     Numbers { dir: str }
-    Files { dir: str }
     Dirs
     /// Is it a directory which can become a project?
     Add { dir: str }
@@ -92,7 +91,6 @@ pub enum Done {
     Compacted { id: str, was: bool }
     Looked { dir: str, look: Look }
     Numbers { dir: str, added: u64, removed: u64, has_binary: bool }
-    Files { dir: str, paths: Vec<str>, error: str }
     Dirs { paths: Vec<str> }
     Add { dir: str, is_dir: bool }
     Reverted { dir: str, error: str }
@@ -352,13 +350,6 @@ priv fn work(job: Job, socket: str, home: str, tmux: str, git_program: str) -> O
         .Compacted { id, cwd, session } => .Some(.Compacted { id: id.clone(), was: was_compacted(home, cwd, session) })
         .Look { dir } => .Some(.Looked { dir: dir.clone(), look: look(git_program, dir) })
         .Numbers { dir } => .Some(numbers(git_program, dir))
-        .Files { dir } => {
-            if git(git_program, dir, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]) is .Ok(x) {
-                return .Some(.Files { dir: dir.clone(), paths: [name.clone() for name in x.split("\u{0}") if !name.is_empty()], error: "" })
-            }
-            let .Files { paths, error, .. } = tang.finder.search(.Files { id: 0, dir: dir.clone(), shows: tang.finder.Shows {}, is_home: dir == home }) else { return .None }
-            .Some(.Files { dir: dir.clone(), paths: move paths, error: move error })
-        }
         .Dirs => {
             let paths: Vec<str> = []
             let zoxide = first_of(["/opt/homebrew/bin/zoxide", "/usr/local/bin/zoxide", "$home/.cargo/bin/zoxide"], "zoxide")

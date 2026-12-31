@@ -85,6 +85,8 @@ pub struct Tab {
     /// A file has to be opened, at this line. 0 is where the cursor was.
     pub asks: bool = false
     pub line: u64 = 0
+    /// At the first of these words in the line.
+    pub words: Vec<str> = []
     /// Why the file can not be read.
     pub error: str = ""
     pub follows: bool = false
@@ -115,7 +117,7 @@ pub struct Desk {
 pub enum Act { CloseThreads { ids: Vec<str> }, CloseProject { dir: str }, Revert { dir: str, patch: str } }
 
 @derive(Copy, Eq)
-pub enum Use { Jump, Changed, File, Project, Search }
+pub enum Use { Jump, Changed, Project, Search }
 
 pub enum Dialog {
     Nothing
@@ -824,10 +826,6 @@ pub fn State.take(mut s: State, done: tang.agents.work.Done) -> bool {
                 s.projects[p].has_binary = has_binary
             }
         }
-        .Files { dir, paths, error } => if s.dialog is .Pick { use, .. } && use == .File && s.dir() == dir {
-            s.offer([tang.pick.Row { text: p.clone(), value: p.clone() } for p in paths])
-            if !error.is_empty() { s.asks.push(tang.frame.fail(error)) }
-        }
         .Dirs { paths } => if s.dialog is .Pick { use, .. } && use == .Project { s.offer([tang.pick.Row { text: s.short(p), value: p.clone() } for p in paths if s.project_at(p) is .None]) }
         .Add { dir, is_dir } => if is_dir { s.add_and_select(dir) } else { s.asks.push(tang.frame.fail("No directory: ${s.short(dir)}")) }
         .Reverted { dir, error } => {
@@ -948,13 +946,13 @@ pub fn State.files(s: State) -> Vec<str> {
     out
 }
 
-/// The line to which the open file has to go, 0 for none. Some only once.
-pub fn State.take_line(mut s: State) -> Option<u64> {
+/// The line to which the open file has to go, 0 for none, and the words to look for there. Some only once.
+pub fn State.take_line(mut s: State) -> Option<(u64, Vec<str>)> {
     let d = s.desk()?
     let k = s.desks[d].tab
     if !s.desks[d].tabs[k].asks { return .None }
     s.desks[d].tabs[k].asks = false
-    .Some(s.desks[d].tabs[k].line)
+    .Some((s.desks[d].tabs[k].line, std.mem.take(mut s.desks[d].tabs[k].words)))
 }
 
 /// Where the cursor of the open file is, from 0. True when it is new.

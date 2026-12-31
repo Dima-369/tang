@@ -366,3 +366,25 @@ test "the terminal of the agents shows that it has the keys after another pane a
     key(mut s, .Escape)
     assert s.top.dialog is .Nothing && s.apps.agents.has_keys
 }
+
+test "a found text opens in a tab of the agents with the cursor at the word, and a file is searched with a preview" {
+    let s = app()
+    key(mut s, .Space); text(mut s, "w"); text(mut s, "f")
+    assert s.top.finds_text()
+    text(mut s, "ree")
+    s.top.hunt.is_busy = false
+    s.found(.Text { id: s.top.hunt.id, hits: [tang.pick.Hit { path: "x.txt", line: 3, text: "three" }], code: 0, error: "" })
+    s.confirm_picker()
+    tick(mut s)
+    answer(mut s, "/a/x.txt", "one\ntwo\nthree", 1)
+    let .Some(i) = s.apps.editor.find("/a/x.txt") else { assert false; return }
+    assert s.program() == .Agents && s.edits() && s.apps.editor.docs[i].vim.cursor == 10
+    key(mut s, .Escape)
+    key(mut s, .Space); text(mut s, "t"); text(mut s, "g")
+    assert s.top.has_side() && s.top.hunt.dir == "/a"
+    s.found(.Files { id: s.top.hunt.id, paths: ["y.txt"], code: 0, error: "" })
+    assert s.top.picked_path() == "/a/y.txt"
+    s.confirm_picker()
+    tick(mut s)
+    assert s.program() == .Agents && tab(s) == "y.txt"
+}

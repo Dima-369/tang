@@ -122,6 +122,8 @@ pub struct Vim {
     pub search: Search = Search {}
     pub replace: Replace = Replace {}
     pub menu: Option<Menu> = .None
+    /// Of a right click.
+    pub context: Option<Context> = .None
     /// What fits at the cursor, see `src/editor/offers.blood`.
     offers: Option<Offered> = .None
     /// What is wrong in the text, underlined and in the scrollbar.
@@ -279,7 +281,7 @@ pub fn Vim.typing(text: str) -> Vim {
 
 pub fn Vim.is_visual(v: Vim) -> bool { v.mode == .Visual || v.mode == .VisualLine }
 /// A key means a letter now, so none may act on the window.
-pub fn Vim.is_busy(v: Vim) -> bool { v.mode != .Normal || !(v.leader is .Off) || !(v.jump is .Off) || v.search.is_open || v.replace.is_open || !(v.menu is .None) }
+pub fn Vim.is_busy(v: Vim) -> bool { v.mode != .Normal || !(v.leader is .Off) || !(v.jump is .Off) || v.search.is_open || v.replace.is_open || !(v.menu is .None) || !(v.context is .None) }
 pub fn Vim.face(v: Vim, f: Faces) -> view tang.editor.face.Face { if v.is_mono { f.mono } else { f.text } }
 
 pub fn Vim.is_dragging(v: Vim) -> bool { v.is_dragging || !(v.grab is .None) }
@@ -596,7 +598,7 @@ pub fn Vim.seen(v: Vim, faces: Faces) -> (Vec<tang.editor.rows.Row>, f32) {
     (n.rows[skip..end].to_vec(), first)
 }
 
-priv fn Vim.place_of(v: Vim, faces: Faces, x: f32, y: f32) -> u64 {
+fn Vim.place_of(v: Vim, faces: Faces, x: f32, y: f32) -> u64 {
     let (rows, first) = v.seen(faces)
     let i = std.num.min((std.f32.max(y - v.area.y - first, 0.0) / ROW).to_u64(), rows.len() - 1)
     tang.editor.rows.place_at(v.text, v.face(faces), rows[i], x - v.area.x + v.left)
@@ -752,6 +754,11 @@ pub fn Vim.is_still(v: Vim) -> bool {
 
 pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
     let (rev, cursor, mode) = (v.rev, v.cursor, v.mode)
+    if !(v.context is .None) {
+        v.context_input(faces, ev)
+        v.settled(faces, rev, cursor, mode)
+        return
+    }
     match ev.kind {
         .Text { text } => {
             if v.mode == .Insert && !v.search.is_open && !v.replace.is_open && v.menu is .None && !v.replaces_all { v.type_in(text) } else {
@@ -765,11 +772,13 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
             }
         }
         .Key { key, .. } => v.key(faces, key, ev.mods)
-        .Down { clicks, .. } => {
+        .Down { button, clicks } => {
             v.leader = .Off
             v.jump = .Off
             if v.click_over(faces, ev.x, ev.y) { return }
             if v.take_bar(faces, ev.x, ev.y) { return }
+            // A field with one line has no room for the menu.
+            if button == .Right { if !v.is_one_line { v.open_context(faces, ev.x, ev.y) }; return }
             let at = v.place_of(faces, ev.x, ev.y)
             // A click ends the selection, with Shift it takes its end there.
             let extends = v.is_visual() && clicks == 1 && ev.mods.shift
@@ -937,7 +946,7 @@ priv fn Vim.new_line(mut v: Vim) {
     if v.is_one_line || v.keeps_lines { v.say("Newlines are disallowed", true) } else { v.type_in("\n") }
 }
 
-priv fn Vim.key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
+fn Vim.key(mut v: Vim, faces: Faces, key: ui.KeyIn, mods: ui.Mods) {
     if !(v.menu is .None) { v.menu_key(key, mods); return }
     if v.search.is_open { v.search_key(faces, key, mods); return }
     if v.replace.is_open { v.replace_key(faces, key, mods); return }
@@ -987,7 +996,7 @@ fn Vim.switch_font(mut v: Vim) {
     v.top = std.num.min(v.top, v.text.len())
 }
 
-priv fn Vim.command(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
+fn Vim.command(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
     let was_all = v.replaces_all
     let does = tang.app.find_key(COMMAND, key, mods)
     // Cmd C keeps the selection for the next key.
@@ -1029,7 +1038,7 @@ priv fn Vim.normal(mut v: Vim, faces: Faces, ch: str) {
     if does is .Some(what) { v.in_normal(faces, what) }
 }
 
-priv fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
+fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
     let is_line = v.mode == .VisualLine
     match does {
         .Help => v.wants.push(.Help)

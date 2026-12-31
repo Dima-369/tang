@@ -267,25 +267,25 @@ fn plan_film(mut d: tang.paint.Desk, mut b: Busy, mut sh: ui.Window, films: tang
 /// The icons are drawn when they are seen for the first time.
 fn need_icon(mut d: tang.paint.Desk, mut sh: ui.Window, key: str) needs { ui.WindowHost, tang.mac.Pictures } {
     if d.icons.get_cloned_str(key) is .Some(_) { return }
-    let is_big = key.starts_with("big ")
-    // For what is dark in both modes, like the tabs of the agents.
+    // For what is dark in both modes, like the agents.
     let is_dark = key.starts_with("dark ")
-    let name = if is_big { key[4..key.len()].clone() } else if is_dark { key[5..key.len()].clone() } else { key.clone() }
+    let name = if is_dark { key[5..key.len()].clone() } else { key.clone() }
+    let is_big = name.starts_with("big ")
+    if is_big { name = name[4..name.len()].clone() }
     let made = tang.mac.svg(tang.icons.svg(name, d.app.look.is_light && !is_dark), if is_big { 72 } else { 48 })
     let id = if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }
     d.icons.insert(key.clone(), id)
 }
 
-fn icons_of(mut keys: Vec<str>, p: tang.explorer.Explorer, list: ui.Rect, preview: ui.Rect) {
+fn icons_of(mut keys: Vec<str>, p: tang.explorer.Explorer, list: ui.Rect, preview: ui.Rect, shade: str = "") {
     for is_inner in [false, true] {
         if is_inner && p.files.kind() != .Directory { continue }
         let f = if is_inner { p.inner } else { p.files }
         let (first, last) = tang.paint.in_sight(f, if is_inner { tang.explorer.text_box(preview) } else { list })
         for k in first..last {
             let key = tang.icons.key_of(f.all[f.shown[k]])
-            if keys.contains(key) { continue }
-            if f.thumbs != .No { keys.push("big $key") }
-            keys.push(key)
+            if f.thumbs != .No && !keys.contains("${shade}big $key") { keys.push("${shade}big $key") }
+            if !keys.contains("$shade$key") { keys.push("$shade$key") }
         }
     }
 }
@@ -301,7 +301,9 @@ fn need_icons(mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, 
     }
     for i in 0..d.app.panes.len() {
         let (list, preview) = d.app.areas(i)
-        icons_of(mut keys, d.app.apps.files.all[d.app.shown(i)], list, preview)
+        let is_dark = d.app.look.is_light && !(d.app.in_tab(i) is .None)
+        if is_dark { for key in [tang.icons.MARK, tang.icons.CORNER_DOC, tang.icons.CORNER_VIDEO] { keys.push("dark $key") } }
+        icons_of(mut keys, d.app.apps.files.all[d.app.shown(i)], list, preview, if is_dark { "dark " } else { "" })
     }
     if d.app.top.has_side() {
         let at = d.app.side_areas(d.app.top)

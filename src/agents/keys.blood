@@ -154,7 +154,7 @@ pub fn State.leader(mut s: State, keys: str) -> bool {
     if (does == .Top || does == .Bottom) && s.focus == .Tabs && !s.shown_files().is_empty() { return false }
     match does {
         .PickChanged => s.pick_changed()
-        .PickFile => { let dir = s.dir(); if !dir.is_empty() { s.open_pick("Find a file of ${name_of(dir)}", .File); s.ask_work(.Files { dir }) } }
+        .PickFile => { let dir = s.dir(); if !dir.is_empty() { s.asks.push(.FindFile { dir }) } }
         .CloseTab => s.close_tab()
         .FoldAll => if s.sees_changes() { s.fold_all() } else { s.asks.push(tang.frame.say("⌘ E shows the uncommitted changes, there Space Z folds all files")) }
         .Split => if s.is_compact() { s.asks.push(tang.frame.say("Side by side needs a wide window with one pane")) } else if s.sees_changes() { s.switch_split() } else { s.asks.push(tang.frame.say("⌘ E shows the uncommitted changes, there Space P puts them side by side")) }
@@ -473,8 +473,8 @@ fn State.new_terminal_tab(mut s: State) {
     s.go(.Tabs)
 }
 
-/// `line` begins at 1, 0 stays where the cursor was.
-pub fn State.open_file(mut s: State, path: str, line: u64) {
+/// `line` begins at 1, 0 stays where the cursor was. In it the cursor goes to the first of the `words`.
+pub fn State.open_file(mut s: State, path: str, line: u64, words: Vec<str> = []) {
     // A picture is no text.
     if line == 0 && tang.files.kind_of(tang.files.last(path)) != .Text { s.show_files(path, false); return }
     let .Some(d) = s.desk() else { return }
@@ -484,11 +484,12 @@ pub fn State.open_file(mut s: State, path: str, line: u64) {
             s.desks[d].tab = t
             s.is_dirty = true
             s.desks[d].tabs[t].line = line
+            s.desks[d].tabs[t].words = words.clone()
             s.desks[d].tabs[t].asks = true
             return
         }
     }
-    s.desks[d].tabs.push(Tab { kind: .File { path: path.clone() }, line, asks: true })
+    s.desks[d].tabs.push(Tab { kind: .File { path: path.clone() }, line, words: words.clone(), asks: true })
     s.desks[d].tab = s.desks[d].tabs.len() - 1
     s.is_dirty = true
 }
@@ -892,7 +893,7 @@ fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, precise: bool) {
 fn State.open_pick(mut s: State, title: str, use: Use) {
     s.dialog = .Pick { title: title.clone(), use }
     s.line = tang.app.Line {}
-    s.list = tang.pick.List { has_paths: use == .File || use == .Project }
+    s.list = tang.pick.List { has_paths: use == .Project }
 }
 
 pub fn State.offer(mut s: State, move items: Vec<tang.pick.Row>) {
@@ -1039,9 +1040,8 @@ fn State.picked(mut s: State, use: Use) {
             s.to_changes()
             s.desks[d].go_to(it.value, -1)
         }
-        .File => if s.desk() is .Some(d) { let path = tang.files.join(s.desks[d].dir, it.value); s.open_file(path, 0) }
         .Project => s.add_typed(it.value)
-        .Search => { s.query = s.line.text.clone(); s.open_file(it.value, it.line) }
+        .Search => { s.query = s.line.text.clone(); s.open_file(it.value, it.line, [w.clone() for w in std.text.lower(s.query).split(" ") if !w.is_empty()]) }
     }
 }
 

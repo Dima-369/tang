@@ -17,7 +17,7 @@ pub fn stripes_svg() -> str {
     while sum <= edge * 2 { path.push("M-9 ${sum + 9}L${sum + 9} -9"); sum += 12 }
     "<svg xmlns='http://www.w3.org/2000/svg' width='$edge' height='$edge' viewBox='0 0 $edge $edge'><path d='$path' stroke='#2B2C2F' stroke-width='2' fill='none'/></svg>"
 }
-/// The terminals, the changes and the files are dark in both modes.
+/// The whole app is dark in both modes, like its terminals.
 priv const DARK: tang.look.Look = tang.look.Look { is_light: false }
 
 /// The logo of Claude while it works, waits and has the keys.
@@ -26,7 +26,6 @@ pub struct Logos { pub works: Option<ui.ImageId> = .None, pub waits: Option<ui.I
 
 pub struct Images {
     pub logos: Logos = Logos {}
-    pub dark_logos: Logos = Logos {}
     pub stripes: ui.ImageId = ui.ImageId.none()
     pub tabs: Vec<Option<ui.ImageId>> = []
     pub side: std.Map<str, ui.ImageId> = std.Map.new<str, ui.ImageId>()
@@ -40,6 +39,7 @@ fn Logos.of(l: Logos, t: tang.agents.threads.Thread, is_on: bool) -> Option<ui.I
 fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, area: ui.Rect, has_keys: bool, id: str, images: Images) {
     if area.w != s.area.w || area.x != s.area.x {
         if s.area.w == 0.0 { return }
+        tang.paint.fill(mut v, look, area, tang.paint.BG)
         // In a box, else the other pane is painted over it.
         v.col("$id-away", ui.Box { pad: ui.Insets { left: area.x + 12.0, top: area.y + 12.0 } }) { mut v =>
             v.col("text", ui.Box { w: .Fixed { pt: area.w - 24.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
@@ -54,7 +54,7 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
     let tab_keys = has_keys && s.focus == .Tabs && s.dialog is .Nothing
     let term_back: u32 = 0x020617
     let tab_back: u32 = if s.tab_term() is .Some(_) { term_back } else { 0x1E1F22 }
-    if !s.is_compact() { tang.paint.fill_exact(mut v, area, behind(look)) }
+    if !s.is_compact() { tang.paint.fill_exact(mut v, area, BEHIND) }
     if at.term.w > 0.0 { tang.paint.fill(mut v, DARK, at.term, term_back) }
     if at.tabs.w > 0.0 { tang.paint.fill(mut v, DARK, at.tabs, tab_back) }
     for (name, box) in s.seen_terms() {
@@ -68,7 +68,7 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
     }
     // It may cover a part of the terminal.
     if at.side.w > 0.0 {
-        let back: u32 = if !look.is_light { 0x292624 } else if side_keys { 0xFBF7F2 } else { 0xF3F0ED }
+        let back: u32 = 0x292624
         tang.paint.cut_on(mut v, "$id-side", at.side, .Some(back)) { mut v => draw_side(mut v, look.on(.Box { color: back }), s, side_keys, images) }
     }
     if s.desk() is .Some(d) {
@@ -90,12 +90,12 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
 
 /// What is above the files in a tab.
 pub fn draw_over(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_keys: bool, id: str) {
-    tang.paint.cut(mut v, "$id-cards", ui.Rect.new(0.0, 0.0, s.area.x + s.area.w, s.area.y + s.area.h)) { mut v => draw_cards(mut v, look, s) }
+    tang.paint.cut(mut v, "$id-cards", ui.Rect.new(0.0, 0.0, s.area.x + s.area.w, s.area.y + s.area.h)) { mut v => draw_cards(mut v, s) }
     if has_keys { draw_dialog(mut v, look, s) }
 }
 
 /// The color between the cards.
-priv fn behind(look: tang.look.Look) -> u32 { if look.is_light { 0xD3CCC4 } else { 0x0C0C0E } }
+const BEHIND: u32 = 0x0C0C0E
 
 /// How much the card without the keys is covered.
 const VEIL: f32 = 0.38
@@ -106,13 +106,12 @@ priv fn veil(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, alpha: f32) 
 }
 
 /// Makes the card without the keys paler and frames the other one.
-priv fn draw_cards(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State) {
+priv fn draw_cards(mut v: ui.View<tang.app.Msg>, s: State) {
     let at = s.places()
     let lit = s.lit / 100.0
     let head = s.head_h()
     let main = ui.Rect.new(at.bar.x, at.bar.y - head, at.bar.w, s.side_h())
-    // The texts and terminals are dark in both modes, only the files are not.
-    veil(mut v, main, if s.shown_files().is_empty() { 0x0C0C0E } else { behind(look) }, (1.0 - lit) * VEIL)
+    veil(mut v, main, BEHIND, (1.0 - lit) * VEIL)
     if s.is_compact() { return }
     // The project of the thread stays as it is.
     let side = at.side
@@ -122,11 +121,11 @@ priv fn draw_cards(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State)
     for part in [
         ui.Rect.new(side.x, side.y, side.w, top), ui.Rect.new(side.x, end, side.w, side.y + side.h - end),
         ui.Rect.new(side.x, y, LEFT, tall), ui.Rect.new(right, y, RIGHT, tall),
-    ] { veil(mut v, part, behind(look), lit * VEIL) }
+    ] { veil(mut v, part, BEHIND, lit * VEIL) }
     for (card, alpha) in [(side, 1.0 - lit), (main, lit)] {
         let around = ui.Rect.new(card.x - FRAME, card.y - FRAME, card.w + FRAME * 2.0, card.h + FRAME * 2.0)
         // The first one is not seen, it only makes the corners of the card round.
-        for (color, a) in [(behind(look), 1.0f32), (ORANGE, alpha)] {
+        for (color, a) in [(BEHIND, 1.0f32), (ORANGE, alpha)] {
             let _ = v.paint_rect(ui.PaintRect { at: around, fill: ui.Color.clear(), radius: 9.0, border_w: FRAME, border_color: ui.Color.from_rgb(color, a) })
         }
     }
@@ -179,7 +178,7 @@ fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code
     let left = x + (if is_sign && t.glyph.len() > 3 { 30.0f32 } else { 23.0f32 })
     tang.paint.write(mut v, look, s.title(i), ui.Rect.new(left, 9.0, w - left - 12.0, 20.0), if has_keys { 0xF1F1F1 } else { GRAY }, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD })
     let place = ui.Rect.new(x, HEAD / 2.0 - 8.0, 16.0, 16.0)
-    if images.dark_logos.of(t, false) is .Some(image) { tang.paint.picture(mut v, "mark", ui.Rect.new(0.0, 0.0, w, HEAD), place, image) } else if !is_sign { draw_mark(mut v, "mark", place, if t.mark == .Other { .Gone } else { t.mark }, sign) }
+    if images.logos.of(t, false) is .Some(image) { tang.paint.picture(mut v, "mark", ui.Rect.new(0.0, 0.0, w, HEAD), place, image) } else if !is_sign { draw_mark(mut v, "mark", place, if t.mark == .Other { .Gone } else { t.mark }, sign) }
 }
 
 // The tabs.
@@ -238,7 +237,7 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
     if sign is .Some((i, at, is_on, ink)) {
         let t = s.threads[i]
         let place = ui.Rect.new((at.w - TAB_EDGE) / 2.0 - 9.0, BAR / 2.0 - 9.0, 18.0, 18.0)
-        if images.dark_logos.of(t, is_on) is .Some(image) { tang.paint.picture(mut v, "sign", at, place, image) }
+        if images.logos.of(t, is_on) is .Some(image) { tang.paint.picture(mut v, "sign", at, place, image) }
         else { draw_mark(mut v, "sign", ui.Rect.new(place.x + 1.0, place.y + 1.0, 16.0, 16.0), t.mark, ink) }
     }
     for (i, at, image) in icons { tang.paint.picture(mut v, "tab-icon$i", ui.Rect.new(0.0, 0.0, w, BAR), at, image) }

@@ -671,3 +671,37 @@ test "letters which are measured while the text glides do not end that" {
     v.rewrap(faces())
     assert v.slide == 0.0
 }
+
+priv fn press(mut v: tang.editor.vim.Vim, button: ui.Button, x: f32, y: f32) {
+    v.input(faces(), ui.InputEvent { kind: .Down { clicks: 1, button }, x, y, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+    v.input(faces(), ui.InputEvent { kind: .Up { button }, x, y, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+}
+
+test "a right click into the selection keeps it, and its menu copies, cuts and pastes" {
+    let v = of("one two\nthree")
+    let (x, y) = (v.area.x + 12.0, v.area.y + 5.0)
+    keys(mut v, "yrr")
+    let picked = v.selection()
+    assert !(picked is .None)
+    press(mut v, .Right, x, y)
+    assert v.selection() == picked && v.is_busy()
+    let .Some(c) = v.context else { assert false; return }
+    assert c.rows == [tang.editor.vim.InContext.Copy, .Cut, .Paste, .All]
+    let box = c.box()
+    press(mut v, .Left, v.box.x + box.x + 20.0, v.box.y + box.y + 10.0)
+    assert v.context is .None && copied(mut v).starts_with("one") && text(v) == "one two\nthree"
+    // Without a selection there is nothing to copy, and Escape only closes the menu.
+    press(mut v, .Right, x, y + 20.0)
+    let .Some(d) = v.context else { assert false; return }
+    assert d.rows == [tang.editor.vim.InContext.Paste, .All] && v.text.line_of(v.cursor) == 1
+    hit(mut v, .Escape)
+    assert v.context is .None && v.wants.is_empty()
+    press(mut v, .Right, x, y)
+    keys(mut v, "t<n>")
+    assert v.selection() == .Some((0, v.text.len()))
+    // Nobody writes into a text which is only to read.
+    v.is_fixed = true
+    press(mut v, .Right, x, y)
+    let .Some(e) = v.context else { assert false; return }
+    assert e.rows == [tang.editor.vim.InContext.Copy, .All]
+}

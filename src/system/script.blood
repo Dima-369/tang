@@ -1,7 +1,7 @@
 /// Tests the real app without a window: `tang --headless-daemon --script FILE [PATH]`.
 ///
 /// The words of the file are pressed one after the other: `esc ret tab spc bsp f3 cmdret`, `arrow:up`, `cmd:x`, `down:x` and `up:x` hold a key,
-/// `keys:cmd+shift+t`, `keys:ctrl+t`, `keys:f3` and `keys:cmd+opt+right` are all others, `wait` and `ms:N` sleep, `click:X,Y`, `press:X,Y`, `move:X,Y`, `release:X,Y` and `wheel:X,Y,DY` are the mouse,
+/// `keys:cmd+shift+t`, `keys:ctrl+t`, `keys:f3` and `keys:cmd+opt+right` are all others, `wait` and `ms:N` sleep, `click:X,Y`, `right:X,Y`, `press:X,Y`, `move:X,Y`, `release:X,Y` and `wheel:X,Y,DY` are the mouse,
 /// `notch:X,Y,DY` sends discrete wheel input in points.
 /// `size:W,H` changes the viewport in points.
 /// `shot:FILE.png` saves what is seen. All others are typed. It quits after the last word.
@@ -14,7 +14,7 @@ pub struct Script { pub words: Vec<str> = [], priv at: u64 = 0, priv due: u64 = 
 
 pub enum Step {
     Nothing
-    Keys { events: Vec<ui.InputKind>, mods: ui.Mods }
+    Keys { events: Vec<ui.InputKind>, mods: ui.Mods, x: f32 = 0.0, y: f32 = 0.0 }
     Inputs { inputs: Vec<ui.Input> }
     Shot { path: str }
     Quit
@@ -99,6 +99,7 @@ pub fn Script.next(mut s: Script, now: u64) -> Step {
         "down" => .Keys { events: [.Text { text: rest }], mods: ui.Mods {} }
         "up" => .Keys { events: [.KeyUp { key: .Char { ch } }], mods: ui.Mods {} }
         "click" => .Inputs { inputs: [.Move { x, y }, .Down { x, y }, .Up { x, y }] }
+        "right" => .Keys { events: [.Down { button: .Right, clicks: 1 }, .Up { button: .Right }], mods: ui.Mods {}, x, y }
         "press" => .Inputs { inputs: [.Move { x, y }, .Down { x, y }] }
         "move" => .Inputs { inputs: [.Move { x, y }] }
         "release" => .Inputs { inputs: [.Up { x, y }] }

@@ -69,8 +69,9 @@ fn App.confirm_picker(mut s: App) {
         if tang.store.remember(mut s.searches, typed) { s.searches.truncate(SEARCHES); s.is_dirty = true }
     }
     match was {
-        .Open | .Directory | .Changed | .File => s.wishes.push(.Show { path })
-        .Text { for_agents } => if for_agents { s.apps.agents.open_file(path, line) } else {
+        .File { for_agents: true } => s.apps.agents.open_file(path, 0)
+        .Open | .Directory | .Changed | .File { .. } => s.wishes.push(.Show { path })
+        .Text { for_agents } => if for_agents { s.apps.agents.open_file(path, line, words) } else {
             s.apps.files.use_path(path)
             s.apps.editor.show_line(path, line, words)
             s.switch_to(.Editor)

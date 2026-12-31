@@ -441,8 +441,10 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                 draw_list_and_preview(mut v, look, d, i)
             } else if s.has_app(i) {
                 // In its own group, else what it paints is lost behind the children before it.
+                // The texts and the agents are dark in both modes.
+                let own = if s.panes[i].program == .Editor || s.panes[i].program == .Agents { tang.look.Look {} } else { look }
                 let images = if s.panes[i].program == .Agents { tang.bar.images(d) } else { tang.agents.Images {} }
-                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, if s.panes[i].program == .Editor { tang.look.Look {} } else { look }, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i", images) }
+                cut(mut v, "group$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.frame.draw(mut v, own, s.apps, s.panes[i].program, s.app_area(i), i == s.active && s.top.dialog is .Nothing, "app$i", images) }
                 if s.text_in(i) is .Some((path, area)) {
                     if s.apps.editor.is_ready(path, s.now) { cut(mut v, "note$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.editor.paint.draw_doc(mut v, tang.look.Look {}, s.apps.editor, path, area, s.edits() && i == s.active && s.top.dialog is .Nothing, "note$i") } }
                     if !tang.editor.is_note_path(path) {
@@ -458,15 +460,15 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
                         let strip = ui.Rect.new(area.x + area.w - 200.0, area.y - tang.agents.STRIP, 105.0, tang.agents.STRIP)
                         cut(mut v, "saved$i", strip) { mut v => let _ = draw_saved(mut v, tang.look.Look {}, s.apps.editor, path, ui.Rect.new(0.0, 6.0, strip.w, 18.0)) }
                     }
-                    cut(mut v, "over$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.agents.draw_over(mut v, look, s.apps.agents, i == s.active && s.top.dialog is .Nothing, "over$i") }
+                    cut(mut v, "over$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.agents.draw_over(mut v, own, s.apps.agents, i == s.active && s.top.dialog is .Nothing, "over$i") }
                 }
                 if s.has_files(i) {
                     cut(mut v, "guest$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v =>
-                        fill(mut v, look, s.files_rect(i), BG)
-                        draw_files(mut v, look, d, i)
-                        draw_list_and_preview(mut v, look, d, i)
+                        fill(mut v, own, s.files_rect(i), BG)
+                        draw_files(mut v, own, d, i)
+                        draw_list_and_preview(mut v, own, d, i)
                     }
-                    cut(mut v, "over$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.agents.draw_over(mut v, look, s.apps.agents, i == s.active && s.top.dialog is .Nothing, "over$i") }
+                    cut(mut v, "over$i", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.agents.draw_over(mut v, own, s.apps.agents, i == s.active && s.top.dialog is .Nothing, "over$i") }
                 }
             } else {
                 let at = term_box(s, i)

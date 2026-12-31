@@ -142,8 +142,8 @@ fn State.side_selection(s: State, c: SideCell) -> SideSelection {
 priv fn side_icon(s: State, c: SideCell) -> str {
     match c.kind {
         .Project => ""
-        .Tab { desk, index } => tab_icon(s.desks[desk].tabs[index])
-        .Thread { index } => if s.threads[index].mark == .Shell { "square-terminal 99A1AF" } else { "" }
+        .Tab { desk, index } => { let icon = tab_icon(s.desks[desk].tabs[index]); if icon.is_empty() { "" } else { "dark $icon" } }
+        .Thread { index } => if s.threads[index].mark == .Shell { "dark square-terminal 99A1AF" } else { "" }
     }
 }
 
@@ -170,18 +170,18 @@ priv fn count_text(n: u64, room: f32) -> str {
 
 priv struct GitBadges { x: f32, badges: Vec<(str, f32, u32, u32)> }
 
-priv fn git_badges(p: tang.agents.threads.Project, w: f32, light: bool = false) -> GitBadges {
+priv fn git_badges(p: tang.agents.threads.Project, w: f32) -> GitBadges {
     let right = w - RIGHT - GIT_INSET
     if !has_diff(p) { return GitBadges { x: right, badges: [] } }
     if p.added == 0 && p.removed == 0 {
-        return GitBadges { x: right - 41.0, badges: [("Binary", 41.0, GRAY, if light { 0xECE8E4 } else { 0x353535 })] }
+        return GitBadges { x: right - 41.0, badges: [("Binary", 41.0, GRAY, 0x353535)] }
     }
     let room = std.f32.max((right - (if w < 120.0 { 32.0f32 } else { 70.0f32 })) / 2.0, 9.0)
     let (a, r) = (count_text(p.added, room), count_text(p.removed, room))
     let (aw, rw) = (std.f32.min(a.len().to_f32() * 6.5 + 14.0, room), std.f32.min(r.len().to_f32() * 6.5 + 14.0, room))
     GitBadges { x: right - aw - rw - 4.0, badges: [
-        ("+$a", aw, 0x05DF71, if light { 0xE0EFDC } else { 0x25382A }),
-        ("−$r", rw, 0xFFA2A2, if light { 0xFBDDD8 } else { 0x462C2E })
+        ("+$a", aw, 0x05DF71, 0x25382A),
+        ("−$r", rw, 0xFFA2A2, 0x462C2E)
     ] }
 }
 
@@ -215,8 +215,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
             let (first, last) = side.projects[c.project]
             let top = std.f32.floor(side.rows.top(first) - scroll)
             let height = side.rows.top(last) + side.rows.h(last) - side.rows.top(first)
-            let base: u32 = if look.is_light { 0xFFFAF5 } else { 0x292624 }
-            let back = tang.paint.mix(base, look.of(color), if active { 0.15 } else { 0.09 })
+            let back = tang.paint.mix(0x292624, color, if active { 0.15 } else { 0.09 })
             card = tang.paint.boxed_exact(mut v, look, ui.Rect.new(LEFT, top, right - LEFT, height), back, 5.0)
             if !s.side_selected(SideCell { project: c.project, kind: .Project }) { tang.paint.fill_exact(mut v, ui.Rect.new(LEFT, top + 2.0, 2.0, height - 4.0), tang.paint.mix(back, card.ink(color), 0.72), 1.0) }
         }
@@ -226,8 +225,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
         let on = match selection {
             .None => card
             .Filled => {
-                let picked = if look.is_light { 0x1D2938u32 } else { 0x3D5A80u32 }
-                tang.paint.boxed_exact(mut v, look, at, picked, 4.0)
+                tang.paint.boxed_exact(mut v, look, at, 0x3D5A80, 4.0)
             }
             .Outline => {
                 // The tab is secondary to its picked thread.
@@ -239,7 +237,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
         let bold = ui.Font { size_pt: 13.0, face: ui.FACE_BOLD, explicit_face: true }
         match c.kind {
             .Project => {
-                let git = git_badges(p, w, look.is_light)
+                let git = git_badges(p, w)
                 let stacked = h > PROJECT_ROW
                 let x = LEFT + 6.0
                 if c.has_threads {

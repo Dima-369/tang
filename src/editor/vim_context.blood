@@ -1,0 +1,75 @@
+/// The small menu of a right click: copy, cut, paste and select all.
+namespace tang.editor.vim
+
+@derive(Copy, Eq) pub enum InContext { Copy, Cut, Paste, All }
+
+/// The upper left corner is in the box of the text.
+pub struct Context { pub x: f32, pub y: f32, pub rows: Vec<InContext>, pub at: u64 = 0 }
+
+pub const CONTEXT_W: f32 = 170.0
+pub const CONTEXT_ROW: f32 = 27.0
+pub const CONTEXT_PAD: f32 = 5.0
+
+pub fn InContext.name(c: InContext) -> str { match c { .Copy => "Copy", .Cut => "Cut", .Paste => "Paste", .All => "Select all" } }
+pub fn InContext.key(c: InContext) -> str { match c { .Copy => "⌘ C", .Cut => "⌘ X", .Paste => "⌘ V", .All => "⌘ A" } }
+
+pub fn Context.box(c: Context) -> ui.Rect { ui.Rect.new(c.x, c.y, CONTEXT_W, c.rows.len().to_f32() * CONTEXT_ROW + CONTEXT_PAD * 2.0) }
+
+/// A click into the selection keeps it, one beside it moves the cursor there.
+fn Vim.open_context(mut v: Vim, faces: Faces, x: f32, y: f32) {
+    let at = v.place_of(faces, x, y)
+    let is_inside = if v.selection() is .Some((from, to)) { at >= from && at < to } else { false }
+    if !is_inside {
+        v.end_selection()
+        v.go(at)
+    }
+    let rows: Vec<InContext> = []
+    if v.is_visual() { rows.push(.Copy); if !v.is_fixed { rows.push(.Cut) } }
+    if !v.is_fixed { rows.push(.Paste) }
+    rows.push(.All)
+    let c = Context { x: x - v.box.x, y: y - v.box.y, rows: move rows }
+    let size = c.box()
+    c.x = std.f32.max(std.f32.min(c.x, v.box.w - size.w - 4.0), 0.0)
+    c.y = std.f32.max(std.f32.min(c.y, v.box.h - size.h - 4.0), 0.0)
+    v.context = .Some(c)
+    v.is_free = true
+}
+
+priv fn Context.row_at(c: Context, x: f32, y: f32) -> Option<u64> {
+    let i = (y - c.y - CONTEXT_PAD) / CONTEXT_ROW
+    if x < c.x || x >= c.x + CONTEXT_W || i < 0.0 || i.to_u64() >= c.rows.len() { return .None }
+    .Some(i.to_u64())
+}
+
+/// While it is open all input is for it, and any which means nothing there closes it.
+fn Vim.context_input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
+    let .Some(c) = std.mem.replace(mut v.context, .None) else { return }
+    let n = c.rows.len()
+    match ev.kind {
+        .Down { button: .Left, .. } => {
+            if c.row_at(ev.x - v.box.x, ev.y - v.box.y) is .Some(i) { v.take_context(faces, c.rows[i]) }
+            return
+        }
+        .Down { .. } => { v.open_context(faces, ev.x, ev.y); return }
+        .Move => if c.row_at(ev.x - v.box.x, ev.y - v.box.y) is .Some(i) { c.at = i }
+        .Up { .. } => {}
+        .Key { key: .Down, .. } => c.at = (c.at + 1) % n
+        .Key { key: .Up, .. } => c.at = (c.at + n - 1) % n
+        .Key { key: .Enter, .. } => { v.take_context(faces, c.rows[c.at]); return }
+        .Key { key: .Char { .. }, .. } if !ev.mods.cmd => {}
+        .Text { text } if text == "t" => c.at = (c.at + 1) % n
+        .Text { text } if text == "c" => c.at = (c.at + n - 1) % n
+        .Key { key, .. } if ev.mods.cmd => { v.key(faces, key, ev.mods); return }
+        _ => return
+    }
+    v.context = .Some(c)
+}
+
+priv fn Vim.take_context(mut v: Vim, faces: Faces, does: InContext) {
+    match does {
+        .Copy => v.in_normal(faces, .Copy)
+        .Cut => v.in_normal(faces, .Cut)
+        .Paste => v.in_normal(faces, .Paste)
+        .All => v.command(.Char { ch: 97 }, ui.Mods { cmd: true })
+    }
+}
