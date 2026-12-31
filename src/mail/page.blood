@@ -11,7 +11,15 @@ pub fn State.shows_page(s: State) -> bool { if s.body is .Some(x) { s.is_web && 
 /// Where the page is, below the names. Also while the next mail is read from the disk.
 pub fn State.page_box(s: State, area: ui.Rect) -> Option<ui.Rect> {
     let is_next = s.is_web && s.body is .None && s.waits && !s.is_fetching
-    if s.sheet.words.is_empty() || !(is_next || s.shows_page()) { return .None }
+    if s.in_text || !(is_next || s.shows_page()) { return .None }
+    s.below_names(area)
+}
+
+/// Where its text gets a cursor.
+pub fn State.text_box(s: State, area: ui.Rect) -> Option<ui.Rect> { if s.in_text && s.dialog is .Nothing { s.below_names(area) } else { .None } }
+
+fn State.below_names(s: State, area: ui.Rect) -> Option<ui.Rect> {
+    if s.sheet.words.is_empty() { return .None }
     let box = s.preview_box(area)
     let top = std.f32.min(s.sheet.line + 8.0, box.h * 0.6)
     .Some(ui.Rect.new(box.x + 4.0, box.y + top, std.f32.max(box.w - 8.0, 1.0), std.f32.max(box.h - top - 4.0, 1.0)))

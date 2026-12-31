@@ -38,8 +38,6 @@ pub enum Errand {
     Save { dir: str, folder: str, uid: u64, home: str, subject: str }
     /// The HTML with its pictures in one file, for a browser.
     Page { dir: str, folder: str, uid: u64 }
-    /// The text in a file for the editor.
-    Text { dir: str, text: str }
     /// In the browser.
     Link { url: str }
 }
@@ -74,7 +72,6 @@ pub enum News {
     /// It is not on the disk.
     Missing { folder: str, uid: u64 }
     Saved { path: str, count: u64 }
-    Text { path: str }
     Say { text: str, is_error: bool }
 }
 
@@ -635,10 +632,6 @@ pub fn serve_disk(jobs: std.sync.Receiver<Errand>, out: std.sync.Sink<News>) nee
                 let page = page_of(data.view_of())
                 let path = "$dir/open.html"
                 if tang.mail.net.save(path, page[0..page.len()]) { let _ = tang.mail.net.Post.link(path[0..path.len()], 1) } else { say(out, .Say { text: "Can not write $path", is_error: true }) }
-            }
-            .Text { dir, text } => {
-                let path = "$dir/email.txt"
-                if tang.mail.net.save(path, text[0..text.len()]) { say(out, .Text { path }) } else { say(out, .Say { text: "Can not write $path", is_error: true }) }
             }
             .Link { url } => if tang.mail.net.Post.link(url[0..url.len()], 0) == 0 { say(out, .Say { text: "No app opens $url", is_error: true }) }
         }

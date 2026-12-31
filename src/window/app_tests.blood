@@ -385,3 +385,21 @@ test "2 beside the agents opens the app before them, or the files as they were" 
     s.open_pane()
     assert s.panes[0].program == .Agents && s.panes[1].program == .Mail && s.active == 1
 }
+
+test "Enter in an email gives its text a cursor in place, Escape shows the email again" {
+    let s = start()
+    let _ = s.apps.mail.set_account(tang.settings.Email { address: "t@example.org", password: "p", imap: "i.example.org", folders: [tang.settings.EmailFolder { name: "Inbox", kind: "inbox", server: ["INBOX"] }] })
+    let _ = s.apps.mail.hear(.Box { box: tang.mail.box.Box { name: "INBOX", mails: [tang.mail.box.Mail { folder: "INBOX", uid: 1, subject: "Tea" }] } })
+    let _ = s.apps.mail.hear(.Shown { of: tang.mail.post.Shown { folder: "INBOX", uid: 1, doc: tang.mail.html.plain("Tea at five"), html: "<p>Tea at five</p>", page: "<p>Tea at five</p>" } })
+    s.apps.mail.sheet.words.push(tang.mail.Word { x: 0.0, y: 0.0, text: "Tea", font: 0, color: 0, w: 20.0 })
+    s.show_app(.Mail)
+    key(mut s, .Enter)
+    key(mut s, .Enter)
+    let _ = s.edit_tick(0, 0.01)
+    assert s.program() == .Mail && s.edits() && s.apps.mail.page_box(s.app_area(0)) is .None
+    text(mut s, "x")
+    assert s.apps.editor.unsaved().is_empty()
+    key(mut s, .Escape)
+    let _ = s.edit_tick(0, 0.01)
+    assert !s.edits() && !s.apps.mail.in_text && s.apps.mail.in_preview && !(s.apps.mail.page_box(s.app_area(0)) is .None)
+}

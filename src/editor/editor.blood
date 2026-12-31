@@ -8,6 +8,7 @@ const LOOK_NS: u64 = 1_000_000_000
 const COLORS_NS: u64 = 300_000_000
 /// The paths of files begin with a slash.
 const NOTE: str = "note:"
+pub const MAIL: str = "note:mail"
 const NEVER: u64 = 0xFFFF_FFFF_FFFF_FFFF
 /// So long the line where someone types is not called wrong.
 const TYPED_NS: u64 = 800_000_000
@@ -287,6 +288,13 @@ pub fn State.restore_note(mut s: State, path: str, text: str) {
     s.docs.push(Doc { path: path.clone(), vim: move vim, is_loading: false })
 }
 
+/// The text of an email instead of its preview. It has no file, so what is typed there is gone when it is closed.
+pub fn State.open_mail(mut s: State, text: str) {
+    s.close(MAIL)
+    s.places.remove(MAIL)
+    s.restore_note(MAIL, text)
+}
+
 /// The begin of the first line with a text, for the title of its tab.
 pub fn State.note_title(s: State, path: str) -> str {
     let .Some(k) = s.find(path) else { return "untitled" }
@@ -490,10 +498,10 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
             .Disk if s.docs[i].is_note() => {}
             .Enter if in_tab => {}
             .Escape if in_tab => asks.push(.LeaveTab)
-            .Leader { first, key } if s.docs[i].is_note() && first.is_empty() && key == "s" => asks.push(tang.frame.say("This text is kept without saving, ⌘ C copies it"))
+            .Leader { first, key } if s.docs[i].is_note() && first.is_empty() && key == "s" => asks.push(tang.frame.say(if path == MAIL { "The text of an email is not saved, ⌘ C copies it" } else { "This text is kept without saving, ⌘ C copies it" }))
             .Enter => if s.docs[i].is_guide() { let ask = s.take_setting(); return [move ask] } else if s.docs[i].is_edited() { if s.saves_itself(i) { if s.save(i, true) is .Some(ask) { asks.push(move ask) }; return asks }; s.docs[i].question = .Save } else {
+                if !s.docs[i].is_note() { asks.push(tang.frame.say("No changes made")) }
                 s.close(path)
-                asks.push(tang.frame.say("No changes made"))
                 return asks
             }
             .Escape => if s.docs[i].is_guide() { s.in_guide = false; return asks } else if s.docs[i].is_edited() { if s.docs[i].is_saving { let _ = s.save(i, true); return asks }; s.docs[i].question = .Discard } else {

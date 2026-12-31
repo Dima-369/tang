@@ -8,6 +8,11 @@ const SEARCHED_MAX: u64 = 2_000_000
 pub fn App.edited(s: App, i: u64) -> Option<(str, ui.Rect)> {
     if s.panes[i].program == .Editor && s.apps.editor.takes_text() { return .Some(s.apps.editor.parts(s.app_area(i))[0].clone()) }
     if s.apps.agents.dialog is .Nothing && s.text_in(i) is .Some((path, area)) && s.apps.editor.find(path) is .Some(_) { return .Some((path, area)) }
+    if s.panes[i].program == .Mail {
+        if !s.leads_app(i) || s.apps.editor.find(tang.editor.MAIL) is .None { return .None }
+        let .Some(area) = s.apps.mail.text_box(s.app_area(i)) else { return .None }
+        return .Some((tang.editor.MAIL.clone(), area))
+    }
     if s.panes[i].program != .Files { return .None }
     let path = s.apps.files.all[s.shown(i)].files.path()
     if s.apps.editor.find(path) is .None { return .None }
@@ -25,7 +30,7 @@ pub fn App.text_in(s: App, i: u64) -> Option<(str, ui.Rect)> {
 pub fn App.edits(s: App) -> bool {
     let i = s.active
     if s.edited(i) is .None { return false }
-    match s.panes[i].program { .Editor => true, .Agents => s.apps.agents.focus == .Tabs, _ => s.apps.files.all[s.shown(i)].files.in_preview }
+    match s.panes[i].program { .Editor => true, .Agents => s.apps.agents.focus == .Tabs, .Mail => s.apps.mail.in_preview, _ => s.apps.files.all[s.shown(i)].files.in_preview }
 }
 
 /// The text whose search is above all panes, with the place of the text.
@@ -130,6 +135,7 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
             if s.edited(i) is .Some((path, area)) && inside(area, ev.x, ev.y) {
                 s.active = i
                 if s.panes[i].program == .Files { s.apps.files.all[s.shown(i)].files.in_preview = true }
+                if s.panes[i].program == .Mail { s.apps.mail.in_preview = true }
                 if s.panes[i].program == .Agents { s.apps.agents.to_tabs() }
                 let asks = s.apps.editor.doc_input(path, ev, area, s.program() == .Agents)
                 s.do_asks(asks)
@@ -209,6 +215,8 @@ fn App.edit_tick(mut s: App, now: u64, dt: f32) -> bool {
             if tang.editor.is_note_path(path) { let title = s.apps.editor.note_title(path); s.apps.agents.name_note(path, title) } else { is_new = s.serve_tab(path) || is_new }
         }
     }
+    // Escape closes the text, then the email is seen again.
+    if s.apps.mail.in_text { if s.apps.editor.find(tang.editor.MAIL) is .None { s.apps.mail.in_text = false } else { kept.push(tang.editor.MAIL.clone()) } }
     // One whose tab is closed goes.
     kept.append_move(s.apps.agents.notes())
     kept.append_move(s.apps.agents.files())
