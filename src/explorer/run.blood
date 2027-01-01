@@ -213,11 +213,13 @@ fn show_side(mut s: tang.app.App, depth: u64, path: str) needs { std.sys.Fs } {
 
 fn open_recent(mut s: tang.app.App, use: tang.app.PickUse) needs { std.sys.Fs } {
     let only_dirs = use is .Target || use is .Directory
+    // Like in Kotlin Explorer, only the file explorer itself leaves out what it shows already.
+    let is_files = s.program() == .Files
     let here = s.apps.files.all[s.shown(s.active)].files.dir.clone()
     let selected = s.apps.files.all[s.shown(s.active)].files.path()
     let items: Vec<str> = []
     for p in if use is .Changed { s.apps.files.changed } else { s.apps.files.recent } {
-        if (!only_dirs && (p == here || p == selected)) || !(if only_dirs { is_dir(p) } else { is_there(p) }) { continue }
+        if (is_files && !only_dirs && (p == here || p == selected)) || !(if only_dirs { is_dir(p) } else { is_there(p) }) { continue }
         items.push(p.clone())
     }
     s.open_picker(if use is .Changed { "Open last modified path in file explorer" } else if only_dirs { "Select directory" } else { "Open recent path in file explorer" }, items, use)

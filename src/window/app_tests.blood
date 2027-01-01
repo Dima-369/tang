@@ -431,3 +431,25 @@ test "Enter in an email gives its text a cursor in place, Escape shows the email
     let _ = s.edit_tick(0, 0.01)
     assert !s.edits() && !s.apps.mail.in_text && s.apps.mail.in_preview && !(s.apps.mail.page_box(s.app_area(0)) is .None)
 }
+
+test "the file on the cursor goes into the history after 3 s, and at once when the keys leave" {
+    let s = start()
+    text(mut s, "t")
+    assert s.apps.files.all[s.shown(0)].files.name() == "a.txt"
+    let now = 1_000_000_000
+    let _ = s.tick(now, 0.016)
+    assert s.apps.files.recent.is_empty() && s.apps.files.remember_at == now + 3_000_000_000
+    assert s.rest() <= 2_000
+    let _ = s.tick(now + 2_000_000_000, 0.016)
+    assert s.apps.files.recent.is_empty() && s.rest() <= 1_000
+    let _ = s.tick(now + 3_000_000_000, 0.016)
+    assert s.apps.files.recent == ["/home/pics/a.txt"] && s.apps.files.remember_at == 0
+    // Another app gets the keys: the file comes into the history at once.
+    text(mut s, "t")
+    assert s.apps.files.all[s.shown(0)].files.name() == "b2.jpg"
+    let _ = s.tick(now + 4_000_000_000, 0.016)
+    assert s.apps.files.remember_at == now + 7_000_000_000
+    s.switch_to(.Chess)
+    let _ = s.tick(now + 4_100_000_000, 0.016)
+    assert s.apps.files.recent == ["/home/pics/b2.jpg", "/home/pics/a.txt"] && s.apps.files.remember_at == 0
+}

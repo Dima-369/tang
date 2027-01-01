@@ -16,6 +16,11 @@ pub struct State {
     pub changed: Vec<str> = []
     /// The two above have to be saved.
     pub is_dirty: bool = false
+    /// When the path on the cursor goes into `recent`, in ns. 0 when none waits.
+    pub remember_at: u64 = 0
+    /// That path, and the explorer which had the keys.
+    waiting: str = ""
+    watched: str = ""
     /// The keys which act as long as they are held.
     pub held: Vec<str> = []
     /// How fast a preview is scrolled by them, in points in a second.
@@ -46,16 +51,37 @@ pub fn State.find(s: State, id: str) -> Option<u64> {
 /// Reads its directory again.
 pub fn State.ask_list(mut s: State, k: u64) { s.asks.push(.List { id: s.all[k].id.clone() }) }
 
-/// Used now, so it is the first one in the history.
 /// So many of them are kept.
 const CHANGED: u64 = 100
 pub fn State.has_changed(mut s: State, path: str) { if tang.store.remember(mut s.changed, path) { s.changed.truncate(CHANGED); s.is_dirty = true } }
-pub fn State.use_path(mut s: State, path: str) { if tang.store.remember(mut s.recent, path) { s.is_dirty = true } }
+/// So many of them are kept in the history, and no more than 1 MB of paths.
+const RECENT: u64 = 1_000
+const RECENT_BYTES: u64 = 1_000_000
+/// Used now, so it is the first one in the history.
+pub fn State.use_path(mut s: State, path: str) { if tang.store.remember(mut s.recent, path) { s.trim_recent(); s.is_dirty = true } }
+
+/// The oldest ones go when the history is too long.
+pub fn State.trim_recent(mut s: State) {
+    let bytes: u64 = 0
+    let kept: u64 = 0
+    for p in s.recent {
+        if kept >= RECENT || bytes + p.len() + 1 > RECENT_BYTES { break }
+        bytes += p.len() + 1
+        kept += 1
+    }
+    if kept < s.recent.len() { s.recent.truncate(kept); s.is_dirty = true }
+}
 
 /// Shows another directory.
 pub fn State.go(mut s: State, k: u64, dir: str, want: str) {
+    // Like in Kotlin Explorer: what was on the cursor goes into the history when the directory changes.
+    let was = s.all[k].files.path()
+    if !was.is_empty() && was != dir { s.use_path(was) }
     s.use_path(dir)
+    let path = if want.is_empty() { "" } else { tang.files.join(dir, want) }
+    if !path.is_empty() && path != dir { s.use_path(path) }
     s.is_dirty = true
+    s.remember_at = 0
     let old = s.all[k].files.dir.clone()
     let name = s.all[k].files.name()
     if !name.is_empty() { s.remembered.insert(old, name) }
@@ -144,6 +170,31 @@ pub fn State.hold_on(mut s: State, k: u64, now: u64, dt: f32) -> bool {
 
 /// A key is held, or what it moved still rolls out.
 pub fn State.is_moving(s: State) -> bool { !s.held.is_empty() || s.speed != 0.0 }
+
+/// How long the cursor rests on a path before it goes into `recent`.
+const REMEMBER_NS: u64 = 3_000_000_000
+
+/// Like the file explorer of Kotlin Explorer: the path on the cursor goes into `recent` after a while, or at once
+/// when the keys leave it.
+pub fn State.watch(mut s: State, k: u64, now: u64, has_keys: bool) {
+    if k >= s.all.len() { return }
+    let id = s.all[k].id.clone()
+    if !has_keys || id != s.watched {
+        if s.remember_at != 0 && !s.waiting.is_empty() { s.use_path(s.waiting.clone()) }
+        s.remember_at = 0
+        s.waiting = ""
+        s.watched = id
+        if !has_keys { return }
+    }
+    let path = s.all[k].files.path()
+    if path != s.waiting {
+        s.waiting = path.clone()
+        s.remember_at = if path.is_empty() { 0 } else { now + REMEMBER_NS }
+    } else if s.remember_at != 0 && now >= s.remember_at {
+        s.remember_at = 0
+        if !path.is_empty() { s.use_path(path) }
+    }
+}
 
 /// One which is seen in `all`. True when something has to be drawn.
 pub fn State.settle(mut s: State, k: u64, all: ui.Rect, dt: f32) -> bool {

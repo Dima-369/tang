@@ -265,6 +265,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     s.apps.processes.now = now
     let k = s.shown(s.active)
     let any = s.apps.files.hold_on(k, now, dt)
+    s.apps.files.watch(k, now, s.in_file_list())
     if s.rotated_until != 0 && now >= s.rotated_until { s.rotated_until = 0; any = true }
     s.demo_tick()
     any = s.timers_tick() || any
@@ -540,6 +541,7 @@ pub fn App.rest(s: App) -> u64 {
     for p in s.panes { ms = std.num.min(ms, s.apps.rest(p.program)) }
     if !s.timers.is_empty() { ms = std.num.min(ms, 250) }
     if s.rotated_until > s.now { ms = std.num.min(ms, (s.rotated_until - s.now + 999_999) / 1_000_000) }
+    if s.apps.files.remember_at > s.now { ms = std.num.min(ms, (s.apps.files.remember_at - s.now + 999_999) / 1_000_000) }
     // Its files are also in the tabs of the agents.
     std.num.min(ms, s.apps.editor.rest())
 }

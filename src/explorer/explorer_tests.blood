@@ -161,3 +161,69 @@ test "the sort by size counts the directory once, escape and the next sort stop 
     s.go(0, "/home", "")
     assert s.all[0].files.sort == .Size && s.sizes.want == .Nothing
 }
+
+test "the path on the cursor comes into the history after a while, and at once when the keys leave" {
+    let s = state()
+    let now = 10_000_000_000
+    s.watch(0, now, true)
+    assert s.recent.is_empty() && s.remember_at == now + 3_000_000_000
+    // Another file on the cursor starts the wait again.
+    give(mut s, 0, .Text { text: "t" })
+    assert s.all[0].files.name() == "three.txt"
+    s.watch(0, now + 2_000_000_000, true)
+    assert s.recent.is_empty() && s.remember_at == now + 5_000_000_000
+    s.watch(0, now + 4_999_999_999, true)
+    assert s.recent.is_empty()
+    s.watch(0, now + 5_000_000_000, true)
+    assert s.recent == ["/home/d/three.txt"] && s.remember_at == 0 && s.is_dirty
+    // The keys going away remember at once.
+    give(mut s, 0, .Text { text: "t" })
+    s.watch(0, now + 6_000_000_000, true)
+    assert s.recent == ["/home/d/three.txt"]
+    s.watch(0, now + 6_000_000_001, false)
+    assert s.recent == ["/home/d/two.txt", "/home/d/three.txt"] && s.remember_at == 0
+}
+
+test "a directory change remembers the path on the cursor, the directory and the file it shows" {
+    let s = state()
+    s.go(0, "/home/e", "")
+    assert s.recent == ["/home/e", "/home/d/one.txt"]
+    s.go(0, "/home/e", "x.kt")
+    assert s.recent == ["/home/e/x.kt", "/home/e", "/home/d/one.txt"]
+}
+
+test "the history keeps the newest thousand paths and at most 1 MB of them" {
+    let s = state()
+    for i in 0..1_200u64 { s.use_path("/home/d/f$i.txt") }
+    assert s.recent.len() == 1_000 && s.recent[0] == "/home/d/f1199.txt" && s.recent[999] == "/home/d/f200.txt"
+    // The old ones go by their bytes too.
+    s.recent = []
+    let pad = "x".repeat(50_000)
+    for i in 0..30u64 { s.use_path("/home/$pad/$i") }
+    let bytes: u64 = 0
+    for p in s.recent { bytes += p.len() + 1 }
+    assert s.recent.len() == 19 && bytes <= 1_000_000 && s.recent[0].ends_with("/29")
+}
+
+namespace tang
+
+test "space u leaves out the file on the cursor only while the files have the keys" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("tang-recent-") { dir =>
+            for name in ["a.txt", "b.txt"] { std.sys.Fs.write("$dir/$name", std.bytes.of_str("x"))? }
+            std.sys.Fs.make_dir_all("$dir/sub")?
+            let s = tang.app.App.new("/home", dir, "")
+            s.wishes.clear()
+            let k = s.shown(0)
+            s.apps.files.all[k].files.fill([tang.files.Entry { name: "a.txt", kind: .Text }, tang.files.Entry { name: "b.txt", kind: .Text }])
+            assert s.apps.files.all[k].files.path() == "$dir/a.txt"
+            s.apps.files.recent = ["$dir/a.txt", "$dir/b.txt", "$dir/sub"]
+            open_recent(mut s, tang.app.PickUse.Open)
+            assert s.top.picker.rows.len() == 2 && s.top.picker.rows[0].value == "$dir/b.txt"
+            s.close()
+            s.switch_to(.Editor)
+            open_recent(mut s, tang.app.PickUse.Open)
+            assert s.top.picker.rows.len() == 3 && s.top.picker.rows[0].value == "$dir/a.txt"
+        }?
+    }
+}

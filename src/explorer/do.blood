@@ -89,7 +89,13 @@ fn State.in_menu(mut s: State, k: u64, does: InMenu) -> bool {
             // The marked ones of all directories.
             let paths = s.marked.clone()
             if paths.is_empty() && !s.all[k].files.path().is_empty() { paths.push(s.all[k].files.path()) }
-            if paths.is_empty() { s.say("No file selected or marked", true) } else { s.asks.push(.Drag { paths }) }
+            if paths.is_empty() { s.say("No file selected or marked", true) } else {
+                // What is dragged was just used, so it is in Space U like in Kotlin Explorer.
+                let backwards = paths.clone()
+                backwards.reverse()
+                for p in backwards { s.use_path(p) }
+                s.asks.push(.Drag { paths })
+            }
         }
         .Trashed => { let dir = "${s.home}/.Trash"; s.go(k, dir, "") }
         .Volumes => s.go(k, "/Volumes", "")
