@@ -1,0 +1,42 @@
+namespace tang.agents.functions_tests
+
+priv fn part(path: str, from: u32, to: u32, head: str = "", params: u64 = 0) -> tang.agents.functions.Part {
+    tang.agents.functions.Part { name: tang.files.extension(path), path: path.clone(), from, to, is_function: !head.is_empty(), head: head.clone(), params }
+}
+
+priv fn word(w: tang.agents.functions.What) -> str { match w { .New => "New", .Gone => "Gone", .Changed => "Changed", .Head => "Head" } }
+
+const DIFF: str = "diff --git a/a.kt b/a.kt\n--- a/a.kt\n+++ b/a.kt\n@@ -1,3 +1,3 @@\n-fun a() {\n+fun a(x: Int) {\n \tone\n }\n@@ -6,4 +6,6 @@\n class K {\n-    fun gone() {}\n+\n+    // more\n+    fun fresh() {}\n     fun b() {\n-        two\n+        2\n@@ -11,1 +13,1 @@\n }\n"
+const NEW: str = "fun a(x: Int) {\n\tone\n}\n\n\nclass K {\n\n    // more\n    fun fresh() {}\n    fun b() {\n        2\n}\n}"
+const OLD: str = "fun a() {\n\tone\n}\n\n\nclass K {\n    fun gone() {}\n    fun b() {\n        two\n}\n}"
+
+test "the old text comes back out of the new one and the rows" {
+    let f = tang.agents.diff.parse(DIFF)
+    assert tang.agents.functions.old_text(NEW, f[0].rows) == OLD
+    assert tang.agents.functions.old_text("a\nb", []) == "a\nb"
+}
+
+test "the changes of a file are named by its functions, comments do not name the type around them" {
+    let f = tang.agents.diff.parse(DIFF)
+    let old: Vec<tang.agents.functions.Part> = [part("x.a", 1, 3, "a()", 0), part("K", 6, 11), part("K.gone", 7, 7, "gone()"), part("K.b", 8, 10, "b()")]
+    let new: Vec<tang.agents.functions.Part> = [part("x.a", 1, 3, "a(x:Int)", 1), part("K", 6, 13), part("K.fresh", 9, 9, "fresh()"), part("K.b", 10, 12, "b()")]
+    let all = tang.agents.functions.changes(old, new, f[0].rows)
+    let seen = std.text.join(["${c.path} ${word(c.what)} ${c.detail} ${c.row}-${c.last}" for c in all], "\n")
+    assert seen == "x.a Head +1 parameter 0-1\nK.gone Gone  6-6\nK.fresh New  9-9\nK.b Changed  11-12"
+}
+
+test "what is inside of a new type is not named again, an overloaded function is another one" {
+    let f = tang.agents.diff.untracked("a.kt", .Some("class K {\nfun a() {}\n}\nfun b() {}"))
+    let new: Vec<tang.agents.functions.Part> = [part("K", 1, 3), part("K.a", 2, 2, "a()"), part("x.b", 4, 4, "b()")]
+    assert std.text.join([c.path.clone() for c in tang.agents.functions.changes([], new, f.rows)], " ") == "K x.b"
+    let twice: Vec<tang.agents.functions.Part> = [part("x.b", 1, 1, "b()"), part("x.b", 4, 4, "b(i:Int)", 1)]
+    let once: Vec<tang.agents.functions.Part> = [part("x.b", 1, 1, "b()")]
+    let whats = std.text.join(["${word(c.what)}" for c in tang.agents.functions.changes(once, twice, f.rows)], " ")
+    assert whats == "Changed New"
+}
+
+test "the numbers of the outline become parts with their paths" {
+    let text = "class K { fun a(b) {} }"
+    let all = tang.agents.functions.parts(text, [6, 7, 1, 1, 0, 0, 23, 0, 14, 15, 1, 1, 1, 1, (10 << 32) | 19, 1])
+    assert all.len() == 2 && all[1].path == "K.a" && all[1].head == "funa(b)" && all[1].params == 1 && !all[0].is_function
+}

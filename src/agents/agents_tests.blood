@@ -1085,3 +1085,56 @@ test "l jumps to a letter in the changes, side by side the hints are on both sid
     let asks = press(mut s, .Text { text: "l%" })
     assert s.jump is .Off && asks == [tang.frame.fail("No occurrences of '%' found")]
 }
+
+priv fn with_functions() -> tang.agents.State {
+    let s = start()
+    let files = tang.agents.diff.parse(DIFF)
+    let names = ["first", "second", "third"]
+    files[0].changes = [tang.agents.functions.Change { name: names[i].clone(), path: names[i].clone(), what: .Changed, row: i + 1, last: i + 1 } for i in 0..3u64]
+    let _ = s.take(.Looked { dir: "/a", look: tang.agents.work.Look { root: "/a", branch: "main", files } })
+    text(mut s, "i")
+    let _ = s.tick(20_000_000_000, 0.016, area(), tang.editor.face.Face.fixed(0, 7.0))
+    s
+}
+
+test "the functions of a file are no lines for the cursor, also when it is folded" {
+    let s = with_functions()
+    let .Some(d) = s.desk() else { assert false; return }
+    assert s.desks[d].spots[1].row == -3 && at(s) == "src/a.kt"
+    text(mut s, "t")
+    assert s.desks[d].spots[s.desks[d].tabs[0].at].row == 0
+    text(mut s, "c")
+    assert at(s) == "src/a.kt"
+    text(mut s, "zt")
+    assert at(s) == "two.txt"
+    text(mut s, "c")
+    assert at(s) == "src/a.kt"
+}
+
+test "Space T I picks a function where the file has them, else the file, and unfolds it" {
+    let s = with_functions()
+    let .Some(d) = s.desk() else { assert false; return }
+    text(mut s, "z")
+    assert s.leader("t i")
+    let files = (s.desks[d].look ?? tang.agents.work.Look {}).files.len()
+    assert s.list.rows.len() == files - 1 + 3 && s.list.rows[1].text == "second" && s.list.rows[3].text == "two.txt"
+    text(mut s, "second")
+    key(mut s, .Enter)
+    assert s.dialog is .Nothing && s.desks[d].spots[s.desks[d].tabs[0].at] == tang.agents.Spot { file: 0, row: 2 }
+}
+
+test "a click on a function goes to its change, those without room are a number which opens the list" {
+    let s = with_functions()
+    let .Some(d) = s.desk() else { assert false; return }
+    let page = tang.agents.body_of(s.places().tabs)
+    let code = tang.editor.face.Face.fixed(0, 7.0)
+    let f = (s.desks[d].look ?? tang.agents.work.Look {}).files[0].clone()
+    let all = tang.agents.chips_of(f, code, page.w)
+    assert all.len() == 3 && all[0].at.y == all[2].at.y
+    let y = page.y + s.desks[d].tabs[0].top(1).to_f32() * tang.agents.ROW
+    let _ = s.input_with(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: page.x + all[2].at.x + 9.0, y: y + all[2].at.y + 9.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area(), code)
+    assert s.desks[d].spots[s.desks[d].tabs[0].at].row == 3
+    let narrow = tang.agents.chips_of(f, code, 130.0)
+    assert narrow[narrow.len() - 1].change is .None && narrow[narrow.len() - 1].at.y > narrow[0].at.y
+    for c in narrow { assert c.at.x >= 0.0 && c.at.x + c.at.w <= 130.0 }
+}

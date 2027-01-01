@@ -131,7 +131,7 @@ const TABS: [tang.keys.Key<InTabs>; 22] = [
 @derive(Copy, Eq) enum AfterSpace { Split, FoldAll, PickChanged, PickFile, CopyPath, ShowFile, Revert, Wrap, Top, Bottom }
 
 const LEADER: [tang.keys.Key<AfterSpace>; 10] = [
-    tang.keys.Key { on: "␣ t i", text: "Jump to a changed file", does: .PickChanged },
+    tang.keys.Key { on: "␣ t i", text: "Jump to a changed function, or to a file without them", does: .PickChanged },
     tang.keys.Key { on: "␣ t g", text: "Find a file of the project", does: .PickFile },
     tang.keys.Key { on: "␣ p", text: "The uncommitted changes side by side or below each other", does: .Split },
     tang.keys.Key { on: "␣ z", text: "Fold all files of the uncommitted changes, or show all again", does: .FoldAll },
@@ -523,15 +523,22 @@ fn State.move_to(mut s: State, to: u64) {
     let k = s.desks[d].tab
     s.desks[d].tabs[k].at = std.num.min(to, last)
     s.desks[d].tabs[k].follows = true
-    // The gap below a file is no line.
-    if k == 0 && !s.desks[d].spots.is_empty() && s.desks[d].spots[s.desks[d].tabs[0].at].row == -2 { s.desks[d].tabs[0].at = std.num.min(s.desks[d].tabs[0].at + 1, last) }
+    if k == 0 && !s.desks[d].spots.is_empty() { s.desks[d].tabs[0].at = s.desks[d].next_line(s.desks[d].tabs[0].at) }
+}
+
+/// The gap below a file and its functions are no lines, so it is the next one, or the last one at the end.
+priv fn Desk.next_line(d: Desk, at: u64) -> u64 {
+    let i = at
+    while i + 1 < d.spots.len() && d.spots[i].row < -1 { i += 1 }
+    while i > 0 && d.spots[i].row < -1 { i -= 1 }
+    i
 }
 
 fn State.move_by(mut s: State, by: i64) {
     let .Some(d) = s.desk() else { return }
     let at = s.desks[d].tabs[s.desks[d].tab].at.to_i64() + by
-    let on_gap = s.desks[d].tab == 0 && at > 0 && at.to_u64() < s.desks[d].spots.len() && s.desks[d].spots[at.to_u64()].row == -2
-    s.move_to(std.num.max(if on_gap && by < 0 { at - 1 } else { at }, 0).to_u64())
+    while by < 0 && s.desks[d].tab == 0 && at > 0 && at.to_u64() < s.desks[d].spots.len() && s.desks[d].spots[at.to_u64()].row < -1 { at -= 1 }
+    s.move_to(std.num.max(at, 0).to_u64())
 }
 
 /// About so many rows, at least one line.
@@ -827,6 +834,7 @@ fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
         let k = s.desks[d].tab
         let line = s.desks[d].tabs[k].line_of(((ev.y - page.y + s.desks[d].tabs[k].scroll) / ROW).to_u64())
         if k == 0 { if s.desks[d].top_head() is .Some((head, y)) { if ev.y - page.y < y + HEAD_TALL { line = head } } }
+        if k == 0 && s.desks[d].spots[line].row == -3 { return }
         s.move_to(line)
         s.desks[d].tabs[k].follows = false
         s.desks[d].tabs[k].from = .None
@@ -959,8 +967,16 @@ fn State.pick_changed(mut s: State) {
     let .Some(d) = s.desk() else { return }
     let .Some(l) = s.desks[d].look else { return }
     if l.files.is_empty() { s.asks.push(tang.frame.say("No uncommitted changes")); return }
-    let items: Vec<tang.pick.Row> = [tang.pick.Row { text: tang.files.last(f.path), detail: "+${f.added} −${f.removed}   ${tang.files.parent(f.path) ?? ""}", value: f.path.clone() } for f in l.files]
-    s.open_pick("Jump to a file of the uncommitted changes", .Changed)
+    let items: Vec<tang.pick.Row> = []
+    for f in l.files {
+        for c in f.changes {
+            let what = match c.what { .New => "new", .Gone => "removed", .Changed => "changed", .Head => if c.detail.is_empty() { "other parameters" } else { c.detail.clone() } }
+            // `line` is the row from 1, 0 is the head of the file.
+            items.push(tang.pick.Row { text: c.name.clone(), detail: "$what   ${f.path}", value: f.path.clone(), line: c.row + 1 })
+        }
+        if f.changes.is_empty() { items.push(tang.pick.Row { text: tang.files.last(f.path), detail: "+${f.added} −${f.removed}   ${tang.files.parent(f.path) ?? ""}", value: f.path.clone() }) }
+    }
+    s.open_pick("Jump to an uncommitted change", .Changed)
     s.offer(move items)
 }
 
@@ -1075,7 +1091,7 @@ fn State.picked(mut s: State, use: Use) {
         .Jump => s.enter(it.value)
         .Changed => if s.desk() is .Some(d) {
             s.to_changes()
-            s.desks[d].go_to(it.value, -1)
+            s.desks[d].show_row(it.value, it.line.to_i64() - 1)
         }
         .Project => s.add_typed(it.value)
         .Search => { s.query = s.line.text.clone(); s.open_file(it.value, it.line, [w.clone() for w in std.text.lower(s.query).split(" ") if !w.is_empty()]) }

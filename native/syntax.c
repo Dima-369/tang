@@ -1052,6 +1052,113 @@ uint64_t fx_syntax_path(uint64_t id, uint64_t at, uint64_t *out, size_t cap) {
     return n;
 }
 
+enum { OUTLINE_PARTS = 8 };
+
+typedef struct {
+    uint64_t *out;
+    size_t count, cap;
+} Outline;
+
+static bool is_one_of(const char *type, const char *const *parts) {
+    for (; *parts; parts++) {
+        if (strstr(type, *parts)) return true;
+    }
+    return false;
+}
+
+/// Where the code of a function begins, at its end without one.
+static uint32_t body_of(TSNode node) {
+    TSNode body = field_of(node, "body");
+    for (uint32_t i = 0; ts_node_is_null(body) && i < ts_node_named_child_count(node); i++) {
+        TSNode child = ts_node_named_child(node, i);
+        if (strstr(ts_node_type(child), "body") || ends_with(ts_node_type(child), "block")) body = child;
+    }
+    return ts_node_is_null(body) ? ts_node_end_byte(node) : ts_node_start_byte(body);
+}
+
+/// How many parameters a function has before its body.
+static uint32_t params_of(TSNode node, uint32_t body, int deep) {
+    for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
+        TSNode child = ts_node_named_child(node, i);
+        if (ts_node_start_byte(child) >= body) break;
+        const char *type = ts_node_type(child);
+        if (strstr(type, "parameters") || strcmp(type, "parameter_list") == 0) {
+            if (strstr(type, "type_parameters")) continue;
+            uint32_t n = 0;
+            for (uint32_t k = 0; k < ts_node_named_child_count(child); k++) {
+                const char *what = ts_node_type(ts_node_named_child(child, k));
+                // In Kotlin a default value is beside its parameter.
+                if (strcmp(what, "self_parameter") == 0 || strstr(what, "param") || strstr(what, "identifier")) n++;
+            }
+            return n;
+        }
+        if (deep > 0) {
+            uint32_t n = params_of(child, body, deep - 1);
+            if (n) return n;
+        }
+    }
+    return 0;
+}
+
+static void outline(TSNode node, uint64_t parent, int depth, Outline *all) {
+    static const char *const functions[] = {"function", "fn_item", "method", "constructor", "test", "recipe", nullptr};
+    static const char *const holders[] = {"class", "object", "interface", "impl", "struct", "enum", "trait", "mod_", "namespace", "service", "union", nullptr};
+    // Only broken code is so deep.
+    if (depth > 60) return;
+    for (uint32_t i = 0; i < ts_node_named_child_count(node); i++) {
+        TSNode child = ts_node_named_child(node, i);
+        const char *type = ts_node_type(child);
+        TSNode from, to;
+        if (strncmp(type, "field_", 6) == 0 || strstr(type, "parameter")) continue;
+        bool has_name = name_of(child, &from, &to);
+        if (!has_name && strcmp(type, "property_declaration") == 0) {
+            // Kotlin: a value beside the functions.
+            from = child_like(child, "variable_declaration", "variable_declaration");
+            if (!ts_node_is_null(from)) from = child_like(from, "simple_identifier", "simple_identifier");
+            to = from;
+            has_name = !ts_node_is_null(from);
+        }
+        if (!has_name) {
+            outline(child, parent, depth + 1, all);
+            continue;
+        }
+        if (all->count == all->cap) return;
+        bool is_function = is_one_of(type, functions) || (strcmp(type, "variable_declarator") == 0 && strstr(ts_node_type(field_of(child, "value")), "function"));
+        bool is_holder = !is_function && is_one_of(type, holders);
+        TSNode code = is_function && strcmp(type, "variable_declarator") == 0 ? field_of(child, "value") : child;
+        uint32_t body = body_of(code);
+        uint64_t *out = all->out + OUTLINE_PARTS * all->count++;
+        out[0] = ts_node_start_byte(from);
+        out[1] = ts_node_end_byte(to);
+        out[2] = ts_node_start_point(child).row + 1;
+        TSPoint end = ts_node_end_point(child);
+        out[3] = end.column == 0 && end.row > ts_node_start_point(child).row ? end.row : end.row + 1;
+        out[4] = parent;
+        out[5] = is_function ? 1 : 0;
+        out[6] = (uint64_t)ts_node_start_byte(child) << 32 | body;
+        out[7] = is_function ? params_of(code, body, 3) : 0;
+        // What is inside of a function is a part of it.
+        if (is_holder) outline(child, all->count, depth + 1, all);
+    }
+}
+
+/// The functions and types of a text, each with OUTLINE_PARTS numbers: from and to of the name, the first and the last line,
+/// the number of the one around it (from 1, 0 without), 1 for a function, where it begins (in the high half) and where its
+/// body begins, and how many parameters it has. Made on the calling thread, which waits for it. Their number.
+uint64_t fx_syntax_outline(uint32_t language, const uint8_t *text, size_t len, uint64_t *out, size_t cap) {
+    if (!language || language > LANGUAGES || !languages[language - 1].parser) return 0;
+    TSParser *own = ts_parser_new();
+    ts_parser_set_language(own, languages[language - 1].parser());
+    TSTree *tree = ts_parser_parse_string(own, nullptr, (const char *)text, (uint32_t)len);
+    Outline all = {.out = out, .cap = cap / OUTLINE_PARTS};
+    if (tree) {
+        outline(ts_tree_root_node(tree), 0, 0, &all);
+        ts_tree_delete(tree);
+    }
+    ts_parser_delete(own);
+    return all.count;
+}
+
 void fx_syntax_close(uint64_t id) {
     pthread_mutex_lock(&lock);
     Doc *d = doc_of(id);

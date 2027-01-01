@@ -6,6 +6,9 @@ pub shareable extern service Native {
     fn below(pid: u32, mut out: [u32]) -> u64 = "fx_agents_below"
     fn executable(mut out: [u8]) -> u64 = "fx_agents_executable"
     fn watch(dirs: [u8]) = "fx_agents_watch"
+    /// Waits until the text is read, so only on a thread.
+    fn language(name: [u8]) -> u32 = "fx_syntax_language"
+    fn outline(language: u32, text: [u8], mut out: [u64]) -> u64 = "fx_syntax_outline"
     fn changed(mut out: [u8]) -> u64 = "fx_agents_changed"
 }
 
@@ -183,7 +186,36 @@ priv fn add_shots(program: str, root: str, mut files: Vec<tang.agents.diff.File>
     }
 }
 
-priv fn look(program: str, dir: str, home: str) -> Look needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+/// A file with more is not read for its functions.
+const OUTLINE_MAX: u64 = 1_000_000
+const OUTLINE_PARTS: u64 = 4_000
+
+priv fn outline(language: u32, text: str) -> Vec<tang.agents.functions.Part> needs { Native } {
+    if text.is_empty() { return [] }
+    let out: Vec<u64> = Vec.filled(OUTLINE_PARTS * tang.agents.functions.PARTS, 0)
+    let n = Native.outline(language, text[0..text.len()], mut out)
+    tang.agents.functions.parts(text, out[0..n * tang.agents.functions.PARTS])
+}
+
+/// Which functions the changes of each file are about.
+priv fn add_functions(root: str, mut files: Vec<tang.agents.diff.File>) needs { std.sys.Fs, Native } {
+    for i in 0..files.len() {
+        let name = tang.agents.functions.language(files[i].path)
+        if name.is_empty() || files[i].rows.is_empty() || files[i].rows[0].kind == .Note { continue }
+        let language = Native.language(std.bytes.of_str(name))
+        let new = ""
+        if files[i].status != .Deleted {
+            let path = "$root/${files[i].path}"
+            let st = std.sys.Fs.stat(path) catch { _ => continue }
+            if st.len > OUTLINE_MAX { continue }
+            new = std.text.from_utf8_lossy(std.sys.Fs.read(path) catch { _ => continue })
+        }
+        let old = if files[i].status == .New { "" } else { tang.agents.functions.old_text(new, files[i].rows) }
+        files[i].changes = tang.agents.functions.changes(outline(language, old), outline(language, new), files[i].rows)
+    }
+}
+
+priv fn look(program: str, dir: str, home: str) -> Look needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Native } {
     let began = std.sys.Clock.now()
     let out = Look { root: line_of(git(program, dir, ["rev-parse", "--show-toplevel"])) }
     if out.root.is_empty() { return out }
@@ -211,6 +243,7 @@ priv fn look(program: str, dir: str, home: str) -> Look needs { std.sys.Process,
         out.files.push(tang.agents.diff.untracked(name, .Some(data.view_of())))
     }
     add_shots(program, root, mut out.files, home)
+    add_functions(root, mut out.files)
     out.files.sort_by({ (a: tang.agents.diff.File, b: tang.agents.diff.File) -> std.Ordering => a.path.cmp(b.path) })
     if from == "HEAD" {
         out.ahead = std.text.parse_i64(line_of(git(program, root, ["rev-list", "--count", "@{upstream}..HEAD"]))) catch { _ => -1 }

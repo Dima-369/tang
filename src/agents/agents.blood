@@ -98,7 +98,7 @@ pub struct Tab {
     pub goes: str = ""
 }
 
-/// The head of a file is row -1, the gap below it -2.
+/// The head of a file is row -1, its functions below that -3 and the gap below the file -2.
 @derive(Copy, Eq)
 pub struct Spot { pub file: u64, pub row: i64
     /// Side by side: the old line at the left of the new one in `row`. -1 when it is alone or the same.
@@ -687,6 +687,7 @@ fn Desk.lay_out(mut d: Desk) {
     if d.look is .Some(l) {
         for f in 0..l.files.len() {
             out.push(Spot { file: f, row: -1 })
+            if !l.files[f].changes.is_empty() { out.push(Spot { file: f, row: -3 }) }
             if !d.is_folded(l.files[f]) { if d.splits { side_by_side(l.files[f], f, mut out) } else { for r in 0..l.files[f].rows.len() { out.push(Spot { file: f, row: r.to_i64() }) } } }
             out.push(Spot { file: f, row: -2 })
         }
@@ -711,7 +712,7 @@ fn Desk.go_to(mut d: Desk, path: str, row: i64) {
     let best: Option<u64> = .None
     for i in 0..d.spots.len() {
         let p = d.spots[i]
-        if l.files[p.file].path != path || p.row == -2 { continue }
+        if l.files[p.file].path != path || p.row < -1 { continue }
         if row >= 0 && (p.row == row || p.pair == row) { best = .Some(i); break }
         if p.row <= row { best = .Some(i) }
     }

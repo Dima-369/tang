@@ -1,0 +1,146 @@
+/// The functions of a changed file below its head, a click goes to the change.
+namespace tang.agents
+
+const CHIP_H: f32 = 24.0
+const CHIP_GAP: f32 = 6.0
+const CHIP_PT: f32 = 13.0
+/// Nobody reads more lines of them.
+const CHIP_LINES: u64 = 2
+/// The sign at the left of a name and the room around both.
+const CHIP_LEAD: f32 = 26.0
+const CHIP_END: f32 = 10.0
+/// Tests have long names.
+const CHIP_NAME: f32 = 240.0
+
+/// Where a function is, with the widths of its name and of its detail. The last one without a `change` stands for the rest.
+@derive(Copy)
+pub struct Chip { pub at: ui.Rect, pub change: Option<u64>, name_w: f32 = 0.0, more: u64 = 0 }
+
+/// The font of the code is the only one whose widths are known without a window.
+priv fn chip_w(text: str, code: tang.editor.face.Face) -> f32 { std.f32.ceil(code.x_of(std.bytes.of_str(text), text.len()) * CHIP_PT / CODE_PT) + 1.0 }
+
+/// From the top of their row, in lines in the middle of the page.
+pub fn chips_of(f: tang.agents.diff.File, code: tang.editor.face.Face, w: f32) -> Vec<Chip> {
+    let room = 2.0 * half_of(w) - 24.0
+    let more_w = chip_w("+999", code) + 2.0 * CHIP_END
+    let out: Vec<Chip> = []
+    let line: u64 = 0
+    let first: u64 = 0
+    let x: f32 = 0.0
+    for i in 0..f.changes.len() {
+        let c = f.changes[i]
+        let detail = if c.detail.is_empty() { 0.0 } else { chip_w(c.detail, code) + 6.0 }
+        // The number of those which are not shown has room in each line.
+        let rest = if i + 1 < f.changes.len() { more_w + CHIP_GAP } else { 0.0 }
+        let name_w = std.f32.min(std.f32.min(chip_w(c.name, code), CHIP_NAME), std.f32.max(room - CHIP_LEAD - CHIP_END - detail - rest, 20.0))
+        let wide = CHIP_LEAD + name_w + detail + CHIP_END
+        if x > 0.0 && x + wide + (if line + 1 == CHIP_LINES { rest } else { 0.0 }) > room {
+            if line + 1 == CHIP_LINES {
+                out.push(Chip { at: chip_box(x, line, more_w), change: .None, more: f.changes.len() - i })
+                break
+            }
+            center(mut out, first, room)
+            first = out.len()
+            line += 1
+            x = 0.0
+        }
+        out.push(Chip { at: chip_box(x, line, wide), change: .Some(i), name_w })
+        x += wide + CHIP_GAP
+    }
+    center(mut out, first, room)
+    out
+}
+
+priv fn chip_box(x: f32, line: u64, w: f32) -> ui.Rect { ui.Rect.new(x, 2.0 + line.to_f32() * (CHIP_H + CHIP_GAP), w, CHIP_H) }
+
+priv fn center(mut all: Vec<Chip>, first: u64, room: f32) {
+    if first >= all.len() { return }
+    let last = all[all.len() - 1].at
+    let by = std.f32.floor(12.0 + std.f32.max(room - last.x - last.w, 0.0) / 2.0)
+    for i in first..all.len() { all[i].at.x += by }
+}
+
+/// How many rows of the page they need.
+fn Desk.chip_rows(d: Desk, i: u64, code: tang.editor.face.Face, w: f32) -> u64 {
+    let .Some(l) = d.look else { return 1 }
+    let all = chips_of(l.files[d.spots[i].file], code, w)
+    if all.is_empty() { return 1 }
+    let last = all[all.len() - 1].at
+    std.f32.ceil((last.y + last.h + 8.0) / ROW).to_u64()
+}
+
+/// The function in which the cursor is.
+priv fn Desk.change_at(d: Desk, file: u64) -> Option<u64> {
+    let .Some(l) = d.look else { return .None }
+    let at = d.tabs[0].at
+    if at >= d.spots.len() || d.spots[at].file != file || d.spots[at].row < 0 { return .None }
+    let row = d.spots[at].row.to_u64()
+    let best: Option<u64> = .None
+    for i in 0..l.files[file].changes.len() { let c = l.files[file].changes[i]; if c.row <= row && row <= c.last { best = .Some(i) } }
+    best
+}
+
+fn draw_chips(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u64, y: f32, w: f32, code: tang.editor.face.Face) {
+    let .Some(l) = d.look else { return }
+    let file = d.spots[i].file
+    let here = d.change_at(file)
+    let font = ui.Font { size_pt: CHIP_PT, face: code.slot, explicit_face: true }
+    for c in chips_of(l.files[file], code, w) {
+        let at = ui.Rect.new(c.at.x, y + c.at.y, c.at.w, c.at.h)
+        let on = tang.paint.boxed_exact(mut v, look, at, if c.change is .Some(_) && c.change == here { 0x3D5A80 } else { 0x2D2F35 }, 7.0)
+        let .Some(n) = c.change else {
+            tang.paint.write(mut v, on, "+${c.more}", ui.Rect.new(at.x, at.y + 3.0, at.w, 18.0), GRAY, ui.Font { size_pt: CHIP_PT, face: code.slot, explicit_face: true, align: .Center })
+            continue
+        }
+        let x = l.files[file].changes[n]
+        let (ink, back): (u32, u32) = match x.what { .New => (0x5EE9B5, 0x17402C), .Gone => (0xFFA2A2, 0x47202A), .Changed => (0x8EC5FF, 0x1D3557), .Head => (0xFFD230, 0x4A3510) }
+        let box = ui.Rect.new(at.x + 4.0, at.y + 4.0, 16.0, 16.0)
+        let sign = tang.paint.boxed_exact(mut v, look, box, back, 5.0)
+        let mid = box.y + 8.0
+        match x.what {
+            .New | .Gone => {
+                tang.paint.fill_exact(mut v, ui.Rect.new(box.x + 4.0, mid - 0.75, 8.0, 1.5), sign.ink(ink), 0.0)
+                if x.what == .New { tang.paint.fill_exact(mut v, ui.Rect.new(box.x + 7.25, mid - 4.0, 1.5, 8.0), sign.ink(ink), 0.0) }
+            }
+            // A point for other lines, two for other parameters too.
+            .Changed => tang.paint.fill_exact(mut v, ui.Rect.new(box.x + 5.0, mid - 3.0, 6.0, 6.0), sign.ink(ink), 3.0)
+            .Head => for by in [3.0f32, 9.0] { tang.paint.fill_exact(mut v, ui.Rect.new(box.x + by, mid - 2.0, 4.0, 4.0), sign.ink(ink), 2.0) }
+        }
+        tang.paint.write(mut v, on, x.name, ui.Rect.new(at.x + CHIP_LEAD, at.y + 3.0, c.name_w + 2.0, 18.0), 0xF1F1F1, font)
+        if !x.detail.is_empty() {
+            let left = at.x + CHIP_LEAD + c.name_w + 6.0
+            tang.paint.write(mut v, on, x.detail, ui.Rect.new(left, at.y + 3.0, at.x + at.w - left, 18.0), GRAY, font)
+        }
+    }
+}
+
+/// A click on the page, only the functions below a head take it.
+fn State.click_chip(mut s: State, mouse_x: f32, mouse_y: f32, code: tang.editor.face.Face) {
+    let page = body_of(s.places().tabs)
+    if s.focus != .Tabs || !s.sees_changes() || !is_in(page, mouse_x, mouse_y) { return }
+    let .Some(d) = s.desk() else { return }
+    let .Some(l) = s.desks[d].look else { return }
+    let (x, y) = (mouse_x - page.x, mouse_y - page.y)
+    if s.desks[d].top_head() is .Some((_, head)) { if y < head + HEAD_TALL { return } }
+    let t = s.desks[d].tabs[0]
+    let i = t.line_of(((y + t.scroll) / ROW).to_u64())
+    if i >= s.desks[d].spots.len() || s.desks[d].spots[i].row != -3 { return }
+    let top = t.top(i).to_f32() * ROW - t.scroll
+    let f = l.files[s.desks[d].spots[i].file]
+    for c in chips_of(f, code, page.w) {
+        if x < c.at.x || x >= c.at.x + c.at.w || y - top < c.at.y || y - top >= c.at.y + c.at.h { continue }
+        if c.change is .Some(n) { s.desks[d].show_row(f.path, f.changes[n].row.to_i64()) } else { s.pick_changed() }
+        return
+    }
+}
+
+/// The cursor goes to this row of a file, which is unfolded for it.
+fn Desk.show_row(mut d: Desk, path: str, row: i64) {
+    if row >= 0 && d.look is .Some(l) {
+        for f in l.files {
+            if f.path == path && d.is_folded(f) { d.folds.insert(path.clone(), false); d.lay_out(); break }
+        }
+    }
+    d.tabs[0].from = .None
+    d.go_to(path, row)
+}

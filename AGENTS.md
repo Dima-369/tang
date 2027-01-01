@@ -48,6 +48,7 @@ its tests are beside it.
 - The agents app is dark in both modes, also the files in its tabs (their icon keys begin with "dark "). Its cards never change their size with the focus, else tmux writes everything anew. No bold text for what is picked, it moves the letters.
 - `Engine.stop` only saves what was loaded. The agents are read when their app is shown for the first time, before that the file must stay as it is.
 - A changed picture is one high line of the changes (`agents/pictures.blood`), old and new beside each other. git writes the old one into `~/.config/tang/changed-pictures`, which is emptied at the start.
+- The functions below the head of a changed file (`core/src/agents/functions.blood`, `agents/chips.blood`) come from `fx_syntax_outline`, on the thread which asks git. The old text is made from the new one and the rows of the diff. A new language is a line in `functions.language`; without one Space T I lists the file itself.
 - Calendar: Google writes the times in the zone it is asked for, so there is no arithmetic with zones. Never test with a real calendar, `TANG_NET` leads to a fake one.
 - The Residence Tracker shares its file with Kotlin Explorer and never writes over a change of it.
 - Reddit is asked at most every 10 minutes.

@@ -1,0 +1,166 @@
+/// Which functions and types of a file a change is about. Pure, `fx_syntax_outline` finds them in the text.
+namespace tang.agents.functions
+
+/// Each of them is so many numbers in the answer of `fx_syntax_outline`.
+pub const PARTS: u64 = 8
+
+/// A function or a type of a file, `from` and `to` are its lines.
+pub struct Part {
+    pub name: str
+    /// With the names around it, like "State.load".
+    pub path: str
+    pub from: u32
+    pub to: u32
+    pub is_function: bool = false
+    /// All before the body, without its spaces.
+    pub head: str = ""
+    pub params: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum What { New, Gone, Changed, Head }
+
+/// What happened to one of them. `row` is its first changed row of the diff and `last` the last one.
+pub struct Change { pub name: str, pub path: str, pub what: What, pub row: u64, pub last: u64
+    /// Like "+1 parameter".
+    pub detail: str = "" }
+
+/// The grammar for a path. Empty when its text has no functions, like Markdown.
+pub fn language(path: str) -> str {
+    let name = std.text.ascii_lower_str(tang.files.last(path))
+    if name == "justfile" || name == ".justfile" { return "just" }
+    match tang.files.extension(name) {
+        "blood" => "blood"
+        "kt" | "kts" => "kotlin"
+        "java" => "java"
+        "js" | "mjs" | "jsx" => "javascript"
+        "ts" | "mts" | "cts" => "typescript"
+        "tsx" => "tsx"
+        "py" => "python"
+        "rs" => "rust"
+        "c" | "h" | "m" | "mm" => "c"
+        "php" => "php"
+        "lua" => "lua"
+        "sh" | "bash" => "bash"
+        "fish" => "fish"
+        "just" => "just"
+        _ => ""
+    }
+}
+
+priv fn slice(text: str, from: u64, to: u64) -> str { tang.cut.part(text, from, std.num.min(to, text.len())) }
+
+/// Reads the numbers of `fx_syntax_outline` about this text.
+pub fn parts(text: str, numbers: [u64]) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for i in 0..numbers.len() / PARTS {
+        let n = numbers[i * PARTS..i * PARTS + PARTS]
+        let name = slice(text, n[0], n[1]).trim().replace("\n", " ")
+        // The name of a test is a text.
+        if name.len() > 2 && name.starts_with("\"") && name.ends_with("\"") { name = name[1..name.len() - 1].clone() }
+        let path = if n[4] > 0 && n[4] <= out.len() { "${out[n[4] - 1].path}.$name" } else { name.clone() }
+        let head = slice(text, n[6] >> 32, n[6] & 0xFFFF_FFFF).replace(" ", "").replace("\n", "").replace("\t", "")
+        // Blood writes the whole namespace of a method, two names of it say enough.
+        let names: Vec<str> = [x.clone() for x in name.split(".")]
+        if names.len() > 2 && n[5] == 1 && !name.contains(" ") { name = "${names[names.len() - 2]}.${names[names.len() - 1]}" }
+        out.push(Part { name, path, from: n[2].to_u32(), to: n[3].to_u32(), is_function: n[5] == 1, head, params: n[7] })
+    }
+    out
+}
+
+/// The text before the change, from the one after it and the rows between them.
+pub fn old_text(new: str, rows: Vec<tang.agents.diff.Row>) -> str {
+    let lines: Vec<str> = [l.clone() for l in new.split("\n")]
+    let out: Vec<str> = []
+    // How many lines of the new text are done.
+    let done: u64 = 0
+    for r in rows {
+        let text = if r.raw.is_empty() { r.text.clone() } else { r.raw.clone() }
+        match r.kind {
+            .Same => {
+                while done + 1 < r.new.to_u64() && done < lines.len() { out.push(lines[done].clone()); done += 1 }
+                out.push(text)
+                done = r.new.to_u64()
+            }
+            .Added => {
+                while done + 1 < r.new.to_u64() && done < lines.len() { out.push(lines[done].clone()); done += 1 }
+                done = r.new.to_u64()
+            }
+            .Removed => {
+                while out.len() + 1 < r.old.to_u64() && done < lines.len() { out.push(lines[done].clone()); done += 1 }
+                out.push(text)
+            }
+            .Gap | .Note => {}
+        }
+    }
+    while done < lines.len() { out.push(lines[done].clone()); done += 1 }
+    std.text.join(out, "\n")
+}
+
+/// The smallest one with this line.
+priv fn around(all: Vec<Part>, line: u32) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..all.len() {
+        if all[i].from > line || all[i].to < line { continue }
+        if best is .Some(b) { if all[i].to - all[i].from > all[b].to - all[b].from { continue } }
+        best = .Some(i)
+    }
+    best
+}
+
+/// The number of this one among those with its path, as a name can be there more than once.
+priv fn same_before(all: Vec<Part>, i: u64) -> u64 {
+    let n: u64 = 0
+    for k in 0..i { if all[k].path == all[i].path { n += 1 } }
+    n
+}
+priv fn find(all: Vec<Part>, path: str, number: u64) -> Option<u64> {
+    let n: u64 = 0
+    for i in 0..all.len() {
+        if all[i].path != path { continue }
+        if n == number { return .Some(i) }
+        n += 1
+    }
+    .None
+}
+
+/// A comment or an empty line between functions says nothing about the type around them.
+priv fn is_code(text: str) -> bool {
+    let t = text.trim()
+    !(t.is_empty() || t.starts_with("//") || t.starts_with("/*") || t.starts_with("*") || t.starts_with("# "))
+}
+
+/// What the rows do to the functions of the old and the new text, in the order of the rows.
+pub fn changes(old: Vec<Part>, new: Vec<Part>, rows: Vec<tang.agents.diff.Row>) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for i in 0..rows.len() {
+        let is_new = rows[i].kind == .Added
+        if !is_new && rows[i].kind != .Removed { continue }
+        let side = if is_new { new } else { old }
+        let .Some(own) = around(side, if is_new { rows[i].new } else { rows[i].old }) else { continue }
+        if !side[own].is_function && !is_code(rows[i].text) { continue }
+        let number = same_before(side, own)
+        let (before, after) = (find(old, side[own].path, number), find(new, side[own].path, number))
+        let (what, detail): (What, str) = if before is .Some(b) && after is .Some(a) {
+            let less = old[b].params.to_i64() - new[a].params.to_i64()
+            if !new[a].is_function || old[b].head == new[a].head { (.Changed, "") } else if less == 0 { (.Head, "") } else {
+                (.Head, "${if less < 0 { "+" } else { "−" }}${less.abs()} parameter${if less.abs() == 1 { "" } else { "s" }}")
+            }
+        } else if is_new { (.New, "") } else { (.Gone, "") }
+        let known = false
+        for k in 0..out.len() {
+            if out[k].path != side[own].path || out[k].what != what { continue }
+            out[k].last = i
+            known = true
+        }
+        if !known { out.push(Change { name: side[own].name.clone(), path: side[own].path.clone(), what, row: i, last: i, detail }) }
+    }
+    // What is inside of a new type is new too, so it is not named again.
+    let whole: Vec<str> = ["${c.path}." for c in out if c.what == .New || c.what == .Gone]
+    [c.clone() for c in out if !is_below(c.path, whole)]
+}
+
+priv fn is_below(path: str, tops: Vec<str>) -> bool {
+    for t in tops { if path.starts_with(t) { return true } }
+    false
+}

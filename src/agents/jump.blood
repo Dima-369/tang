@@ -84,6 +84,13 @@ fn State.jump_letter(mut s: State, ch: str, code: tang.editor.face.Face) {
 
 /// The keys which jump need the widths of the letters, all others go on to `input`.
 pub fn State.input_with(mut s: State, ev: ui.InputEvent, area: ui.Rect, code: tang.editor.face.Face) -> Vec<tang.frame.Ask> {
+    if ev.kind is .Down { button: .Left, .. } && s.dialog is .Nothing {
+        s.end_jump()
+        let out = s.input(ev, area)
+        s.click_chip(ev.x, ev.y, code)
+        out.append_move(std.mem.replace(mut s.asks, []))
+        return out
+    }
     if s.focus != .Tabs || !s.sees_changes() || !(s.dialog is .Nothing) || s.hints { return s.input(ev, area) }
     let out: Vec<tang.frame.Ask> = []
     match ev.kind {
