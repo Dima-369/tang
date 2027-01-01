@@ -1168,3 +1168,25 @@ test "a click on a function goes to its change, those without room are a number 
     assert narrow[narrow.len() - 1].change is .None && narrow[narrow.len() - 1].at.y > narrow[0].at.y
     for c in narrow { assert c.at.x >= 0.0 && c.at.x + c.at.w <= 130.0 }
 }
+
+test "picked file icons stay readable on the tab and sidebar colors" {
+    for icon in ["file-text 99A1AF", "file-code A684FF", "file-image 51A2FF"] {
+        let ink = tang.icons.color_of(tang.agents.picked_icon(icon))
+        for back in [0x2F5FA8u32, 0x2F3A52, 0x3A3C42, 0x3D5A80] {
+            assert tang.apca.contrast(ink, back) >= 60.0
+        }
+    }
+}
+
+test "only an inactive clean Changes tab is hidden" {
+    let s = start()
+    s.open_file("/a/readme.md", 0)
+    let .Some(d) = s.desk() else { assert false; return }
+    let bar = s.places().bar
+    assert s.tab_places(bar).len() == 3
+    s.desks[d].look = .Some(tang.agents.work.Look { root: "/a" })
+    let places = s.tab_places(bar)
+    assert places.len() == 2 && places[1].0 == .Some(1)
+    s.desks[d].tab = 0
+    assert s.tab_places(bar).len() == 3
+}

@@ -799,8 +799,30 @@ fn count_w(count: str) -> f32 { if count.is_empty() { 0.0 } else { count.len().t
 
 fn tab_icon_w(t: Tab) -> f32 { if tab_icon(t).is_empty() { 0.0 } else { 21.0 } }
 
-/// Those of the tabs which are seen, their bar is always dark.
-pub fn State.tab_icons(s: State) -> Vec<str> { if s.desk() is .Some(d) { [if tab_icon(t).is_empty() { "" } else { "dark ${tab_icon(t)}" } for t in s.desks[d].tabs] } else { [] } }
+const TAB_FOCUSED: u32 = 0x2F5FA8
+const TAB_UNFOCUSED_TERM: u32 = 0x2F3A52
+const TAB_UNFOCUSED: u32 = 0x3A3C42
+const SIDE_PICKED: u32 = 0x3D5A80
+
+fn icon_key(icon: str, picked: bool) -> str {
+    if icon.is_empty() { "" } else if picked { "dark picked $icon" } else { "dark $icon" }
+}
+
+/// The same ink stays legible when the focus travels between panes.
+pub fn picked_icon(icon: str) -> str {
+    let color = tang.apca.readable(tang.icons.color_of(icon), [TAB_FOCUSED, TAB_UNFOCUSED_TERM, TAB_UNFOCUSED, SIDE_PICKED], 60.0)
+    "${icon[0..icon.len() - 6]}${tang.icons.hex(color)}"
+}
+
+fn State.tab_icons(s: State) -> Vec<str> {
+    let .Some(d) = s.desk() else { return [] }
+    let keys: Vec<str> = []
+    for i in 0..s.desks[d].tabs.len() {
+        let key = icon_key(tab_icon(s.desks[d].tabs[i]), s.shown() == .Tabs && i == s.desks[d].tab)
+        if !key.is_empty() && !keys.contains(key) { keys.push(key) }
+    }
+    keys
+}
 
 pub fn State.tab_title(s: State, dir: str, t: Tab) -> str {
     match t.kind {

@@ -29,8 +29,7 @@ pub struct Images {
     pub stripes: ui.ImageId = ui.ImageId.none()
     /// The changed pictures by their keys.
     pub shots: std.Map<str, tang.shelf.Picture> = std.Map.new<str, tang.shelf.Picture>()
-    pub tabs: Vec<Option<ui.ImageId>> = []
-    /// Those of the sidebar and the heads of the changes, by their keys.
+    /// The icons of the sidebar, tabs and changes.
     pub icons: std.Map<str, ui.ImageId> = std.Map.new<str, ui.ImageId>()
 }
 
@@ -243,7 +242,7 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
         let is_open = if tab is .Some(i) { !is_terminal && i == k.tab } else { is_terminal }
         let ink: u32 = if is_open { 0xF1F1F1 } else { GRAY }
         // Blue like what is picked in the sidebar. The frame and the sign of work are orange already.
-        let pill: u32 = if !is_open { back } else if has_keys { 0x2F5FA8 } else if back == TERM_BACK { 0x2F3A52 } else { 0x3A3C42 }
+        let pill: u32 = if !is_open { back } else if has_keys { TAB_FOCUSED } else if back == TERM_BACK { TAB_UNFOCUSED_TERM } else { TAB_UNFOCUSED }
         if is_open { tang.paint.fill(mut v, look, ui.Rect.new(at.x + PILL_X, PILL_Y, at.w - PILL_X * 2.0, BAR - PILL_Y * 2.0), pill, 8.0) }
         let on = if is_open { look.on(.Box { color: pill }) } else { look }
         let gap: f32 = 0.0
@@ -263,8 +262,8 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
         }
         if tab is .Some(i) {
             gap = tab_icon_w(k.tabs[i])
-            if gap > 0.0 && i < images.tabs.len() {
-                if images.tabs[i] is .Some(image) { icons.push((i, ui.Rect.new(at.x + TAB_PAD - 1.0, 10.0, 17.0, 17.0), image)) }
+            if gap > 0.0 {
+                if images.icons.get_cloned_str(icon_key(tab_icon(k.tabs[i]), is_open)) is .Some(image) { icons.push((i, ui.Rect.new(at.x + TAB_PAD - 1.0, 10.0, 17.0, 17.0), image)) }
             }
         }
         let count = if tab is .Some(i) { s.tab_count(k.dir, k.tabs[i]) } else { "" }

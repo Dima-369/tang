@@ -436,13 +436,21 @@ fn State.ask_close_project(mut s: State) {
 
 // The tabs.
 
+fn State.hides_clean_tab(s: State, d: u64) -> bool {
+    if s.shown() == .Tabs && s.desks[d].tab == 0 { return false }
+    if s.desks[d].look is .Some(l) { return !l.root.is_empty() && l.files.is_empty() }
+    false
+}
+
 /// The terminal of the thread is before the first tab.
 fn State.next_tab(mut s: State, right: bool) {
     let .Some(d) = s.desk() else { return }
     let first: u64 = if s.thread_at(s.pick) is .Some(_) { 1 } else { 0 }
     let n = s.desks[d].tabs.len() + first
     let at = if s.shown() == .Terminal { 0 } else { s.desks[d].tab + first }
-    let to = (at + (if right { 1 } else { n - 1 })) % n
+    let step = if right { 1 } else { n - 1 }
+    let to = (at + step) % n
+    if to == first && s.hides_clean_tab(d) { to = (to + step) % n }
     if to < first { s.go(.Terminal); return }
     s.show_tab(to - first)
 }
@@ -762,11 +770,13 @@ pub fn State.tab_places(s: State, bar: ui.Rect) -> Vec<(Option<u64>, ui.Rect)> {
         x += s.pinned_w()
     }
     let all: Vec<f32> = [std.f32.min(title_w(s.tab_title(k.dir, t), t.title_size) + tab_icon_w(t) + count_w(s.tab_count(k.dir, t)), 260.0) for t in k.tabs]
+    if s.hides_clean_tab(d) { all[0] = 0.0 }
     // The last ones are only seen when they fit, so the open one moves into sight.
     let end = x
     for i in 0..k.tab + 1 { end += all[i] }
     x -= std.f32.max(end - bar.x - bar.w, 0.0)
     for i in 0..all.len() {
+        if all[i] == 0.0 { continue }
         out.push((Option<u64>.Some(i), ui.Rect.new(x, bar.y, all[i], BAR)))
         x += all[i]
     }

@@ -286,6 +286,7 @@ fn need_icon(mut d: tang.paint.Desk, mut sh: ui.Window, key: str) needs { ui.Win
     let name = if is_dark { key[5..key.len()].clone() } else { key.clone() }
     let is_big = name.starts_with("big ")
     if is_big { name = name[4..name.len()].clone() }
+    if is_dark && name.starts_with("picked ") { name = tang.agents.picked_icon(name[7..name.len()]) }
     let made = tang.mac.svg(tang.icons.svg(name, d.app.look.is_light && !is_dark), if is_big { 72 } else { 48 })
     let id = if made is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }
     d.icons.insert(key.clone(), id)
@@ -309,7 +310,6 @@ fn need_icons(mut d: tang.paint.Desk, mut sh: ui.Window) needs { ui.WindowHost, 
     for key in tang.bar.keys(d.app) { keys.push(key.clone()) }
     for pane in d.app.panes {
         if pane.program != .Agents { continue }
-        for key in d.app.apps.agents.tab_icons() { if !key.is_empty() && !keys.contains(key) { keys.push(key.clone()) } }
         for key in d.app.apps.agents.seen_icons() { if !keys.contains(key) { keys.push(key.clone()) } }
         break
     }
