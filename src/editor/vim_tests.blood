@@ -724,3 +724,37 @@ test "a right click into the selection keeps it, and its menu copies, cuts and p
     let .Some(e) = v.context else { assert false; return }
     assert e.rows == [tang.editor.vim.InContext.Copy, .All]
 }
+
+priv fn pick(mut v: tang.editor.vim.Vim) { v.mode = .Visual; v.anchor = 5; v.cursor = 8 }
+
+test "Cmd C, X and Backspace take only what is selected, without it C and Backspace take all" {
+    let v = of("eins zwei drei")
+    cmd(mut v, 'x')
+    assert v.wants.is_empty() && text(v) == "eins zwei drei"
+    cmd(mut v, 'c')
+    assert v.wants == [tang.editor.vim.Want.Copy { text: "eins zwei drei", is_quiet: false }]
+    v.wants.clear()
+    pick(mut v)
+    cmd(mut v, 'c')
+    // The selection stays, like everywhere on a Mac.
+    assert v.wants == [tang.editor.vim.Want.Copy { text: "zwei", is_quiet: false }] && v.selected_text() == "zwei"
+    v.wants.clear()
+    cmd(mut v, 'x')
+    assert v.wants == [tang.editor.vim.Want.Copy { text: "zwei", is_quiet: true }] && text(v) == "eins  drei" && !v.is_visual()
+    cmd(mut v, 'z')
+    assert text(v) == "eins zwei drei"
+    pick(mut v)
+    hit(mut v, .Backspace, true)
+    assert text(v) == "eins  drei" && !v.is_visual()
+    hit(mut v, .Backspace, true)
+    assert text(v) == ""
+}
+
+test "Cmd A and Cmd X while typing go on with typing" {
+    let v = of("old text")
+    keys(mut v, "u")
+    cmd(mut v, 'a')
+    cmd(mut v, 'x')
+    assert v.wants == [tang.editor.vim.Want.Copy { text: "old text", is_quiet: true }]
+    assert text(v) == "" && v.mode == .Insert
+}

@@ -1021,7 +1021,7 @@ fn Vim.command(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
     let was_all = v.replaces_all
     let does = tang.app.find_key(COMMAND, key, mods)
     // Cmd C keeps the selection for the next key.
-    if does != .Some(WithCmd.CopyAll) { v.replaces_all = false }
+    if does != .Some(WithCmd.Copy) { v.replaces_all = false }
     let .Some(what) = does else { return }
     match what {
         .Replace => v.open_replace()
@@ -1032,7 +1032,14 @@ fn Vim.command(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
             v.anchor = 0
             v.go(v.text.len())
         }
-        .CopyAll => v.wants.push(.Copy { text: v.text.text(0, v.text.len()), is_quiet: false })
+        .Copy => {
+            let (a, z) = v.selection() ?? (0, if v.is_visual() { 0 } else { v.text.len() })
+            if z > a { v.wants.push(.Copy { text: v.text.text(a, z), is_quiet: false }) }
+        }
+        .Cut => {
+            v.cut()
+            if was_all { v.mode = .Insert }
+        }
         .Paste => {
             if was_all {
                 v.delete_all()
@@ -1045,7 +1052,10 @@ fn Vim.command(mut v: Vim, key: ui.KeyIn, mods: ui.Mods) {
         .Redo => v.go_back(true)
         .Disk => v.wants.push(.Disk)
         .NewLine => v.new_line()
-        .DeleteAll => v.delete_all()
+        .Delete => {
+            if v.is_visual() { v.delete_selection() } else { v.delete_all() }
+            if was_all { v.mode = .Insert }
+        }
         .Top => v.go(0)
         .Bottom => v.go(v.text.len())
         .Emoji => v.open_emojis()
