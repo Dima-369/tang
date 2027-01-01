@@ -2,6 +2,8 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <os/lock.h>
+#include <stdlib.h>
+#include <string.h>
 #include "clips.h"
 
 // Long enough for prompts of whole diffs.
@@ -84,6 +86,26 @@ int32_t fx_clip_is_image(const uint8_t *name, uint64_t len) {
         BOOL image = only_image(board);
         CFRelease(board);
         return image;
+    }
+}
+
+int32_t fx_clip_copy_image(const uint8_t *path, uint64_t path_len) {
+    @autoreleasepool {
+        NSString *file = [[NSString alloc] initWithBytes:path length:path_len encoding:NSUTF8StringEncoding];
+        NSImage *image = file.length ? [[NSImage alloc] initWithContentsOfFile:file] : nil;
+        NSData *tiff = image.isValid ? image.TIFFRepresentation : nil;
+        if (!tiff.length) return 0;
+        const char *other = getenv("TANG_PASTEBOARD");
+        PasteboardRef board = NULL;
+        if (open_board((const uint8_t *)(other ? other : ""), other ? strlen(other) : 0, &board) != noErr) return 0;
+        PasteboardClear(board);
+        PasteboardItemID item = (PasteboardItemID)1;
+        PasteboardPutItemFlavor(board, item, (__bridge CFStringRef)NSPasteboardTypeTIFF, (__bridge CFDataRef)tiff, 0);
+        NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
+        NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        if (png.length) PasteboardPutItemFlavor(board, item, (__bridge CFStringRef)NSPasteboardTypePNG, (__bridge CFDataRef)png, 0);
+        CFRelease(board);
+        return 1;
     }
 }
 

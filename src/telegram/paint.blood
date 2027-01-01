@@ -478,6 +478,8 @@ priv fn draw_chat(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, 
 
 /// How much the card without the keys is covered.
 const VEIL: f32 = 0.34
+/// The chat stays readable while the chat list has the keys.
+const CHAT_VEIL: f32 = 0.10
 
 priv fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, faces: tang.editor.vim.Faces, p: tang.frame.Place) {
     let b = boxes(s, p.area)
@@ -496,8 +498,8 @@ priv fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, faces
     tang.paint.cut(mut v, "telegram-cards", whole) { mut v =>
         let has_both = b.side.w > 1.0 && b.chat.w > 1.0
         if has_both {
-            let veil = if s.in_chat { b.side } else { b.chat }
-            let _ = v.paint_rect(ui.PaintRect { at: veil, fill: ui.Color.from_rgb(behind, VEIL) })
+            let (veil, alpha) = if s.in_chat { (b.side, VEIL) } else { (b.chat, CHAT_VEIL) }
+            let _ = v.paint_rect(ui.PaintRect { at: veil, fill: ui.Color.from_rgb(behind, alpha) })
         }
         for card in [b.side, b.chat] {
             if card.w <= 1.0 { continue }

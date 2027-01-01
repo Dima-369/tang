@@ -69,7 +69,7 @@ pub fn State.card(s: State) -> Option<ui.Rect> {
 @derive(Copy, Eq)
 priv enum Act {
     Before, Next, UpMany, DownMany, First, Last, Take, Other, Back, Write, Find, Unread, OnlyUnread, Archive, Refresh
-    LastMessage, NextMessage, Reply, Forward, Copy, Open, Edit, Delete
+    LastMessage, NextMessage, Reply, Forward, Copy, Save, Open, Edit, Delete
 }
 
 const CHATS: [tang.keys.Key<Act>; 18] = [
@@ -94,7 +94,7 @@ const CHATS: [tang.keys.Key<Act>; 18] = [
 ]
 
 /// What is not here does the text input, like moving, selecting and searching.
-const MESSAGES: [tang.keys.Key<Act>; 13] = [
+const MESSAGES: [tang.keys.Key<Act>; 14] = [
     tang.keys.Key { on: "C", text: "Previous message", does: .LastMessage },
     tang.keys.Key { on: "T", text: "Next message", does: .NextMessage },
     tang.keys.Key { on: "↵", text: "Open the picture or file, else write", does: .Take },
@@ -103,7 +103,8 @@ const MESSAGES: [tang.keys.Key<Act>; 13] = [
     tang.keys.Key { on: "u", text: "Write a message", does: .Write },
     tang.keys.Key { on: "r", text: "Reply to the message", does: .Reply },
     tang.keys.Key { on: "f", text: "Forward the message to another chat", does: .Forward },
-    tang.keys.Key { on: "j", text: "Copy the message, or what is selected", does: .Copy },
+    tang.keys.Key { on: "j", text: "Copy the message, the image of a photo, or what is selected", does: .Copy },
+    tang.keys.Key { on: "s", text: "Save the photo, video, file or voice message to ~/Downloads", does: .Save },
     tang.keys.Key { on: "o", text: "Open the picture, the file or the links", does: .Open },
     tang.keys.Key { on: "g", text: "Edit your message", does: .Edit },
     tang.keys.Key { on: "d", text: "Delete the message after asking", does: .Delete },
@@ -247,11 +248,25 @@ priv fn State.message_act(mut s: State, does: Act) -> Vec<tang.frame.Ask> {
             s.reply = 0
             s.go_down(true)
         }
-        .Copy => if !text.is_empty() { return [.CopySecret { text: text.clone() }, tang.frame.copied_secret()] }
-        .Take if m.has_file() => s.download = .Some(target)
+        .Copy => if m.copies_image() {
+            s.download = .Some(Order { target, use: .Copy, label: (m.media_label ?? "").clone() })
+        } else if !text.trim().is_empty() {
+            return [.CopySecret { text: text.clone() }, tang.frame.copied_secret()]
+        } else if !(m.media_label ?? "").trim().is_empty() {
+            let label = m.media_label ?? ""
+            return [.CopySecret { text: label.clone() }, tang.frame.copied_secret()]
+        } else {
+            return [tang.frame.fail("The message has no text to copy")]
+        }
+        .Save => if m.can_save() {
+            s.download = .Some(Order { target, use: .Save, label: (m.media_label ?? "").clone() })
+        } else {
+            return [tang.frame.fail("Select a message with a photo or file first")]
+        }
+        .Take if m.has_file() => s.download = .Some(Order { target, use: .Open, label: "" })
         .Take => s.go_down(true)
         .Open => {
-            if m.has_file() { s.download = .Some(target); return [] }
+            if m.has_file() { s.download = .Some(Order { target, use: .Open, label: "" }); return [] }
             let asks = [tang.frame.Ask.Open { path: url.clone() } for url in links_of(m)]
             return if asks.is_empty() { [tang.frame.fail("No link in this message")] } else { asks }
         }

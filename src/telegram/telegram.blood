@@ -63,6 +63,10 @@ pub struct Message {
 @derive(Eq, std.Json)
 pub struct Place { id: str, topic: str = "" }
 
+/// What a full download is for.
+@derive(Copy, Eq)
+enum MediaUse { Preview, Open, Copy, Save }
+
 @derive(Eq)
 enum Work {
     Chats
@@ -74,7 +78,7 @@ enum Work {
     Forward { from: Place, id: u64, to: Place }
     Delete { place: Place, id: u64 }
     Mark { place: Place }
-    Media { place: Place, ids: Vec<u64>, folder: str, thumbnail: bool }
+    Media { place: Place, ids: Vec<u64>, folder: str, thumbnail: bool, use: MediaUse, label: str }
 }
 
 enum Answer {
@@ -94,7 +98,9 @@ enum Answer {
     Portraits { some: bool, more: bool }
     Previews { place: Place, folder: str, files: Vec<Downloaded> }
     Pictures { place: Place, pictures: Vec<Decoded> }
-    Download { place: Place, folder: str, file: Option<Downloaded> }
+    Download { place: Place, folder: str, file: Option<Downloaded>, use: MediaUse, label: str }
+    /// The picture of a message is in the clipboard.
+    Copied { ok: bool, photo: bool }
 }
 
 @derive(std.Json)
@@ -121,7 +127,7 @@ fn args_of(work: Work) -> Vec<str> {
         .Forward { from, id, to } => { args = ["--forward-messages", "$id", "--from-chat", from.id.clone()]; to.clone() }
         .Delete { place, id } => { args = ["--delete-message", "$id"]; place.clone() }
         .Mark { place } => { args = ["--mark-read"]; place.clone() }
-        .Media { place, ids, folder, thumbnail } => {
+        .Media { place, ids, folder, thumbnail, .. } => {
             args = ["--download-message-media"]
             for id in ids { args.push("$id") }
             if thumbnail { args.push("--thumbnails") }
@@ -151,12 +157,12 @@ fn answer(work: Work, text: str, good: bool) -> Answer {
         .Portraits => { let n = std.json.decode<Portraits>(text) catch { _ => return bad }; .Portraits { some: n.downloaded > 0, more: n.downloaded > 0 && n.tried >= PORTRAITS } }
         .Forward { to, .. } => .Changed { place: to.clone() }
         .Delete { place, .. } => .Changed { place: place.clone() }
-        .Media { place, folder, ids, thumbnail } => {
+        .Media { place, folder, ids, thumbnail, use, label } => {
             let files = std.json.decode<Vec<Downloaded>>(text) catch { _ => return bad }
             if thumbnail { .Previews { place: place.clone(), folder: folder.clone(), files: move files } } else {
                 let file = Option<Downloaded>.None
                 for f in files { if ids.contains(f.id) { file = .Some(f.clone()); break } }
-                .Download { place: place.clone(), folder: folder.clone(), file: move file }
+                .Download { place: place.clone(), folder: folder.clone(), file: move file, use, label: label.clone() }
             }
         }
     }
@@ -174,6 +180,25 @@ fn Message.has_picture(m: Message) -> bool {
 fn Message.has_file(m: Message) -> bool {
     match m.media_label ?? "" { "" | "Poll" | "Location" | "Contact" => false, _ => true }
 }
+/// A sticker is only shown, never saved to ~/Downloads.
+fn Message.can_save(m: Message) -> bool { m.has_file() && std.text.lower(m.media_label ?? "") != "sticker" }
+/// What `j` copies as a picture, like in Kotlin Explorer.
+fn Message.copies_image(m: Message) -> bool {
+    let label = std.text.lower(m.media_label ?? "")
+    if label == "photo" { return true }
+    match tang.files.extension(label) { "jpg" | "jpeg" | "png" | "webp" => true, _ => false }
+}
+/// Labels which name the kind of the media and no file.
+fn is_generic_media(label: str) -> bool {
+    match std.text.lower(label) { "photo" | "sticker" | "voice message" | "video message" | "gif" | "video" | "audio" | "file" | "media" => true, _ => false }
+}
+/// The name in ~/Downloads: the label of a document, else like telegram_42_17.png.
+pub fn downloads_name(chat: str, id: u64, label: str, cached: str) -> str {
+    let clean = label.trim().clone().replace("/", "_").replace("\\", "_").replace(":", "_")
+    if !clean.is_empty() && !is_generic_media(label) { return clean }
+    let ext = tang.files.extension(tang.files.last(cached))
+    if ext.is_empty() { "telegram_${chat}_$id" } else { "telegram_${chat}_$id.$ext" }
+}
 fn Message.who(m: Message, title: str) -> str {
     let name = m.sender_name ?? ""
     if !name.trim().is_empty() { name.clone() } else if m.out { "You" } else { title.clone() }
@@ -187,6 +212,11 @@ pub fn one_line(text: str) -> str { std.text.join([w.clone() for w in text.repla
 
 @derive(Eq, std.Json)
 struct Target { place: Place, id: u64 }
+/// A download in full size which the daemon has to do first.
+@derive(Eq)
+struct Order { target: Target, use: MediaUse, label: str }
+/// A downloaded file for ~/Downloads.
+pub struct ReadySave { pub from: str, pub name: str }
 @derive(std.Json)
 struct Forward { source: Target, places: Vec<Place> }
 
@@ -239,8 +269,11 @@ pub struct State {
     thumbs: Vec<Thumb> = []
     visible_media: Vec<u64> = []
     asked_media: Vec<u64> = []
-    download: Option<Target> = .None
+    download: Option<Order> = .None
     pub open_media: str = ""
+    /// The file which is put into ~/Downloads next, and what the app has to say.
+    pub save_ready: Option<ReadySave> = .None
+    pub asks: Vec<tang.frame.Ask> = []
 
     gets_chats: bool = true
     gets_topics: bool = false
@@ -262,8 +295,8 @@ fn State.next(mut s: State, folder: str = "") -> Option<Work> {
     if std.mem.replace(mut s.gets_topics, false) && !s.forum.is_empty() { return .Some(.Topics { chat: s.forum.clone() }) }
     if std.mem.replace(mut s.gets_chats, false) { return .Some(.Chats) }
     if folder.is_empty() { return .None }
-    if std.mem.take(mut s.download) is .Some(target) {
-        return .Some(.Media { place: target.place.clone(), ids: [target.id], folder: "$folder/files", thumbnail: false })
+    if std.mem.take(mut s.download) is .Some(order) {
+        return .Some(.Media { place: order.target.place.clone(), ids: [order.target.id], folder: "$folder/files", thumbnail: false, use: order.use, label: order.label.clone() })
     }
     let .Some(place) = s.at else { return s.portraits() }
     let ids: Vec<u64> = []
@@ -274,7 +307,7 @@ fn State.next(mut s: State, folder: str = "") -> Option<Work> {
     }
     if ids.is_empty() { return s.portraits() }
     s.asked_media.append_move(ids.clone())
-    .Some(.Media { place: place.clone(), ids, folder: "$folder/previews", thumbnail: true })
+    .Some(.Media { place: place.clone(), ids, folder: "$folder/previews", thumbnail: true, use: .Preview, label: "" })
 }
 
 /// Only when there is nothing else to ask for.
@@ -429,11 +462,26 @@ fn State.hear(mut s: State, a: Answer) {
         .Failed { work, error } => {
             if work is .Media { thumbnail: true, .. } || work == .Portraits { return }
             if work is .Send { .. } { s.give_back() }
+            if work is .Media { place, use, .. } && use != .Open {
+                if s.at == .Some(place.clone()) { s.error = error.clone() } else { s.asks.push(tang.frame.fail("Could not download the attachment")) }
+                return
+            }
             s.error = error.clone()
         }
-        .Download { place, folder, file } => if s.at == .Some(place.clone()) {
-            if file is .Some(f) { if is_media_path(folder, f.path) { s.open_media = f.path.clone(); return } }
-            s.error = "Could not download the attachment"
+        .Download { place, folder, file, use, label } => {
+            if file is .Some(f) && is_media_path(folder, f.path) {
+                if use == .Save {
+                    s.save_ready = .Some(ReadySave { from: f.path.clone(), name: downloads_name(place.id, f.id, label, f.path) })
+                    return
+                }
+                if s.at == .Some(place.clone()) { s.open_media = f.path.clone(); return }
+            }
+            if s.at == .Some(place.clone()) { s.error = "Could not download the attachment" } else if use != .Open { s.asks.push(tang.frame.fail("Could not download the attachment")) }
+        }
+        .Copied { ok, photo } => if ok {
+            s.asks.push(tang.frame.say(if photo { "Copied to clipboard\nPhoto" } else { "Copied to clipboard\nImage" }))
+        } else {
+            s.asks.push(tang.frame.fail(if photo { "Could not copy the photo" } else { "Could not copy the image" }))
         }
         .Update { .. } | .Previews { .. } | .Pictures { .. } | .Kept { .. } | .Faces { .. } => {}
     }

@@ -7,3 +7,21 @@ test "the reason of a stopped sender is its last line" {
     let long = tang.telegram.reason_of("ü".repeat(300))
     assert long.ends_with("…") && long.len() < 240
 }
+
+test "a name in downloads gets a number when it is there already" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("tang-downloads-") { at =>
+            assert tang.telegram.free_name(at, "Fahrplan.pdf") == "Fahrplan.pdf"
+            std.sys.Fs.write("$at/Fahrplan.pdf", std.bytes.of_str("one"))?
+            assert tang.telegram.free_name(at, "Fahrplan.pdf") == "Fahrplan (1).pdf"
+            std.sys.Fs.write("$at/Fahrplan (1).pdf", std.bytes.of_str("two"))?
+            assert tang.telegram.free_name(at, "Fahrplan.pdf") == "Fahrplan (2).pdf"
+            assert tang.telegram.free_name(at, "telegram_42_17.png") == "telegram_42_17.png"
+            assert tang.telegram.free_name(at, "ohne") == "ohne"
+            std.sys.Fs.write("$at/ohne", std.bytes.of_str("x"))?
+            assert tang.telegram.free_name(at, "ohne") == "ohne (1)"
+            std.sys.Fs.write("$at/.versteckt", std.bytes.of_str("x"))?
+            assert tang.telegram.free_name(at, ".versteckt") == ".versteckt (1)"
+        }?
+    }
+}

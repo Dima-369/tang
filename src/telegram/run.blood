@@ -7,6 +7,7 @@ pub shareable extern service Native {
     fn drain() -> i32 = "fx_telegram_drain"
     fn close() = "fx_telegram_close"
     fn save(path: [u8], data: [u8]) -> i32 = "fx_write_private"
+    fn copy_image(path: [u8]) -> i32 = "fx_clip_copy_image"
 }
 
 const READ_NS: u64 = 100_000_000
@@ -243,17 +244,42 @@ fn is_media_path(folder: str, path: str) -> bool {
     !name.is_empty() && name != "." && name != ".." && path == "$folder/$name"
 }
 
-priv fn decode(move a: Answer) -> Answer needs { tang.mac.Pictures } {
-    let .Previews { place, folder, files } = a else { return move a }
-    let pictures: Vec<Decoded> = []
-    for f in files {
-        if !is_media_path(folder, f.path) { continue }
-        if tang.mac.picture_of(f.path, 480) is .Some(p) { pictures.push(Decoded { id: f.id, image: rounded(p.image, .Some(14.0)) }) }
+/// A name in `dir` which no file has yet: "a.txt", "a (1).txt", like in Kotlin Explorer.
+pub fn free_name(dir: str, name: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("$dir/$name") catch { _ => true }) { return name.clone() }
+    let at = std.text.rfind(name, ".") catch { _ => name.len() }
+    let (base, ext) = if at == 0 { (name.clone(), "") } else { (name[0..at].clone(), name[at..name.len()].clone()) }
+    let n: u64 = 1
+    loop {
+        let next = "$base ($n)$ext"
+        if !(std.sys.Fs.exists("$dir/$next") catch { _ => true }) { return next }
+        n += 1
     }
-    .Pictures { place: place.clone(), pictures: move pictures }
 }
 
-priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64, kept: str) -> str needs { std.sys.Fs, std.sys.Clock, tang.mac.Pictures, Native } {
+priv fn decode(move a: Answer) -> Answer needs { tang.mac.Pictures, Native } {
+    match move a {
+        .Previews { place, folder, files } => {
+            let pictures: Vec<Decoded> = []
+            for f in files {
+                if !is_media_path(folder, f.path) { continue }
+                if tang.mac.picture_of(f.path, 480) is .Some(p) { pictures.push(Decoded { id: f.id, image: rounded(p.image, .Some(14.0)) }) }
+            }
+            .Pictures { place: place.clone(), pictures: move pictures }
+        }
+        .Download { place, folder, file, use, label } => {
+            if use == .Copy {
+                let photo = std.text.lower(label) == "photo"
+                if file is .Some(f) && is_media_path(folder, f.path) { return .Copied { ok: Native.copy_image(f.path[0..f.path.len()]) != 0, photo } }
+                return .Copied { ok: false, photo }
+            }
+            .Download { place, folder, file, use, label }
+        }
+        other => other
+    }
+}
+
+priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64, kept: str) -> str needs { std.sys.Clock, tang.mac.Pictures, Native } {
     let buf = std.bytes.Bytes.new()
     let chunk = std.bytes.Bytes.new()
     let said = std.bytes.Bytes.new()

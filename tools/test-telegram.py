@@ -86,12 +86,21 @@ def fake_daemon():
         elif "--get-chat-history" in args:
             data = []
         elif "--download-message-media" in args and chat == "42":
-            assert "--thumbnails" in args and "17" in args, args
             folder = Path(args[args.index("--media-download-path") + 1])
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / "photo-17.png"
-            fake_photo(path, w=320, h=200)
-            data = [{"id": 17, "path": str(path)}]
+            thumbs = "--thumbnails" in args
+            stop = args.index("--thumbnails") if thumbs else args.index("--media-download-path")
+            data = []
+            for number in (int(arg) for arg in args[1:stop]):
+                if number == 17:
+                    path = folder / "photo-17.png"
+                    fake_photo(path, w=120 if thumbs else 320, h=120 if thumbs else 200)
+                elif number == 14:
+                    path = folder / "document-14.pdf"
+                    path.write_bytes(b"%PDF-1.4\n")
+                else:
+                    raise ValueError(args)
+                data.append({"id": number, "path": str(path)})
         elif "--forward-messages" in args:
             data = {"id": 20}
         elif send and chat == "42":
@@ -133,6 +142,8 @@ def run(app, work, mode, shots):
         "ret ms:700", shot("composer"), "Bis spc morgen", shot("typed"), "ret ms:900", shot("sent"),
         "arrow:up C ms:400", shot("messages"), "C C C ms:500", shot("older"), "T T r ms:300", shot("reply"), "Danke ret ms:800",
         "arrow:up f ms:500", shot("forward"), "Projekt ret ms:700",
+        "C C C C ms:300", "s ms:1400", shot("saved"), "s ms:1400", shot("saved-again"), "j ms:1400", shot("copied"),
+        "C C C ms:300", "s ms:1400", shot("saved-pdf"),
         "esc b ms:400", shot("search"), "Projekt ret ms:700", shot("topics"),
         "ret ms:700", shot("topic"),
         "size:560,640 ms:500", shot("compact"), "esc esc ms:400", shot("compact-chats"),
@@ -160,6 +171,12 @@ def run(app, work, mode, shots):
     assert ["--list-topics", "--user-ids", "314"] in requests, requests
     assert ["--get-chat-history", "--history-limit", "80", "--user-ids", "314", "--topic-id", "7"] in requests, requests
     assert any("--thumbnails" in args and "17" in args for args in requests), requests
+    full = [args for args in requests if args[0] == "--download-message-media" and "--thumbnails" not in args]
+    assert any("17" in args for args in full) and any("14" in args for args in full), requests
+    downloads = home / "Downloads"
+    for name in ["telegram_42_17.png", "telegram_42_17 (1).png", "Fahrplan.pdf"]:
+        path = downloads / name
+        assert path.is_file() and path.stat().st_size > 0, (name, list(downloads.iterdir()) if downloads.is_dir() else [])
     assert requests.count(["--list-contacts"]) >= 2, requests
 
 

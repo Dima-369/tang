@@ -160,3 +160,61 @@ test "a picture is cut round" {
     let r = rounded(image.Image { w: 6, h: 4, pixels: Vec.filled(96, 200u8) })
     assert r.w == 4 && r.h == 4 && r.pixels.len() == 64 && r.pixels[0] < 120 && r.pixels[(1 * 4 + 1) * 4] == 200
 }
+
+test "s downloads the photo and names it in ~/Downloads" {
+    let s = State {}
+    example(mut s)
+    let _ = press(mut s, key(.Tab))
+    s.works = []
+    s.gets_chats = false
+    s.gets_topics = false
+    s.gets_history = false
+    s.gets_portraits = false
+    let asks = press(mut s, typed("s"))
+    assert asks.is_empty()
+    let .Some(work) = s.next("/cache") else { assert false; return }
+    assert work == .Media { place: Place { id: "42" }, ids: [21], folder: "/cache/files", thumbnail: false, use: .Save, label: "Photo" }
+    s.hear(.Download { place: Place { id: "42" }, folder: "/cache/files", file: .Some(Downloaded { id: 21, path: "/cache/files/photo-21.png" }), use: .Save, label: "Photo" })
+    let .Some(ready) = s.save_ready else { assert false; return }
+    assert ready.from == "/cache/files/photo-21.png" && ready.name == "telegram_42_21.png"
+}
+
+test "j copies the picture of a photo, s on text says what it needs" {
+    let s = State {}
+    example(mut s)
+    let _ = press(mut s, key(.Tab))
+    s.works = []
+    s.gets_chats = false
+    s.gets_topics = false
+    s.gets_history = false
+    s.gets_portraits = false
+    let asks = press(mut s, typed("j"))
+    assert asks.is_empty()
+    let .Some(work) = s.next("/cache") else { assert false; return }
+    assert work == .Media { place: Place { id: "42" }, ids: [21], folder: "/cache/files", thumbnail: false, use: .Copy, label: "Photo" }
+    s.hear(.Copied { ok: true, photo: true })
+    assert s.asks.len() == 1
+    assert s.asks[0] == tang.frame.Ask.Say { text: "Copied to clipboard\nPhoto", is_error: false }
+    s.asks = []
+    s.hear(.Copied { ok: false, photo: false })
+    assert s.asks[0] == tang.frame.Ask.Say { text: "Could not copy the image", is_error: true }
+    // One message older is text only.
+    let _ = press(mut s, typed("c"))
+    let said = press(mut s, typed("s"))
+    assert said.len() == 1
+    assert said[0] == tang.frame.Ask.Say { text: "Select a message with a photo or file first", is_error: true }
+}
+
+test "the names in ~/Downloads and what counts as a picture" {
+    assert downloads_name("42", 17, "Photo", "/cache/photo-17.png") == "telegram_42_17.png"
+    assert downloads_name("42", 9, "Voice message", "/cache/voice-9.ogg") == "telegram_42_9.ogg"
+    assert downloads_name("42", 9, "Voice message", "/cache/voice-9") == "telegram_42_9"
+    assert downloads_name("42", 14, "Fahrplan.pdf", "/cache/document-14.pdf") == "Fahrplan.pdf"
+    assert downloads_name("42", 14, "invoice/2023.pdf", "/cache/document-14.pdf") == "invoice_2023.pdf"
+    let photo = Message { media_label: .Some("Photo") }
+    let scan = Message { media_label: .Some("scan.JPG") }
+    let voice = Message { media_label: .Some("Voice message") }
+    let sticker = Message { media_label: .Some("Sticker") }
+    assert photo.copies_image() && scan.copies_image() && !voice.copies_image()
+    assert !sticker.can_save() && voice.can_save() && !Message { text: .Some("nur Text") }.can_save()
+}
