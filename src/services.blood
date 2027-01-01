@@ -77,7 +77,7 @@ pub fn Services.serve(mut all: Services, mut s: tang.app.App, settings: tang.set
     let wants_telegram = s.apps.telegram.is_open || settings.has_menu_bar
     changed = all.telegram.serve(mut s.apps.telegram, s.home, settings.telegram, wants_telegram, s.look.is_light, mut sh) || changed
     for ask in std.mem.replace(mut s.apps.telegram.asks, []) { s.do_ask(ask) }
-    if std.mem.take(mut s.apps.telegram.save_ready) is .Some(ready) { save_in_downloads(mut s, ready.from, ready.name) }
+    if std.mem.take(mut s.apps.telegram.save_ready) is .Some(ready) { save_in_downloads(mut s, ready.from, ready.name, ready.large) }
     let media = std.mem.take(mut s.apps.telegram.open_media)
     if !media.is_empty() && sees_telegram { s.do_ask(.Open { path: move media }) }
     if !areas_of(s, .Residence).is_empty() {
@@ -112,11 +112,14 @@ pub fn Services.serve(mut all: Services, mut s: tang.app.App, settings: tang.set
 }
 
 /// Puts a downloaded file from Telegram into ~/Downloads with its name, or a number when it is there already.
-priv fn save_in_downloads(mut s: tang.app.App, from: str, name: str) needs { std.sys.Fs } {
+/// `large` shows it there large in the preview of the files, so that it can be zoomed.
+priv fn save_in_downloads(mut s: tang.app.App, from: str, name: str, large: bool = false) needs { std.sys.Fs } {
     let dir = "${s.home}/Downloads"
     let to = tang.telegram.free_name(dir, name)
-    let steps: Vec<Vec<str>> = [["mkdir", "-p", dir.clone()], ["cp", from.clone(), tang.files.join(dir, to.clone())]]
-    s.do_ask(.Flow { plan: tang.app.Plan { what: "Saving to ~/Downloads", about: to.clone(), failed: "Failed to save to ~/Downloads", dir: s.home.clone(), title: "Saved to ~/Downloads\n$to", steps, after: .Nothing } })
+    let path = tang.files.join(dir, to.clone())
+    let after: tang.app.After = if large { .Large { path: path.clone() } } else { .Nothing }
+    let steps: Vec<Vec<str>> = [["mkdir", "-p", dir.clone()], ["cp", from.clone(), path]]
+    s.do_ask(.Flow { plan: tang.app.Plan { what: "Saving to ~/Downloads", about: to.clone(), failed: "Failed to save to ~/Downloads", dir: s.home.clone(), title: "Saved to ~/Downloads\n$to", steps, after } })
 }
 
 /// A page is in the pane with the keys, else in the first one with its app.

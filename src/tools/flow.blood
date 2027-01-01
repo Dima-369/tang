@@ -18,6 +18,8 @@ pub enum After {
     Select { path: str }
     /// This file is somewhere else, it is shown there.
     Show { path: str }
+    /// This file is somewhere else, it is shown there large in the preview, so that it can be zoomed.
+    Large { path: str }
     /// The first word of the output goes to the clipboard.
     CopyWord
     /// The whole output goes to the clipboard.
@@ -126,6 +128,10 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str, row: str) {
             s.wishes.push(.ListAll)
         }
         .Show { path } => s.wishes.push(.Show { path: path.clone() })
+        .Large { path } => {
+            s.finish(row, plan.title)
+            s.show_large(path)
+        }
         .Trimmed { from, temp, to, .. } => s.wishes.push(.Trimmed { from: from.clone(), temp: temp.clone(), to: to.clone(), title: plan.title.clone(), key: row.clone() })
         .CopyWord => {
             let word = out.trim().split(" ")[0].clone()

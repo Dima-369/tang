@@ -79,6 +79,10 @@ enum Work {
     Delete { place: Place, id: u64 }
     Mark { place: Place }
     Media { place: Place, ids: Vec<u64>, folder: str, thumbnail: bool, use: MediaUse, label: str }
+    /// The profile of a chat, for the dialog of `i`.
+    ChatInfo { chat: str }
+    /// Its profile photos, the current one first.
+    Photos { chat: str, folder: str }
 }
 
 enum Answer {
@@ -101,6 +105,8 @@ enum Answer {
     Download { place: Place, folder: str, file: Option<Downloaded>, use: MediaUse, label: str }
     /// The picture of a message is in the clipboard.
     Copied { ok: bool, photo: bool }
+    Info { chat: str, info: ChatInfo }
+    Photos { chat: str, photos: Vec<Photo> }
 }
 
 @derive(std.Json)
@@ -134,6 +140,8 @@ fn args_of(work: Work) -> Vec<str> {
             args.append_move(["--media-download-path", folder.clone(), "--user-ids", place.id.clone()])
             return args
         }
+        .ChatInfo { chat } => return ["--chat-info", "--user-ids", chat.clone()],
+        .Photos { chat, folder } => return ["--profile-photos", "--user-ids", chat.clone(), "--media-download-path", folder.clone()],
     }
     args.push("--user-ids")
     args.push(place.id.clone())
@@ -165,6 +173,8 @@ fn answer(work: Work, text: str, good: bool) -> Answer {
                 .Download { place: place.clone(), folder: folder.clone(), file: move file, use, label: label.clone() }
             }
         }
+        .ChatInfo { chat } => .Info { chat: chat.clone(), info: std.json.decode<ChatInfo>(text) catch { _ => return bad } }
+        .Photos { chat, .. } => .Photos { chat: chat.clone(), photos: std.json.decode<Vec<Photo>>(text) catch { _ => return bad } }
     }
 }
 
@@ -183,10 +193,12 @@ fn Message.has_file(m: Message) -> bool {
 /// A sticker is only shown, never saved to ~/Downloads.
 fn Message.can_save(m: Message) -> bool { m.has_file() && std.text.lower(m.media_label ?? "") != "sticker" }
 /// What `j` copies as a picture, like in Kotlin Explorer.
-fn Message.copies_image(m: Message) -> bool {
-    let label = std.text.lower(m.media_label ?? "")
-    if label == "photo" { return true }
-    match tang.files.extension(label) { "jpg" | "jpeg" | "png" | "webp" => true, _ => false }
+fn Message.copies_image(m: Message) -> bool { is_picture_label(m.media_label ?? "") }
+/// A photo or an image file: it opens large in the preview of the files.
+pub fn is_picture_label(label: str) -> bool {
+    let l = std.text.lower(label)
+    if l == "photo" { return true }
+    match tang.files.extension(l) { "jpg" | "jpeg" | "png" | "webp" => true, _ => false }
 }
 /// Labels which name the kind of the media and no file.
 fn is_generic_media(label: str) -> bool {
@@ -215,8 +227,8 @@ struct Target { place: Place, id: u64 }
 /// A download in full size which the daemon has to do first.
 @derive(Eq)
 struct Order { target: Target, use: MediaUse, label: str }
-/// A downloaded file for ~/Downloads.
-pub struct ReadySave { pub from: str, pub name: str }
+/// A downloaded file for ~/Downloads. `large` shows it there after saving, large in the preview of the files.
+pub struct ReadySave { pub from: str, pub name: str, pub large: bool = false }
 @derive(std.Json)
 struct Forward { source: Target, places: Vec<Place> }
 
@@ -274,6 +286,10 @@ pub struct State {
     /// The file which is put into ~/Downloads next, and what the app has to say.
     pub save_ready: Option<ReadySave> = .None
     pub asks: Vec<tang.frame.Ask> = []
+    /// Where the files of this user are, for the photos of a profile.
+    pub home: str = ""
+    /// The open profile dialog of `i`.
+    pub info: Option<Info> = .None
 
     gets_chats: bool = true
     gets_topics: bool = false
@@ -461,6 +477,11 @@ fn State.hear(mut s: State, a: Answer) {
         }
         .Failed { work, error } => {
             if work is .Media { thumbnail: true, .. } || work == .Portraits { return }
+            if work is .ChatInfo { chat } {
+                if s.info is .Some(i) && i.chat.id == chat { s.info = .Some(Info { loading: false, error: error.clone(), ..i.clone() }) }
+                return
+            }
+            if work is .Photos { .. } { s.asks.push(tang.frame.fail("Failed to load the profile photos")); return }
             if work is .Send { .. } { s.give_back() }
             if work is .Media { place, use, .. } && use != .Open {
                 if s.at == .Some(place.clone()) { s.error = error.clone() } else { s.asks.push(tang.frame.fail("Could not download the attachment")) }
@@ -470,8 +491,8 @@ fn State.hear(mut s: State, a: Answer) {
         }
         .Download { place, folder, file, use, label } => {
             if file is .Some(f) && is_media_path(folder, f.path) {
-                if use == .Save {
-                    s.save_ready = .Some(ReadySave { from: f.path.clone(), name: downloads_name(place.id, f.id, label, f.path) })
+                if use == .Save || (use == .Open && is_picture_label(label)) {
+                    s.save_ready = .Some(ReadySave { from: f.path.clone(), name: downloads_name(place.id, f.id, label, f.path), large: use == .Open })
                     return
                 }
                 if s.at == .Some(place.clone()) { s.open_media = f.path.clone(); return }
@@ -482,6 +503,12 @@ fn State.hear(mut s: State, a: Answer) {
             s.asks.push(tang.frame.say(if photo { "Copied to clipboard\nPhoto" } else { "Copied to clipboard\nImage" }))
         } else {
             s.asks.push(tang.frame.fail(if photo { "Could not copy the photo" } else { "Could not copy the image" }))
+        }
+        .Info { chat, info } => {
+            if s.info is .Some(i) && i.chat.id == chat { s.info = .Some(Info { data: .Some(info.clone()), loading: false, error: "", ..i.clone() }) }
+        }
+        .Photos { chat, photos } => {
+            if s.info is .Some(i) && i.chat.id == chat { s.info = .Some(Info { photos: photos.clone(), photo_at: std.num.min(i.photo_at, photos.len().saturating_sub(1)), ..i.clone() }) }
         }
         .Update { .. } | .Previews { .. } | .Pictures { .. } | .Kept { .. } | .Faces { .. } => {}
     }

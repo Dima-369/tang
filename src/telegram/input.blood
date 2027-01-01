@@ -69,10 +69,10 @@ pub fn State.card(s: State) -> Option<ui.Rect> {
 @derive(Copy, Eq)
 priv enum Act {
     Before, Next, UpMany, DownMany, First, Last, Take, Other, Back, Write, Find, Unread, OnlyUnread, Archive, Refresh
-    LastMessage, NextMessage, Reply, Forward, Copy, Save, Open, Edit, Delete
+    LastMessage, NextMessage, Reply, Forward, Copy, Save, Open, Edit, Delete, Info
 }
 
-const CHATS: [tang.keys.Key<Act>; 18] = [
+const CHATS: [tang.keys.Key<Act>; 19] = [
     tang.keys.Key { on: "c", text: "Go one chat up", does: .Before, also: "↑" },
     tang.keys.Key { on: "t", text: "Go one chat down", does: .Next, also: "↓" },
     tang.keys.Key { on: "v", text: "Go 3 chats up", does: .UpMany },
@@ -89,12 +89,13 @@ const CHATS: [tang.keys.Key<Act>; 18] = [
     tang.keys.Key { on: "l", text: "Show only unread chats", does: .OnlyUnread },
     tang.keys.Key { on: "a", text: "Show archived or main chats", does: .Archive },
     tang.keys.Key { on: "j", text: "Copy the name of the chat", does: .Copy },
+    tang.keys.Key { on: "i", text: "Show the profile of the chat, like bio, username, phone and members", does: .Info },
     tang.keys.Key { on: "⌘ r", text: "Refresh chats and messages", does: .Refresh },
     tang.keys.Key { on: "⇧ ⇥", text: "To the other side", does: .Other },
 ]
 
 /// What is not here does the text input, like moving, selecting and searching.
-const MESSAGES: [tang.keys.Key<Act>; 14] = [
+const MESSAGES: [tang.keys.Key<Act>; 15] = [
     tang.keys.Key { on: "C", text: "Previous message", does: .LastMessage },
     tang.keys.Key { on: "T", text: "Next message", does: .NextMessage },
     tang.keys.Key { on: "↵", text: "Open the picture or file, else write", does: .Take },
@@ -108,6 +109,7 @@ const MESSAGES: [tang.keys.Key<Act>; 14] = [
     tang.keys.Key { on: "o", text: "Open the picture, the file or the links", does: .Open },
     tang.keys.Key { on: "g", text: "Edit your message", does: .Edit },
     tang.keys.Key { on: "d", text: "Delete the message after asking", does: .Delete },
+    tang.keys.Key { on: "i", text: "Show the profile of the chat, like bio, username, phone and members", does: .Info },
     tang.keys.Key { on: "⌘ r", text: "Refresh chats and messages", does: .Refresh },
 ]
 
@@ -162,7 +164,12 @@ priv fn State.act(mut s: State, does: Act) -> Vec<tang.frame.Ask> {
         .DownMany => s.move_list(3)
         .First => s.move_list(-100_000)
         .Last => s.move_list(100_000)
-        .Take => if in_topics { s.open_topic(); s.go_right() } else { s.go_right() }
+        .Take => if in_topics { s.open_topic(); s.go_right() } else {
+            let has_file = if s.here() is .Some(m) { m.has_file() } else { false }
+            // Enter on a message with a picture or file opens it, else it writes.
+            if s.in_chat && s.at is .Some(_) && has_file { return s.message_act(.Take) }
+            s.go_right()
+        }
         .Other => if s.in_chat { s.go_left() } else if s.at is .Some(_) { s.in_chat = true; s.go_up(); s.reads() } else { s.in_chat = true }
         .Back => s.in_chat = false
         .Write => if in_topics { s.open_topic(); s.go_right() } else if s.sees_topics() { return [tang.frame.fail("Open a topic first, Enter shows the topics")] } else if !s.can_write() { return [tang.frame.fail("You can not write in a channel")] } else { s.go_right() }
@@ -197,6 +204,11 @@ priv fn State.act(mut s: State, does: Act) -> Vec<tang.frame.Ask> {
         .Copy if !s.in_chat || in_topics => {
             let row = if in_topics { s.topic_list.row() } else { s.list.row() }
             if row is .Some(r) { return [.Copy { text: r.text.clone() }, tang.frame.copied(r.text)] }
+        }
+        .Info => {
+            let chat = if s.in_chat && !in_topics { s.shown_chat() } else { s.chosen() }
+            let .Some(c) = chat else { return [tang.frame.fail("No chat selected")] }
+            s.open_info(c)
         }
         _ => return s.message_act(does)
     }
@@ -263,10 +275,10 @@ priv fn State.message_act(mut s: State, does: Act) -> Vec<tang.frame.Ask> {
         } else {
             return [tang.frame.fail("Select a message with a photo or file first")]
         }
-        .Take if m.has_file() => s.download = .Some(Order { target, use: .Open, label: "" })
+        .Take if m.has_file() => s.download = .Some(Order { target, use: .Open, label: (m.media_label ?? "").clone() })
         .Take => s.go_down(true)
         .Open => {
-            if m.has_file() { s.download = .Some(Order { target, use: .Open, label: "" }); return [] }
+            if m.has_file() { s.download = .Some(Order { target, use: .Open, label: (m.media_label ?? "").clone() }); return [] }
             let asks = [tang.frame.Ask.Open { path: url.clone() } for url in links_of(m)]
             return if asks.is_empty() { [tang.frame.fail("No link in this message")] } else { asks }
         }
@@ -411,6 +423,7 @@ priv fn State.down(mut s: State, ev: ui.InputEvent, b: Boxes, faces: tang.editor
 }
 
 fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
+    if s.info is .Some(_) { return s.info_input(ev) }
     let b = boxes(s, area)
     match ev.kind {
         .Down { button: .Left, .. } => return s.down(ev, b, faces)

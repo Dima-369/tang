@@ -512,6 +512,109 @@ priv fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, faces
         }
         if has_both && s.in_chat && b.rows.h > 1.0 { tang.paint.cut(mut v, "telegram-chosen", b.rows) { mut v => draw_chats(mut v, look, s, s.list, s.chats, ui.Size { w: b.rows.w, h: b.rows.h }, false, false, .Chosen) } }
     }
+    if s.info is .Some(_) { draw_info(mut v, look, s, faces, p.area) }
+}
+
+// The profile dialog of `i`.
+
+const INFO_W: f32 = 600.0
+const INFO_PAD: f32 = 24.0
+const INFO_AVATAR: f32 = 120.0
+const INFO_LABEL: f32 = 170.0
+const INFO_LINE: f32 = 21.0
+const INFO_GAP: f32 = 7.0
+
+/// Words which are too long for a line stay in it: the bios and the links are short.
+priv fn wrap_words(mut v: ui.View<tang.app.Msg>, text: str, font: ui.Font, w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for para in text.split("\n") {
+        let line = ""
+        for word in para.split(" ") {
+            let word = word.trim()
+            if word.is_empty() { continue }
+            if line.is_empty() { line = word.clone(); continue }
+            let joined = "$line $word"
+            if v.measure_text(joined, font) <= w { line = joined } else { out.push(line.clone()); line = word.clone() }
+        }
+        out.push(line.clone())
+    }
+    if out.is_empty() { out.push("") }
+    out
+}
+
+priv fn draw_info(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, faces: tang.editor.vim.Faces, area: ui.Rect) {
+    let .Some(info) = s.info else { return }
+    let w = std.f32.min(area.w - 24.0, INFO_W)
+    let inner = w - INFO_PAD * 2.0
+    let value_w = inner - INFO_LABEL
+    let small = ui.Font { size_pt: 13.0 }
+    let name_font = ui.Font { size_pt: 22.0, face: ui.FACE_BOLD }
+    let row_font = ui.Font { size_pt: 15.0 }
+    let rows: Vec<(str, Vec<str>)> = []
+    let rows_h = 0.0f32
+    for (label, value) in info.rows() {
+        let lines = wrap_words(mut v, value, row_font, value_w)
+        rows_h += lines.len().to_f32() * INFO_LINE + INFO_GAP
+        rows.push((label.clone(), lines))
+    }
+    let note: Vec<str> = []
+    if info.loading { note.push("Loading the profile...") } else if !info.error.is_empty() { note.append_move(wrap_words(mut v, "The profile did not load: ${info.error}", row_font, inner)) }
+    let note_h = if note.is_empty() { 0.0 } else { note.len().to_f32() * INFO_LINE + 8.0 }
+    let keys: Vec<(str, str)> = []
+    if info.photos.len() > 1 { keys.push(("← →", "older photos")) }
+    if !(info.photo_path() is .None) { keys.push(("↵", "photo large")) }
+    if info.data is .Some(x) && !((x.about ?? "").trim().is_empty()) { keys.push(("n", "bio")) }
+    keys.push(("j", "all as text"))
+    let full_h = INFO_PAD + INFO_AVATAR + 16.0 + rows_h + note_h + 10.0 + 44.0
+    let h = std.f32.min(full_h, area.h - 24.0)
+    let box = ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h)
+    let name = info.display_name()
+    let face = if info.photo_path() is .Some(path) { s.faces.get_cloned_str(path) ?? ui.ImageId.none() } else { ui.ImageId.none() }
+    let whole = ui.Rect.new(0.0, 0.0, area.x + area.w, area.y + area.h)
+    tang.paint.over_all(mut v, look, box) { mut v =>
+        let left = box.x + INFO_PAD
+        let top = box.y + INFO_PAD
+        let avatar = ui.Rect.new(left, top, INFO_AVATAR, INFO_AVATAR)
+        let own = tang.mail.view.color_of(if name.is_empty() { " " } else { name })
+        let on = tang.paint.boxed_exact(mut v, look, avatar, own, avatar.w / 2.0)
+        if face.is_none() {
+            let size = std.f32.floor(avatar.w * 0.38)
+            tang.paint.write(mut v, on, initials(name), ui.Rect.new(avatar.x, avatar.y + (avatar.h - size * 1.3) / 2.0, avatar.w, size * 1.3), tang.apca.on(own), ui.Font { size_pt: size, face: ui.FACE_SEMIBOLD, align: .Center })
+        }
+        let x = left + INFO_AVATAR + 20.0
+        let right = box.x + w - INFO_PAD
+        let caption = info.photo_caption()
+        let subtitle = info.subtitle()
+        let block = (if caption.is_empty() { 0.0 } else { 21.0 }) + 28.0 + (if subtitle.is_empty() { 0.0 } else { 24.0 })
+        let y = top + std.f32.max((INFO_AVATAR - block) / 2.0, 0.0)
+        if !caption.is_empty() { tang.paint.write(mut v, look, fit(mut v, caption, small, right - x), ui.Rect.new(x, y, right - x, 17.0), tang.paint.DIM, small) }
+        let y_name = if caption.is_empty() { y } else { y + 21.0 }
+        tang.paint.write(mut v, look, fit(mut v, name, name_font, right - x), ui.Rect.new(x, y_name, right - x + 4.0, 28.0), tang.paint.WHITE, name_font)
+        if !subtitle.is_empty() { tang.paint.write(mut v, look, fit(mut v, subtitle, row_font, right - x), ui.Rect.new(x, y_name + 28.0, right - x, 20.0), tang.paint.DIM, row_font) }
+        let y2 = top + INFO_AVATAR + 16.0
+        let limit = box.y + h - 46.0
+        let at_y = y2
+        for (label, lines) in rows {
+            let row_h = lines.len().to_f32() * INFO_LINE
+            if at_y + row_h > limit { break }
+            tang.paint.write(mut v, look, fit(mut v, label, row_font, INFO_LABEL - 10.0), ui.Rect.new(left, at_y, INFO_LABEL - 10.0, 20.0), tang.paint.DIM, row_font)
+            let ly = at_y
+            for l in lines {
+                tang.paint.write(mut v, look, l, ui.Rect.new(left + INFO_LABEL, ly, value_w + 4.0, 20.0), tang.paint.INK, row_font)
+                ly += INFO_LINE
+            }
+            at_y += row_h + INFO_GAP
+        }
+        if !note.is_empty() && at_y + note.len().to_f32() * INFO_LINE <= limit + 2.0 {
+            for l in note {
+                tang.paint.write(mut v, look, l, ui.Rect.new(left, at_y, inner, 20.0), if info.error.is_empty() { tang.paint.DIM } else { 0xFF6467 }, row_font)
+                at_y += INFO_LINE
+            }
+        }
+        tang.paint.draw_foot(mut v, look, box, keys)
+        // Last, nothing is painted behind a picture.
+        if !face.is_none() { tang.paint.picture(mut v, "info-face", whole, avatar, face) }
+    }
 }
 
 priv fn writes(s: State) -> bool { s.in_chat && s.composing && s.at is .Some(_) }
@@ -528,7 +631,7 @@ pub fn app() -> tang.frame.Entry {
             if a.telegram.history is .Some(v) { if !v.is_still() { return tang.app.FRAME } }
             tang.app.LONG
         }
-        takes_text: .Some({ a => writes(a.telegram) || (a.telegram.in_chat && a.telegram.history is .Some(v) && v.is_busy()) })
+        takes_text: .Some({ a => writes(a.telegram) || (a.telegram.in_chat && a.telegram.history is .Some(v) && v.is_busy()) || !(a.telegram.info is .None) })
         takes_key: .Some({ a, ev => writes(a.telegram) && ev.kind is .Key { key: .F { n: 3 }, .. } })
         formed: .Some({ mut a, f => a.telegram.formed(f) })
     }

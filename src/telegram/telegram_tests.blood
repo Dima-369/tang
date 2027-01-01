@@ -218,3 +218,108 @@ test "the names in ~/Downloads and what counts as a picture" {
     assert photo.copies_image() && scan.copies_image() && !voice.copies_image()
     assert !sticker.can_save() && voice.can_save() && !Message { text: .Some("nur Text") }.can_save()
 }
+
+test "i shows the profile of the chat, with the rows and the keys" {
+    let s = State {}
+    example(mut s)
+    s.home = "/home/tang"
+    let _ = press(mut s, typed("i"))
+    let .Some(info) = s.info else { assert false; return }
+    assert info.chat.id == "42" && info.loading && info.data is .None
+    assert s.works == [.ChatInfo { chat: "42" }, .Photos { chat: "42", folder: "/home/tang/.cache/tang/telegram-profiles" }]
+    assert tang.telegram.args_of(.ChatInfo { chat: "42" }) == ["--chat-info", "--user-ids", "42"]
+    assert tang.telegram.args_of(.Photos { chat: "42", folder: "/p" }) == ["--profile-photos", "--user-ids", "42", "--media-download-path", "/p"]
+    // While the profile loads it says so, and has no bio yet.
+    let loading = press(mut s, typed("n"))
+    assert loading.len() == 1 && loading[0] == tang.frame.Ask.Say { text: "The profile is still loading", is_error: false }
+    // The answer from the daemon fills the rows.
+    let json_text = "{\"id\":\"42\",\"type\":\"user\",\"name\":\"Erika Ü\",\"usernames\":[\"erika\",\"erika_ue\"],\"phone\":\"491234567\",\"about\":\"Reist gern.\",\"is_contact\":true,\"is_premium\":true,\"common_chats_count\":3,\"birthday\":\"12.03.1990\",\"status\":\"recently\"}"
+    s.hear(answer(.ChatInfo { chat: "42" }, json_text, true))
+    let .Some(info) = s.info else { assert false; return }
+    assert !info.loading && info.error.is_empty() && info.subtitle() == "Person · kürzlich online"
+    assert info.rows() == [("Benutzername", "@erika, @erika_ue"), ("Telefon", "+491234567"), ("Bio", "Reist gern."), ("Geburtstag", "12.03.1990"), ("Gemeinsame Gruppen", "3"), ("Kontakt", "in deinen Kontakten"), ("Merkmale", "Premium"), ("Ungelesen", "2"), ("ID", "42")]
+    // j opens all of it as a text, n the bio.
+    let all = press(mut s, typed("j"))
+    assert all.len() == 1 && all[0] is .Write { .. }
+    if all[0] is .Write { title, text, tag, .. } {
+        assert title == "Chat info of Erika Ü" && tag == "info"
+        assert text.starts_with("Erika Ü\nPerson · kürzlich online\nBenutzername: @erika, @erika_ue")
+    }
+    let bio = press(mut s, typed("n"))
+    assert bio.len() == 1 && bio[0] == tang.frame.Ask.Write { title: "Bio of Erika Ü", text: "Reist gern.", tag: "info", is_secret: false }
+    // Escape closes it.
+    let _ = press(mut s, key(.Escape))
+    assert s.info is .None
+}
+
+test "the profile photos go left and right, and Enter puts the photo large into ~/Downloads" {
+    let s = State {}
+    example(mut s)
+    let _ = press(mut s, typed("i"))
+    s.hear(.Photos { chat: "42", photos: [Photo { id: 1, path: "/pics/a.jpg" }, Photo { id: 2, path: "/pics/b.jpg", at: 20_815 * 86_400 }] })
+    let .Some(info) = s.info else { assert false; return }
+    assert info.photo_path() == .Some("/pics/a.jpg") && info.photo_caption() == "1 / 2"
+    let _ = press(mut s, key(.Right))
+    let .Some(info) = s.info else { assert false; return }
+    assert info.photo_at == 1 && info.photo_path() == .Some("/pics/b.jpg") && info.photo_caption() == "2 / 2 · ${tang.days.german(20_815)}"
+    let _ = press(mut s, key(.Left))
+    let .Some(info) = s.info else { assert false; return }
+    assert info.photo_at == 0
+    // Enter: into ~/Downloads and large in the preview of the files, not in another app.
+    let opened = press(mut s, key(.Enter))
+    assert opened.is_empty() && s.info is .None
+    let .Some(ready) = s.save_ready else { assert false; return }
+    assert ready.from == "/pics/a.jpg" && ready.name == "telegram_42_1.jpg" && ready.large
+    // Without profile photos the picture of the chat list is saved.
+    s.save_ready = .None
+    let _ = press(mut s, typed("i"))
+    s.info = .Some(Info { chat: Chat { id: "42", name: "Erika Ü", profile_pic: .Some("/cache/portraits/42.jpg") } })
+    let _ = press(mut s, key(.Enter))
+    let .Some(ready) = s.save_ready else { assert false; return }
+    assert ready.from == "/cache/portraits/42.jpg" && ready.name == "telegram_42.jpg" && ready.large
+    // i and q close it too, also when the chat list has the keys.
+    s.info = .Some(Info { chat: Chat { id: "42", name: "Erika Ü" } })
+    let _ = press(mut s, typed("i"))
+    let _ = press(mut s, typed("q"))
+    assert s.info is .None
+}
+
+test "Enter or o on a photo puts it large into ~/Downloads, a document opens as before" {
+    let s = State {}
+    example(mut s)
+    let _ = press(mut s, key(.Tab))
+    s.works = []
+    s.gets_chats = false
+    s.gets_topics = false
+    s.gets_history = false
+    s.gets_portraits = false
+    let asks = press(mut s, key(.Enter))
+    assert asks.is_empty()
+    let .Some(work) = s.next("/cache") else { assert false; return }
+    assert work == .Media { place: Place { id: "42" }, ids: [21], folder: "/cache/files", thumbnail: false, use: .Open, label: "Photo" }
+    s.hear(.Download { place: Place { id: "42" }, folder: "/cache/files", file: .Some(Downloaded { id: 21, path: "/cache/files/photo-21.png" }), use: .Open, label: "Photo" })
+    let .Some(ready) = s.save_ready else { assert false; return }
+    assert ready.from == "/cache/files/photo-21.png" && ready.name == "telegram_42_21.png" && ready.large
+    assert s.open_media.is_empty()
+    // The document two messages older opens in its app as before.
+    s.save_ready = .None
+    let _ = press(mut s, typed("c"))
+    let _ = press(mut s, typed("c"))
+    let _ = press(mut s, typed("o"))
+    let .Some(work) = s.next("/cache") else { assert false; return }
+    assert work == .Media { place: Place { id: "42" }, ids: [19], folder: "/cache/files", thumbnail: false, use: .Open, label: "plan ü.pdf" }
+    s.hear(.Download { place: Place { id: "42" }, folder: "/cache/files", file: .Some(Downloaded { id: 19, path: "/cache/files/doc-19.pdf" }), use: .Open, label: "plan ü.pdf" })
+    assert s.save_ready is .None && s.open_media == "/cache/files/doc-19.pdf"
+}
+
+test "a profile which does not load says why and keeps the rows of the chat list" {
+    let s = State {}
+    example(mut s)
+    let _ = press(mut s, typed("i"))
+    s.hear(.Failed { work: .ChatInfo { chat: "42" }, error: "Telegram request timed out" })
+    let .Some(info) = s.info else { assert false; return }
+    assert !info.loading && info.error == "Telegram request timed out" && info.data is .None
+    assert info.rows().contains(("ID", "42"))
+    s.hear(.Failed { work: .Photos { chat: "42", folder: "/p" }, error: "no photos" })
+    assert s.asks.len() == 1 && s.asks[0] == tang.frame.Ask.Say { text: "Failed to load the profile photos", is_error: true }
+}

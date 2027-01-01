@@ -101,6 +101,26 @@ def fake_daemon():
                 else:
                     raise ValueError(args)
                 data.append({"id": number, "path": str(path)})
+        elif "--chat-info" in args:
+            if chat == "42":
+                data = {
+                    "id": "42", "type": "user", "name": "Erika Ü", "usernames": ["erika", "erika_ue"],
+                    "phone": "491234567", "about": "Reist gern.\nZweite Zeile der Beschreibung.",
+                    "is_contact": True, "is_mutual_contact": False, "is_verified": False, "is_premium": True,
+                    "is_scam": False, "is_blocked": False, "common_chats_count": 3, "birthday": "12.03.1990",
+                    "status": "offline", "last_seen": ago(hours=2), "created": None,
+                }
+            else:
+                data = {"id": chat, "type": "group", "name": "Team Nord", "about": "Die Gruppe der Nord-Teams",
+                        "members_count": 12, "online_count": 3, "created": "2023-03-12T10:00:00+00:00"}
+        elif "--profile-photos" in args:
+            folder = Path(args[args.index("--media-download-path") + 1])
+            folder.mkdir(parents=True, exist_ok=True)
+            first, second = folder / f"photo-{chat}-1.jpg", folder / f"photo-{chat}-2.jpg"
+            fake_photo(first, (200, 120, 80), (60, 60, 120), 240, 240)
+            fake_photo(second, (60, 120, 200), (220, 200, 90), 240, 240)
+            data = [{"id": 1, "path": str(first), "date": "2024-03-12T10:00:00+00:00"},
+                    {"id": 2, "path": str(second), "date": "2023-03-12T10:00:00+00:00"}]
         elif "--forward-messages" in args:
             data = {"id": 20}
         elif send and chat == "42":
@@ -147,6 +167,9 @@ def run(app, work, mode, shots):
         "esc b ms:400", shot("search"), "Projekt ret ms:700", shot("topics"),
         "ret ms:700", shot("topic"),
         "size:560,640 ms:500", shot("compact"), "esc esc ms:400", shot("compact-chats"),
+        "size:1200,800 ms:400", "i ms:900", shot("info"), "arrow:right ms:500", shot("info-older"),
+        "j ms:600", shot("info-text"), "esc ms:400", "esc ms:300", shot("after-info"),
+        "i ms:900", "ret ms:1400", shot("info-large"),
     ]
     script = work / "keys.txt"
     script.write_text(" ".join(keys))
@@ -177,7 +200,11 @@ def run(app, work, mode, shots):
     for name in ["telegram_42_17.png", "telegram_42_17 (1).png", "Fahrplan.pdf"]:
         path = downloads / name
         assert path.is_file() and path.stat().st_size > 0, (name, list(downloads.iterdir()) if downloads.is_dir() else [])
+    # Enter on the photo of the profile: in ~/Downloads, shown large in the pane of the files.
+    assert any(p.name.startswith("telegram_") and p.name.endswith("_1.jpg") for p in downloads.iterdir()), list(downloads.iterdir())
     assert requests.count(["--list-contacts"]) >= 2, requests
+    assert any(args[0] == "--chat-info" and "--user-ids" in args for args in requests), requests
+    assert any(args[0] == "--profile-photos" and "--user-ids" in args for args in requests), requests
 
 
 def main():

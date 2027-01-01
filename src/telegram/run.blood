@@ -33,10 +33,10 @@ priv struct Command { id: u64, args: Vec<str> }
 @derive(Copy, std.Json)
 priv struct Cancel { cancel: u64 }
 
-enum Job { Start { dir: str, run: u64, kept: str }, Ask { work: Work }, Faces { paths: Vec<str> }, Stop }
+enum Job { Start { dir: str, run: u64, kept: str }, Ask { work: Work }, Faces { paths: Vec<str>, edge: u32 }, Stop }
 struct Notice { run: u64, answer: Answer }
 
-pub linear struct Runner { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Notice>, wake: Option<ui.FdWake>, dir: str = "", started: bool = false, run: u64 = 0, picture_chat: Option<Place> = .None, asked_faces: std.Set<str> = std.Set.new<str>(), is_light: Option<bool> = .None }
+pub linear struct Runner { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Notice>, wake: Option<ui.FdWake>, dir: str = "", started: bool = false, run: u64 = 0, picture_chat: Option<Place> = .None, asked_faces: std.Set<str> = std.Set.new<str>(), asked_big: std.Set<str> = std.Set.new<str>(), is_light: Option<bool> = .None }
 
 pub fn Runner.start(sh: ui.Window) -> Runner needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, tang.mac.Pictures, Native, ui.WindowHost } {
     let done = std.sync.Channel.unbounded<Notice>()
@@ -61,6 +61,7 @@ pub fn Runner.rest(r: Runner) -> u64 { if r.started && r.wake is .None { 100 } e
 pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bool, is_light: bool, mut sh: ui.Window) -> bool needs { tang.mac.Pictures, Native, ui.WindowHost } {
     if Native.drain() != 0 { if r.wake is .Some(w) { let _ = w.rearm() } }
     let changed = false
+    s.home = home.clone()
     let dir = if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
     if r.picture_chat != s.at || dir != r.dir {
         for p in std.mem.take(mut s.thumbs) { sh.release_image(p.image) }
@@ -100,6 +101,7 @@ pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bo
         r.run += 1
         s.waiting = true
         r.asked_faces = std.Set.new<str>()
+        r.asked_big = std.Set.new<str>()
         r.lane.ask(.Start { dir, run: r.run, kept: "$home/.cache/tang/telegram-chats.json" })
         changed = true
     }
@@ -111,6 +113,19 @@ pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bo
 /// At most so many pictures of people are kept.
 const MOST_FACES: u64 = 240
 
+/// The big photo of the profile dialog, its neighbors too so that the arrows do not wait.
+fn info_paths_of(info: Info) -> Vec<str> {
+    let out: Vec<str> = []
+    if info.photo_path() is .Some(p) { out.push(p.clone()) }
+    if info.photos.len() > 1 {
+        let n = info.photos.len()
+        let before = if info.photo_at == 0 { n - 1 } else { info.photo_at - 1 }
+        let after = (info.photo_at + 1) % n
+        for k in [before, after] { let p = info.photos[k].path.clone(); if !p.is_empty() && !out.contains(p) { out.push(p) } }
+    }
+    out
+}
+
 /// For who is on the screen and a bit around.
 priv fn Runner.ask_faces(mut r: Runner, mut s: State, mut sh: ui.Window) needs { ui.WindowHost } {
     if !s.is_open { return }
@@ -119,17 +134,24 @@ priv fn Runner.ask_faces(mut r: Runner, mut s: State, mut sh: ui.Window) needs {
     for k in first..last { if chat_of(s.chats, s.list.rows[s.list.shown[k]].value) is .Some(c) { if c.profile_pic is .Some(p) { paths.push(p.clone()) } } }
     if s.shown_chat() is .Some(c) { if c.profile_pic is .Some(p) { paths.push(p.clone()) } }
     for m in s.messages { if m.sender_profile_pic is .Some(p) { if !paths.contains(p) { paths.push(p.clone()) } } }
+    let big: Vec<str> = if s.info is .Some(i) { info_paths_of(i) } else { [] }
     if s.faces.len() > MOST_FACES {
         for path in s.faces.keys() {
-            if paths.contains(path) { continue }
+            if paths.contains(path) || big.contains(path) { continue }
             if s.faces.remove(path) is .Some(id) { if !id.is_none() { sh.release_image(id) } }
             let _ = r.asked_faces.remove(path)
+            let _ = r.asked_big.remove(path)
         }
+    }
+    let wanted = [p.clone() for p in big if !r.asked_big.contains(p)]
+    if !wanted.is_empty() {
+        for p in wanted { r.asked_big.insert(p.clone()) }
+        r.lane.ask(.Faces { paths: move wanted, edge: 240 })
     }
     let new = [p.clone() for p in paths if !r.asked_faces.contains(p)]
     if new.is_empty() { return }
     for p in new { r.asked_faces.insert(p.clone()) }
-    r.lane.ask(.Faces { paths: move new })
+    r.lane.ask(.Faces { paths: move new, edge: 112 })
 }
 
 priv fn State.draw_signs(mut s: State, is_light: bool, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
@@ -158,9 +180,9 @@ pub fn rounded(m: image.Image, radius: Option<f32> = .None) -> image.Image {
     image.Image { w, h, pixels: move out }
 }
 
-priv fn faces_of(paths: Vec<str>) -> Answer needs { tang.mac.Pictures } {
+priv fn faces_of(paths: Vec<str>, edge: u32) -> Answer needs { tang.mac.Pictures } {
     let faces: Vec<Face> = []
-    for path in paths { faces.push(Face { path: path.clone(), image: if tang.mac.picture_of(path, 112) is .Some(p) { .Some(rounded(p.image)) } else { .None } }) }
+    for path in paths { faces.push(Face { path: path.clone(), image: if tang.mac.picture_of(path, edge) is .Some(p) { .Some(rounded(p.image)) } else { .None } }) }
     .Faces { faces: move faces }
 }
 
@@ -178,6 +200,17 @@ priv fn with_times(move a: Answer) -> Answer needs { std.sys.Clock } {
         .Chats { chats } => { let all = chats; for i in 0..all.len() { if all[i].last_message is .Some(m) { all[i].last_message = .Some(Last { at: local(m.date), ..m.clone() }) } }; .Chats { chats: move all } }
         .Topics { chat, topics } => { let all = topics; for i in 0..all.len() { if all[i].last_message is .Some(m) { all[i].last_message = .Some(Last { at: local(m.date), ..m.clone() }) } }; .Topics { chat, topics: move all } }
         .History { place, messages } => { let all = messages; for i in 0..all.len() { all[i].at = local(all[i].date) }; .History { place, messages: move all } }
+        .Info { chat, info } => {
+            let x = info
+            if x.last_seen is .Some(t) { x.last_seen_at = local(t) }
+            if x.created is .Some(t) { x.created_at = local(t) }
+            .Info { chat, info: move x }
+        }
+        .Photos { chat, photos } => {
+            let all = photos
+            for i in 0..all.len() { if all[i].date is .Some(t) { all[i].at = local(t) } }
+            .Photos { chat, photos: move all }
+        }
         other => other
     }
 }
@@ -257,8 +290,13 @@ pub fn free_name(dir: str, name: str) -> str needs { std.sys.Fs } {
     }
 }
 
-priv fn decode(move a: Answer) -> Answer needs { tang.mac.Pictures, Native } {
+priv fn decode(move a: Answer) -> Answer needs { tang.mac.Pictures, Native, std.sys.Fs } {
     match move a {
+        .Photos { chat, photos } => {
+            let kept: Vec<Photo> = []
+            for p in photos { if std.sys.Fs.exists(p.path) catch { _ => false } { kept.push(p.clone()) } }
+            .Photos { chat: chat.clone(), photos: move kept }
+        }
         .Previews { place, folder, files } => {
             let pictures: Vec<Decoded> = []
             for f in files {
@@ -279,7 +317,7 @@ priv fn decode(move a: Answer) -> Answer needs { tang.mac.Pictures, Native } {
     }
 }
 
-priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64, kept: str) -> str needs { std.sys.Clock, tang.mac.Pictures, Native } {
+priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64, kept: str) -> str needs { std.sys.Clock, tang.mac.Pictures, Native, std.sys.Fs } {
     let buf = std.bytes.Bytes.new()
     let chunk = std.bytes.Bytes.new()
     let said = std.bytes.Bytes.new()
@@ -294,7 +332,7 @@ priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.s
             match job {
                 .Stop => return ""
                 .Start { .. } => {}
-                .Faces { paths } => if !deliver(done, run, faces_of(paths)) { return "" }
+                .Faces { paths, edge } => if !deliver(done, run, faces_of(paths, edge)) { return "" }
                 .Ask { work } => {
                     id += 1
                     let line = "${std.json.encode(Command { id, args: args_of(work) })}\n"

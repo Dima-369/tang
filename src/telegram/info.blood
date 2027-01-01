@@ -1,0 +1,213 @@
+/// The profile of a chat, like Kotlin Explorer shows it with `i`: what the chat list knows at once and, when
+/// Telegram has answered, the bio, the usernames and the members.
+namespace tang.telegram
+
+@derive(Eq, std.Json)
+pub struct ChatInfo {
+    pub id: str = ""
+    /// user, bot, group, supergroup or channel.
+    @std.Json(rename: "type") pub kind: str = ""
+    pub name: str = ""
+    pub usernames: Vec<str> = []
+    pub phone: Option<str> = .None
+    pub about: Option<str> = .None
+    pub is_contact: bool = false
+    pub is_mutual_contact: bool = false
+    pub is_verified: bool = false
+    pub is_premium: bool = false
+    pub is_scam: bool = false
+    pub is_blocked: bool = false
+    pub common_chats_count: Option<u64> = .None
+    pub birthday: Option<str> = .None
+    /// online, offline, recently, within a week, within a month or long ago.
+    pub status: Option<str> = .None
+    pub last_seen: Option<str> = .None
+    pub members_count: Option<u64> = .None
+    pub online_count: Option<u64> = .None
+    pub created: Option<str> = .None
+    /// Seconds since 1970 on the clock of this computer, from `last_seen` and `created`.
+    last_seen_at: i64 = 0
+    created_at: i64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct Photo {
+    pub id: u64 = 0
+    pub path: str = ""
+    pub date: Option<str> = .None
+    /// Seconds since 1970 on the clock of this computer, from `date`.
+    at: i64 = 0
+}
+
+/// The open profile of the chosen chat.
+pub struct Info {
+    pub chat: Chat
+    pub data: Option<ChatInfo> = .None
+    pub error: str = ""
+    pub loading: bool = true
+    pub photos: Vec<Photo> = []
+    pub photo_at: u64 = 0
+}
+
+fn chat_type_label(kind: str) -> str {
+    match kind {
+        "user" => "Person",
+        "bot" => "Bot",
+        "group" => "Gruppe",
+        "supergroup" => "Supergruppe",
+        "channel" => "Kanal",
+        _ => kind.clone(),
+    }
+}
+
+/// The day of a local time.
+fn day_of_local(at: i64) -> i64 { if at >= 0 { at / 86_400 } else { (at - 86_399) / 86_400 } }
+
+/// Like "3. Januar 2026".
+fn long_day(at: i64) -> str {
+    let d = tang.days.parts(day_of_local(at))
+    "${d.day}. ${tang.days.MONTHS[d.month - 1]} ${d.year}"
+}
+
+/// Like "3. Januar 2026, 14:27".
+fn long_date_time(at: i64) -> str {
+    let rest = ((at % 86_400) + 86_400) % 86_400
+    "${long_day(at)}, ${tang.mail.box.clock(rest / 60)}"
+}
+
+pub fn Info.display_name(i: Info) -> str {
+    if i.data is .Some(x) {
+        let name = x.name.trim()
+        if !name.is_empty() { return name.clone() }
+    }
+    i.chat.name.clone()
+}
+
+pub fn Info.status_text(i: Info) -> str {
+    let .Some(x) = i.data else { return "" }
+    match x.status ?? "" {
+        "online" => "online",
+        "offline" => if x.last_seen_at > 0 { "zuletzt online am ${long_date_time(x.last_seen_at)}" } else { "" },
+        "recently" => "kürzlich online",
+        "within a week" => "innerhalb einer Woche online",
+        "within a month" => "innerhalb eines Monats online",
+        "long ago" => "lange nicht online",
+        _ => "",
+    }
+}
+
+/// Below the name, like "Person · kürzlich online".
+pub fn Info.subtitle(i: Info) -> str {
+    let kind = if i.data is .Some(x) && !x.kind.is_empty() { x.kind.clone() } else { i.chat.contact_type.clone() }
+    let label = chat_type_label(kind)
+    let status = i.status_text()
+    if status.is_empty() { label } else if label.is_empty() { status } else { "$label · $status" }
+}
+
+fn add_row(mut out: Vec<(str, str)>, label: str, value: str) {
+    let trimmed = value.trim()
+    if !trimmed.is_empty() { out.push((label.clone(), trimmed.clone())) }
+}
+
+pub fn Info.rows(i: Info) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if i.data is .Some(x) {
+        add_row(mut out, "Benutzername", std.text.join(["@$u" for u in x.usernames], ", "))
+        let phone = if x.phone is .Some(p) { if p.starts_with("+") { p.clone() } else { "+${p.clone()}" } } else { "" }
+        add_row(mut out, "Telefon", phone)
+        add_row(mut out, "Bio", x.about ?? "")
+        add_row(mut out, "Geburtstag", x.birthday ?? "")
+        if x.members_count is .Some(n) { add_row(mut out, "Mitglieder", if x.online_count is .Some(online) { "$n, $online online" } else { "$n" }) }
+        if x.common_chats_count is .Some(n) && n > 0 { add_row(mut out, "Gemeinsame Gruppen", "$n") }
+        if x.created_at > 0 { add_row(mut out, "Erstellt", long_day(x.created_at)) }
+        add_row(mut out, "Kontakt", if x.is_mutual_contact { "gegenseitiger Kontakt" } else if x.is_contact { "in deinen Kontakten" } else { "" })
+        let features: Vec<str> = []
+        if x.is_verified { features.push("verifiziert") }
+        if x.is_premium { features.push("Premium") }
+        if x.is_scam { features.push("Scam oder Fake") }
+        if x.is_blocked { features.push("blockiert") }
+        add_row(mut out, "Merkmale", std.text.join(features, ", "))
+    }
+    if i.chat.unread_count > 0 { add_row(mut out, "Ungelesen", "${i.chat.unread_count}") }
+    let flags: Vec<str> = []
+    if i.chat.pinned { flags.push("angepinnt") }
+    if i.chat.archived { flags.push("archiviert") }
+    if i.chat.muted { flags.push("stumm") }
+    add_row(mut out, "Chat", std.text.join(flags, ", "))
+    add_row(mut out, "ID", i.chat.id)
+    out
+}
+
+/// The photo which is shown large, or the picture of the chat list.
+pub fn Info.photo_path(i: Info) -> Option<str> {
+    if i.photo_at < i.photos.len() {
+        let p = i.photos[i.photo_at]
+        if !p.path.is_empty() { return .Some(p.path.clone()) }
+    }
+    i.chat.profile_pic.clone()
+}
+
+/// Like "2 / 5 · 12.03.2023", only with older photos.
+pub fn Info.photo_caption(i: Info) -> str {
+    if i.photos.len() < 2 { return "" }
+    let n = "${i.photo_at + 1} / ${i.photos.len()}"
+    let p = i.photos[i.photo_at]
+    if p.at > 0 { "$n · ${tang.days.german(day_of_local(p.at))}" } else { n }
+}
+
+/// All rows to read and copy parts of, nothing is saved.
+pub fn Info.text(i: Info) -> str {
+    let lines: Vec<str> = [i.display_name(), i.subtitle()]
+    for (label, value) in i.rows() { lines.push("$label: $value") }
+    std.text.join(lines, "\n")
+}
+
+/// The name in ~/Downloads for the photo of the profile, like `telegram_42_123.jpg`.
+fn photo_download_name(i: Info, path: str) -> str {
+    if i.photo_at < i.photos.len() && !i.photos[i.photo_at].path.is_empty() {
+        let p = i.photos[i.photo_at]
+        return downloads_name(i.chat.id, p.id, "", path)
+    }
+    let ext = tang.files.extension(tang.files.last(path))
+    if ext.is_empty() { "telegram_${i.chat.id}" } else { "telegram_${i.chat.id}.$ext" }
+}
+
+/// `i`: the profile comes from the chat list at once, the rest follows from the daemon.
+pub fn State.open_info(mut s: State, c: Chat) {
+    s.info = .Some(Info { chat: c.clone() })
+    s.works.push(.ChatInfo { chat: c.id.clone() })
+    s.works.push(.Photos { chat: c.id.clone(), folder: "${s.home}/.cache/tang/telegram-profiles" })
+}
+
+/// The keys of the profile dialog. Nothing else of the app sees them while it is open.
+pub fn State.info_input(mut s: State, ev: ui.InputEvent) -> Vec<tang.frame.Ask> {
+    let .Some(info) = s.info.clone() else { return [] }
+    match ev.kind {
+        .Text { text } => match text {
+            "i" | "q" => s.info = .None,
+            "n" => {
+                let name = info.display_name()
+                let bio = if info.data is .Some(x) { (x.about ?? "").trim().clone() } else { "" }
+                if bio.is_empty() {
+                    return [tang.frame.say(if info.loading { "The profile is still loading" } else { "$name has no bio" })]
+                }
+                return [.Write { title: "Bio of $name", text: bio, tag: "info", is_secret: false }]
+            }
+            "j" => return [.Write { title: "Chat info of ${info.display_name()}", text: info.text(), tag: "info", is_secret: false }],
+            _ => {}
+        },
+        .Key { key, .. } => match key {
+            .Escape => s.info = .None,
+            .Left => if info.photos.len() > 1 { s.info = .Some(Info { photo_at: (info.photo_at + info.photos.len() - 1) % info.photos.len(), ..info }) },
+            .Right => if info.photos.len() > 1 { s.info = .Some(Info { photo_at: (info.photo_at + 1) % info.photos.len(), ..info }) },
+            // Like in Kotlin Explorer: into the file explorer's Downloads, large in its preview, not in another app.
+            .Enter => if info.photo_path() is .Some(path) {
+                s.save_ready = .Some(ReadySave { from: path.clone(), name: photo_download_name(info, path), large: true })
+                s.info = .None
+            },
+            _ => {}
+        },
+        _ => {}
+    }
+    []
+}
