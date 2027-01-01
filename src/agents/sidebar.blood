@@ -143,7 +143,14 @@ priv fn side_icon(s: State, c: SideCell) -> str {
     }
 }
 
-pub fn State.side_icons(s: State) -> Vec<str> {
+/// Those which are seen in the sidebar and on the heads of the changes.
+pub fn State.seen_icons(s: State) -> Vec<str> {
+    let keys = s.side_icons()
+    for icon in s.head_icons() { if !keys.contains(icon) { keys.push(icon.clone()) } }
+    keys
+}
+
+priv fn State.side_icons(s: State) -> Vec<str> {
     if !s.shows_side() || s.area.w <= 0.0 { return [] }
     let b = s.sidebar()
     let y = b.scroll(s.side_scroll, s.side_h())
@@ -216,7 +223,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
         let right = w - RIGHT
         let active = p.dir == own
         let color = PROJECTS[c.project % 6]
-        let pic = images.side.get_cloned_str(side_icon(s, c))
+        let pic = images.icons.get_cloned_str(side_icon(s, c))
         if previous != .Some(c.project) {
             previous = .Some(c.project)
             let (first, last) = side.projects[c.project]

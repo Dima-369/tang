@@ -12,6 +12,8 @@ pub const HEAD: f32 = 38.0
 /// Around the sidebar and what is beside it, the frame of the one with the keys is in it.
 pub const GAP: f32 = 7.0
 pub const STRIP: f32 = 28.0
+/// The same above the changes, with room for the head of a file.
+pub const HEAD_STRIP: f32 = 40.0
 const TAB_FONT: ui.Font = ui.Font { size_pt: 15.0, face: tang.paint.TEXT }
 const TAB_PAD: f32 = 10.0
 const TAB_EDGE: f32 = 1.0
@@ -541,8 +543,11 @@ pub fn State.places(s: State) -> Places {
 fn State.under_side(s: State, at: ui.Rect) -> ui.Rect { if s.is_compact() { ui.Rect.new(s.area.x, at.y, s.area.w, at.h) } else { at } }
 
 pub fn body_of(tabs: ui.Rect) -> ui.Rect { ui.Rect.new(tabs.x, tabs.y + BAR, tabs.w, std.f32.max(tabs.h - BAR, 1.0)) }
-/// The lines of the diff or file, below the strip with the summary.
-pub fn page_of(tabs: ui.Rect) -> ui.Rect { ui.Rect.new(tabs.x, tabs.y + BAR + STRIP, tabs.w, std.f32.max(tabs.h - BAR - STRIP, 1.0)) }
+/// The lines of the changes, below the strip with the summary.
+pub fn page_of(tabs: ui.Rect) -> ui.Rect { below(tabs, BAR + HEAD_STRIP) }
+/// The text of a file, below the strip with its path.
+pub fn text_of(tabs: ui.Rect) -> ui.Rect { below(tabs, BAR + STRIP) }
+priv fn below(at: ui.Rect, by: f32) -> ui.Rect { ui.Rect.new(at.x, at.y + by, at.w, std.f32.max(at.h - by, 1.0)) }
 
 fn State.go(mut s: State, to: Focus) {
     if s.focus == .Tabs && to != .Tabs { s.left_changes = s.now }
@@ -950,7 +955,7 @@ pub fn State.shown_text(s: State) -> Option<(str, ui.Rect)> {
     if at.w <= 0.0 { return .None }
     match s.desks[d].tabs[s.desks[d].tab].kind {
         .Note { path, .. } => .Some((path.clone(), body_of(at)))
-        .File { path } => .Some((path.clone(), page_of(at)))
+        .File { path } => .Some((path.clone(), text_of(at)))
         _ => .None
     }
 }

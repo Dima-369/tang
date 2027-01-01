@@ -638,13 +638,13 @@ test "long lines of the changes go on in the next rows until space h t" {
     while s.desks[d].text(i) != long { i += 1 }
     let t = s.desks[d].tabs[0]
     let tall = t.tall(i)
-    assert tall > 1 && t.top(i + 1) == tall + i && t.line_of(tall + i - 1) == i && t.line_of(tall + i) == i + 1
+    assert tall > 1 && t.top(i + 1) == t.top(i) + tall && t.line_of(t.top(i) + tall - 1) == i && t.line_of(t.top(i) + tall) == i + 1
     let parts = t.parts(i, long.len())
     assert parts.len() == tall && parts[0].0 == 0 && parts[parts.len() - 1].1 == long.len()
     for k in 1..parts.len() { assert parts[k].0 == parts[k - 1].1 }
     assert s.leader("h t")
     let _ = s.tick(20_100_000_000, 0.016, area(), code)
-    assert s.desks[d].tabs[0].tall(i) == 1 && s.desks[d].tabs[0].top(i + 1) == i + 1
+    assert s.desks[d].tabs[0].tall(i) == 1 && s.desks[d].tabs[0].tall(0) == 2
 }
 
 test "a directory belongs to the innermost project or repository" {
@@ -694,7 +694,8 @@ test "the cursor stays in the middle of the changes, the wheel leaves it, also w
     assert scrolled(s) == 0.0
     s.move_to(100)
     rest(mut s)
-    let middle = 100.0 * tang.agents.ROW - (h - tang.agents.ROW) / 2.0
+    // The head of the file is two rows high.
+    let middle = 101.0 * tang.agents.ROW - (h - tang.agents.ROW) / 2.0
     assert (scrolled(s) - middle).abs() < 0.6
     text(mut s, "t")
     rest(mut s)
@@ -702,7 +703,7 @@ test "the cursor stays in the middle of the changes, the wheel leaves it, also w
     // The end is at the bottom, not in the middle.
     s.move_to(1_000)
     rest(mut s)
-    assert scrolled(s) <= 302.0 * tang.agents.ROW - h
+    assert scrolled(s) <= 303.0 * tang.agents.ROW - h
     s.move_to(100)
     rest(mut s)
     let page = tang.agents.page_of(s.places().tabs)

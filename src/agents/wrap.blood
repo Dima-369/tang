@@ -49,7 +49,7 @@ pub fn State.wrap_lines(mut s: State, code: tang.editor.face.Face) -> bool {
     let is_split = k == 0 && s.desks[d].splits
     let w = if s.wraps { std.f32.max((if is_split { half_of(page.w) - 4.0 } else { page.w - EDGE }) - code_x(code), 80.0) } else { 0.0 }
     let t = s.desks[d].tabs[k]
-    if t.wrapped_at == w && (w == 0.0 || t.tops.len() == n + 1) { return false }
+    if t.wrapped_at == w && ((w == 0.0 && k != 0) || t.tops.len() == n + 1) { return false }
     let first = t.line_of((t.scroll / ROW).to_u64())
     let at_y = t.top(t.at).to_f32() * ROW - t.scroll
     let anchor = if at_y >= 0.0 && at_y < page.h { t.at } else { std.num.min(first, n - 1) }
@@ -57,14 +57,14 @@ pub fn State.wrap_lines(mut s: State, code: tang.editor.face.Face) -> bool {
     let tops: Vec<u64> = []
     let cuts: Vec<Vec<u64>> = []
     let pair_cuts: Vec<Vec<u64>> = []
-    // The line of a picture is higher.
-    if s.wraps || (k == 0 && s.desks[d].has_shots()) {
+    // The heads and the pictures of the changes are higher.
+    if s.wraps || k == 0 {
         let row: u64 = 0
         for i in 0..n {
             tops.push(row)
             let own = if s.wraps { s.desks[d].cuts_of(i, code, w) } else { [] }
             let old = if is_split && s.wraps { cuts_in(s.desks[d].pair_text(i), code, w) } else { [] }
-            row += if s.desks[d].shots(i) is .Some(_) { PICTURE_ROWS } else { std.num.max(own.len(), old.len()) + 1 }
+            row += if k == 0 && s.desks[d].spots[i].row == -1 { HEAD_ROWS } else if s.desks[d].shots(i) is .Some(_) { PICTURE_ROWS } else { std.num.max(own.len(), old.len()) + 1 }
             if is_split { pair_cuts.push(move old) }
             cuts.push(move own)
         }
