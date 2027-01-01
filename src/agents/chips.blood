@@ -16,6 +16,11 @@ const CHIP_NAME: f32 = 240.0
 @derive(Copy)
 pub struct Chip { pub at: ui.Rect, pub change: Option<u64>, name_w: f32 = 0.0, more: u64 = 0 }
 
+/// The sign of a change, also in the dialog of Space T I.
+pub fn sign_of(what: tang.agents.functions.What) -> tang.pick.Sign {
+    match what { .New => .Plus, .Gone => .Minus, .Changed => .Dot, .Head => .Dots }
+}
+
 /// The font of the code is the only one whose widths are known without a window.
 priv fn chip_w(text: str, code: tang.editor.face.Face) -> f32 { std.f32.ceil(code.x_of(std.bytes.of_str(text), text.len()) * CHIP_PT / CODE_PT) + 1.0 }
 
@@ -93,19 +98,7 @@ fn draw_chips(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u6
             continue
         }
         let x = l.files[file].changes[n]
-        let (ink, back): (u32, u32) = match x.what { .New => (0x5EE9B5, 0x17402C), .Gone => (0xFFA2A2, 0x47202A), .Changed => (0x8EC5FF, 0x1D3557), .Head => (0xFFD230, 0x4A3510) }
-        let box = ui.Rect.new(at.x + 4.0, at.y + 4.0, 16.0, 16.0)
-        let sign = tang.paint.boxed_exact(mut v, look, box, back, 5.0)
-        let mid = box.y + 8.0
-        match x.what {
-            .New | .Gone => {
-                tang.paint.fill_exact(mut v, ui.Rect.new(box.x + 4.0, mid - 0.75, 8.0, 1.5), sign.ink(ink), 0.0)
-                if x.what == .New { tang.paint.fill_exact(mut v, ui.Rect.new(box.x + 7.25, mid - 4.0, 1.5, 8.0), sign.ink(ink), 0.0) }
-            }
-            // A point for other lines, two for other parameters too.
-            .Changed => tang.paint.fill_exact(mut v, ui.Rect.new(box.x + 5.0, mid - 3.0, 6.0, 6.0), sign.ink(ink), 3.0)
-            .Head => for by in [3.0f32, 9.0] { tang.paint.fill_exact(mut v, ui.Rect.new(box.x + by, mid - 2.0, 4.0, 4.0), sign.ink(ink), 2.0) }
-        }
+        tang.paint.draw_sign(mut v, look, ui.Rect.new(at.x + 4.0, at.y + 4.0, 16.0, 16.0), sign_of(x.what))
         tang.paint.write(mut v, on, x.name, ui.Rect.new(at.x + CHIP_LEAD, at.y + 3.0, c.name_w + 2.0, 18.0), 0xF1F1F1, font)
         if !x.detail.is_empty() {
             let left = at.x + CHIP_LEAD + c.name_w + 6.0

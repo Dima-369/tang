@@ -3,6 +3,11 @@ namespace tang.pick
 
 pub const ROW: f32 = 28.0
 
+/// The small sign in a box before a text, like those of the changed functions: a plus for new, a minus for gone,
+/// a point for changed and two for other parameters.
+@derive(Copy, Eq)
+pub enum Sign { Plus, Minus, Dot, Dots }
+
 @derive(Eq)
 pub struct Row {
     pub text: str
@@ -16,6 +21,12 @@ pub struct Row {
     pub line: u64 = 0
     /// The title of the rows below it, nobody can take it.
     pub is_head: bool = false
+    /// It belongs to the title above it: searched with it and shown with it.
+    pub is_child: bool = false
+    /// A sign before the text.
+    pub sign: Option<Sign> = .None
+    /// Texts at the right of a title, each with its color, like "+3" and "−2".
+    pub facts: Vec<(str, u32)> = []
 }
 
 @derive(Eq)
@@ -43,23 +54,58 @@ pub fn List.of(move rows: Vec<Row>) -> List {
     l
 }
 
-/// Those which match the same stay in their order.
+/// The texts a row is searched with.
+priv fn List.fields_of(l: List, i: u64) -> Vec<str> {
+    let r = l.rows[i]
+    if l.has_paths { [tang.files.last(r.text), r.text.clone()] } else if r.label.is_empty() { [r.text.clone(), r.detail.clone()] } else { ["${r.label} ${if r.more.is_empty() { r.text } else { r.more }}"] }
+}
+
+priv fn List.keeps(l: List, i: u64) -> bool { l.ending.is_empty() || std.text.lower(l.rows[i].text).ends_with(l.ending) }
+
+/// Those which match the same stay in their order. A title and the rows below it are one group: it is shown when
+/// something in it matches, with the rows which match, or all of them when only the title does.
 pub fn List.search(mut l: List, query: str) {
     l.query = query.clone()
     let words = tang.search.terms(query)
     let all: Vec<(u64, u64)> = []
-    for i in 0..l.rows.len() {
-        let r = l.rows[i]
-        if !l.ending.is_empty() && !std.text.lower(r.text).ends_with(l.ending) { continue }
-        if words.is_empty() { all.push((0, i)); continue }
-        let fields: Vec<str> = if l.has_paths { [tang.files.last(r.text), r.text.clone()] } else if r.label.is_empty() { [r.text.clone(), r.detail.clone()] } else { ["${r.label} ${if r.more.is_empty() { r.text } else { r.more }}"] }
-        if tang.search.cost(fields, words) is .Some(c) { all.push((c, i)) }
+    let i: u64 = 0
+    while i < l.rows.len() {
+        if l.rows[i].is_head {
+            let end = i + 1
+            while end < l.rows.len() && l.rows[end].is_child { end += 1 }
+            if l.keeps(i) {
+                let fields: Vec<str> = []
+                for k in i..end { fields.append_move(l.fields_of(k)) }
+                if tang.search.cost(fields, words) is .Some(whole) {
+                    let cost = whole
+                    let matched: Vec<u64> = []
+                    for k in i + 1..end {
+                        if tang.search.cost(l.fields_of(k), words) is .Some(one) {
+                            matched.push(k)
+                            cost = std.num.min(cost, one)
+                        }
+                    }
+                    for k in i..end { if k == i || matched.is_empty() || matched.contains(k) { all.push((cost, k)) } }
+                }
+            }
+            i = end
+            continue
+        }
+        if l.keeps(i) && tang.search.cost(l.fields_of(i), words) is .Some(c) { all.push((c, i)) }
+        i += 1
     }
     if !words.is_empty() { all.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }) }
     l.shown = [x.1 for x in all]
     l.at = 0
     l.is_free = false
     l.skip_head(1)
+}
+
+/// How many rows can be taken, among the shown ones or among all, without the titles.
+pub fn List.count(l: List, only_shown: bool) -> u64 {
+    let n: u64 = 0
+    if only_shown { for k in l.shown { if !l.rows[k].is_head { n += 1 } } } else { for r in l.rows { if !r.is_head { n += 1 } } }
+    n
 }
 
 priv fn List.is_head(l: List, k: u64) -> bool { k < l.shown.len() && l.rows[l.shown[k]].is_head }
@@ -186,7 +232,7 @@ pub fn by_file(all: Vec<Hit>) -> Vec<Row> {
             last = h.path.clone()
             out.push(Row { text: last.clone(), value: last.clone(), is_head: true })
         }
-        out.push(Row { text: h.text.clone(), label: "${h.line}", value: h.path.clone(), line: h.line })
+        out.push(Row { text: h.text.clone(), label: "${h.line}", value: h.path.clone(), line: h.line, is_child: true })
     }
     out
 }

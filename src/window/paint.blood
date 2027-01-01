@@ -370,14 +370,55 @@ fn draw_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.pick.Li
         let y = k.to_f32() * l.row_h - l.scroll
         let look = ground(mut v, look, ui.Rect.new(0.0, y, size.w, l.row_h), if k == l.at && !r.is_head { .Selected } else { .Window }, 4.0)
         let at = y + (l.row_h - 20.0) / 2.0
-        if r.is_head { write(mut v, look, if l.has_paths { fitting(mut v, r.text, size.w - 20.0, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }) } else { r.text.clone() }, ui.Rect.new(10.0, at, size.w - 20.0, 20.0), 0x51A2FF, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }); continue }
-        if l.label_w > 0.0 { write_found(mut v, look, r.label, l.query, ui.Rect.new(0.0, at + 1.0, l.label_w - 10.0, 20.0), DIM, ui.Font { size_pt: 14.0, face: TEXT, align: .Right }) }
-        let x = std.f32.max(l.label_w, 10.0)
+        if r.is_head {
+            let font = ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }
+            let right = draw_facts(mut v, look, r.facts, size.w - 10.0, at + 1.0)
+            let room = size.w - 20.0 - right
+            write(mut v, look, if l.has_paths || right > 0.0 { fitting(mut v, r.text, room, font) } else { r.text.clone() }, ui.Rect.new(10.0, at, room, 20.0), 0x51A2FF, font)
+            continue
+        }
+        let x = if r.sign is .Some(_) { 34.0 } else { std.f32.max(l.label_w, 10.0) }
+        if r.sign is .Some(sign) { draw_sign(mut v, look, ui.Rect.new(10.0, at + 2.0, 16.0, 16.0), sign) }
+        else if l.label_w > 0.0 { write_found(mut v, look, r.label, l.query, ui.Rect.new(0.0, at + 1.0, l.label_w - 10.0, 20.0), DIM, ui.Font { size_pt: 14.0, face: TEXT, align: .Right }) }
         let room = if r.detail.is_empty() { 0.0f32 } else { std.f32.min(v.measure_text(r.detail, ui.Font { size_pt: 14.0, face: TEXT }) + 16.0, size.w * 0.55) }
         let wide = size.w - x - room - 8.0
         write_found(mut v, look, if l.has_paths && r.line == 0 && r.label.is_empty() { fitting(mut v, r.text, wide - 2.0, NAME) } else { r.text.clone() }, l.query, ui.Rect.new(x, at, wide, 20.0), INK, NAME)
         write_found(mut v, look, r.detail, l.query, ui.Rect.new(size.w - room - 2.0, at + 1.0, room - 6.0, 20.0), DIM, ui.Font { size_pt: 14.0, face: TEXT, align: .Right })
     }
+}
+
+/// The small sign in a box before a text: a plus for new, a minus for gone, a point for changed, two for other
+/// parameters. The colors are those of the chips at the files of the changes.
+fn draw_sign(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, box: ui.Rect, sign: tang.pick.Sign) {
+    let (ink, back): (u32, u32) = match sign { .Plus => (0x5EE9B5, 0x17402C), .Minus => (0xFFA2A2, 0x47202A), .Dot => (0x8EC5FF, 0x1D3557), .Dots => (0xFFD230, 0x4A3510) }
+    let on = boxed_exact(mut v, look, box, back, 5.0)
+    let color = on.ink(ink)
+    let mid = box.y + box.h / 2.0
+    match sign {
+        .Plus | .Minus => {
+            fill_exact(mut v, ui.Rect.new(box.x + 4.0, mid - 0.75, 8.0, 1.5), color, 0.0)
+            if sign == .Plus { fill_exact(mut v, ui.Rect.new(box.x + 7.25, mid - 4.0, 1.5, 8.0), color, 0.0) }
+        }
+        .Dot => fill_exact(mut v, ui.Rect.new(box.x + 5.0, mid - 3.0, 6.0, 6.0), color, 3.0)
+        .Dots => for by in [3.0f32, 9.0] { fill_exact(mut v, ui.Rect.new(box.x + by, mid - 2.0, 4.0, 4.0), color, 2.0) }
+    }
+}
+
+/// The small texts at the right end of a title, each in its color. Returns how much room they take, with a gap.
+fn draw_facts(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, facts: Vec<(str, u32)>, right: f32, y: f32) -> f32 {
+    if facts.is_empty() { return 0.0 }
+    let font = ui.Font { size_pt: 14.0, face: TEXT }
+    let gap: f32 = 8.0
+    let widths = [std.f32.ceil(v.measure_text(text, font)) + 1.0 for (text, _) in facts]
+    let all: f32 = 0.0
+    for w in widths { all += w }
+    all += gap * (facts.len() - 1).to_f32()
+    let x = right - all
+    for i in 0..facts.len() {
+        write(mut v, look, facts[i].0, ui.Rect.new(x, y, widths[i], 19.0), facts[i].1, font)
+        x += widths[i] + gap
+    }
+    all + 12.0
 }
 
 /// The path of a text and in which part of it the cursor is. The end of the parts is seen when there is no room for all.

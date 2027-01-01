@@ -55,3 +55,27 @@ test "the list ends at the taken row and stays where the wheel put it" {
     assert l.scroll == 90.0 * tang.pick.ROW
     assert l.in_sight(280.0) == (90, 100)
 }
+
+test "a title and the rows below it are one group, also when it is searched" {
+    let l = tang.pick.List.of([
+        tang.pick.Row { text: "src/a.blood", is_head: true }
+        tang.pick.Row { text: "load", detail: "changed", is_child: true }
+        tang.pick.Row { text: "save", detail: "new", is_child: true }
+        tang.pick.Row { text: "src/b.blood", is_head: true }
+        tang.pick.Row { text: "load", detail: "removed", is_child: true }
+        tang.pick.Row { text: "notes.md", detail: "+1 −0" }
+    ])
+    assert l.shown.len() == 6 && l.at == 1 && l.count(true) == 4 && l.count(false) == 4
+    l.search("save")
+    assert [l.rows[k].text.clone() for k in l.shown] == ["src/a.blood", "save"] && l.at == 1 && l.count(true) == 1
+    // A word of the title shows all its rows, a word of the other file only its group.
+    l.search("b.blood")
+    assert [l.rows[k].text.clone() for k in l.shown] == ["src/b.blood", "load"] && l.rows[l.shown[1]].detail == "removed"
+    l.search("load")
+    assert [l.rows[k].text.clone() for k in l.shown] == ["src/a.blood", "load", "src/b.blood", "load"]
+    // A row which belongs to no title is searched alone.
+    l.search("notes")
+    assert [l.rows[k].text.clone() for k in l.shown] == ["notes.md"] && l.at == 0
+    l.search("zip")
+    assert l.shown.is_empty() && l.row() is .None
+}

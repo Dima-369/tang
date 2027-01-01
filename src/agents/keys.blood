@@ -963,20 +963,37 @@ fn State.pick_thread(mut s: State) {
     s.offer(move items)
 }
 
+/// The status of a file and its numbers, at the right of its title in Space T I.
+fn file_facts(f: tang.agents.diff.File) -> Vec<(str, u32)> {
+    let out: Vec<(str, u32)> = []
+    let status = match f.status { .Modified => "", .New => "new", .Deleted => "deleted", .Renamed => "renamed from ${f.old_path}" }
+    if !status.is_empty() { out.push((status.clone(), 0xFFD230)) }
+    if f.added > 0 { out.push(("+${f.added}".clone(), ADDED)) }
+    if f.removed > 0 { out.push(("−${f.removed}".clone(), REMOVED)) }
+    out
+}
+
 fn State.pick_changed(mut s: State) {
     let .Some(d) = s.desk() else { return }
     let .Some(l) = s.desks[d].look else { return }
     if l.files.is_empty() { s.asks.push(tang.frame.say("No uncommitted changes")); return }
     let items: Vec<tang.pick.Row> = []
     for f in l.files {
+        if f.changes.is_empty() { items.push(tang.pick.Row { text: tang.files.last(f.path), detail: "+${f.added} −${f.removed}   ${tang.files.parent(f.path) ?? ""}", value: f.path.clone() }); continue }
+        // The file is the title of its changed functions, with what has happened to it.
+        items.push(tang.pick.Row { text: f.path.clone(), value: f.path.clone(), is_head: true, facts: file_facts(f) })
         for c in f.changes {
-            let what = match c.what { .New => "new", .Gone => "removed", .Changed => "changed", .Head => if c.detail.is_empty() { "other parameters" } else { c.detail.clone() } }
+            let (sign, what): (tang.pick.Sign, str) = match c.what {
+                .New => (tang.pick.Sign.Plus, "new")
+                .Gone => (tang.pick.Sign.Minus, "removed")
+                .Changed => (tang.pick.Sign.Dot, "changed")
+                .Head => (tang.pick.Sign.Dots, if c.detail.is_empty() { "other parameters" } else { c.detail.clone() })
+            }
             // `line` is the row from 1, 0 is the head of the file.
-            items.push(tang.pick.Row { text: c.name.clone(), detail: "$what   ${f.path}", value: f.path.clone(), line: c.row + 1 })
+            items.push(tang.pick.Row { text: c.name.clone(), detail: what, sign: .Some(sign), value: f.path.clone(), line: c.row + 1, is_child: true })
         }
-        if f.changes.is_empty() { items.push(tang.pick.Row { text: tang.files.last(f.path), detail: "+${f.added} −${f.removed}   ${tang.files.parent(f.path) ?? ""}", value: f.path.clone() }) }
     }
-    s.open_pick("Jump to an uncommitted change", .Changed)
+    s.open_pick("Jump to a changed function or file", .Changed)
     s.offer(move items)
 }
 
