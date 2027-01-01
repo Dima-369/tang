@@ -119,6 +119,13 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
     let y = area.y + 38.0
     let kind = if s.kind < s.kinds.len() { s.kinds[s.kind].name.clone() } else { "" }
     tang.paint.write(mut v, look, kind, ui.Rect.new(x, y + 20.0, third - 12.0, 20.0), tang.paint.INK, tang.paint.NAME)
+    if s.only_unread {
+        let text = "Only unread"
+        let wide = s.widths.text(tang.mail.layout.PLAIN, text) + 14.0
+        let at = std.f32.min(x + s.widths.text(tang.mail.layout.PLAIN, kind) + 12.0, x + third - 12.0 - wide)
+        let look = tang.paint.ground(mut v, look, ui.Rect.new(at, y + 18.0, wide, 24.0), .Marked, 5.0)
+        tang.paint.write(mut v, look, text, ui.Rect.new(at + 7.0, y + 20.0, wide, 20.0), tang.paint.WHITE, tang.paint.NAME)
+    }
     let marks = s.visible_marks()
     let all = s.rows.len()
     let count = if !marks.is_empty() { "${marks.len()} / ${s.shown.len()}" } else if s.shown.len() != all || !s.search.text.is_empty() { "${s.shown.len()} / $all" } else { "$all" }
@@ -134,7 +141,7 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
         tang.paint.write(mut v, look, text, ui.Rect.new(at + 4.0, y + 20.0, wide, 20.0), tang.paint.WHITE, tang.paint.NAME)
     }
     if s.shown.is_empty() {
-        let text = if !s.search.text.is_empty() { "No emails found" } else if s.is_busy { "Loading emails..." } else { "No emails" }
+        let text = if !s.search.text.is_empty() { "No emails found" } else if s.is_busy { "Loading emails..." } else if s.only_unread { "No unread emails" } else { "No emails" }
         tang.paint.write(mut v, look, text, ui.Rect.new(list.x, list.y + 20.0, list.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 15.0, align: .Center })
         let y = list.y + 56.0
         for (a, b) in rows_of(s.problem, list.w - 40.0, s.widths) {

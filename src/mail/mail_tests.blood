@@ -148,3 +148,19 @@ test "only a long failure of the server is shown" {
     let _ = s.hear(.Synced { why: "" })
     assert !s.is_stuck()
 }
+
+test "the menu bar says how many mails are unread and from when" {
+    let s = state()
+    assert s.unread().0 == 0
+    s.today = 20_815
+    s.boxes[0].mails[0].flags = 0
+    s.boxes[0].mails[0].day = 20_658
+    assert s.unread() == (1, "1 unread mail from 24. Juli")
+    s.boxes[0].mails[2].flags = 0
+    s.boxes[0].mails[2].day = 20_814
+    assert s.unread() == (2, "2 unread mails, the newest from Gestern")
+    // Reading the mail takes it away.
+    let _ = s.boxes[0].mails.pop()?
+    s.hidden.insert(s.boxes[0].mails[0].key())
+    assert s.unread().0 == 0
+}

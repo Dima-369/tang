@@ -122,13 +122,22 @@ pub fn State.new(home: str) -> State { State { home: home.clone() } }
 /// No new mails come. A short loss of the network does not count.
 pub fn State.is_stuck(s: State) -> bool { s.sync_failed > 0 && s.wall - s.sync_failed >= STUCK }
 
-/// Any mail of the inbox, also before its list was shown.
-pub fn State.has_unread(s: State) -> bool {
+/// The unread mails of the inbox for the menu bar, also before its list was shown. With the date of the newest, it can be far
+/// down in the list.
+pub fn State.unread(s: State) -> (u64, str) {
+    let (n, newest, when) = (0u64, 0i64, "")
     for k in s.kinds {
         if k.kind != "inbox" { continue }
-        for b in s.boxes { if k.server.contains(b.name) { for m in b.mails { if !m.is_seen() && !s.hidden.contains(m.key()) { return true } } } }
+        for b in s.boxes {
+            if !k.server.contains(b.name) { continue }
+            for m in b.mails {
+                if m.is_seen() || s.hidden.contains(m.key()) { continue }
+                n += 1
+                if n == 1 || m.at > newest { newest = m.at; when = tang.mail.box.date_short(m.day, m.minute, s.today) }
+            }
+        }
     }
-    false
+    (n, if n == 1 { "1 unread mail from $when" } else { "$n unread mails, the newest from $when" })
 }
 
 pub fn State.has_account(s: State) -> bool { !s.email.address.is_empty() && !s.email.password.is_empty() && !s.email.imap.is_empty() }

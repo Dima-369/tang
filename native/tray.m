@@ -36,8 +36,16 @@ void fx_tray(uint32_t which, const uint8_t *svg, uint64_t len, const uint8_t *ti
             item.button.action = @selector(click:);
             items[which] = item;
         }
-        NSImage *image = [[NSImage alloc] initWithData:[NSData dataWithBytes:svg length:len]];
-        image.size = NSMakeSize(SIDE, SIDE);
+        // Black lines, and white ones for a dark menu bar. The circle with the number has the same colors in both.
+        NSString *text = [[NSString alloc] initWithBytes:svg length:len encoding:NSUTF8StringEncoding];
+        NSString *white = [[text stringByReplacingOccurrencesOfString:@"stroke='#000'" withString:@"stroke='#fff'"] stringByReplacingOccurrencesOfString:@"<path fill='#000'" withString:@"<path fill='#fff'"];
+        NSImage *dark = [[NSImage alloc] initWithData:[text dataUsingEncoding:NSUTF8StringEncoding]];
+        NSImage *light = [[NSImage alloc] initWithData:[white dataUsingEncoding:NSUTF8StringEncoding]];
+        NSImage *image = [NSImage imageWithSize:NSMakeSize(SIDE, SIDE) flipped:NO drawingHandler:^BOOL(NSRect box) {
+            NSAppearanceName name = [NSAppearance.currentDrawingAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+            [[name isEqualToString:NSAppearanceNameDarkAqua] ? light : dark drawInRect:box];
+            return YES;
+        }];
         items[which].button.image = image;
         items[which].button.toolTip = [[NSString alloc] initWithBytes:tip length:tip_len encoding:NSUTF8StringEncoding];
     }

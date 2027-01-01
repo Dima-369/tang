@@ -20,7 +20,11 @@ pub fn tip(s: tang.app.App, icon: Icon) -> Option<str> {
             let .Some(t) = s.spotify.track() else { return .None }
             if !t.is_playing { .None } else if t.artist.is_empty() { .Some(t.name.clone()) } else { .Some("${t.name} · ${t.artist}") }
         }
-        .Mail => if s.apps.mail.is_stuck() { .Some("No new mails can be read: ${s.apps.mail.sync_why}") } else if s.apps.mail.has_unread() { .Some("Unread mails") } else { .None }
+        .Mail => {
+            if s.apps.mail.is_stuck() { return .Some("No new mails can be read: ${s.apps.mail.sync_why}") }
+            let (n, unread) = s.apps.mail.unread()
+            if n == 0 { .None } else { .Some(unread) }
+        }
         .Telegram => if s.apps.telegram.unread > 0 { .Some("Telegram · ${s.apps.telegram.unread} unread") } else { .None }
         .Agents => {
             let .Some(i) = s.apps.agents.newest() else { return .None }
@@ -62,36 +66,51 @@ pub fn click(mut s: tang.app.App, icon: Icon) {
     }
 }
 
-/// White on the blue of Kotlin Explorer, the two logos have their own circle.
-fn drawing(icon: Icon, is_stuck: bool, unread: u64 = 0) -> str {
-    let head = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'>"
-    let blue = "$head<rect width='22' height='22' rx='5' fill='#155DFC'/><g transform='translate(2 2) scale(.75)' fill='#fff'>"
+/// The number on the icon, 0 has none.
+fn count(s: tang.app.App, icon: Icon) -> u64 {
     match icon {
-        // Both from the Material Icons (Apache License 2.0).
-        .Sound => "$blue<path d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/></g></svg>"
-        // Red with a sign, no new mails come.
-        .Mail if is_stuck => "$head<rect width='22' height='22' rx='5' fill='#E7000B'/><path d='M11 5v7.5M11 16.4v.2' stroke='#fff' stroke-width='2.6' stroke-linecap='round'/></svg>"
-        .Mail => "$blue<path d='M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-.4 4.25-7.07 4.42c-.32.2-.74.2-1.06 0L4.4 8.25c-.25-.16-.4-.43-.4-.72 0-.67.73-1.07 1.3-.72L12 11l6.7-4.19c.57-.35 1.3.05 1.3.72 0 .29-.15.56-.4.72z'/></g></svg>"
-        .Spotify => tang.icons.svg("spotify 1ED760", false)
-        .Agents => "$head<circle cx='11' cy='11' r='11' fill='#D97757'/><g transform='translate(1.1 1.1) scale(1.2375)'>${tang.icons.claude("fff")}</g></svg>"
-        .Telegram => {
-            let count = if unread > 99 { "99+" } else { "$unread" }
-            let font: u64 = if count.len() > 2 { 6 } else { 8 }
-            "$head<circle cx='9.5' cy='12.5' r='9' fill='#168AC6'/><path fill='#fff' d='M3.4 12l12-5-2.1 11-3.6-3-1.8 1.6.4-3.4 5.1-4.1-6.2 3.8z'/><circle cx='16.5' cy='5.5' r='5.3' fill='#155DFC'/><text x='16.5' y='8.2' fill='#fff' text-anchor='middle' font-family='sans-serif' font-size='$font' font-weight='700'>$count</text></svg>"
+        .Mail => s.apps.mail.unread().0
+        .Telegram => s.apps.telegram.unread
+        .Agents => {
+            let n: u64 = 0
+            for t in s.apps.agents.threads { if t.unread { n += 1 } }
+            n
         }
+        .Sound | .Spotify => 0
     }
 }
 
-/// What is there now, None is not there.
-pub struct Tray { seen: [Option<str>; 5] = [.None, .None, .None, .None, .None] }
+/// Lines in black, which tray.m makes white on a dark menu bar, and a blue circle with the number.
+fn drawing(icon: Icon, is_stuck: bool, n: u64) -> str {
+    let text = if icon == .Mail && is_stuck { "!" } else if n > 99 { "99+" } else if n > 0 { "$n" } else { "" }
+    // Two digits need more room than a circle has.
+    let (wide, font) = match text.len() { 0 | 1 => (11.0f32, 9.0f32), 2 => (13.5f32, 8.5f32), _ => (16.0f32, 7.5f32) }
+    let lines = match icon {
+        .Sound => "<path d='M9 18V5l12-2v13'/><circle cx='6' cy='18' r='3'/><circle cx='18' cy='16' r='3'/>"
+        .Spotify => "<circle cx='12' cy='12' r='10'/><path d='M7 9.2c3.6-1 7.4-.7 10.4 1M7.6 12.6c3-.8 6-.5 8.6.9M8.2 15.8c2.4-.6 4.7-.4 6.8.7'/>"
+        .Mail => "<rect x='2' y='4' width='20' height='16' rx='2.5'/><path d='m2.5 7 8 5.2a2.8 2.8 0 0 0 3 0l8-5.2'/>"
+        .Agents => "<g stroke='none' transform='translate(-2.4 -2.4) scale(1.8)'>${tang.icons.claude("000")}</g>"
+        .Telegram => "<circle cx='12' cy='12' r='10'/><path fill='#000' stroke='none' d='M5.4 11.9 17.6 7.2c.6-.2 1 .1.9.8l-2 9.4c-.2.7-.6.8-1.1.5l-3.1-2.3-1.5 1.5c-.3.3-.6.2-.7-.2l-1-3.2-3.5-1.1c-.6-.2-.6-.5-.2-.7zm4.6 1.6.6 2 .3-1.9 4.8-4.4z'/>"
+    }
+    // macOS puts narrow letters too far to the right.
+    let shift: f32 = match text { "!" => 1.4, "1" => 0.8, _ => 0.3 }
+    let badge = if text.is_empty() { "" } else {
+        "<rect x='${22.0 - wide}' y='0' width='$wide' height='11' rx='5.5' fill='${if text == "!" { "#E7000B" } else { "#007AFF" }}'/><text x='${22.0 - wide / 2.0 - shift}' y='${5.5 + font * 0.36}' fill='#fff' text-anchor='middle' font-family='Helvetica' font-size='$font' font-weight='700'>$text</text>"
+    }
+    "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'><g transform='translate(1 2.6) scale(.78)' fill='none' stroke='#000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>$lines</g>$badge</svg>"
+}
+
+/// What is there now with its number, None is not there.
+pub struct Tray { seen: [Option<(str, u64)>; 5] = [.None, .None, .None, .None, .None] }
 
 /// In every round. True when someone has clicked, or a global key of Hammerspoon wants something.
 pub fn Tray.serve(mut t: Tray, mut s: tang.app.App, is_on: bool) -> bool needs { Native } {
     for k in 0..ALL.len() {
-        let next: Option<str> = if is_on { tip(s, ALL[k]) } else { .None }
+        let next: Option<(str, u64)> = .None
+        if is_on { if tip(s, ALL[k]) is .Some(text) { next = .Some((text.clone(), count(s, ALL[k]))) } }
         if next == t.seen[k] { continue }
-        let text = next ?? ""
-        let svg = if next is .None { "" } else { drawing(ALL[k], s.apps.mail.is_stuck(), s.apps.telegram.unread) }
+        let (text, svg) = ("", "")
+        if next is .Some((words, n)) { text = words.clone(); svg = drawing(ALL[k], s.apps.mail.is_stuck(), n) }
         Native.show(k.to_u32(), svg[0..svg.len()], text[0..text.len()])
         t.seen[k] = next
     }

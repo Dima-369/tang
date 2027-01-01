@@ -257,10 +257,11 @@ priv fn civil(day: i64) -> std.time.Date { std.time.civil_from_days(std.num.min(
 
 /// "14:05", "Gestern", "12. Juli" and "12. Juli 2024".
 pub fn date_short(day: i64, minute: i64, today: i64) -> str {
+    if day == today { return clock(minute) }
+    if day == today - 1 { return "Gestern" }
     let d = civil(day)
     let year = if civil(today).year == d.year { "" } else { " ${d.year}" }
-    let text = if day == today { clock(minute) } else if day == today - 1 { "Gestern" } else { "${d.day.to_u64()}. ${SHORT_MONTHS[d.month.to_u64() - 1]}" }
-    "$text$year"
+    "${d.day.to_u64()}. ${SHORT_MONTHS[d.month.to_u64() - 1]}$year"
 }
 const WEEKDAYS: [str; 7] = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."]
 /// For the chats: "14:05", "Mo." in the last week, "12. Juli" and "12.07.25".

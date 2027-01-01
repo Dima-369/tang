@@ -13,7 +13,7 @@ test "Only what is new has an icon in the menu bar, a click goes there" {
 
     s.apps.agents.threads.push(tang.agents.threads.Thread { id: "old", dir: "/p", title: "First", unread: true, news_at: 1 })
     s.apps.agents.threads.push(tang.agents.threads.Thread { id: "new", dir: "/p", title: "Second", unread: true, news_at: 2 })
-    assert tip(s, .Agents) == .Some("Second")
+    assert tip(s, .Agents) == .Some("Second") && count(s, .Agents) == 2
     click(mut s, .Agents)
     assert s.top.dialog is .Nothing && s.program() == .Agents && s.apps.agents.pick == "new"
     assert tip(s, .Agents) == .Some("First")
@@ -44,4 +44,11 @@ test "An unread mail of the inbox counts, not one of another folder or in the tr
     assert tip(s, .Mail) is .None
 }
 
-test "The drawings are whole" { for icon in ALL { for is_stuck in [false, true] { let d = drawing(icon, is_stuck); assert d.starts_with("<svg") && d.ends_with("</svg>") } } }
+test "The drawings are whole and have the number" {
+    for icon in ALL { for is_stuck in [false, true] { for n in [0u64, 7, 42, 1_000] {
+        let d = drawing(icon, is_stuck, n)
+        assert d.starts_with("<svg") && d.ends_with("</svg>")
+        assert d.contains(">$n</text>") == (n > 0 && n < 100 && !(icon == .Mail && is_stuck))
+    } } }
+    assert drawing(.Mail, true, 7).contains(">!</text>") && drawing(.Agents, false, 1_000).contains(">99+</text>")
+}
