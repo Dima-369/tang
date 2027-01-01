@@ -1,0 +1,63 @@
+/// Counts the sizes of directories when someone asks for it, see `native/sizes.c` and `core/src/sizes.blood`.
+namespace tang.explorer.sizes
+
+pub extern service Native {
+    fn count(path: [u8], keep: [u8]) = "fx_sizes_count"
+    fn load(keep: [u8]) = "fx_sizes_load"
+    fn stop() = "fx_sizes_stop"
+    fn take(mut out: [u8]) -> u64 = "fx_sizes_take"
+}
+
+const ROOM: u64 = 65_536
+/// The lists are not sorted more often while something counts.
+const PAUSE_NS: u64 = 250_000_000
+/// The files of earlier counts are read in this time.
+const LOAD_NS: u64 = 500_000_000
+const TASK: str = "sizes"
+
+pub struct Counter { room: Vec<u8>, keep: str, loaded: u64 = 0, shown: u64 = 0, has_news: bool = false, is_on: bool = false }
+
+pub fn Counter.start(home: str) -> Counter { Counter { room: Vec.filled(ROOM, 0u8), keep: "${tang.store.dir(home)}/sizes" } }
+
+/// True when something has to be drawn.
+pub fn Counter.serve(mut c: Counter, mut s: tang.app.App) -> bool needs { Native, std.sys.Fs } {
+    // At once, so that nothing is counted again which is known from the last start.
+    if c.loaded == 0 { c.loaded = s.now; Native.load(c.keep[0..c.keep.len()]) }
+    match std.mem.replace(mut s.apps.files.sizes.want, .Nothing) {
+        .Count { path } => Native.count(path[0..path.len()], c.keep[0..c.keep.len()])
+        .Stop => Native.stop()
+        .Nothing => {}
+    }
+    // Only one part in a round, so that many of them never stop the window.
+    let n = { let out: [u8] = c.room.slice_mut(0, ROOM); Native.take(mut out) }
+    if n > 0 { s.apps.files.sizes.hear(std.text.from_utf8_lossy(c.room.view_of()[0..n])); c.has_news = true }
+    let running = s.apps.files.sizes.running.clone()
+    c.is_on = n > 0 || !running.is_empty() || s.now - c.loaded < LOAD_NS
+    if running.is_empty() { s.has_done(TASK) } else { s.works(TASK, "Counting sizes", s.short(running)) }
+    if !c.has_news || (c.is_on && s.now - c.shown < PAUSE_NS) { return false }
+    c.has_news = false
+    c.shown = s.now
+    for id in s.seen_explorers() {
+        let .Some(k) = s.apps.files.find(id) else { continue }
+        if s.apps.files.all[k].files.sort != .Size { continue }
+        let all = std.mem.replace(mut s.apps.files.all[k].files.all, [])
+        let name = s.apps.files.all[k].files.name_in(all)
+        if s.apps.files.all[k].files.want.is_empty() { s.apps.files.all[k].files.want = name }
+        let is_free = s.apps.files.all[k].files.is_free
+        let dir = s.apps.files.all[k].files.dir.clone()
+        s.apps.files.all[k].files.room = measured(s.apps.files.sizes, dir, mut all)
+        s.apps.files.all[k].files.fill(move all)
+        s.apps.files.all[k].files.is_free = is_free
+        if s.apps.files.all[k].files.kind() == .Directory { s.apps.files.all[k].files.lines_of = "" }
+    }
+    true
+}
+
+/// Gives the entries their sizes, and returns the one of the directory.
+pub fn measured(s: tang.sizes.Sizes, dir: str, mut all: Vec<tang.files.Entry>) -> Option<tang.sizes.Size> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(dir) catch { _ => return .None }
+    s.measure(dir, st.modified.ns / 1_000_000_000, mut all)
+    if (try s.known.get(dir)) is .Ok(x) { .Some(x) } else { .None }
+}
+
+pub fn Counter.rest(c: Counter) -> u64 { if c.is_on || c.has_news { 50 } else { tang.app.LONG } }

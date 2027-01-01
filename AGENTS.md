@@ -70,6 +70,7 @@ its tests are beside it.
 - `tools/readme-pictures.py` makes the pictures of the README from the invented files in `tools/pictures/`. Run it when the look changes.
 - Requests to servers go through `tang.net.fetch` (`src/system/net.blood`), on a thread. For tests `TANG_NET=http://127.0.0.1:PORT` sends all of them to a server of this computer.
 - Slow work is behind a `tang.worker.Lane` (`src/system/worker.blood`): a queue with its threads. Never start a thread in another way.
+- The sort by size (Z S) counts directories (`native/sizes.c`, `explorer/sizes.blood`, `core/src/sizes.blood`) only after that key or Z Shift S, never because someone goes to a directory. What was counted is kept in `~/.config/tang/sizes`.
 - `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
 - The text input is `editor/vim*.blood`. What it can not do itself is a `Want`, `host.blood` does it. DeepL in tests: `TANG_DEEPL_URL`.
 - The colors: `native/syntax.c` on its own thread, a new language is a file in `native/grammars`, one in `native/tree-sitter/queries`, rules in `syntax_colors.h`

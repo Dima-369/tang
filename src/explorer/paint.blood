@@ -54,7 +54,48 @@ fn indent(f: tang.explorer.Files) -> f32 { if f.thumbs == .List && f.has_thumbs 
 /// Where the size or the time begins, and the name without them.
 fn info_left(f: tang.explorer.Files, e: tang.files.Entry) -> f32 { if f.thumbs == .List && e.kind.is_read() { 72.0 } else { indent(f) + 28.0 } }
 
-fn info_width(f: tang.explorer.Files) -> f32 { match f.sort { .Name => 0.0, .Size => 80.0, .Modified => 134.0 } }
+fn info_width(f: tang.explorer.Files) -> f32 { match f.sort { .Modified => 120.0, _ => 0.0 } }
+
+/// The bar, the size and the part of the whole at the right of a row in the sort by size.
+const SIZE_W: f32 = 84.0
+const PART_W: f32 = 50.0
+fn bar_width(w: f32) -> f32 { if w < 420.0 { 0.0 } else { std.f32.min(w * 0.3, 200.0) } }
+fn room_width(f: tang.explorer.Files, w: f32) -> f32 { if f.sort == .Size { bar_width(w) + SIZE_W + PART_W + 6.0 } else { 0.0 } }
+
+pub fn name_width(f: tang.explorer.Files, e: tang.files.Entry, w: f32) -> f32 { w - name_left(f, e) - 6.0 - room_width(f, w) }
+
+/// How much an entry takes: orange and yellow are the large parts of the directory, in the preview all are blue.
+priv fn draw_room(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tang.explorer.Files, e: tang.files.Entry, at: ui.Rect, y: f32, ink: u32, is_inner: bool) {
+    let bytes = e.room.bytes()
+    let whole = std.num.max(if f.room is .Some(x) { x.bytes } else { 0 }, f.sum)
+    let part = if whole == 0 { 0.0f32 } else { (bytes.to_f64() / whole.to_f64()).to_f32() }
+    let right = ui.Font { size_pt: 14.0, align: .Right }
+    let x = at.x + at.w - 6.0 - PART_W
+    let counted = e.room is .Counted { .. }
+    if counted { write(mut v, look, "${std.text.fmt_f64_fixed(part.to_f64() * 100.0, 0)} %", ui.Rect.new(x, y + 1.0, PART_W, 18.0), DIM, ui.Font { size_pt: 12.0, align: .Right }) }
+    let text = match e.room {
+        .Counted { size } => size.text()
+        .Small => "< 1 MB"
+        .Unsure => "–"
+        .Unknown => if e.kind != .Directory { tang.files.human(e.size) } else if d.app.apps.files.sizes.is_counting(f.dir) { "..." } else { "–" }
+    }
+    write(mut v, look, text, ui.Rect.new(x - SIZE_W, y, SIZE_W, 20.0), if counted { ink } else { DIM }, right)
+    let w = bar_width(at.w)
+    if w == 0.0 || e.room == .Unknown { return }
+    let bar = ui.Rect.new(x - SIZE_W - w, at.y + at.h / 2.0 - 4.0, w, 8.0)
+    fill(mut v, look, bar, 0x3F3F46, 4.0)
+    if f.largest == 0 || bytes == 0 { return }
+    let long = std.f32.max((bytes.to_f64() / f.largest.to_f64()).to_f32() * w, 3.0)
+    fill(mut v, look, ui.Rect.new(bar.x, bar.y, long, bar.h), if is_inner { 0x51A2FF } else if part > 0.3 { 0xFF6900 } else if part > 0.12 { 0xFFB900 } else { 0x51A2FF }, std.f32.min(4.0, long / 2.0))
+}
+
+/// What is known of the directory in the sort by size, at the right above the list.
+priv fn room_text(s: tang.app.App, f: tang.explorer.Files) -> str {
+    if s.apps.files.sizes.is_counting(f.dir) { return "${tang.files.human(f.sum)} · Esc stops counting" }
+    let .Some(size) = f.room else { return if s.apps.files.sizes.root_of(f.dir) is .None { "z S counts the directories" } else { "" } }
+    let when = if s.apps.files.sizes.root_of(f.dir) is .Some(r) { " · counted ${tang.hackernews.ago(r.at, s.wall)}" } else { "" }
+    "${size.text()}$when"
+}
 
 pub fn name_left(f: tang.explorer.Files, e: tang.files.Entry) -> f32 { info_left(f, e) + info_width(f) }
 
@@ -83,12 +124,13 @@ fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tan
             continue
         }
         let y = at.y + (at.h - 20.0) / 2.0
-        let info = match f.sort { .Name => "", .Size => if e.kind == .Directory { "" } else { tang.files.human(e.size) }, .Modified => time(e.modified, d.offset) }
-        if f.sort != .Name {
+        let info = if f.sort == .Modified { tang.days.since((e.modified / 1_000_000_000 + d.offset) / 86_400, d.app.today) } else { "" }
+        if f.sort == .Size { draw_room(mut v, look, d, f, e, at, y, ink, is_inner) }
+        if f.sort == .Modified {
             write(mut v, look, info, ui.Rect.new(at.x + info_left(f, e), y, info_width(f), 20.0), ink, NAME)
         }
         let x = at.x + name_left(f, e)
-        let w = at.x + at.w - x - 6.0
+        let w = name_width(f, e, at.w)
         let rows = f.lines_at(f.shown[k])
         if rows == 1 { write_found(mut v, look, e.name, query, ui.Rect.new(x, y, w, 20.0), ink, NAME) } else {
             let first_y = at.y + (at.h - rows.to_f32() * tang.explorer.NAME_LINE) / 2.0
@@ -182,6 +224,15 @@ priv fn draw_place(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, 
         x += w + 14.0
     }
     let font = ui.Font { size_pt: 14.0, face: TEXT }
+    let all = all
+    if f.sort == .Size {
+        let text = room_text(d.app, f)
+        let w = v.measure_text(text, font) + 2.0
+        if w < all.w * 0.6 {
+            write(mut v, look, text, ui.Rect.new(all.x + all.w - w - 14.0, y, w, 17.0), DIM, font)
+            all = ui.Rect.new(all.x, all.y, all.w - w - 14.0, all.h)
+        }
+    }
     let count = d.app.apps.files.marked.len()
     let mark = if count == 0 { "" } else { "$count marked" }
     let mark_w = if count == 0 { 0.0f32 } else { v.measure_text(mark, font) + 14.0 }
@@ -395,7 +446,11 @@ fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: t
         return
     }
     if f.kind() == .Directory {
-        let text = tang.explorer.text_box(preview)
+        let text = tang.explorer.inner_box(p.inner, preview)
+        if p.inner.room is .Some(size) {
+            let head = ui.Rect.new(text.x, text.y - tang.explorer.ROOM_HEAD, text.w, 20.0)
+            cut(mut v, "room$i", head) { mut v => write(mut v, look, "${size.text()} in ${tang.sizes.grouped(size.files)} file${if size.files == 1 { "" } else { "s" }}", ui.Rect.new(6.0, 0.0, head.w - 6.0, 20.0), DIM, NAME) }
+        }
         cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, "", ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }
         draw_thumbs(mut v, look, d, p.inner, "in$i", text, true)
     } else if p.glance is .Some(g) {

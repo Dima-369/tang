@@ -17,10 +17,10 @@ fn is_binary(data: [u8]) -> bool {
 }
 
 /// The text or the entries of the selected file. `last` is what was selected in each directory.
-fn peek(mut p: tang.explorer.Explorer, last: std.Map<str, str>) -> bool needs { std.sys.Fs } {
+fn peek(mut p: tang.explorer.Explorer, last: std.Map<str, str>, sizes: tang.sizes.Sizes) -> bool needs { std.sys.Fs } {
     let .Some(e) = p.files.entry() else { return false }
     let shows = p.files.shows_hidden
-    let key = "${tang.paint.key_of(p.files, e)} $shows"
+    let key = "${tang.paint.key_of(p.files, e)} $shows ${p.files.sort == .Size}"
     if p.files.lines_of == key { return false }
     p.files.lines_of = key
     let path = p.files.path()
@@ -30,6 +30,11 @@ fn peek(mut p: tang.explorer.Explorer, last: std.Map<str, str>) -> bool needs { 
             let name = last.get(path) ?? ""
             let inner = tang.explorer.Files.new(path, name)
             inner.thumbs = inner_thumbs(p.files.thumbs)
+            if p.files.sort == .Size {
+                let room = tang.explorer.sizes.measured(sizes, path, mut all)
+                // Without its size it is as usual.
+                if room is .Some(_) { inner.sort = .Size; inner.room = room }
+            }
             inner.fill(move all)
             // Only what was selected there is marked.
             if name.is_empty() || inner.name() != name { inner.at = inner.shown.len() }
@@ -58,6 +63,7 @@ fn list(mut s: tang.app.App, id: str) needs { std.sys.Fs } {
             []
         }
     }
+    s.apps.files.all[k].files.room = if s.apps.files.all[k].files.sort == .Size { tang.explorer.sizes.measured(s.apps.files.sizes, dir, mut all) } else { .None }
     s.apps.files.all[k].files.fill(move all)
 }
 
@@ -336,9 +342,9 @@ fn inner_thumbs(t: tang.explorer.Thumbs) -> tang.explorer.Thumbs { if t == .Grid
 /// The previews of all file explorers which are seen, also of those in dialogs. True when one is new.
 fn peek_all(mut s: tang.app.App) -> bool needs { std.sys.Fs } {
     let any = false
-    for i in 0..s.panes.len() { if s.has_files(i) { any = peek(mut s.apps.files.all[s.shown(i)], s.apps.files.remembered) || any } }
-    if s.top.has_side() { any = peek(mut s.top.side, s.apps.files.remembered) || any }
-    if s.sees_below() { let k = s.below.len() - 1; any = peek(mut s.below[k].side, s.apps.files.remembered) || any }
+    for i in 0..s.panes.len() { if s.has_files(i) { any = peek(mut s.apps.files.all[s.shown(i)], s.apps.files.remembered, s.apps.files.sizes) || any } }
+    if s.top.has_side() { any = peek(mut s.top.side, s.apps.files.remembered, s.apps.files.sizes) || any }
+    if s.sees_below() { let k = s.below.len() - 1; any = peek(mut s.below[k].side, s.apps.files.remembered, s.apps.files.sizes) || any }
     any
 }
 

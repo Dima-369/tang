@@ -7,8 +7,15 @@ pub enum Kind { Directory, Photo, Document, Audio, Text, Other }
 @derive(Copy, Eq, Show)
 pub enum Sort { Name, Size, Modified }
 
+/// What it takes on the disk with all what is in it, see `sizes.blood`. `Small` is below `tang.sizes.LARGE`,
+/// `Unsure` was small or has come later.
+@derive(Copy, Eq, Show)
+pub enum Room { Unknown, Small, Unsure, Counted { size: tang.sizes.Size } }
+
+pub fn Room.bytes(r: Room) -> u64 { match r { .Counted { size } => size.bytes, _ => 0 } }
+
 @derive(Eq, Show)
-pub struct Entry { pub name: str, pub kind: Kind = .Other, pub size: u64 = 0, pub modified: i64 = 0 }
+pub struct Entry { pub name: str, pub kind: Kind = .Other, pub size: u64 = 0, pub modified: i64 = 0, pub room: Room = .Unknown }
 
 pub fn extension(name: str) -> str {
     let at = std.text.rfind(name, ".") catch { _ => return "" }
@@ -77,6 +84,13 @@ pub fn natural(a: str, b: str) -> std.Ordering {
 priv fn order(a: Entry, b: Entry, sort: Sort) -> std.Ordering {
     if sort == .Modified {
         let by = b.modified.cmp(a.modified)
+        return if by != .Equal { by } else { natural(a.name, b.name) }
+    }
+    if sort == .Size && (a.room != .Unknown || b.room != .Unknown) {
+        // What is not counted yet is below all others.
+        let (new_a, new_b) = (a.room == .Unknown, b.room == .Unknown)
+        if new_a != new_b { return if new_a { .Greater } else { .Less } }
+        let by = b.room.bytes().cmp(a.room.bytes())
         return if by != .Equal { by } else { natural(a.name, b.name) }
     }
     let dir_a = a.kind == .Directory

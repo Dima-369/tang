@@ -60,11 +60,14 @@ fn State.in_menu(mut s: State, k: u64, does: InMenu) -> bool {
         .Sort => {
             let next = match s.all[k].files.sort { .Name => tang.files.Sort.Size, .Size => tang.files.Sort.Modified, .Modified => tang.files.Sort.Name }
             s.all[k].files.sort = next
+            s.all[k].files.stays_first = next == .Size
+            if next == .Size { let dir = s.all[k].files.dir.clone(); s.sizes.ask(dir) } else if next == .Modified { let _ = s.sizes.stop() }
             s.all[k].files.is_new = true
             s.all[k].files.want = s.all[k].files.name()
             s.ask_list(k)
             return false
         }
+        .CountAgain => { s.all[k].files.stays_first = s.all[k].files.at == 0; let dir = s.all[k].files.dir.clone(); s.sizes.count(dir) }
         .Thumbs => {
             s.all[k].files.is_free = false
             s.all[k].files.is_new = true

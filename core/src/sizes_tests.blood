@@ -1,0 +1,44 @@
+namespace tang.sizes_tests
+
+priv fn dir(name: str) -> tang.files.Entry { tang.files.Entry { name: name.clone(), kind: .Directory } }
+
+priv fn counted() -> tang.sizes.Sizes {
+    let s = tang.sizes.Sizes {}
+    s.hear("R\t100\t/a\0D\t5000000\t3\t0\t/a/b\0D\t20\t1\t1\t/a/tab\tin it\0D\t5000020\t4\t1\t/a\0E\t/a\0")
+    s
+}
+
+test "what was counted is known for all below it, and nothing is counted twice" {
+    let s = counted()
+    assert s.known.get("/a/tab\tin it")? == tang.sizes.Size { bytes: 20, files: 1, is_more: true }
+    s.ask("/a/b/c")
+    assert s.want == .Nothing
+    s.ask("/ab")
+    assert s.want == .Count { path: "/ab" } && s.is_counting("/ab/x") && !s.is_counting("/a")
+    assert s.stop() && s.want == .Stop && !s.stop()
+}
+
+test "a new count of a directory takes away what was known below it" {
+    let s = counted()
+    s.hear("R\t200\t/\0")
+    assert s.known.len() == 0 && s.roots.is_empty()
+}
+
+test "the largest is first, and a directory which nobody has counted has no size" {
+    let s = counted()
+    let all: Vec<tang.files.Entry> = [dir("c"), dir("b"), tang.files.Entry { name: "f", kind: .Text, size: 9_000_000, modified: 500_000_000_000 }]
+    s.measure("/a", 50, mut all)
+    tang.files.sorted(mut all, .Size)
+    assert [e.name.clone() for e in all] == ["f", "b", "c"]
+    assert all[2].room == .Small
+    s.measure("/a", 150, mut all)
+    assert all[2].room == .Unsure
+    s.measure("/other", 50, mut all)
+    assert all[0].room == .Unknown && all[1].room == .Unknown && all[2].room == .Unknown
+    // While it is counted, what is known already comes first.
+    s.roots.clear()
+    s.measure("/a", 50, mut all)
+    tang.files.sorted(mut all, .Size)
+    assert [e.name.clone() for e in all] == ["f", "b", "c"] && all[2].room == .Unknown
+    assert tang.sizes.grouped(1204) == "1,204" && tang.sizes.grouped(999) == "999"
+}

@@ -36,3 +36,11 @@ test "what someone types as a date" {
     for text in ["", "x", "31.2", "4", "1.13.2025", "99999999", "1.2.x", "202ü031", "2025ü01", "20250ü1", "ü", "日.1.25", "日😀1"] { assert tang.days.parse(text, today) is .None }
     assert tang.days.from_iso("2026-12-28T10:00:00Z") == .Some(today) && tang.days.from_iso("2026-1-1") is .None && tang.days.from_iso("2026-ü-01") is .None && tang.days.from_iso("202é-01-é") is .None
 }
+
+test "how long ago a day is" {
+    let .Some(today) = tang.days.of(2026, 12, 28) else { assert false; return }
+    for (day, want) in [("2026-12-29", "Heute"), ("2026-12-28", "Heute"), ("2026-12-27", "Gestern"), ("2026-12-21", "Letzte 7 Tage"), ("2026-12-20", "Letzte 30 Tage"), ("2026-11-27", "November"), ("2026-03-01", "März"), ("2025-12-31", "2025")] {
+        let .Some(n) = tang.days.from_iso(day) else { assert false; return }
+        assert tang.days.since(n, today) == want
+    }
+}

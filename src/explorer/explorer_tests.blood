@@ -135,3 +135,29 @@ test "j with marked files copies their names, home and full paths as lists" {
     let .Copy { title, choices, .. } = dialog else { assert false; return }
     assert title == "Copy" && choices[0].label == "Base"
 }
+
+priv fn room(bytes: u64) -> tang.files.Room { .Counted { size: tang.sizes.Size { bytes } } }
+
+test "the sort by size counts the directory once, escape and the next sort stop it" {
+    let s = state()
+    let _ = s.in_menu(0, .Sort)
+    assert s.all[0].files.sort == .Size && s.sizes.want == .Count { path: "/home/d" }
+    give(mut s, 0, .Key { key: .Escape, repeat: false })
+    assert s.sizes.want == .Stop && s.sizes.running.is_empty()
+    assert s.in_menu(0, .CountAgain) && s.sizes.is_counting("/home/d")
+    let _ = s.in_menu(0, .Sort)
+    assert s.sizes.want == .Stop
+    // The largest stays selected until someone moves.
+    s.all[0].files.sort = .Size
+    s.all[0].files.stays_first = true
+    s.all[0].files.fill([tang.files.Entry { name: "one.txt", room: room(1) }, tang.files.Entry { name: "two.txt", room: room(9) }])
+    assert s.all[0].files.name() == "two.txt"
+    give(mut s, 0, .Text { text: "t" })
+    s.all[0].files.fill([tang.files.Entry { name: "one.txt", room: room(10) }, tang.files.Entry { name: "two.txt", room: room(9) }])
+    assert s.all[0].files.name() == "one.txt" && s.all[0].files.at == 0
+    // Another directory is not counted only because someone goes there.
+    s.sizes.want = .Nothing
+    s.all[0].files.sort = .Size
+    s.go(0, "/home", "")
+    assert s.all[0].files.sort == .Size && s.sizes.want == .Nothing
+}

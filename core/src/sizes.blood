@@ -1,0 +1,123 @@
+/// What directories take on the disk. It is only counted when someone asks for it, and then known for all what is below.
+namespace tang.sizes
+
+/// What is smaller is not told of each directory, see `native/sizes.c`.
+pub const LARGE: u64 = 1_000_000
+
+/// `is_more`: a part of it can not be read.
+@derive(Copy, Eq, Show) pub struct Size { pub bytes: u64, pub files: u64 = 0, pub is_more: bool = false }
+
+/// A directory which was counted to its end, and when, in seconds since 1970.
+@derive(Eq, Show) pub struct Root { pub path: str, pub at: i64 }
+
+@derive(Eq, Show) pub enum Want { Nothing, Count { path: str }, Stop }
+
+pub struct Sizes {
+    pub known: std.Map<str, Size> = std.Map.new<str, Size>()
+    pub roots: Vec<Root> = []
+    /// What is counted now, else empty.
+    pub running: str = ""
+    started: i64 = 0
+    /// For the thread.
+    pub want: Want = .Nothing
+}
+
+pub fn is_below(path: str, dir: str) -> bool { path == dir || dir == "/" || (path.len() > dir.len() && path.starts_with(dir) && path.byte(dir.len()) == '/') }
+
+/// The nearest directory around it which was counted.
+pub fn Sizes.root_of(s: Sizes, path: str) -> Option<Root> {
+    let best: Option<Root> = .None
+    for r in s.roots {
+        if !is_below(path, r.path) { continue }
+        if best is .Some(b) { if b.path.len() > r.path.len() { continue } }
+        best = .Some(r.clone())
+    }
+    best
+}
+
+pub fn Sizes.is_counting(s: Sizes, dir: str) -> bool { !s.running.is_empty() && is_below(dir, s.running) }
+
+/// Counts only what is not known yet.
+pub fn Sizes.ask(mut s: Sizes, dir: str) { if s.root_of(dir) is .None && !s.is_counting(dir) { s.count(dir) } }
+
+pub fn Sizes.count(mut s: Sizes, dir: str) {
+    s.running = dir.clone()
+    s.want = .Count { path: dir.clone() }
+}
+
+/// What is counted already stays. True when something was counting.
+pub fn Sizes.stop(mut s: Sizes) -> bool {
+    if s.running.is_empty() { return false }
+    s.running = ""
+    s.want = .Stop
+    true
+}
+
+/// Records of `native/sizes.c`: "R\ttime\tpath" begins a directory, "D\tbytes\tfiles\tis more\tpath" is a size in it, "E\tpath" its end.
+pub fn Sizes.hear(mut s: Sizes, records: str) {
+    for r in records.split("\0") {
+        if r.len() < 2 { continue }
+        let rest = r[2..r.len()].clone()
+        if r.starts_with("R") {
+            s.started = number(word(mut rest)).to_i64()
+            s.roots = [x.clone() for x in s.roots if !is_below(x.path, rest)]
+            let old: Vec<str> = []
+            for (path, _) in s.known.entries() { if is_below(path, rest) { old.push(path.clone()) } }
+            for path in old { let _ = s.known.remove(path) }
+        } else if r.starts_with("D") {
+            let bytes = number(word(mut rest))
+            let files = number(word(mut rest))
+            let is_more = word(mut rest) == "1"
+            s.known.insert(rest, Size { bytes, files, is_more })
+        } else if r.starts_with("E") {
+            s.roots.push(Root { path: rest.clone(), at: s.started })
+            if s.running == rest { s.running = "" }
+        }
+    }
+}
+
+/// Takes the text before the next tab.
+priv fn word(mut rest: str) -> str {
+    let at = std.text.find(rest, "\t") catch { _ => return "" }
+    let out = rest[0..at].clone()
+    rest = rest[at + 1..rest.len()].clone()
+    out
+}
+
+priv fn number(text: str) -> u64 { std.text.parse_u64(text) catch { _ => 0 } }
+
+/// Gives the entries of `dir` what is known of them. `changed` is when `dir` itself changed, in seconds since 1970.
+pub fn Sizes.measure(s: Sizes, dir: str, changed: i64, mut all: Vec<tang.files.Entry>) {
+    let root = s.root_of(dir)
+    // Where no directory was counted the list stays as it is without all this, directories first.
+    if root is .None {
+        let any = false
+        for e in all { any = any || (e.kind == .Directory && (try s.known.get(tang.files.join(dir, e.name))) is .Ok(_)) }
+        if !any { for i in 0..all.len() { all[i].room = .Unknown }; return }
+    }
+    for i in 0..all.len() {
+        let known = try s.known.get(tang.files.join(dir, all[i].name))
+        all[i].room = if all[i].kind != .Directory {
+            // One which was written later has another size by now.
+            let is_old = if root is .Some(r) { all[i].modified / 1_000_000_000 > r.at } else { true }
+            if !is_old && known is .Ok(x) { .Counted { size: x } } else { .Counted { size: Size { bytes: all[i].size, files: 1 } } }
+        } else if known is .Ok(x) { .Counted { size: x } } else if root is .Some(r) {
+            // A new one is not small only because nobody has counted it.
+            if changed > r.at { .Unsure } else { .Small }
+        } else { .Unknown }
+    }
+}
+
+/// "over 12.3 GB" when a part of it can not be read.
+pub fn Size.text(s: Size) -> str { "${if s.is_more { "over " } else { "" }}${tang.files.human(s.bytes)}" }
+
+/// "1204" as "1,204"
+pub fn grouped(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}

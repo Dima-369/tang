@@ -28,6 +28,8 @@ pub struct Files {
     pub want: str = ""
     pub scroll: f32 = 0.0
     pub wheel: tang.wheel.Wheel = tang.wheel.Wheel {}
+    /// The first entry stays the selected one, also when another comes there, until someone moves.
+    stays_first: bool = false
     /// Scrolled by hand, so the list does not follow the selected entry until a key moves it.
     pub is_free: bool = false
     /// Other rows than before, so the list is at its place at once instead of gliding there.
@@ -36,6 +38,11 @@ pub struct Files {
     pub is_searching: bool = false
     pub shows_hidden: bool = false
     pub sort: tang.files.Sort = .Name
+    /// What the directory takes on the disk, when it was counted.
+    pub room: Option<tang.sizes.Size> = .None
+    /// The largest entry and the sum of all, for the bars of the sort by size.
+    pub largest: u64 = 0
+    pub sum: u64 = 0
     pub thumbs: Thumbs = .List
     before_grid: Thumbs = .List
     /// Where each row begins, and the end of the last one. The grid does not need it.
@@ -68,6 +75,8 @@ fn Files.twin(f: Files) -> Files {
 pub fn Files.entry(f: Files) -> Option<u64> { if f.at < f.shown.len() { .Some(f.shown[f.at]) } else { .None } }
 pub fn Files.name(f: Files) -> str { if f.entry() is .Some(i) { f.all[i].name.clone() } else { "" } }
 pub fn Files.path(f: Files) -> str { if f.entry() is .Some(i) { tang.files.join(f.dir, f.all[i].name) } else { "" } }
+/// The name of the selected entry while `all` is not in the list.
+pub fn Files.name_in(f: Files, all: Vec<tang.files.Entry>) -> str { if f.entry() is .Some(i) && i < all.len() { all[i].name.clone() } else { "" } }
 pub fn Files.kind(f: Files) -> tang.files.Kind { if f.entry() is .Some(i) { f.all[i].kind } else { .Other } }
 
 fn Files.reset_view(mut f: Files) {
@@ -79,6 +88,7 @@ fn Files.reset_view(mut f: Files) {
 
 fn Files.pick(mut f: Files, at: u64) {
     f.wheel.stop()
+    f.stays_first = false
     if at != f.at { f.reset_view() }
     f.at = at
     f.is_free = false
@@ -96,7 +106,7 @@ pub fn Files.refresh(mut f: Files, name: str) {
     f.shown = shown
     f.measure()
     let last = f.shown.len().saturating_sub(1)
-    if found is .Some(i) { f.at = i } else { f.pick(std.num.min(f.at, last)) }
+    if f.stays_first { f.at = 0 } else if found is .Some(i) { f.at = i } else { f.pick(std.num.min(f.at, last)) }
 }
 
 /// How many lines the name has.
@@ -116,6 +126,9 @@ pub fn Files.shows_whole_names(f: Files) -> bool { !f.is_wide && f.thumbs != .Gr
 pub fn Files.measure(mut f: Files) {
     let tops: Vec<f32> = []
     let y: f32 = 0.0
+    f.largest = 0
+    f.sum = 0
+    for e in f.all { f.largest = std.num.max(f.largest, e.room.bytes()); f.sum += e.room.bytes() }
     f.has_thumbs = false
     for i in f.shown {
         tops.push(y)
@@ -178,7 +191,7 @@ pub fn Explorer.preview_h(p: Explorer, area: ui.Rect) -> f32 {
     if p.video.is_on() { return p.video.tall }
     let binary = p.binary_height(area)
     if binary > 0.0 { return binary }
-    if p.files.kind() == .Directory { p.inner.whole() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 }
+    if p.files.kind() == .Directory { p.inner.whole() + p.inner.room_head() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 }
 }
 
 pub fn Explorer.preview_row(p: Explorer) -> f32 {
@@ -210,6 +223,16 @@ pub fn Files.row_at(f: Files, y: f32) -> u64 {
     low
 }
 
+/// Above the directory in the preview is what it takes, when that is known.
+pub const ROOM_HEAD: f32 = 28.0
+fn Files.room_head(f: Files) -> f32 { if f.room is .Some(_) { ROOM_HEAD } else { 0.0 } }
+
+/// Where the rows of the directory in the preview are.
+pub fn inner_box(inner: Files, area: ui.Rect) -> ui.Rect {
+    let (box, head) = (text_box(area), inner.room_head())
+    ui.Rect.new(box.x, box.y + head, box.w, std.f32.max(box.h - head, 1.0))
+}
+
 pub fn text_box(area: ui.Rect) -> ui.Rect { ui.Rect.new(area.x + 12.0, area.y + 8.0, area.w - 26.0, std.f32.max(area.h - 16.0, 1.0)) }
 
 /// The height of all rows.
@@ -227,8 +250,10 @@ pub fn text_bar(p: Explorer, area: ui.Rect) -> Option<tang.app.Bar> {
     if p.pdf.is_on() { let view = p.pdf.view(area); return tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, view.y, 6.0, view.h - 6.0), p.pdf.whole(view) - 6.0, p.files.line * LINE) }
     if p.video.is_on() { return tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, area.y + 6.0, 6.0, area.h - 12.0), p.video.tall - 12.0, p.files.line * LINE) }
     if p.files.kind() != .Directory && p.binary_height(area) == 0.0 { return .None }
-    let text = text_box(area)
-    tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h(area) - 16.0, p.files.line * LINE)
+    let is_dir = p.files.kind() == .Directory
+    let text = if is_dir { inner_box(p.inner, area) } else { text_box(area) }
+    let head = if is_dir { p.inner.room_head() } else { 0.0 }
+    tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h(area) - 16.0 - head, p.files.line * LINE)
 }
 
 /// The list glides to the selected entry, and nothing leaves its range.
