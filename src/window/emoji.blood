@@ -1,0 +1,51 @@
+/// Cmd E in a field which is not the text input: picks an emoji and writes it at the cursor, like in Kotlin Explorer.
+namespace tang.app
+
+/// The column of the emojis in the list.
+const EMOJI_LABEL: f32 = 36.0
+
+fn App.open_emojis(mut s: App) {
+    let .Some(line) = s.line_with_keys() else { return }
+    s.open(.Emoji { of: line })
+    s.top.title = "Insert emoji"
+    s.offer_emojis()
+}
+
+/// The emojis which were taken last come first, the searched name too.
+fn App.offer_emojis(mut s: App) {
+    let rows: Vec<tang.pick.Row> = []
+    for (emoji, name) in tang.editor.vim.emoji_rows(s.emojis) {
+        rows.push(tang.pick.Row { label: emoji.clone(), text: name.clone(), value: emoji.clone(), more: "$emoji $name" })
+    }
+    s.top.picker = tang.pick.List { rows: move rows, label_w: EMOJI_LABEL }
+    let query = s.top.line.text.clone()
+    s.top.picker.search(query)
+}
+
+/// The emoji and its name of the chosen row.
+fn Layer.picked_emoji(l: Layer) -> Option<(str, str)> {
+    let .Some(r) = l.picker.row() else { return .None }
+    .Some((r.value.clone(), r.text.clone()))
+}
+
+fn App.emoji_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Escape => s.close()
+        .Up => s.top.picker.move_by(-1)
+        .Down => s.top.picker.move_by(1)
+        .Enter => {
+            let .Some((emoji, name)) = s.top.picked_emoji() else { return }
+            let .Emoji { of } = s.top.dialog else { return }
+            let line = of.clone()
+            s.close()
+            line.type_in(emoji)
+            s.put_line(line, true)
+            if tang.store.remember(mut s.emojis, name) { s.is_dirty = true }
+        }
+        _ => {
+            let before = s.top.line.text.clone()
+            s.top.line.key(key, mods)
+            if before != s.top.line.text { let query = s.top.line.text.clone(); s.top.picker.search(query) }
+        }
+    }
+}

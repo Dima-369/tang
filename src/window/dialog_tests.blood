@@ -326,3 +326,47 @@ test "the begin of a long path stays when its middle is left out" {
     assert tang.app.head_of("~/a/b/c.txt") == "~/a/" && tang.app.head_of("/a/b/c") == "/a/" && tang.app.head_of("a/b/c") == "a/"
     assert tang.app.head_of("~/a/b") == "" && tang.app.head_of("~/a") == "" && tang.app.head_of("a") == "" && tang.app.head_of("") == ""
 }
+
+test "cmd e in a field opens the emoji list and writes the emoji at the cursor" {
+    let s = app()
+    text(mut s, "u")
+    assert s.top.dialog is .Rename { .. }
+    s.top.line = tang.app.Line.of("ab")
+    command(mut s, 'e')
+    assert s.top.dialog is .Emoji { .. } && s.top.picker.rows.len() == 33 && s.below.len() == 1
+    text(mut s, "lemon")
+    assert s.top.picker.shown.len() == 1
+    key(mut s, .Enter)
+    assert s.top.dialog is .Rename { .. } && s.top.line.text == "ab🍋"
+    assert s.emojis == ["lemon/zitrone"] && s.is_dirty
+    // The next time it is the first one.
+    command(mut s, 'e')
+    assert s.top.picker.rows[0].value == "🍋"
+    // Escape writes nothing.
+    text(mut s, "smile")
+    key(mut s, .Escape)
+    assert s.top.dialog is .Rename { .. } && s.top.line.text == "ab🍋"
+}
+
+test "cmd e in the search of a form writes the emoji into the row" {
+    let s = app()
+    s.open_form(tang.form.Form { title: "Search chats", rows: [tang.form.Row { id: "chat", title: "Chat", kind: .Pick, choices: ["Erika", "News"] }], is_list: true, takes: "open", program: .Telegram, tag: "find" })
+    command(mut s, 'e')
+    assert s.top.dialog is .Emoji { .. } && s.below.len() == 1 && s.below[0].form is .Some(_)
+    text(mut s, "heart")
+    key(mut s, .Enter)
+    assert s.top.dialog is .Form
+    if s.top.form is .Some(f) { assert f.line.text == "❤️" && f.list.rows.len() >= 1 } else { assert false }
+}
+
+test "cmd e in the search of the file explorer writes the emoji into the search" {
+    let s = app()
+    text(mut s, "b")
+    text(mut s, "on")
+    assert s.apps.files.all[s.shown(0)].files.is_searching
+    command(mut s, 'e')
+    assert s.top.dialog is .Emoji { .. }
+    text(mut s, "smile")
+    key(mut s, .Enter)
+    assert s.top.dialog is .Nothing && s.apps.files.all[s.shown(0)].files.search.text == "on😄"
+}

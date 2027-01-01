@@ -323,3 +323,23 @@ test "a profile which does not load says why and keeps the rows of the chat list
     s.hear(.Failed { work: .Photos { chat: "42", folder: "/p" }, error: "no photos" })
     assert s.asks.len() == 1 && s.asks[0] == tang.frame.Ask.Say { text: "Failed to load the profile photos", is_error: true }
 }
+
+test "Cmd E inserts an emoji into what is written, also from the messages" {
+    let s = State {}
+    example(mut s)
+    let cmd_e = ui.InputEvent { kind: .Key { key: .Char { ch: 'e' }, repeat: false }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods { cmd: true }, time_ns: 0 }
+    let _ = press(mut s, key(.Enter))
+    let _ = press(mut s, cmd_e)
+    assert s.composer.menu is .Some(_)
+    let _ = press(mut s, typed("thumbs"))
+    let _ = press(mut s, key(.Enter))
+    assert written(s) == "👍"
+    // Moved up into the messages: Cmd E writes again, the emoji goes into the composer.
+    let _ = press(mut s, key(.Up))
+    assert !s.composing && written(s) == "👍"
+    let _ = press(mut s, cmd_e)
+    assert s.composing && s.composer.menu is .Some(_)
+    let _ = press(mut s, typed("lemon"))
+    let _ = press(mut s, key(.Enter))
+    assert written(s) == "👍🍋" && s.composer.menu is .None
+}

@@ -358,6 +358,8 @@ priv fn State.write_input(mut s: State, ev: ui.InputEvent, b: Boxes, faces: tang
 }
 
 priv fn State.read_input(mut s: State, ev: ui.InputEvent, body: ui.Rect, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
+    // The emoji menu inserts into what is written, not into the read-only messages.
+    if is_cmd_e(ev) { return [] }
     let .Some(h) = s.history.take() else { return [] }
     let v = h
     v.set_area(faces, text_box(s, v, faces, body))
@@ -436,6 +438,11 @@ fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect, faces: tang.edito
     }
     if s.in_chat && !s.sees_topics() && !(s.at is .None) {
         s.reads()
+        // Like in Kotlin Explorer: Cmd E in the messages writes a message, the emoji picker is in the composer.
+        if !s.composing && is_cmd_e(ev) {
+            if !s.can_write() { return [tang.frame.fail("You can not write in a channel")] }
+            s.go_right()
+        }
         if s.composing { return s.write_input(ev, b, faces) }
         let is_busy = if s.history is .Some(v) { v.is_busy() } else { false }
         if !is_busy { if act_of(MESSAGES, ev) is .Some(does) { return s.act(does) } }
@@ -443,6 +450,13 @@ fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect, faces: tang.edito
     }
     if act_of(CHATS, ev) is .Some(does) { return s.act(does) }
     []
+}
+
+/// Cmd E, without other keys.
+fn is_cmd_e(ev: ui.InputEvent) -> bool {
+    let .Key { key, .. } = ev.kind else { return false }
+    if !ev.mods.cmd || ev.mods.shift || ev.mods.ctrl || ev.mods.opt { return false }
+    std.text.lower(tang.app.letter_of(key)) == "e"
 }
 
 priv fn act_of(all: [tang.keys.Key<Act>], ev: ui.InputEvent) -> Option<Act> {
