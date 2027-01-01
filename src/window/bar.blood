@@ -13,9 +13,10 @@ priv const FUCHSIA: u32 = 0xED6AFF
 pub const HELP: str = "help D1D5DC"
 pub const KNIGHT: str = "knight D1D5DC"
 pub const FEEDS: str = "rss D1D5DC"
+pub const TELEGRAM: str = "telegram D1D5DC"
 
 @derive(Copy, Eq, Show)
-pub enum Item { Sound, Spotify, Feeds, Agents, Chess, Help, Moon }
+pub enum Item { Sound, Spotify, Feeds, Agents, Telegram, Chess, Help, Moon }
 
 /// From the right to the left, as wide as their icons. The sound is at the left.
 pub fn place(item: Item, s: tang.app.App) -> ui.Rect {
@@ -26,9 +27,10 @@ pub fn place(item: Item, s: tang.app.App) -> ui.Rect {
         .Moon => ui.Rect.new(w - 32.0, y, 24.0, H)
         .Help => ui.Rect.new(w - 32.0 - GAP - ICON, y, ICON, H)
         .Chess => ui.Rect.new(w - 32.0 - (GAP + ICON) * 2.0, y, ICON, H)
-        .Agents => { let all = agents_w(s.apps.agents); ui.Rect.new(w - 32.0 - (GAP + ICON) * 2.0 - GAP - all, y, all, H) }
-        // Only while there is something new. Without agents it is right beside the knight.
-        .Feeds => { let left = (if agents_w(s.apps.agents) > 0.0 { place(.Agents, s) } else { place(.Chess, s) }).x - GAP; ui.Rect.new(left - ICON, y, if s.apps.feeds.has_new() { ICON } else { 0.0 }, H) }
+        .Telegram => ui.Rect.new(w - 32.0 - (GAP + ICON) * 3.0, y, ICON, H)
+        .Agents => { let all = agents_w(s.apps.agents); ui.Rect.new(w - 32.0 - (GAP + ICON) * 3.0 - GAP - all, y, all, H) }
+        // Only while there is something new. Without agents it is right beside Telegram.
+        .Feeds => { let left = (if agents_w(s.apps.agents) > 0.0 { place(.Agents, s) } else { place(.Telegram, s) }).x - GAP; ui.Rect.new(left - ICON, y, if s.apps.feeds.has_new() { ICON } else { 0.0 }, H) }
         .Sound => ui.Rect.new(8.0, y, sound, H)
         .Spotify => ui.Rect.new(8.0 + sound + (if sound > 0.0 { GAP } else { 0.0 }), y, if s.spotify.track() is .None { 0.0 } else { std.f32.max(w * 0.6 - sound - 40.0, 1.0) }, H)
     }
@@ -37,7 +39,7 @@ pub fn place(item: Item, s: tang.app.App) -> ui.Rect {
 /// The icons take clicks a bit beside them too.
 pub fn hit(x: f32, y: f32, s: tang.app.App) -> Option<Item> {
     if y < s.h - H || y >= s.h { return .None }
-    for item in [Item.Moon, Item.Help, Item.Chess, Item.Agents, Item.Feeds, Item.Spotify, Item.Sound] {
+    for item in [Item.Moon, Item.Help, Item.Chess, Item.Telegram, Item.Agents, Item.Feeds, Item.Spotify, Item.Sound] {
         let at = place(item, s)
         if at.w == 0.0 { continue }
         if x >= at.x - 8.0 && x < at.x + at.w + 8.0 { return .Some(item) }
@@ -102,7 +104,7 @@ pub fn logo(s: tang.spotify.State) -> str {
 }
 
 pub fn keys(s: tang.app.App) -> Vec<str> {
-    let out: Vec<str> = [HELP.clone(), KNIGHT.clone(), FEEDS.clone(), CLAUDE.clone(), CLAUDE_DONE.clone(), CLAUDE_READY.clone(), CLAUDE_ON.clone(), logo(s.spotify)]
+    let out: Vec<str> = [HELP.clone(), TELEGRAM.clone(), KNIGHT.clone(), FEEDS.clone(), CLAUDE.clone(), CLAUDE_DONE.clone(), CLAUDE_READY.clone(), CLAUDE_ON.clone(), logo(s.spotify)]
     if s.look.is_light && s.apps.agents.is_open {
         for key in [CLAUDE_READY, CLAUDE_ON] { out.push("dark $key") }
     }
@@ -127,6 +129,19 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App)
         let title = if t.artist.is_empty() { t.name.clone() } else { "${t.name} · ${t.artist}" }
         let text = "${short(title, 60)}   ${tang.sound.clock(s.spotify.place(s.now))} / ${tang.sound.clock(t.all)}"
         tang.paint.write(mut v, look, text, ui.Rect.new(at.x + 24.0, y + 5.0, std.f32.max(at.w - 24.0, 1.0), 18.0), if t.is_playing { PLAYS } else { tang.paint.DIM }, FONT)
+    }
+    // The timers of Space T T, the oldest first, between the agents and the feeds.
+    let words = tang.app.timers_words(s)
+    if !words.is_empty() {
+        let right = (if s.apps.feeds.has_new() { place(.Feeds, s).x } else if agents_w(s.apps.agents) > 0.0 { place(.Agents, s).x } else { place(.Telegram, s).x }) - GAP
+        let widths: Vec<f32> = []
+        let all: f32 = 0.0
+        for word in words { let w = v.measure_text(word, FONT); widths.push(w); all += w }
+        let x = right - all - GAP * (words.len() - 1).to_f32()
+        for i in 0..words.len() {
+            tang.paint.write(mut v, look, words[i], ui.Rect.new(x, y + 5.0, widths[i] + 4.0, 18.0), tang.paint.WHITE, FONT)
+            x += widths[i] + GAP
+        }
     }
     draw_agents(mut v, look, s.apps.agents, place(.Agents, s))
     let at = place(.Moon, s)
@@ -213,9 +228,9 @@ pub fn draw_icons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: tang.pa
         if sign == .Works || sign == .Done { tang.paint.icon(mut v, d, "bar-claude", clip, ui.Rect.new(left, clip.y + (H - LOGO) / 2.0, LOGO, LOGO), if sign == .Works { CLAUDE } else { CLAUDE_DONE }) }
         left += sign_w(sign, n) + 10.0
     }
-    for item in [Item.Feeds, Item.Chess, Item.Help] {
+    for item in [Item.Feeds, Item.Telegram, Item.Chess, Item.Help] {
         let at = place(item, d.app)
         if at.w == 0.0 { continue }
-        tang.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, clip.y + (H - ICON) / 2.0, ICON, ICON), match item { .Help => HELP, .Feeds => FEEDS, _ => KNIGHT })
+        tang.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, clip.y + (H - ICON) / 2.0, ICON, ICON), match item { .Help => HELP, .Telegram => TELEGRAM, .Feeds => FEEDS, _ => KNIGHT })
     }
 }
