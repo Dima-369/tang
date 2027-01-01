@@ -1,7 +1,7 @@
 /// Draws what is over everything: the keys after Space, the running work and the notifications.
 namespace tang.paint
 
-pub const NOTICE_TITLE: ui.Font = ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD }
+pub const NOTICE_TITLE: ui.Font = ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }
 pub const NOTICE_DETAIL: ui.Font = ui.Font { size_pt: 12.0, face: TEXT }
 
 /// The colors of a card. They are the same in both modes, because the agents are dark in both and a card is above any app:
@@ -27,10 +27,9 @@ fn Paper.look(p: Paper) -> tang.look.Look { (tang.look.Look {}).on(.Box { color:
 fn Paper.coming(p: Paper, fresh: f32) -> Option<(u32, f32)> { if fresh >= 1.0 { .None } else { .Some((mix(p.ground, p.end, 0.3), fresh)) } }
 
 /// The rim is a box below, a bit larger on each side. A line drawn in the corners would be cut there.
-fn draw_paper(mut v: ui.View<tang.app.Msg>, key: str, p: Paper, at: ui.Rect, has_shadow: bool, alpha: f32, body: (mut ui.View<tang.app.Msg>) -> ()) {
+fn draw_paper(mut v: ui.View<tang.app.Msg>, key: str, p: Paper, at: ui.Rect, alpha: f32, body: (mut ui.View<tang.app.Msg>) -> ()) {
     let rim = p.rim_w
-    let around = ui.Style { bg: .Some(p.rim), radius: 5.0 + rim }
-    let style = v.style(if has_shadow { ui.Style { shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: 0.45, ..around } } else { around })
+    let style = v.style(ui.Style { bg: .Some(p.rim), radius: 5.0 + rim })
     let inside = v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.from_rgb(p.ground, 1.0)), radius: 5.0 })
     let fade = v.style(ui.Style { opacity: alpha })
     v.col(key, ui.Box { pad: ui.Insets { left: at.x - rim, top: at.y - rim }, style: fade }) { mut v =>
@@ -58,7 +57,7 @@ fn draw_cards(mut v: ui.View<tang.app.Msg>, s: tang.app.App) {
         if c.of is .More { .. } { continue }
         let m = s.moving_of(c)
         let p = paper_of(s, c.of)
-        draw_paper(mut v, "card${c.seq}", p, ui.Rect.new(c.at.x, m.y - m.away * 6.0, c.at.w, m.h), true, 1.0 - m.away) { mut v =>
+        draw_paper(mut v, "card${c.seq}", p, ui.Rect.new(c.at.x, m.y - m.away * 6.0, c.at.w, m.h), 1.0 - m.away) { mut v =>
             match c.of {
                 .Task { at } => draw_task(mut v, p, s.tasks[at], s.now, c.at, m.fresh)
                 .Note { at } => draw_note(mut v, p, s.notes[at], c.at, m.fresh)
@@ -71,10 +70,10 @@ fn draw_cards(mut v: ui.View<tang.app.Msg>, s: tang.app.App) {
 /// Those which wait for room, like cards which lie behind the last one.
 priv fn draw_stack(mut v: ui.View<tang.app.Msg>, s: tang.app.App, count: u64, at: ui.Rect, m: tang.app.Moving) {
     let x = at.x
-    if count > 1 { draw_paper(mut v, "stack2", plain(0xC8C8CF), ui.Rect.new(x + 8.0, m.y + 5.0, at.w - 16.0, at.h), false, 1.0 - m.away) { mut _v => () } }
+    if count > 1 { draw_paper(mut v, "stack2", plain(0xC8C8CF), ui.Rect.new(x + 8.0, m.y + 5.0, at.w - 16.0, at.h), 1.0 - m.away) { mut _v => () } }
     let p = plain(0xE4E4E7)
-    draw_paper(mut v, "stack", p, ui.Rect.new(x, m.y, at.w, at.h), false, 1.0 - m.away) { mut v =>
-        let row = ui.Rect.new(tang.app.CARD_LEFT - 8.0, tang.app.STACK_TUCK + 4.0, at.w - 2.0 * (tang.app.CARD_LEFT - 8.0), 18.0)
+    draw_paper(mut v, "stack", p, ui.Rect.new(x, m.y, at.w, at.h), 1.0 - m.away) { mut v =>
+        let row = ui.Rect.new(tang.app.CARD_LEFT, tang.app.STACK_TUCK + 4.0, at.w - 2.0 * tang.app.CARD_LEFT, 18.0)
         write(mut v, p.look(), "+$count more", row, p.title, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD })
         let errors: u64 = 0
         for n in s.notes { if !n.is_seen && n.is_error { errors += 1 } }
@@ -100,7 +99,7 @@ fn draw_task(mut v: ui.View<tang.app.Msg>, p: Paper, t: tang.app.Task, now: u64,
     let right = at.w - tang.app.CARD_RIGHT
     draw_word(mut v, p, t.time(now), right, y)
     draw_line(mut v, p, t.title, "", y, right - tang.app.CARD_WORD)
-    write(mut v, p.look(), t.detail, ui.Rect.new(tang.app.CARD_LEFT, y + tang.app.CARD_ROW, right - tang.app.CARD_LEFT, 17.0), p.detail, NOTICE_DETAIL, p.coming(fresh))
+    write(mut v, p.look(), t.detail, ui.Rect.new(tang.app.CARD_LEFT, tang.app.card_line(1), right - tang.app.CARD_LEFT, 17.0), p.detail, NOTICE_DETAIL, p.coming(fresh))
     if t.percent is .Some(n) {
         let track = ui.Rect.new(tang.app.CARD_LEFT, at.h - tang.app.CARD_PAD - 2.0, right - tang.app.CARD_LEFT, 3.0)
         for (w, alpha) in [(track.w, 0.25f32), (track.w * std.num.min(n, 100).to_f32() / 100.0, 1.0f32)] {
@@ -117,8 +116,7 @@ fn draw_note(mut v: ui.View<tang.app.Msg>, p: Paper, n: tang.app.Note, at: ui.Re
     let first = if word.is_empty() { right } else { right - tang.app.CARD_WORD }
     if n.lines.is_empty() { draw_line(mut v, p, n.text, "", y, first); return }
     for i in 0..n.rows() {
-        let top = y + i.to_f32() * tang.app.CARD_ROW + (if i == 0 { 0.0 } else { tang.app.NOTE_DETAIL_GAP })
-        let row = ui.Rect.new(tang.app.CARD_LEFT, top, (if i == 0 { first } else { right }) - tang.app.CARD_LEFT, 17.0)
+        let row = ui.Rect.new(tang.app.CARD_LEFT, tang.app.card_line(i), (if i == 0 { first } else { right }) - tang.app.CARD_LEFT, 17.0)
         if i == 0 { write(mut v, p.look(), n.lines[i], row, p.title, NOTICE_TITLE) } else { write(mut v, p.look(), n.lines[i], row, p.detail, NOTICE_DETAIL, p.coming(fresh)) }
     }
 }

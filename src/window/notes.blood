@@ -9,7 +9,9 @@ const ERROR_NS: u64 = 5_000_000_000
 const SEEN_NOTES: u64 = 5
 /// The rest of a long text is only in the app with the recent notifications.
 const NOTE_LINES: u64 = 3
-const CARD_W: f32 = 300.0
+const CARD_W: f32 = 292.0
+/// From the edges of the window.
+const CARD_EDGE: f32 = 10.0
 /// Between two cards.
 const CARD_GAP: f32 = 8.0
 /// Those which wait look like a stack behind the last card: how high it is, and how much is hidden.
@@ -18,12 +20,14 @@ pub const STACK_TUCK: f32 = 6.0
 /// For the word at the right of a title.
 pub const CARD_WORD: f32 = 54.0
 /// Where the text begins, and how far it ends before the right edge.
-pub const CARD_LEFT: f32 = 14.0
-pub const CARD_RIGHT: f32 = 14.0
+pub const CARD_LEFT: f32 = 8.0
+pub const CARD_RIGHT: f32 = 8.0
 /// The room above and below the lines of a card.
-pub const CARD_PAD: f32 = 8.5
+pub const CARD_PAD: f32 = 8.0
+/// The title, and below it the smaller lines.
 pub const CARD_ROW: f32 = 17.0
-pub const NOTE_DETAIL_GAP: f32 = 3.0
+pub const CARD_DETAIL: f32 = 15.0
+pub const CARD_DETAIL_GAP: f32 = 4.0
 /// More for the bar of a card whose progress is known.
 const CARD_BAR: f32 = 7.0
 
@@ -120,8 +124,8 @@ pub struct Card { pub seq: u64, pub of: Of, pub at: ui.Rect }
 
 /// The oldest one is at the top, so that nothing moves when another one comes.
 pub fn App.cards(s: App) -> Vec<Card> {
-    let w = std.f32.min(CARD_W, std.f32.max(s.w - 24.0, 1.0))
-    let x = s.w - w - 12.0
+    let w = std.f32.min(CARD_W, std.f32.max(s.w - 2.0 * CARD_EDGE, 1.0))
+    let x = s.w - w - CARD_EDGE
     let all: Vec<Card> = []
     for i in 0..s.tasks.len() {
         let t = s.tasks[i]
@@ -133,18 +137,20 @@ pub fn App.cards(s: App) -> Vec<Card> {
     for i in 0..s.notes.len() {
         if !s.notes[i].is_seen { waiting += 1; continue }
         let rows = s.notes[i].rows()
-        let h = card_h(rows) + (if rows > 1 { NOTE_DETAIL_GAP } else { 0.0 })
+        let h = card_h(rows)
         all.push(Card { seq: s.notes[i].seq, of: .Note { at: i }, at: ui.Rect.new(x, 0.0, w, h) })
     }
     // There are only a few.
     for i in 1..all.len() { let k = i; while k > 0 && all[k - 1].seq > all[k].seq { all.swap(k - 1, k); k -= 1 } }
-    let y: f32 = 12.0
+    let y = CARD_EDGE
     for i in 0..all.len() { all[i].at.y = y; y += all[i].at.h + CARD_GAP }
     if waiting > 0 { all.push(Card { seq: 0, of: .More { count: waiting }, at: ui.Rect.new(x + 8.0, y - CARD_GAP - STACK_TUCK, w - 16.0, STACK_H) }) }
     all
 }
 
-priv fn card_h(rows: u64) -> f32 { rows.to_f32() * CARD_ROW + 2.0 * CARD_PAD }
+/// Where a line begins, 0 is the title.
+pub fn card_line(i: u64) -> f32 { if i == 0 { CARD_PAD } else { CARD_PAD + CARD_ROW + CARD_DETAIL_GAP + (i - 1).to_f32() * CARD_DETAIL } }
+priv fn card_h(rows: u64) -> f32 { card_line(rows - 1) + (if rows == 1 { CARD_ROW } else { CARD_DETAIL }) + CARD_PAD }
 
 /// Where a card is just now, on its way to its place. `away` goes to 0 while it comes in, `fresh` to 1 while a new text of it
 /// appears.
