@@ -1,0 +1,169 @@
+/// The timers of Space T T, like in Kotlin Explorer. They count down in the modeline and ring when their time is over.
+namespace tang.app
+
+@derive(Eq, std.Json)
+pub struct Timer {
+    /// Seconds on the clock of this computer since 1970, when it was started.
+    pub start: i64,
+    pub duration: u64,
+    /// Empty when it has no name.
+    pub name: str = "",
+}
+
+/// What was typed in "Add new timer": minutes, or a time of the day.
+@derive(Copy, Eq)
+pub enum Kind { Minutes { minutes: u64 }, At { hour: u64, minute: u64 } }
+
+/// Whether the form is one of the window, not of an app.
+pub fn is_timer_form(f: tang.form.Form) -> bool { f.tag.starts_with("timer ") }
+
+pub fn Timer.end(t: Timer) -> i64 { t.start + t.duration.to_i64() }
+
+/// The rest of a timer, or with `add_duration` false its whole length: "42s", "15m", "2h".
+pub fn Timer.text(t: Timer, local: i64, add_duration: bool) -> str {
+    let seconds = if add_duration { std.num.max(t.end() - local, 0) } else { t.duration.to_i64() }
+    if seconds < 60 { return "${seconds}s" }
+    if seconds / 60 <= 60 { return "${seconds / 60}m" }
+    "${seconds / 3600}h"
+}
+
+/// At what time of the day it was started.
+pub fn Timer.started_at(t: Timer) -> str { tang.mail.box.clock(((t.start % 86_400) + 86_400) % 86_400 / 60) }
+
+/// Seconds on the clock of this computer since 1970.
+pub fn App.local(s: App) -> i64 { s.wall + s.offset }
+
+/// What "Add new timer" started with, like "15", "6:30" or "9 Tee". None when it is no time.
+pub fn typed_timer(text: str, local: i64) -> Option<(Timer, Kind)> {
+    let trimmed = text.trim().clone()
+    let at = std.text.find(trimmed, " ") catch { _ => trimmed.len() }
+    let time = trimmed[0..at].clone()
+    let rest = if at < trimmed.len() { trimmed[at + 1..trimmed.len()].clone() } else { "" }
+    let name = if rest.trim().is_empty() { "" } else { rest }
+    let digits = true
+    for c in time.chars() { if c < '0' || c > '9' { digits = false } }
+    if digits {
+        let minutes = std.text.parse_u64(time) catch { _ => return .None }
+        // More would not end within a year.
+        if minutes > 525_600 { return .None }
+        return .Some((Timer { start: local, duration: minutes * 60, name }, Kind.Minutes { minutes }))
+    }
+    let parts = time.split(":")
+    if parts.len() != 2 { return .None }
+    let hour = std.text.parse_i64(parts[0]) catch { _ => -1 }
+    let minute = std.text.parse_i64(parts[1]) catch { _ => -1 }
+    if hour < 0 || hour > 23 || minute < 0 || minute > 59 { return .None }
+    let given = hour * 3_600 + minute * 60
+    let now = ((local % 86_400) + 86_400) % 86_400
+    let duration = if given > now { given - now } else { 86_400 - now + given }
+    .Some((Timer { start: local, duration: duration.to_u64(), name }, Kind.At { hour: hour.to_u64(), minute: minute.to_u64() }))
+}
+
+/// What the app says when a timer was started.
+pub fn started_words(k: Kind) -> str {
+    match k {
+        .Minutes { minutes } => "Started timer with $minutes minutes",
+        .At { hour, minute } => "Started timer to $hour:${if minute < 10 { "0" } else { "" }}$minute",
+    }
+}
+
+/// Space T T: "Add new timer", like in Kotlin Explorer.
+pub fn App.ask_timer(mut s: App) {
+    let form = tang.form.Form {
+        title: "Add new timer",
+        sub: "15 → 15 minutes\n6:30 → at next 6:30\n9 Tee → 9 minutes with name 'Tee'",
+        rows: [tang.form.Row { id: "time", title: "", value: "" }],
+        program: s.program(),
+        tag: "timer add",
+        types: true,
+    }
+    s.do_ask(.Form { form })
+}
+
+/// Space T Q: stops the only timer, or picks one of many.
+pub fn App.stop_timer(mut s: App) {
+    if s.timers.is_empty() { s.say("No currently running timer"); return }
+    if s.timers.len() == 1 {
+        let t = s.timers[0]
+        let duration = t.text(s.local(), false)
+        let title = if t.name.is_empty() { "Stop $duration timer?" } else { "Stop $duration ${t.name} timer?" }
+        let form = tang.form.Form {
+            title: title.clone(),
+            sub: "Started at ${t.started_at()}",
+            rows: [tang.form.Row { id: "yes", title: "Stop", kind: .Button, value: "red" }],
+            program: s.program(),
+            tag: "timer stop",
+        }
+        s.do_ask(.Form { form })
+        return
+    }
+    let copied = s.timers.clone()
+    let choices: Vec<str> = []
+    for t in copied {
+        let total = t.text(s.local(), false)
+        let prefix = "Done in ${total}. Started at ${t.started_at()}"
+        if t.name.is_empty() { choices.push(prefix) } else { choices.push("${prefix}. ${t.name}") }
+    }
+    let form = tang.form.Form {
+        title: "Pick timer to delete",
+        rows: [tang.form.Row { id: "timer", title: "Timer", kind: .Pick, choices }],
+        is_list: true,
+        takes: "stop",
+        program: s.program(),
+        tag: "timer pick:${std.json.encode(copied)}",
+    }
+    s.do_ask(.Form { form })
+}
+
+/// The confirm of the forms of the window: "timer add", "timer stop" and "timer pick:...".
+pub fn App.timer_formed(mut s: App, f: tang.form.Form) -> (Vec<tang.frame.Ask>, str) {
+    if f.tag == "timer add" {
+        let .Some((timer, kind)) = typed_timer(f.value("time"), s.local()) else { return ([tang.frame.fail("Invalid time")], "") }
+        s.timers.push(timer)
+        return ([tang.frame.say(started_words(kind))], "")
+    }
+    if f.tag == "timer stop" {
+        if s.timers.len() > 0 { s.timers = s.timers[1..s.timers.len()].to_vec() }
+        return ([], "")
+    }
+    if f.tag.starts_with("timer pick:") {
+        let all = std.json.decode<Vec<Timer>>(f.tag[11..f.tag.len()]) catch { _ => return ([], "") }
+        if f.picked >= all.len() { return ([], "Choose a timer") }
+        let t = all[f.picked]
+        s.timers = [x.clone() for x in s.timers if !(x.duration == t.duration && x.start == t.start)]
+    }
+    ([], "")
+}
+
+/// Counts down in the modeline, and rings when a timer is over. True when something has to be drawn.
+pub fn App.timers_tick(mut s: App) -> bool {
+    if s.timers.is_empty() { return false }
+    let local = s.local()
+    if local == s.timers_at { return false }
+    s.timers_at = local
+    let kept: Vec<Timer> = []
+    for t in s.timers {
+        if local > t.end() { s.ring_timer(t) } else { kept.push(t.clone()) }
+    }
+    s.timers = kept
+    true
+}
+
+priv fn App.ring_timer(mut s: App, t: Timer) {
+    let time = t.started_at()
+    let relative = t.text(s.local(), false)
+    let prefix = if t.name.is_empty() { "${relative} timer" } else { "${relative} '${t.name}' timer" }
+    s.say("${prefix}\n\nStarted at ${time}")
+    s.wishes.push(.Alert { text: "${prefix}. Started at ${time}", dialog: "${prefix}\n\nStarted at ${time}" })
+}
+
+/// What the modeline shows for each timer, the oldest first: "name: 5m" or only the rest.
+pub fn timers_words(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    let local = s.local()
+    for t in s.timers {
+        let rest = t.text(local, true)
+        out.push(if t.name.is_empty() { rest.clone() } else { "${t.name}: $rest" })
+    }
+    out
+}

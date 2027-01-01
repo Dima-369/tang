@@ -246,3 +246,45 @@ uint64_t fx_drawing(uint32_t which, uint32_t w, uint32_t h) {
     CGContextRelease(to);
     return (uint64_t)(uintptr_t)image;
 }
+
+// Space T T: a timer is over. The sound is one of macOS, the note and the dialog come from osascript.
+static dispatch_queue_t alert_queue(void) {
+    static dispatch_queue_t made;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        made = dispatch_queue_create("tang.alert", DISPATCH_QUEUE_SERIAL);
+    });
+    return made;
+}
+
+static void alert_script(NSString *script, NSArray<NSString *> *args) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/osascript"];
+    NSMutableArray<NSString *> *all = [NSMutableArray arrayWithObjects:@"-e", script, nil];
+    [all addObjectsFromArray:args];
+    task.arguments = all;
+    task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
+    task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    if ([task launchAndReturnError:nil]) [task waitUntilExit];
+}
+
+void fx_alert(const uint8_t *text, uint64_t text_len, const uint8_t *dialog, uint64_t dialog_len) {
+    @autoreleasepool {
+        NSString *note = [[NSString alloc] initWithBytes:text length:text_len encoding:NSUTF8StringEncoding] ?: @"";
+        NSString *box = [[NSString alloc] initWithBytes:dialog length:dialog_len encoding:NSUTF8StringEncoding] ?: @"";
+        NSString *title = @"tang";
+        dispatch_async(alert_queue(), ^{
+            @autoreleasepool {
+                static AVAudioPlayer *bell;
+                bell = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:@"/System/Library/Sounds/Glass.aiff"] error:nil];
+                [bell play];
+            }
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                @autoreleasepool { alert_script(@"on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run", @[ note, title ]); }
+            });
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                @autoreleasepool { alert_script(@"on run argv\ndisplay dialog (item 1 of argv) buttons {\"Dismiss\"} default button 1 with title (item 2 of argv)\nend run", @[ box, title ]); }
+            });
+        });
+    }
+}

@@ -83,11 +83,11 @@ fn is_window_key(key: ui.KeyIn, mods: ui.Mods) -> bool { !(find_key(WINDOW, key,
 
 @derive(Copy, Eq)
 enum AfterSpace {
-    Clipboard, Git, Restart, Settings, Home, Downloads, Desktop, Last, Top, Bottom, Sound, Hush, Demo, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Phone, Missing
+    Clipboard, Git, Restart, Settings, Home, Downloads, Desktop, Last, Top, Bottom, Sound, Hush, Demo, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Phone, AddTimer, StopTimer, Missing
 }
 
 /// The keys which show an app are in its `tang.frame.Entry`.
-const LEADER: [tang.keys.Key<AfterSpace>; 30] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 32] = [
     tang.keys.Key { on: "␣ t n", text: "Edit the clipboard in a vim dialog", does: .Clipboard },
     tang.keys.Key { on: "␣ -", text: "Open audio player dialog", does: .Sound },
     tang.keys.Key { on: "␣ b", text: "Scroll to bottom", does: .Bottom },
@@ -106,6 +106,8 @@ const LEADER: [tang.keys.Key<AfterSpace>; 30] = [
     tang.keys.Key { on: "␣ =", text: "Open the directory in a new tab of kitty", does: .Kitty },
     tang.keys.Key { on: "␣ t p", text: "Open zoxide directory in file explorer", does: .Zoxide },
     tang.keys.Key { on: "␣ t r", text: "Open last modified path, which tang has made or changed", does: .Changed },
+    tang.keys.Key { on: "␣ t t", text: "Add new timer", does: .AddTimer },
+    tang.keys.Key { on: "␣ t q", text: "Stop timer", does: .StopTimer },
     tang.keys.Key { on: "␣ t u", text: "Open recent directory", does: .RecentDir },
     tang.keys.Key { on: "␣ u", text: "Open recent file explorer file", does: .Recent },
     tang.keys.Key { on: "␣ w f", text: "Find text recursively, below the directory or in the project of the agents", does: .FindText },
@@ -162,6 +164,8 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         .Changed => s.wishes.push(.Recent { use: .Changed })
         .Sites => s.open_last_site()
         .Phone => s.toggle_phone()
+        .AddTimer => s.ask_timer()
+        .StopTimer => s.stop_timer()
         .Zoxide => s.start_flow(Plan { what: "Loading zoxide directories", failed: "Failed to load zoxide directories", title: "Select zoxide directory", dir: s.home.clone(), steps: [["zoxide", "query", "--list"]], after: .PickDirectory })
         .Kitty => {
             if !s.has_files(s.active) { s.say("Open in kitty shell is only available in file explorer", true); return }

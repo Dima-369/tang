@@ -20,3 +20,7 @@ int32_t fx_sound_state(uint64_t *at_ms, uint64_t *all_ms);
 // `which` 0 to 3, or an SVG when it has a text.
 uint64_t fx_svg(const uint8_t *text, uint64_t len, uint32_t w, uint32_t h);
 uint64_t fx_drawing(uint32_t which, uint32_t w, uint32_t h);
+
+// A timer of Space T T is over: plays a sound of macOS, then the note of macOS and its dialog. All on queues
+// of their own, so this does not wait.
+void fx_alert(const uint8_t *text, uint64_t text_len, const uint8_t *dialog, uint64_t dialog_len);

@@ -4,7 +4,7 @@ namespace tang.app
 pub fn App.open_form(mut s: App, move form: tang.form.Form) {
     form.begin(s.today)
     s.open(.Form)
-    s.apps.form_changed(mut form)
+    if !is_timer_form(form) { s.apps.form_changed(mut form) }
     s.top.form = .Some(move form)
 }
 
@@ -24,12 +24,12 @@ fn App.form_input(mut s: App, ev: ui.InputEvent) -> bool {
     match did {
         .Confirm => {
             // The app says why when it can not take it.
-            let (asks, why) = s.apps.formed(f)
+            let (asks, why) = if is_timer_form(f) { s.timer_formed(f) } else { s.apps.formed(f) }
             if why.is_empty() { s.close(); s.do_asks(asks); return true }
             f.problem = why
         }
         .Close => { s.close(); return true }
-        .Changed => s.apps.form_changed(mut f)
+        .Changed => if !is_timer_form(f) { s.apps.form_changed(mut f) }
         .Help => { let (title, rows) = tang.form.keys(f); s.top.form = .Some(move f); rows.push(("?", "Open this help")); s.open(.MiniHelp { title, rows }); return true }
         .Paste => s.wishes.push(.PasteField)
         .Secret { text } => { s.wishes.push(.CopySecret { text: text.clone() }); s.say("Copied\nThe clipboard is cleared in 30 seconds") }

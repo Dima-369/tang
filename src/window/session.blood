@@ -64,6 +64,8 @@ pub struct Session {
     @std.Json(default: true) mail_text: bool,
     @std.Json(default: true) draft: Option<Draft>,
     @std.Json(default: true) finance: Option<tang.finance.Last>,
+    /// The timers of Space T T, the oldest first.
+    @std.Json(default: true) timers: Vec<tang.app.Timer>,
 }
 
 pub fn path(home: str) -> str { "${tang.store.dir(home)}/session.json" }
@@ -89,7 +91,7 @@ pub fn of(s: tang.app.App, mode: tang.look.Mode) -> Session {
     let m = s.apps.mail.place_of()
     Session {
         panes, active: s.active, is_half: s.is_half, ring, marked: s.apps.files.marked.clone(), is_light: mode.chosen, was_night: mode.was_night
-        edited: s.apps.editor.shown.clone(), editor_zoom: s.apps.editor.zoom(), site: s.apps.sites.shown.clone(), site_login: s.apps.sites.shown_login.clone(), cursors, changed, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, mail_text: !s.apps.mail.is_web, draft: draft_of(s.apps.mail), finance: .Some(s.apps.finance.last())
+        edited: s.apps.editor.shown.clone(), editor_zoom: s.apps.editor.zoom(), site: s.apps.sites.shown.clone(), site_login: s.apps.sites.shown_login.clone(), cursors, changed, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, mail_text: !s.apps.mail.is_web, draft: draft_of(s.apps.mail), finance: .Some(s.apps.finance.last()), timers: s.timers.clone()
     }
 }
 
@@ -137,6 +139,7 @@ pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
     s.apps.mail.resume(tang.mail.Last { folder: x.mail_folder.clone(), mail: x.mail.clone(), in_preview: x.mail_preview })
     s.apps.mail.is_web = !x.mail_text
     if x.finance is .Some(l) { s.apps.finance.resume(l) }
+    s.timers = x.timers.clone()
     if x.draft is .Some(d) {
         s.apps.mail.letter = tang.mail.Letter {
             to: tang.app.Line.of(d.to), cc: tang.app.Line.of(d.cc), subject: tang.app.Line.of(d.subject), text: tang.app.Line.of(d.text)

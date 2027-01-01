@@ -127,12 +127,11 @@ const TABS: [tang.keys.Key<InTabs>; 21] = [
     tang.keys.Key { on: "⎋", text: "Back to the sidebar", does: .Leave },
 ]
 
-@derive(Copy, Eq) enum AfterSpace { Split, FoldAll, PickChanged, PickFile, CloseTab, CopyPath, ShowFile, Revert, Wrap, Top, Bottom }
+@derive(Copy, Eq) enum AfterSpace { Split, FoldAll, PickChanged, PickFile, CopyPath, ShowFile, Revert, Wrap, Top, Bottom }
 
-const LEADER: [tang.keys.Key<AfterSpace>; 11] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 10] = [
     tang.keys.Key { on: "␣ t i", text: "Jump to a changed file", does: .PickChanged },
     tang.keys.Key { on: "␣ t g", text: "Find a file of the project", does: .PickFile },
-    tang.keys.Key { on: "␣ t q", text: "Close the tab", does: .CloseTab },
     tang.keys.Key { on: "␣ p", text: "The uncommitted changes side by side or below each other", does: .Split },
     tang.keys.Key { on: "␣ z", text: "Fold all files of the uncommitted changes, or show all again", does: .FoldAll },
     tang.keys.Key { on: "␣ l", text: "Copy the path of the file", does: .CopyPath },
@@ -155,7 +154,6 @@ pub fn State.leader(mut s: State, keys: str) -> bool {
     match does {
         .PickChanged => s.pick_changed()
         .PickFile => { let dir = s.dir(); if !dir.is_empty() { s.asks.push(.FindFile { dir }) } }
-        .CloseTab => s.close_tab()
         .FoldAll => if s.sees_changes() { s.fold_all() } else { s.asks.push(tang.frame.say("⌘ E shows the uncommitted changes, there Space Z folds all files")) }
         .Split => if s.is_compact() { s.asks.push(tang.frame.say("Side by side needs a wide window with one pane")) } else if s.sees_changes() { s.switch_split() } else { s.asks.push(tang.frame.say("⌘ E shows the uncommitted changes, there Space P puts them side by side")) }
         .CopyPath => if s.path() is .Some(p) { s.asks.push(.Copy { text: p.clone() }); s.asks.push(tang.frame.copied(s.short(p))) }
@@ -459,8 +457,6 @@ fn State.to_changes(mut s: State) { s.show_tab(0) }
 
 fn State.close_tab(mut s: State) {
     let .Some(d) = s.desk() else { return }
-    // The last tab is not seen now, it must not end unseen.
-    if s.shown() == .Terminal { s.asks.push(tang.frame.say("The terminal closes with its thread")); return }
     let t = s.desks[d].tab
     if t == 0 {
         if s.focus == .Tabs && s.thread_at(s.pick) is .Some(_) { s.go(.Terminal) } else { s.asks.push(tang.frame.say("The uncommitted changes stay, only the other tabs close")) }

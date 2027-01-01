@@ -1,0 +1,140 @@
+namespace tang.timer_tests
+
+const LOCAL: i64 = 20_815 * 86_400 + 10 * 3_600 + 30
+
+priv fn start() -> tang.app.App {
+    let s = tang.app.App.new("/home", "/tmp", "")
+    s.wishes.clear()
+    s.wall = LOCAL
+    s
+}
+
+priv fn send(mut s: tang.app.App, kind: ui.InputKind) {
+    s.input(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods {}, time_ns: 0 })
+}
+priv fn text(mut s: tang.app.App, t: str) { send(mut s, .Text { text: t.clone() }) }
+priv fn key(mut s: tang.app.App, k: ui.KeyIn) { send(mut s, .Key { key: k, repeat: false }) }
+
+test "typed timers: minutes, a time of day, a name, and what is no time" {
+    let .Some((t, k)) = tang.app.typed_timer("15", LOCAL) else { assert false; return }
+    assert t.duration == 900 && t.start == LOCAL && t.name == "" && k == tang.app.Kind.Minutes { minutes: 15 }
+    assert tang.app.started_words(k) == "Started timer with 15 minutes"
+    let .Some((t, k)) = tang.app.typed_timer(" 9 Tee ", LOCAL) else { assert false; return }
+    assert t.duration == 540 && t.name == "Tee" && k == tang.app.Kind.Minutes { minutes: 9 }
+    // 6:30 is already over at 10:00, so it is the next one.
+    let .Some((t, k)) = tang.app.typed_timer("6:30", LOCAL) else { assert false; return }
+    assert t.duration == 86_400 - 36_030 + 23_400 && k == tang.app.Kind.At { hour: 6, minute: 30 }
+    assert tang.app.started_words(k) == "Started timer to 6:30"
+    let .Some((t, k)) = tang.app.typed_timer("12:05", LOCAL) else { assert false; return }
+    assert t.duration == 2 * 3_600 + 5 * 60 - 30 && tang.app.started_words(k) == "Started timer to 12:05"
+    // At the very minute it waits a whole day.
+    assert (tang.app.typed_timer("10:00", 10 * 3_600) ?? (tang.app.Timer { start: 0, duration: 0 }, tang.app.Kind.Minutes { minutes: 0 })).0.duration == 86_400
+    for wrong in ["", " ", "abc", "1:2:3", "24:00", "6:60", "6:-1", "-5", "99999999999999999999", "1000000"] {
+        assert tang.app.typed_timer(wrong, LOCAL) is .None
+    }
+}
+
+test "a timer shows its rest in seconds, minutes and hours" {
+    let t = tang.app.Timer { start: 1_000, duration: 45 }
+    assert t.text(1_000, true) == "45s" && t.text(1_000, false) == "45s" && t.text(1_010, true) == "35s"
+    let m = tang.app.Timer { start: 1_000, duration: 900 }
+    assert m.text(1_300, true) == "10m" && m.text(1_000, false) == "15m"
+    let h = tang.app.Timer { start: 1_000, duration: 3_660 }
+    assert h.text(1_000, true) == "1h" && h.text(1_300, true) == "56m" && h.text(1_000, false) == "1h"
+    let long = tang.app.Timer { start: 1_000, duration: 2 * 3_600 }
+    assert long.text(1_000, true) == "2h" && long.text(1_000, false) == "2h"
+    let nine = tang.app.Timer { start: 9 * 3_600 + 5 * 60, duration: 60 }
+    assert nine.started_at() == "09:05"
+}
+
+test "space t t adds a timer and says what started" {
+    let s = start()
+    s.leader_key("", "t")
+    s.leader_key("t", "t")
+    let .Some(f) = s.top.form else { assert false; return }
+    assert s.top.dialog is .Form && f.title == "Add new timer" && f.types && f.tag == "timer add"
+    assert f.sub == "15 → 15 minutes\n6:30 → at next 6:30\n9 Tee → 9 minutes with name 'Tee'"
+    text(mut s, "15 Tee")
+    key(mut s, .Enter)
+    assert s.top.dialog is .Nothing && s.timers.len() == 1
+    assert s.timers[0].duration == 900 && s.timers[0].name == "Tee" && s.timers[0].start == LOCAL
+    assert s.notes[0].text == "Started timer with 15 minutes" && !s.notes[0].is_error
+    s.leader_key("", "t")
+    s.leader_key("t", "t")
+    text(mut s, "6:30")
+    key(mut s, .Enter)
+    assert s.timers.len() == 2 && s.timers[1].duration == 86_400 - 36_030 + 23_400 && s.timers[1].name == ""
+    assert s.notes[0].text == "Started timer to 6:30"
+    s.leader_key("", "t")
+    s.leader_key("t", "t")
+    text(mut s, "abc")
+    key(mut s, .Enter)
+    assert s.top.dialog is .Nothing && s.timers.len() == 2 && s.notes[0].text == "Invalid time" && s.notes[0].is_error
+}
+
+test "space t q stops the only timer after asking, and tells when none runs" {
+    let s = start()
+    s.leader_key("", "t")
+    s.leader_key("t", "q")
+    assert s.notes[0].text == "No currently running timer" && !s.notes[0].is_error && s.top.dialog is .Nothing
+    s.timers.push(tang.app.Timer { start: LOCAL, duration: 900, name: "Tee" })
+    s.leader_key("", "t")
+    s.leader_key("t", "q")
+    let .Some(f) = s.top.form else { assert false; return }
+    assert f.title == "Stop 15m Tee timer?" && f.sub == "Started at 10:00" && f.rows[0].kind == .Button && f.rows[0].value == "red"
+    key(mut s, .Escape)
+    assert s.top.dialog is .Nothing && s.timers.len() == 1
+    s.leader_key("", "t")
+    s.leader_key("t", "q")
+    key(mut s, .Enter)
+    assert s.top.dialog is .Nothing && s.timers.is_empty()
+}
+
+test "many timers are listed and the picked one is stopped" {
+    let s = start()
+    s.timers.push(tang.app.Timer { start: LOCAL, duration: 900, name: "" })
+    s.timers.push(tang.app.Timer { start: LOCAL + 1, duration: 3_600, name: "Tee" })
+    s.leader_key("", "t")
+    s.leader_key("t", "q")
+    let .Some(f) = s.top.form else { assert false; return }
+    assert f.title == "Pick timer to delete" && f.is_list && f.takes == "stop"
+    assert f.rows[0].choices == ["Done in 15m. Started at 10:00", "Done in 60m. Started at 10:00. Tee"]
+    key(mut s, .Down)
+    key(mut s, .Enter)
+    assert s.top.dialog is .Nothing && s.timers.len() == 1 && s.timers[0].duration == 900 && s.timers[0].name == ""
+}
+
+test "a timer rings when its time is over, says so and asks for the sound" {
+    let s = start()
+    let nine = 9 * 3_600 + 5 * 60
+    s.wall = nine
+    s.timers.push(tang.app.Timer { start: nine, duration: 60, name: "Tee" })
+    s.timers.push(tang.app.Timer { start: nine, duration: 30, name: "" })
+    assert tang.app.timers_words(s) == ["Tee: 1m", "30s"]
+    assert s.rest() <= 250
+    let _ = s.timers_tick()
+    assert s.timers.len() == 2 && s.notes.is_empty() && s.wishes.is_empty()
+    s.wall = nine + 31
+    let _ = s.timers_tick()
+    assert s.timers.len() == 1 && s.timers[0].name == "Tee"
+    assert s.notes[0].text == "30s timer\n\nStarted at 09:05" && !s.notes[0].is_error
+    assert s.wishes == [tang.app.Wish.Alert { text: "30s timer. Started at 09:05", dialog: "30s timer\n\nStarted at 09:05" }]
+    s.wishes.clear()
+    s.wall = nine + 61
+    let _ = s.timers_tick()
+    assert s.timers.is_empty() && s.notes[0].text == "1m 'Tee' timer\n\nStarted at 09:05"
+    assert s.wishes == [tang.app.Wish.Alert { text: "1m 'Tee' timer. Started at 09:05", dialog: "1m 'Tee' timer\n\nStarted at 09:05" }]
+}
+
+test "the session keeps timers" {
+    let s = start()
+    s.timers.push(tang.app.Timer { start: LOCAL, duration: 900, name: "Tee" })
+    let x = tang.session.of(s, tang.look.Mode {})
+    let saved = tang.session.text_of(x)
+    let .Some(back) = tang.session.parse(saved) else { assert false; return }
+    assert back.timers.len() == 1 && back.timers[0].start == LOCAL && back.timers[0].duration == 900 && back.timers[0].name == "Tee"
+    let other = start()
+    let mode = tang.look.Mode {}
+    tang.session.put(back, mut other, mut mode)
+    assert other.timers == s.timers
+}
