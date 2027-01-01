@@ -212,9 +212,11 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
     let sign: Option<(u64, ui.Rect, bool, u32)> = .None
     let turns: Option<ui.Rect> = .None
     let is_pinned = left == 0.0 && s.thread_at(s.pick) is .Some(_)
+    let end: f32 = 0.0
     for (tab, place) in s.tab_places(ui.Rect.new(0.0, 0.0, full, BAR)) {
         if (tab is .None) != is_pinned { continue }
         let at = ui.Rect.new(place.x - left, 0.0, place.w, BAR)
+        end = at.x + at.w
         let is_open = if tab is .Some(i) { !is_terminal && i == k.tab } else { is_terminal }
         let ink: u32 = if is_open { 0xF1F1F1 } else { GRAY }
         if is_open { tang.paint.fill(mut v, look, at, if tab is .None { term_back } else if has_keys { 0x7A2E0E } else { 0x2B2D30 }) }
@@ -242,6 +244,8 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
         }
         tang.paint.write(mut v, look, title, ui.Rect.new(at.x + TAB_PAD + gap, 10.0, at.w - TAB_PAD * 2.0 - TAB_EDGE - gap, 18.0), ink, TAB_FONT)
     }
+    let branch: Option<ui.Rect> = .None
+    if !is_pinned && !is_terminal && k.tab == 0 { if k.look is .Some(l) { branch = draw_branch(mut v, look, l, end, w) } }
     // The open tab of the terminal is one area with it, so there is no line between them.
     if !(is_pinned && is_terminal) { tang.paint.fill(mut v, look, ui.Rect.new(0.0, BAR - 1.0, w, 1.0), 0x3A3C40) }
     if s.is_compact() { tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, TAB_EDGE), 0x3A3C40) }
@@ -252,6 +256,7 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
         if images.logos.of(t, is_on) is .Some(image) { tang.paint.picture(mut v, "sign", at, place, image) }
         else { draw_mark(mut v, "sign", ui.Rect.new(place.x + 1.0, place.y + 1.0, 16.0, 16.0), t.mark, ink, s.turn) }
     }
+    if branch is .Some(at) { if images.icons.get_cloned_str(BRANCH) is .Some(image) { tang.paint.picture(mut v, "branch", ui.Rect.new(0.0, 0.0, w, BAR), at, image) } }
     for (i, at, image) in icons { tang.paint.picture(mut v, "tab-icon$i", ui.Rect.new(0.0, 0.0, w, BAR), at, image) }
 }
 
@@ -296,10 +301,9 @@ fn draw_word(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, r: tang.agents.
     if to > from { tang.paint.fill(mut v, look, ui.Rect.new(x + from - left, y + 2.0, to - from, ROW - 4.0), if r.kind == .Added { 0x2A5836 } else { 0x59168B }, 3.0) }
 }
 
-fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, d: u64, w: f32, full: f32, has_keys: bool, images: Images) {
+fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, d: u64, w: f32, h: f32, has_keys: bool, images: Images) {
     let k = s.desks[d]
     let t = k.tabs[k.tab]
-    let h = full - HEAD_STRIP
     let n = k.len()
     if t.kind is .File { .. } {
         tang.paint.write(mut v, look, t.error, ui.Rect.new(14.0, STRIP + 10.0, w - 28.0, 20.0), 0xFFD230, tang.paint.NAME)
@@ -307,28 +311,15 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code:
     }
     let .Some(l) = k.look else { tang.paint.write(mut v, look, "Reading ...", ui.Rect.new(14.0, 14.0, w - 28.0, 20.0), GRAY); return }
     if l.root.is_empty() { tang.paint.write(mut v, look, "Not a git repository", ui.Rect.new(14.0, 14.0, w - 28.0, 20.0), GRAY, tang.paint.NAME); return }
-    if n == 0 { draw_clean(mut v, look, l, w, full); return }
-    // The head of the file stays while its lines go by.
-    let first = std.num.min(t.line_of((t.scroll / ROW).to_u64()), n - 1)
-    let top = k.spots[first]
-    if top.row >= 0 {
-        let f = l.files[top.file]
-        let at = draw_head(mut v, look, images, f, false, 3.0, w, k.spots[std.num.min(t.at, n - 1)].file == top.file)
-        if images.icons.get_cloned_str(head_icon(f)) is .Some(image) { tang.paint.picture(mut v, "head", ui.Rect.new(0.0, 0.0, w, HEAD_STRIP), at, image) }
-    } else {
-        let (added, removed) = (0u64, 0u64)
-        let has_text = false
-        for f in l.files {
-            if f.is_binary() { continue }
-            has_text = true
-            added += f.added
-            removed += f.removed
+    if n == 0 { draw_clean(mut v, look, l, w, h); return }
+    tang.paint.cut(mut v, "lines", ui.Rect.new(0.0, 0.0, w, h)) { mut v => draw_changes(mut v, look, code, k, l, w, h, has_keys, images) }
+    if k.top_head() is .Some((i, y)) {
+        let f = l.files[k.spots[i].file]
+        tang.paint.cut_on(mut v, "top head", ui.Rect.new(0.0, 0.0, w, y + HEAD_TALL), .Some(0x1E1F22)) { mut v =>
+            let at = draw_head(mut v, look, images, f, k.is_folded(f), y + (HEAD_TALL - HEAD_H) / 2.0, w, k.spots[std.num.min(t.at, n - 1)].file == k.spots[i].file)
+            if images.icons.get_cloned_str(head_icon(f)) is .Some(image) { tang.paint.picture(mut v, "icon", ui.Rect.new(0.0, 0.0, w, y + HEAD_TALL), at, image) }
         }
-        let branch = if l.branch.is_empty() { "no branch" } else { l.branch }
-        let summary = if has_text { "$branch  ·  +$added −$removed" } else { branch }
-        tang.paint.write(mut v, look, summary, ui.Rect.new(14.0, 11.0, w - 28.0, 20.0), GRAY, ui.Font { size_pt: 16.0 })
     }
-    tang.paint.cut(mut v, "lines", ui.Rect.new(0.0, HEAD_STRIP, w, h)) { mut v => draw_changes(mut v, look, code, k, l, w, h, has_keys, images) }
     draw_tab_bar(mut v, look, s)
 }
 
@@ -370,8 +361,8 @@ fn draw_changes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, code: tang.e
             }
             continue
         }
-        if i == t.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, 4.0, HEAD_ROWS.to_f32() * ROW), if has_keys { ORANGE } else { GRAY }) }
-        let at = draw_head(mut v, look, images, f, k.is_folded(f), y + (HEAD_ROWS.to_f32() * ROW - HEAD_H) / 2.0, w, p.file == at_file)
+        if i == t.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, 4.0, HEAD_TALL), if has_keys { ORANGE } else { GRAY }) }
+        let at = draw_head(mut v, look, images, f, k.is_folded(f), y + (HEAD_TALL - HEAD_H) / 2.0, w, p.file == at_file)
         if images.icons.get_cloned_str(head_icon(f)) is .Some(image) { icons.push((i, at, image)) }
     }
     let half = half_of(w)
@@ -456,6 +447,7 @@ fn draw_stripes(mut v: ui.View<tang.app.Msg>, image: ui.ImageId, gaps: Vec<ui.Re
 
 /// So high is the head of a file in rows, the box in it is a bit lower.
 const HEAD_ROWS: u64 = 2
+const HEAD_TALL: f32 = 44.0
 const HEAD_H: f32 = 34.0
 const HEAD_PAD: f32 = 16.0
 const HEAD_GAP: f32 = 12.0
@@ -463,15 +455,70 @@ const HEAD_ICON: f32 = 17.0
 
 fn head_icon(f: tang.agents.diff.File) -> str { "dark ${tang.icons.key_of(tang.files.Entry { name: tang.files.last(f.path), kind: .Text })}" }
 
-/// The icons of the heads which are seen, also the one which stays at the top.
+/// The head of the file whose lines are at the top: it stays there until the next one pushes it away. None when nothing
+/// is scrolled. The second is its `y`.
+fn Desk.top_head(d: Desk) -> Option<(u64, f32)> {
+    let t = d.tabs[0]
+    if t.scroll <= 0.0 || d.spots.is_empty() { return .None }
+    let head = std.num.min(t.line_of((t.scroll / ROW).to_u64()), d.spots.len() - 1)
+    let next = head + 1
+    while d.spots[head].row != -1 { head -= 1 }
+    let y: f32 = 0.0
+    while next < d.spots.len() {
+        let top = t.top(next).to_f32() * ROW - t.scroll
+        if top >= HEAD_TALL { break }
+        if d.spots[next].row == -1 { y = top - HEAD_TALL; break }
+        next += 1
+    }
+    .Some((head, y))
+}
+
+const BRANCH: str = "dark git-branch C27AFF"
+
+/// The branch and the numbers of the changes at the right of the titles, as much as there is room for from `left` to `right`.
+/// Returns where its icon is.
+fn draw_branch(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.agents.work.Look, left: f32, right: f32) -> Option<ui.Rect> {
+    if l.root.is_empty() { return .None }
+    let (added, removed) = (0u64, 0u64)
+    for f in l.files { added += f.added; removed += f.removed }
+    let small = ui.Font { size_pt: 14.0, face: tang.paint.TEXT }
+    let name = ui.Font { size_pt: 15.0, face: ui.FACE_BOLD }
+    let branch = if l.branch.is_empty() { "no branch" } else { l.branch.clone() }
+    let wide = std.f32.ceil(v.measure_text(branch, name)) + 1.0
+    let facts: Vec<(str, u32, f32)> = []
+    for (text, color) in [
+        (if l.ahead > 0 { "↑ ${l.ahead} unpushed" } else { "" }, 0xFFD230u32)
+        (if added > 0 { "+$added" } else { "" }, ADDED), (if removed > 0 { "−$removed" } else { "" }, REMOVED)
+    ] { if !text.is_empty() { facts.push((text.clone(), color, std.f32.ceil(v.measure_text(text, small)) + 1.0)) } }
+    let lead = HEAD_ICON + 7.0
+    let rest: f32 = if facts.is_empty() { 0.0 } else { HEAD_GAP + 1.0 }
+    for (_, _, x) in facts { rest += HEAD_GAP + x }
+    let room = right - left - 2.0 * HEAD_PAD
+    if lead + wide > room { return .None }
+    if lead + wide + rest > room { rest = 0.0; facts = [] }
+    let x = right - HEAD_PAD - lead - wide - rest
+    let icon = ui.Rect.new(x, (BAR - HEAD_ICON) / 2.0, HEAD_ICON, HEAD_ICON)
+    tang.paint.write(mut v, look, branch, ui.Rect.new(x + lead, 9.0, wide, 18.0), 0xF1F1F1, name)
+    x += lead + wide + HEAD_GAP
+    if !facts.is_empty() { tang.paint.fill(mut v, look, ui.Rect.new(x, 11.0, 1.0, BAR - 22.0), 0x555860) }
+    x += 1.0
+    for (text, color, w) in facts {
+        tang.paint.write(mut v, look, text, ui.Rect.new(x + HEAD_GAP, 10.0, w, 18.0), color, small)
+        x += HEAD_GAP + w
+    }
+    .Some(icon)
+}
+
+/// The icons of the branch and of the heads which are seen.
 fn State.head_icons(s: State) -> Vec<str> {
     let keys: Vec<str> = []
     let .Some(d) = s.desk() else { return keys }
     let k = s.desks[d]
     if k.tab != 0 || s.area.w <= 0.0 { return keys }
+    keys.push(BRANCH.clone())
     let .Some(l) = k.look else { return keys }
     let t = k.tabs[0]
-    let end = t.scroll + page_of(s.places().tabs).h
+    let end = t.scroll + body_of(s.places().tabs).h
     for i in t.line_of((t.scroll / ROW).to_u64())..k.spots.len() {
         if t.top(i).to_f32() * ROW > end { break }
         let key = head_icon(l.files[k.spots[i].file])

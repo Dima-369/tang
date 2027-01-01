@@ -12,8 +12,6 @@ pub const HEAD: f32 = 38.0
 /// Around the sidebar and what is beside it, the frame of the one with the keys is in it.
 pub const GAP: f32 = 7.0
 pub const STRIP: f32 = 28.0
-/// The same above the changes, with room for the head of a file.
-pub const HEAD_STRIP: f32 = 40.0
 const TAB_FONT: ui.Font = ui.Font { size_pt: 15.0, face: tang.paint.TEXT }
 const TAB_PAD: f32 = 10.0
 const TAB_EDGE: f32 = 1.0
@@ -542,9 +540,7 @@ pub fn State.places(s: State) -> Places {
 /// The overlay can come and go without changing the terminal grid.
 fn State.under_side(s: State, at: ui.Rect) -> ui.Rect { if s.is_compact() { ui.Rect.new(s.area.x, at.y, s.area.w, at.h) } else { at } }
 
-pub fn body_of(tabs: ui.Rect) -> ui.Rect { ui.Rect.new(tabs.x, tabs.y + BAR, tabs.w, std.f32.max(tabs.h - BAR, 1.0)) }
-/// The lines of the changes, below the strip with the summary.
-pub fn page_of(tabs: ui.Rect) -> ui.Rect { below(tabs, BAR + HEAD_STRIP) }
+pub fn body_of(tabs: ui.Rect) -> ui.Rect { below(tabs, BAR) }
 /// The text of a file, below the strip with its path.
 pub fn text_of(tabs: ui.Rect) -> ui.Rect { below(tabs, BAR + STRIP) }
 priv fn below(at: ui.Rect, by: f32) -> ui.Rect { ui.Rect.new(at.x, at.y + by, at.w, std.f32.max(at.h - by, 1.0)) }
@@ -1200,7 +1196,7 @@ priv fn State.has_works(s: State) -> bool {
 fn State.settle(mut s: State, dt: f32) -> bool {
     s.is_moving = false
     let .Some(d) = s.desk() else { return false }
-    let h = page_of(s.places().tabs).h
+    let h = body_of(s.places().tabs).h
     let n = s.desks[d].len()
     let k = s.desks[d].tab
     if h <= 1.0 || n == 0 { return false }

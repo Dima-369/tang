@@ -549,7 +549,7 @@ test "a mouse wheel moves the changes by its points, like a trackpad" {
         let s = start()
         let _ = s.take(.Looked { dir: "/a", look: many(100) })
         text(mut s, "i")
-        let page = tang.agents.page_of(s.places().tabs)
+        let page = tang.agents.body_of(s.places().tabs)
         let _ = s.input(ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 40.0, precise }, x: page.x + 9.0, y: page.y + 9.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
         let .Some(d) = s.desk() else { assert false; return }
         assert s.desks[d].tabs[0].scroll == 40.0
@@ -688,7 +688,7 @@ test "the cursor stays in the middle of the changes, the wheel leaves it, also w
     let s = start()
     let _ = s.take(.Looked { dir: "/a", look: many(300) })
     text(mut s, "i")
-    let h = tang.agents.page_of(s.places().tabs).h
+    let h = tang.agents.body_of(s.places().tabs).h
     text(mut s, "ttt")
     rest(mut s)
     assert scrolled(s) == 0.0
@@ -706,7 +706,7 @@ test "the cursor stays in the middle of the changes, the wheel leaves it, also w
     assert scrolled(s) <= 303.0 * tang.agents.ROW - h
     s.move_to(100)
     rest(mut s)
-    let page = tang.agents.page_of(s.places().tabs)
+    let page = tang.agents.body_of(s.places().tabs)
     let _ = s.input(ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 700.0, precise: true }, x: page.x + 9.0, y: page.y + 9.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
     rest(mut s)
     let away = scrolled(s)
@@ -721,7 +721,7 @@ test "the cursor stays in the middle of the changes, the wheel leaves it, also w
 
 test "space p puts the old lines beside the new ones, the cursor stays and it is saved" {
     let s = with_diff()
-    let page = tang.agents.page_of(s.places().tabs)
+    let page = tang.agents.body_of(s.places().tabs)
     let .Some(d) = s.desk() else { assert false; return }
     let before = s.desks[d].spots.len()
     let t: u32 = 't'
@@ -1027,4 +1027,28 @@ test "Option-click finds paths and links in terminal cells with mouse reporting 
             assert app.panes.len() == 2 && app.program() == .Agents && app.apps.files.all[app.shown(1)].files.dir == "/private/tmp"
         } else { assert app.wishes.contains(tang.app.Wish.Open { path: word.clone() }) }
     }
+}
+
+test "the head of a file stays at the top until the next one pushes it away, a click folds it" {
+    let s = start()
+    let rows = std.text.join(Vec.filled(60, "+a"), "\n")
+    let _ = s.take(.Looked { dir: "/a", look: tang.agents.work.Look { root: "/a", branch: "main", files: tang.agents.diff.parse("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,60 @@\n$rows\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -0,0 +1,60 @@\n$rows\n") } })
+    text(mut s, "i")
+    let _ = s.tick(20_000_000_000, 0.016, area(), tang.editor.face.Face.fixed(0, 7.0))
+    let .Some(d) = s.desk() else { assert false; return }
+    let row = tang.agents.ROW
+    assert s.desks[d].top_head() is .None
+    s.desks[d].tabs[0].scroll = 10.0 * row
+    assert s.desks[d].top_head() == .Some((0u64, 0.0f32))
+    // The head of the other file, one row below the top.
+    let next: u64 = 1
+    while s.desks[d].spots[next].row != -1 { next += 1 }
+    let at = s.desks[d].tabs[0].top(next).to_f32() * row
+    s.desks[d].tabs[0].scroll = at - row
+    assert s.desks[d].top_head() == .Some((0u64, -row))
+    s.desks[d].tabs[0].scroll = at + row
+    assert s.desks[d].top_head() == .Some((next, 0.0f32))
+    let page = tang.agents.body_of(s.places().tabs)
+    let _ = s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: page.x + 30.0, y: page.y + 20.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
+    assert s.desks[d].tabs[0].at == next && s.desks[d].spots.len() == next + 1
 }
