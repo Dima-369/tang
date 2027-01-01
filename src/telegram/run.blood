@@ -12,6 +12,8 @@ const READ_NS: u64 = 100_000_000
 const START_NS: u64 = 30_000_000_000
 const ASK_NS: u64 = 25_000_000_000
 const MAX_LINE: u64 = 16 * 1024 * 1024
+/// So much of what the sender says about its troubles is kept, the end of it has the reason.
+const SAID: u64 = 4_096
 
 @derive(std.Json)
 priv struct Wire {
@@ -105,7 +107,7 @@ priv fn worker(jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>) needs 
             let _ = deliver(done, run, .Stopped { error: "Telegram sender not found. Check its directory in Settings." })
             continue
         }
-        let c = std.sys.spawn_io(command(dir), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }) catch {
+        let c = std.sys.spawn_io(command(dir), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }) catch {
             _ => { let _ = deliver(done, run, .Stopped { error: "Could not start the Telegram sender" }); continue }
         }
         let error = listen(mut c, jobs, done, run)
@@ -116,11 +118,30 @@ priv fn worker(jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>) needs 
     }
 }
 
+/// The last line which Python or the log has written, without the time before it.
+pub fn reason_of(said: str) -> str {
+    let last = ""
+    for line in said.split("\n") { if !line.trim().is_empty() { last = line.trim().clone() } }
+    for mark in [" - ERROR - ", " - WARNING - "] { if (try std.text.find(last, mark)) is .Ok(at) { last = last[at + mark.len()..last.len()].clone() } }
+    if last.is_empty() { "Telegram sender stopped without a reason" } else if last.len() > 200 { "Telegram sender stopped: ${tang.cut.part(last, 0, 200)}…" } else { "Telegram sender stopped: $last" }
+}
+
+/// Also while all is well, else the sender waits for room in the pipe.
+priv fn hear_errors(mut c: std.sys.IoChild, mut said: std.bytes.Bytes) {
+    for _ in 0..16 {
+        let n = c.read_stderr_within(mut said, 1_000) catch { _ => return }
+        if n == 0 { return }
+        let much = said.len().saturating_sub(SAID)
+        if much > 0 { said.copy_within(0, much, SAID); said.truncate(SAID) }
+    }
+}
+
 priv struct Pending { id: u64, work: Work, text: str = "", since: u64 }
 
 priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64) -> str needs { std.sys.Clock, Native } {
     let buf = std.bytes.Bytes.new()
     let chunk = std.bytes.Bytes.new()
+    let said = std.bytes.Bytes.new()
     let at: u64 = 0
     let looked: u64 = 0
     let pending: Option<Pending> = .None
@@ -144,7 +165,11 @@ priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.s
         let n = c.read_stdout_within(mut chunk, READ_NS) catch {
             e => if e.kind == .TimedOut || e.kind == .WouldBlock { 0 } else { return "Telegram sender disconnected" }
         }
-        if n == 0 && (c.try_wait() catch { _ => .None }) is .Some(_) { return "Telegram sender stopped. Check that its session is logged in." }
+        hear_errors(mut c, mut said)
+        if n == 0 && (c.try_wait() catch { _ => .None }) is .Some(_) {
+            hear_errors(mut c, mut said)
+            return reason_of(std.text.from_utf8_lossy(said.view_of()))
+        }
         buf.push_bytes(chunk.view_of())
         if buf.len() - at > MAX_LINE { return "Telegram sender response is too large" }
         while looked < buf.len() {

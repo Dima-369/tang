@@ -1,0 +1,9 @@
+namespace tang.telegram.run_tests
+
+test "the reason of a stopped sender is its last line" {
+    assert tang.telegram.reason_of("Traceback (most recent call last):\n  File \"x.py\", line 64\nValueError: too many values to unpack (expected 5)\n\n") == "Telegram sender stopped: ValueError: too many values to unpack (expected 5)"
+    assert tang.telegram.reason_of("2027-01-01 09:39:40,120 - telegram - ERROR - Not logged in to Telegram\n") == "Telegram sender stopped: Not logged in to Telegram"
+    assert tang.telegram.reason_of(" \n") == "Telegram sender stopped without a reason"
+    let long = tang.telegram.reason_of("ü".repeat(300))
+    assert long.ends_with("…") && long.len() < 240
+}
