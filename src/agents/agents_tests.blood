@@ -509,6 +509,19 @@ test "hints and the last thread" {
     for (_, dir) in s.targets() { assert dir != "/c" }
 }
 
+test "Pi works while its two signs change and is unread only when it has finished or asks" {
+    for end in ["✓", "?"] {
+        let s = start()
+        for sign in ["~", "≈", "~", "≈", "~"] {
+            let _ = s.take(.Seen { all: [seen("agent-1", "✳ a", "node"), seen("agent-2", "$sign π - workspace", "node")], error: "" })
+            assert s.threads[1].mark == .Works && !s.threads[1].unread && s.threads[1].title == "π - workspace"
+        }
+        let _ = s.take(.Seen { all: [seen("agent-1", "✳ a", "node"), seen("agent-2", "$end π - workspace", "node")], error: "" })
+        assert s.threads[1].mark == .Other && s.threads[1].unread && s.threads[1].glyph == end && s.threads[1].title == "π - workspace"
+    }
+    assert tang.agents.threads.split_glyph("~") is .None && tang.agents.threads.split_glyph("~/D/tang") is .None
+}
+
 test "a thread which has finished out of sight is unread" {
     let s = start()
     s.shown_at = s.now
