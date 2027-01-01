@@ -136,6 +136,23 @@ priv fn draw_cards(mut v: ui.View<tang.app.Msg>, s: State) {
 
 const WORKS: u32 = 0xFE9A00
 
+/// Drawn and not written, because the letters are not in the middle of their own width.
+fn draw_sign(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, sign: str, color: u32) {
+    if sign == "✳" || sign == "✶" { draw_mark(mut v, key, at, .Waits, color, 0); return }
+    v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
+        v.canvas_static("sign-$sign", ui.Size { w: at.w, h: at.h }) { mut c =>
+            let ink = tang.paint.rgb(DARK, color)
+            let lines: Vec<(f32, f32, f32, f32)> = match sign {
+                "✓" => [(3.5, 8.5, 6.5, 11.5), (6.5, 11.5, 12.5, 4.5)]
+                "×" => [(4.5, 4.5, 11.5, 11.5), (11.5, 4.5, 4.5, 11.5)]
+                _ => [(8.0, 3.0, 8.0, 9.5), (8.0, 11.5, 8.0, 13.5)]
+            }
+            let width: f32 = if sign == "!" { 2.0 } else { 1.5 }
+            for (a, b, x, y) in lines { c.line(ui.canvas.Pt.new(a, b), ui.canvas.Pt.new(x, y), ui.canvas.StrokeStyle { width, ink }) }
+        }
+    }
+}
+
 fn draw_mark(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, mark: tang.agents.threads.Mark, color: u32, turn: u64) {
     if mark == .Works {
         v.col(key, ui.Box { pad: ui.Insets { left: at.x, top: at.y } }) { mut v =>
@@ -225,8 +242,8 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
         end = at.x + at.w
         let is_open = if tab is .Some(i) { !is_terminal && i == k.tab } else { is_terminal }
         let ink: u32 = if is_open { 0xF1F1F1 } else { GRAY }
-        // Orange where the keys are, like the frame.
-        let pill: u32 = if !is_open { back } else if has_keys { 0x9A3A0C } else if back == TERM_BACK { 0x2F3A52 } else { 0x3A3C42 }
+        // Blue like what is picked in the sidebar. The frame and the sign of work are orange already.
+        let pill: u32 = if !is_open { back } else if has_keys { 0x2F5FA8 } else if back == TERM_BACK { 0x2F3A52 } else { 0x3A3C42 }
         if is_open { tang.paint.fill(mut v, look, ui.Rect.new(at.x + PILL_X, PILL_Y, at.w - PILL_X * 2.0, BAR - PILL_Y * 2.0), pill, 8.0) }
         let on = if is_open { look.on(.Box { color: pill }) } else { look }
         let gap: f32 = 0.0

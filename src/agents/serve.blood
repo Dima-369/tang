@@ -220,6 +220,10 @@ pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui
         any = true
     }
 
+    // A limit which has just ended is drawn as the title again.
+    for t in s.threads { any = any || (t.limit > s.limit_minute && t.limit <= s.local_minute) }
+    s.limit_minute = s.local_minute
+
     // Closed threads, and those which were not shown for long.
     let k: u64 = 0
     while k < e.links.len() { if s.term_at(e.links[k].id) is .None { cut_off(mut e, k) } else { k += 1 } }
@@ -239,13 +243,13 @@ pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui
         for (x, _) in seen { is_seen = is_seen || (is_shown && x == id) }
         let (moved, lives) = pump(mut s, i, mut e, k, is_seen, now)
         if s.terms[i].changed_output && !s.terms[i].is_scrolled && s.thread_at(id) is .Some(j) {
-            if s.threads[j].codex is .Some(_) {
+            // While it works the old message can still be the last one.
+            if s.threads[j].codex is .Some(_) && s.threads[j].mark != .Works {
                 s.terms[i].pane.flush_snapshot()
                 s.terms[i].changed_output = false
-                any = s.terms[i].check_limit(s.local_minute) || any
+                if s.threads[j].check_limit(limit_of(s.terms[i].pane), s.local_minute) { s.is_dirty = true; any = true }
             }
         }
-        if !s.terms[i].blocked.is_empty() && s.local_minute >= s.terms[i].until { s.terms[i].blocked = ""; any = true }
         any = any || moved
         if !lives { gone.push((id.clone(), e.links[k].said_end)); continue }
         // Only what is seen wakes the app.

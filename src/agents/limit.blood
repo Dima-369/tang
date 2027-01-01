@@ -1,62 +1,138 @@
 namespace tang.agents
 
+const MONTHS: str = "JanFebMarAprMayJunJulAugSepOctNovDec"
+
+/// What the last response on the screen says about the usage limit of Codex.
+@derive(Copy, Eq)
+enum Limit {
+    /// No response is seen, like while the screen is drawn again.
+    Unknown
+    Free
+    /// Until this minute of a day, which Codex only writes without a date on the same day.
+    Today { minute: u64 }
+    /// Until this minute since 1970, in local time.
+    Until { minute: u64 }
+}
+
 /// Only the last response counts. The prompt and footer can still be below it.
-fn retry_minute(pane: ui.terminal.PaneState) -> Option<u64> {
+fn limit_of(pane: ui.terminal.PaneState) -> Limit {
     let text = ""
-    let n = pane.snap.rows.len()
-    for i in n.saturating_sub(16)..n {
+    let has_answer = false
+    for shown in pane.snap.rows {
         let line = ""
         let end: u64 = 0
-        for run in pane.snap.rows[i].runs {
+        for run in shown.runs {
             if run.start_col > end { line.push(" ") }
             line.push(run.text)
             end = run.end_col
         }
         let row = line.trim()
-        if row.starts_with("■") || row.starts_with("•") { text = "" }
-        if row.starts_with("■") || !text.is_empty() { text.push(row); text.push(" ") }
+        if row.starts_with("■") || row.starts_with("•") { text = ""; has_answer = true }
+        if row.starts_with("■") || !text.is_empty() { text.push(row) }
     }
+    if !has_answer { return .Unknown }
     let flat = text.replace(" ", "").replace("’", "'")
-    if !flat.starts_with("■You'vehityourusagelimit.") { return .None }
-    let key = "tryagainat"
-    let at = std.text.find(flat, key) catch { _ => return .None }
-    let rest = flat[at + key.len()..flat.len()]
-    let colon = std.text.find(rest, ":") catch { _ => return .None }
-    if colon < 1 || colon > 2 || rest.len() < colon + 5 { return .None }
-    let hour = std.text.parse_u64(rest[0..colon]) catch { _ => return .None }
-    let minute = std.text.parse_u64(tang.cut.part(rest, colon + 1, colon + 3)) catch { _ => return .None }
-    let half = tang.cut.part(rest, colon + 3, colon + 5)
+    if !flat.starts_with("■You'vehityourusagelimit.") { return .Free }
+    // "or try again at" or "Try again at".
+    let key = "ryagainat"
+    let at = std.text.find(flat, key) catch { _ => return .Free }
+    let rest = flat[at + key.len()..flat.len()].clone()
+    let day: Option<i64> = .None
+    if rest.len() > 3 && !std.text.is_ascii_digit(rest.byte(0)) {
+        let month = std.text.find(MONTHS, tang.cut.part(rest, 0, 3)) catch { _ => return .Free }
+        // "Jan2nd,20271:00AM" without its spaces.
+        let comma = std.text.find(rest, ",") catch { _ => return .Free }
+        if comma < 6 { return .Free }
+        let date = std.text.parse_u64(tang.cut.part(rest, 3, comma - 2)) catch { _ => return .Free }
+        let year = std.text.parse_u64(tang.cut.part(rest, comma + 1, comma + 5)) catch { _ => return .Free }
+        day = tang.days.of(year.to_i64(), month / 3 + 1, date)
+        if day is .None { return .Free }
+        rest = tang.cut.part(rest, comma + 5, rest.len())
+    }
+    let .Some(minute) = minute_of(rest) else { return .Free }
+    if day is .Some(n) { .Until { minute: n.to_u64() * 1440 + minute } } else { .Today { minute } }
+}
+
+/// "9:41PM" at the beginning of the text.
+priv fn minute_of(text: str) -> Option<u64> {
+    let colon = std.text.find(text, ":") catch { _ => return .None }
+    if colon < 1 || colon > 2 { return .None }
+    let hour = std.text.parse_u64(text[0..colon]) catch { _ => return .None }
+    let minute = std.text.parse_u64(tang.cut.part(text, colon + 1, colon + 3)) catch { _ => return .None }
+    let half = tang.cut.part(text, colon + 3, colon + 5)
     if hour < 1 || hour > 12 || minute >= 60 || (half != "AM" && half != "PM") { return .None }
     .Some((hour % 12 + (if half == "PM" { 12 } else { 0 })) * 60 + minute)
 }
 
-fn Term.check_limit(mut t: Term, now: u64) -> bool {
-    let old = t.blocked.clone()
-    let minute = retry_minute(t.pane)
-    if minute != t.retry {
-        t.retry = minute
-        t.blocked = ""
-        if minute is .Some(m) {
-            let wait = (m + 1440 - now % 1440) % 1440
-            if wait > 0 && wait <= 300 {
-                t.until = now + wait
-                let zero = if m % 60 < 10 { "0" } else { "" }
-                t.blocked = "Limit · ${m / 60}:$zero${m % 60}"
-            }
+/// Kept with the thread, so it stays when its terminal is closed or tang starts again. True when it has changed.
+fn tang.agents.threads.Thread.check_limit(mut t: tang.agents.threads.Thread, seen: Limit, now: u64) -> bool {
+    let old = t.limit
+    match seen {
+        .Unknown => {}
+        .Free => t.limit = 0
+        .Until { minute } => t.limit = minute
+        .Today { minute } => {
+            // The same message can still be there on the next day.
+            let wait = (minute + 1440 - now % 1440) % 1440
+            if (t.limit == 0 || t.limit % 1440 != minute) && wait > 0 && wait <= 300 { t.limit = now + wait }
         }
     }
-    if now >= t.until { t.blocked = "" }
-    old != t.blocked
+    old != t.limit
 }
 
-test "Codex limit is read across rows, expires and stays gone on repaint" {
-    let t = Term { id: "test", pane: ui.terminal.PaneState.new(10, 48, .Dark) }
+/// What stands in the sidebar in place of the title, empty without a limit.
+fn limit_text(t: tang.agents.threads.Thread, now: u64) -> str {
+    if t.codex is .None || t.mark == .Works || t.limit <= now { return "" }
+    let m = t.limit % 1440
+    let zero = if m % 60 < 10 { "0" } else { "" }
+    let time = "${m / 60}:$zero${m % 60}"
+    if t.limit - now < 1440 { return "Limit · $time" }
+    let day = tang.days.parts((t.limit / 1440).to_i64())
+    "Limit · ${MONTHS[day.month * 3 - 3..day.month * 3]} ${day.day}, $time"
+}
+
+priv fn screen(text: str) -> ui.terminal.PaneState {
+    let pane = ui.terminal.PaneState.new(40, 48, .Dark)
     let actions: Vec<ui.terminal.PaneAction> = []
-    let bytes = std.bytes.of_str("■ You’ve hit your usage limit. Upgrade to Pro\r\nor try again at 4:35 PM.\r\n› Ask Codex")
-    t.pane.feed(bytes.view_of(), 1, mut actions)
-    assert t.check_limit(960) && t.blocked == "Limit · 16:35"
-    assert t.check_limit(995) && t.blocked.is_empty()
-    assert !t.check_limit(996)
-    t.pane.feed("\r\n• New answer", 2, mut actions)
-    assert retry_minute(t.pane) is .None
+    pane.feed(text, 1, mut actions)
+    pane
+}
+
+priv fn limited() -> tang.agents.threads.Thread {
+    tang.agents.threads.Thread { id: "agent-1", dir: "/a", mark: .Waits, codex: .Some(tang.agents.status.Status { state: .Idle }) }
+}
+
+test "the limit of Codex is read across rows, also far above the prompt, and expires" {
+    let t = limited()
+    let seen = limit_of(screen("• Old\r\n■ You’ve hit your usage limit. Upgrade to Pro\r\nor try again at 4:35 PM.\r\n${"\r\n› more".repeat(25)}"))
+    assert seen == .Today { minute: 995 }
+    assert t.check_limit(seen, 960) && limit_text(t, 960) == "Limit · 16:35"
+    assert limit_text(t, 995).is_empty()
+    // The same message on the next day is the old one.
+    assert !t.check_limit(seen, 1440 + 960) && limit_text(t, 1440 + 960).is_empty()
+}
+
+test "the limit stays while nothing is seen and after a restart, an answer or new work ends it" {
+    let t = limited()
+    let _ = t.check_limit(.Today { minute: 995 }, 960)
+    assert limit_of(screen("")) == .Unknown && !t.check_limit(.Unknown, 961)
+    let saved = tang.agents.threads.of_lines(tang.agents.threads.to_lines(tang.agents.threads.Saved { threads: [t.clone()] }))
+    assert saved.threads[0].limit == 995
+    assert limit_of(screen("■ You've hit your usage limit. Try again later.\r\n• New answer")) == .Free
+    assert t.check_limit(.Free, 962) && t.limit == 0
+    t.limit = 995
+    let .Some(works) = tang.agents.work.seen_of("agent-1|42|codex|mac.local|%0|1|working 42|Fix it | a") else { assert false; return }
+    let _ = t.take(works)
+    assert t.limit == 0
+}
+
+test "a limit which ends on another day has its date" {
+    let t = limited()
+    let .Some(day) = tang.days.of(2027, 1, 2) else { assert false; return }
+    let begin = day.to_u64() * 1440
+    let seen = limit_of(screen("■ You’ve hit your usage limit. Try again at Jan 2nd, 2027 1:05 AM."))
+    assert seen == .Until { minute: begin + 65 }
+    let _ = t.check_limit(seen, begin - 60)
+    assert limit_text(t, begin - 60) == "Limit · 1:05"
+    assert limit_text(t, begin - 2880) == "Limit · Jan 2, 1:05"
 }

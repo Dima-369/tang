@@ -208,6 +208,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
     let tags: Vec<tang.paint.Tag> = []
     let pictures: Vec<(ui.Rect, ui.ImageId)> = []
     let marks: Vec<(ui.Rect, tang.agents.threads.Mark, u32)> = []
+    let signs: Vec<(ui.Rect, str, u32)> = []
     let own = s.dir()
     let leaf = LEFT + 6.0
     let regular = ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR, explicit_face: true }
@@ -297,14 +298,16 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 let label = x + 20.0
                 let picture = images.logos.of(t, false)
                 if picture is .None { picture = pic }
-                let blocked = ""
-                if t.codex is .Some(_) && t.mark != .Works && s.term_at(t.id) is .Some(i) { blocked = s.terms[i].blocked.clone() }
+                let blocked = limit_text(t, s.local_minute)
                 if !blocked.is_empty() {
-                    tang.paint.write(mut v, on, "!", icon, tang.paint.AMBER, bold)
+                    signs.push((icon, "!", on.ink(tang.paint.AMBER)))
                 } else if t.mark == .Works { marks.push((icon, .Works, 0)) } else if t.codex is .Some(status) {
-                    tang.paint.write(mut v, on, status.icon(), ui.Rect.new(x, text_y, 16.0, 18.0), status_ink(status, color), ui.Font { size_pt: 14.0, align: .Center })
+                    signs.push((icon, status.icon(), on.ink(status_ink(status, color))))
+                } else if t.mark == .Other && (t.glyph == "!" || t.glyph == "✓" || t.glyph == "×") {
+                    signs.push((icon, t.glyph.clone(), on.ink(color)))
                 } else if t.mark == .Other && t.glyph != "⏸" {
-                    tang.paint.write(mut v, on, t.glyph, ui.Rect.new(x, text_y, 22.0, 18.0), color, regular)
+                    // An emoji is wider than the other signs, but has the same middle.
+                    tang.paint.write(mut v, on, t.glyph, ui.Rect.new(x - 4.0, text_y, 24.0, 18.0), color, ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR, explicit_face: true, align: .Center })
                 } else if picture is .Some(image) { pictures.push((icon, image)) } else {
                     let mark = if t.mark == .Other { tang.agents.threads.Mark.Gone } else { t.mark }
                     marks.push((icon, mark, on.ink(color)))
@@ -327,6 +330,7 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
     let clip = ui.Rect.new(0.0, 0.0, w, s.side_h())
     for i in 0..pictures.len() { let (at, image) = pictures[i]; tang.paint.picture(mut v, "tree-icon$i", clip, at, image) }
     for i in 0..marks.len() { let (at, mark, ink) = marks[i]; draw_mark(mut v, "tree-mark$i", at, mark, ink, s.turn) }
+    for i in 0..signs.len() { let (at, sign, ink) = signs[i]; draw_sign(mut v, "tree-sign$i", at, sign, ink) }
     if !tags.is_empty() { tang.paint.draw_tags(mut v, tags, 0, ui.Size { w, h: s.side_h() }) }
 }
 

@@ -39,9 +39,6 @@ pub enum Wish {
 
 /// A terminal which is connected to its session in tmux.
 pub struct Term {
-    retry: Option<u64> = .None
-    until: u64 = 0
-    blocked: str = ""
     changed_output: bool = true
     pub id: str
     pub pane: ui.terminal.PaneState
@@ -162,6 +159,8 @@ pub struct State {
     pub now: u64 = 0
     /// On the wall, so that ids of another day are others.
     pub local_minute: u64 = 0
+    /// The one of the last look at the limits.
+    limit_minute: u64 = 0
     pub stamp: u64 = 0
     pub command: str = "claude"
     pub is_open: bool = false
@@ -906,8 +905,9 @@ fn State.take_seen(mut s: State, all: Vec<tang.agents.work.Seen>, error: str) ->
             there = true
             let title = s.threads[i].title.clone()
             let session = s.threads[i].session.clone()
+            let limit = s.threads[i].limit
             any = s.threads[i].take(x) || any
-            s.is_dirty = s.is_dirty || s.threads[i].title != title || s.threads[i].session != session
+            s.is_dirty = s.is_dirty || s.threads[i].title != title || s.threads[i].session != session || s.threads[i].limit != limit
         }
         // A new one is only there after its terminal is connected.
         if !there && !s.threads[i].is_new {
