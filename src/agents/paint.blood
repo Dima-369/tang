@@ -55,14 +55,14 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
     let side_keys = has_keys && s.focus == .Sidebar && s.dialog is .Nothing
     let term_keys = has_keys && s.focus == .Terminal && s.dialog is .Nothing
     let tab_keys = has_keys && s.focus == .Tabs && s.dialog is .Nothing
-    let term_back: u32 = 0x020617
-    let tab_back: u32 = if s.tab_term() is .Some(_) { term_back } else { 0x1E1F22 }
+    let tab_back: u32 = if s.tab_term() is .Some(_) { TERM_BACK } else { PAGE_BACK }
+    let bar_back = s.bar_back()
     if !s.is_compact() { tang.paint.fill_exact(mut v, area, BEHIND) }
-    if at.term.w > 0.0 { tang.paint.fill(mut v, DARK, at.term, term_back) }
+    if at.term.w > 0.0 { tang.paint.fill(mut v, DARK, at.term, TERM_BACK) }
     if at.tabs.w > 0.0 { tang.paint.fill(mut v, DARK, at.tabs, tab_back) }
     for (name, box) in s.seen_terms() {
         let .Some(i) = s.term_at(name) else { continue }
-        let back = if at.tabs.w > 0.0 { tab_back } else { term_back }
+        let back = if at.tabs.w > 0.0 { tab_back } else { TERM_BACK }
         if !s.terms[i].note.is_empty() {
             tang.paint.cut_on(mut v, "$id-note-$name", box, .Some(back)) { mut v => tang.paint.write(mut v, DARK, s.terms[i].note, ui.Rect.new(8.0, 8.0, box.w - 16.0, 20.0), tang.paint.INK) }
             continue
@@ -79,9 +79,9 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
         let first = ui.Rect.new(at.bar.x, at.bar.y, pinned, BAR)
         let others = ui.Rect.new(at.bar.x + pinned, at.bar.y, std.f32.max(at.bar.w - pinned, 1.0), BAR)
         let keys = term_keys || tab_keys
-        if s.head_h() > 0.0 { tang.paint.cut_on(mut v, "$id-head", ui.Rect.new(at.bar.x, s.area.y, at.bar.w, HEAD), .Some(0x1E1F22)) { mut v => draw_names(mut v, DARK, s, at.bar.w, code, keys, images) } }
-        if pinned > 0.0 { tang.paint.cut_on(mut v, "$id-pinned", first, .Some(if s.shown() == .Terminal { term_back } else { 0x1E1F22 })) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, first.w, 0.0, keys, images, term_back) } }
-        tang.paint.cut_on(mut v, "$id-bar", others, .Some(0x1E1F22)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, others.w, pinned, keys, images, term_back) }
+        if s.head_h() > 0.0 { tang.paint.cut_on(mut v, "$id-head", ui.Rect.new(at.bar.x, s.area.y, at.bar.w, HEAD), .Some(bar_back)) { mut v => draw_names(mut v, DARK, s, at.bar.w, code, keys, images) } }
+        if pinned > 0.0 { tang.paint.cut_on(mut v, "$id-pinned", first, .Some(bar_back)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, first.w, 0.0, keys, images) } }
+        tang.paint.cut_on(mut v, "$id-bar", others, .Some(bar_back)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, others.w, pinned, keys, images) }
         if at.tabs.w > 0.0 && s.tab_term() is .None && (!s.has_guest() || s.desks[d].tabs[s.desks[d].tab].kind is .File { .. }) {
             let body = body_of(at.tabs)
             tang.paint.cut_on(mut v, "$id-page", body, .Some(tab_back)) { mut v => draw_page(mut v, DARK, s, code, d, body.w, body.h, tab_keys, images) }
@@ -97,6 +97,11 @@ pub fn draw_over(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, h
     if has_keys { draw_dialog(mut v, look, s) }
 }
 
+const TERM_BACK: u32 = 0x020617
+/// Of the changes and the files.
+const PAGE_BACK: u32 = tang.editor.paint.DEEP
+/// The tabs are on the ground of what is below them.
+priv fn State.bar_back(s: State) -> u32 { if s.shown() == .Terminal || s.tab_term() is .Some(_) { TERM_BACK } else { PAGE_BACK } }
 /// The color between the cards.
 pub const BEHIND: u32 = 0x0C0C0E
 
@@ -171,7 +176,7 @@ fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, w: f
     let dir = s.dir()
     let k = s.project_at(dir) ?? 0
     let color = PROJECTS[k % 6]
-    tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, HEAD), 0x1E1F22)
+    tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, HEAD), s.bar_back())
     let name = name_of(dir)
     // The only font which can be measured while drawing.
     let wide = std.f32.min(code.x_of(bytes(name), name.len()), w * 0.45)
@@ -204,8 +209,9 @@ fn status_ink(status: tang.agents.status.Status, normal: u32) -> u32 {
 }
 
 /// The part of the bar from `left` on, `w` wide: only the title of the terminal, or those of the tabs, which are cut at it.
-fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64, full: f32, w: f32, left: f32, has_keys: bool, images: Images, term_back: u32) {
-    tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, BAR), 0x1E1F22)
+fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64, full: f32, w: f32, left: f32, has_keys: bool, images: Images) {
+    let back = s.bar_back()
+    tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, BAR), back)
     let k = s.desks[d]
     let is_terminal = s.shown() == .Terminal
     let icons: Vec<(u64, ui.Rect, ui.ImageId)> = []
@@ -219,20 +225,22 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
         end = at.x + at.w
         let is_open = if tab is .Some(i) { !is_terminal && i == k.tab } else { is_terminal }
         let ink: u32 = if is_open { 0xF1F1F1 } else { GRAY }
-        if is_open { tang.paint.fill(mut v, look, at, if tab is .None { term_back } else if has_keys { 0x7A2E0E } else { 0x2B2D30 }) }
-        tang.paint.fill(mut v, look, ui.Rect.new(at.x + at.w - TAB_EDGE, 0.0, TAB_EDGE, BAR), 0x3A3C40)
+        // Orange where the keys are, like the frame.
+        let pill: u32 = if !is_open { back } else if has_keys { 0x9A3A0C } else if back == TERM_BACK { 0x2F3A52 } else { 0x3A3C42 }
+        if is_open { tang.paint.fill(mut v, look, ui.Rect.new(at.x + PILL_X, PILL_Y, at.w - PILL_X * 2.0, BAR - PILL_Y * 2.0), pill, 8.0) }
+        let on = if is_open { look.on(.Box { color: pill }) } else { look }
         let gap: f32 = 0.0
         let title = if tab is .Some(i) { s.tab_title(k.dir, k.tabs[i]) } else {
             let .Some(i) = s.thread_at(s.pick) else { continue }
             let t = s.threads[i]
             if tab_sign(t) {
-                if t.mark == .Other { tang.paint.write(mut v, look, t.glyph, ui.Rect.new(0.0, 9.0, at.w - TAB_EDGE, 20.0), ink, ui.Font { size_pt: 16.0, align: .Center }) }
+                if t.mark == .Other { tang.paint.write(mut v, on, t.glyph, ui.Rect.new(0.0, 9.0, at.w, 20.0), ink, ui.Font { size_pt: 16.0, align: .Center }) }
                 else { sign = .Some((i, at, is_open && has_keys, ink)) }
                 continue
             }
             if t.codex is .Some(status) {
                 gap = STATUS_W
-                if t.mark == .Works { turns = .Some(ui.Rect.new(at.x + TAB_PAD - 2.0, BAR / 2.0 - 8.0, 16.0, 16.0)) } else { tang.paint.write(mut v, look, status.icon(), ui.Rect.new(at.x + TAB_PAD - 1.0, 9.0, 15.0, 20.0), status_ink(status, ink), ui.Font { size_pt: 15.0, align: .Center }) }
+                if t.mark == .Works { turns = .Some(ui.Rect.new(at.x + TAB_PAD - 2.0, BAR / 2.0 - 8.0, 16.0, 16.0)) } else { tang.paint.write(mut v, on, status.icon(), ui.Rect.new(at.x + TAB_PAD - 1.0, 9.0, 15.0, 20.0), status_ink(status, ink), ui.Font { size_pt: 15.0, align: .Center }) }
             }
             s.pinned_title(i)
         }
@@ -242,17 +250,21 @@ fn draw_bar(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, d: u64
                 if images.tabs[i] is .Some(image) { icons.push((i, ui.Rect.new(at.x + TAB_PAD - 1.0, 10.0, 17.0, 17.0), image)) }
             }
         }
-        tang.paint.write(mut v, look, title, ui.Rect.new(at.x + TAB_PAD + gap, 10.0, at.w - TAB_PAD * 2.0 - TAB_EDGE - gap, 18.0), ink, TAB_FONT)
+        let count = if tab is .Some(i) { s.tab_count(k.dir, k.tabs[i]) } else { "" }
+        let more = count_w(count)
+        tang.paint.write(mut v, on, title, ui.Rect.new(at.x + TAB_PAD + gap, 10.0, at.w - TAB_PAD * 2.0 - gap - more, 18.0), ink, TAB_FONT)
+        if more > 0.0 {
+            let box = ui.Rect.new(at.x + at.w - TAB_PAD - more + 7.0, BAR / 2.0 - 9.0, more - 7.0, 18.0)
+            let on = tang.paint.boxed(mut v, look, box, tang.paint.mix(pill, 0xFFFFFF, 0.13), 9.0)
+            tang.paint.write(mut v, on, count, ui.Rect.new(box.x, box.y + 1.5, box.w, 15.0), ink, COUNT_FONT)
+        }
     }
     let branch: Option<ui.Rect> = .None
-    if !is_pinned && !is_terminal && k.tab == 0 { if k.look is .Some(l) { branch = draw_branch(mut v, look, l, end, w) } }
-    // The open tab of the terminal is one area with it, so there is no line between them.
-    if !(is_pinned && is_terminal) { tang.paint.fill(mut v, look, ui.Rect.new(0.0, BAR - 1.0, w, 1.0), 0x3A3C40) }
-    if s.is_compact() { tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, TAB_EDGE), 0x3A3C40) }
+    if !is_pinned { if k.look is .Some(l) { branch = draw_branch(mut v, look, l, end, w) } }
     if turns is .Some(at) { draw_mark(mut v, "turns", at, .Works, 0, s.turn) }
     if sign is .Some((i, at, is_on, ink)) {
         let t = s.threads[i]
-        let place = ui.Rect.new((at.w - TAB_EDGE) / 2.0 - 9.0, BAR / 2.0 - 9.0, 18.0, 18.0)
+        let place = ui.Rect.new(at.w / 2.0 - 9.0, BAR / 2.0 - 9.0, 18.0, 18.0)
         if images.logos.of(t, is_on) is .Some(image) { tang.paint.picture(mut v, "sign", at, place, image) }
         else { draw_mark(mut v, "sign", ui.Rect.new(place.x + 1.0, place.y + 1.0, 16.0, 16.0), t.mark, ink, s.turn) }
     }
@@ -315,7 +327,7 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code:
     tang.paint.cut(mut v, "lines", ui.Rect.new(0.0, 0.0, w, h)) { mut v => draw_changes(mut v, look, code, k, l, w, h, has_keys, images) }
     if k.top_head() is .Some((i, y)) {
         let f = l.files[k.spots[i].file]
-        tang.paint.cut_on(mut v, "top head", ui.Rect.new(0.0, 0.0, w, y + HEAD_TALL), .Some(0x1E1F22)) { mut v =>
+        tang.paint.cut_on(mut v, "top head", ui.Rect.new(0.0, 0.0, w, y + HEAD_TALL), .Some(PAGE_BACK)) { mut v =>
             if i == t.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, w, y + HEAD_TALL), AT_CURSOR) }
             let icons = draw_head(mut v, look, images, f, k.is_folded(f), y + (HEAD_TALL - HEAD_H) / 2.0, w, k.spots[std.num.min(t.at, n - 1)].file == k.spots[i].file)
             for n in 0..icons.len() { tang.paint.picture(mut v, "icon $n", ui.Rect.new(0.0, 0.0, w, y + HEAD_TALL), icons[n].0, icons[n].1) }
@@ -517,8 +529,9 @@ fn State.head_icons(s: State) -> Vec<str> {
     let keys: Vec<str> = []
     let .Some(d) = s.desk() else { return keys }
     let k = s.desks[d]
-    if k.tab != 0 || s.area.w <= 0.0 { return keys }
+    if s.area.w <= 0.0 { return keys }
     keys.push(BRANCH.clone())
+    if k.tab != 0 { return keys }
     keys.push(FOLDED.clone())
     let .Some(l) = k.look else { return keys }
     let t = k.tabs[0]

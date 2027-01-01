@@ -3,7 +3,7 @@
 
     tools/readme-pictures.py [NAME ...] [--app PATH]
 
-NAME is panes, editor, pdf or agents, without one all are made. The app is ./tang, build it first with tools/build.sh.
+NAME is panes, agents, pdf or sizes, without one all are made. The app is ./tang, build it first with tools/build.sh.
 Needs ImageMagick. Every picture has its own new home directory, so nothing of yours is read or written.
 """
 import argparse, datetime, http.server, json, os, shutil, subprocess, sys, tempfile, threading, urllib.parse
@@ -16,13 +16,15 @@ login = '{"client_id": "i", "client_secret": "s", "refresh_token": "1//fake"}'
 account = "me@example.com"
 holidays = "de-nw"
 '''
-# The mode, more settings, and the keys which are pressed.
+# The mode, more settings, and the keys which are pressed. Most show two panes or more, a picture with only text is too much to read.
 PICTURES = {
     "panes": ("dark", CALENDAR, "spc w f c a n _ l e a v e ms:900 ret ms:700 2 ms:400 spc t k ms:2500 2 ms:500 spc d ms:500 t ret ms:900"),
-    "editor": ("dark", "", "spc w f c a n _ l e a v e ms:900 ret ms:700 b ms:300 t u r n ms:600"),
-    "pdf": ("dark", "", "ret ms:400 t ms:1800"),
-    "agents": ("dark", '[agents]\ncommand = "sh ~/agent.sh"\n', "f3 ms:3500 esc cmd:e ms:1500 ctrl:t ret ms:900 cmd:o ms:900 cmd:g ms:1500"),
+    "agents": ("dark", '[agents]\ncommand = "sh ~/agent.sh"\n', "t ret ms:600 t t p ms:500 2 ms:400 f3 ms:3500 esc cmd:e ms:1800"),
+    "pdf": ("dark", "", "t ret ms:600 t ms:400 2 ms:500 h ms:400 c ret ms:400 t ms:1800"),
+    "sizes": ("dark", "", "z s esc ms:1500"),
 }
+# So many MB are in these directories, for the sort by size.
+LARGE = {"films/summer": 24, "films/regatta": 13, "films/winter": 6, "films/old harbour": 3, "maps": 21, "sounds": 12, "boats": 5, "letters": 2}
 
 
 def day(n):
@@ -97,6 +99,11 @@ def take(name, app, port, work):
     os.rename(f"{home}/Harbour/src/tides.txt", f"{home}/Harbour/src/tides.blood")
     if name == "agents":
         project(home)
+    if name == "sizes":
+        for path, size in LARGE.items():
+            os.makedirs(f"{home}/Harbour/{path}")
+            with open(f"{home}/Harbour/{path}/all.bin", "wb") as f:
+                f.write(bytes(size * 1_000_000))
     with open(f"{home}/.config/tang/settings.toml", "w") as f:
         f.write(f'[look]\nmode = "{mode}"\n{more}')
     shot = f"{home}/shot.png"
@@ -104,7 +111,11 @@ def take(name, app, port, work):
         f.write(f"wait ms:500 {keys} shot:{shot}")
     env = dict(os.environ, HOME=home, TANG_NET=f"http://127.0.0.1:{port}", TANG_TMUX=f"tang-picture-{name}", TANG_PASTEBOARD=f"tang-picture-{name}",
                TANG_SPOTIFY_PORT="0", TANG_OSASCRIPT="/usr/bin/false")
+    # One which is left from the last time would run in a home which is gone.
+    end = ["tmux", "-L", f"tang-picture-{name}", "kill-server"]
+    subprocess.run(end, stderr=subprocess.DEVNULL)
     subprocess.run([app, "--headless-daemon", "--script", f"{home}/keys.txt", f"{home}/Harbour"], env=env, timeout=40, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(end, stderr=subprocess.DEVNULL)
     if not os.path.exists(shot):
         return f"{name}: no picture was made"
     corners = "roundrectangle 0,0,%[fx:w-1],%[fx:h-1],20,20"

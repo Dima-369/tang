@@ -13,8 +13,11 @@ pub const HEAD: f32 = 38.0
 pub const GAP: f32 = 7.0
 pub const STRIP: f32 = 28.0
 const TAB_FONT: ui.Font = ui.Font { size_pt: 15.0, face: tang.paint.TEXT }
-const TAB_PAD: f32 = 10.0
-const TAB_EDGE: f32 = 1.0
+const TAB_PAD: f32 = 13.0
+/// The open tab is a pill with this space around it.
+const PILL_X: f32 = 3.0
+const PILL_Y: f32 = 5.0
+const COUNT_FONT: ui.Font = ui.Font { size_pt: 12.0, face: tang.paint.TEXT, align: .Center }
 const STATUS_W: f32 = 19.0
 pub const COMPACT_WIDTH: f32 = 900.0
 /// The title of the terminal when it is only a sign.
@@ -262,7 +265,7 @@ pub fn State.pinned_w(s: State) -> f32 {
 
 fn title_w(title: str, size: TitleSize) -> f32 {
     let text = if title == size.text { size.w } else { title.len().to_f32() * 7.6 }
-    std.f32.ceil(text) + TAB_PAD * 2.0 + TAB_EDGE
+    std.f32.ceil(text) + TAB_PAD * 2.0
 }
 
 pub fn State.is_strong(s: State, i: u64) -> bool { s.threads[i].mark == .Works || s.threads[i].unread || s.threads[i].glyph.starts_with("⏳") }
@@ -786,6 +789,14 @@ pub fn tab_icon(t: Tab) -> str {
     }
 }
 /// The icon with its gap.
+/// How many files are in the changes, in a pill of its own behind the title. Empty for the other tabs.
+fn State.tab_count(s: State, dir: str, t: Tab) -> str {
+    if t.kind is .Changes && s.desk_at(dir) is .Some(i) { if s.desks[i].look is .Some(l) { if !l.files.is_empty() { return "${l.files.len()}" } } }
+    ""
+}
+/// With the gap before it.
+fn count_w(count: str) -> f32 { if count.is_empty() { 0.0 } else { count.len().to_f32() * 8.0 + 19.0 } }
+
 fn tab_icon_w(t: Tab) -> f32 { if tab_icon(t).is_empty() { 0.0 } else { 21.0 } }
 
 /// Those of the tabs which are seen, their bar is always dark.
@@ -796,7 +807,7 @@ pub fn State.tab_title(s: State, dir: str, t: Tab) -> str {
         .Changes => {
             let .Some(i) = s.desk_at(dir) else { return "Changes" }
             let .Some(l) = s.desks[i].look else { return "Changes" }
-            if l.root.is_empty() { "No Git" } else if l.files.is_empty() { "No Changes" } else { "Changes (${l.files.len()})" }
+            if l.root.is_empty() { "No Git" } else if l.files.is_empty() { "No Changes" } else { "Changes" }
         }
         .File { path } => tang.files.last(path)
         .Term { id } => {

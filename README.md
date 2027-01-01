@@ -37,23 +37,23 @@ tools/build.sh
 tools/readme-pictures.py
 ```
 
-It needs less than a minute. With a name it makes only that one, like `tools/readme-pictures.py editor`.
+It needs less than a minute. With a name it makes only that one, like `tools/readme-pictures.py agents`.
 
 ### Code, calendar and photos side by side
 
 <img src="docs/panes.webp" alt="Three panes: code in the text editor, the calendar, and photos in the file explorer">
 
-### Every hit of a search in its colors
+### Agents in terminals with their changes, beside everything else
 
-<img src="docs/editor.webp" alt="The editor with the list of a search">
+<img src="docs/agents.webp" alt="The changes of an agent in one pane, photos as a grid in the other">
 
 ### All pages of a PDF
 
-<img src="docs/pdf.webp" alt="The pages of a PDF beside the files">
+<img src="docs/pdf.webp" alt="The pages of a PDF beside the files, and photos in a second pane">
 
-### Agents in terminals, with their files and changes in tabs
+### Where the space went
 
-<img src="docs/agents.webp" alt="An agent in its terminal, the first tab, beside the changes and a file, its talk is invented">
+<img src="docs/sizes.webp" alt="Directories sorted by their size, with bars">
 
 ## What it can do
 

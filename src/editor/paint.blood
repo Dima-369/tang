@@ -4,6 +4,8 @@ namespace tang.editor.paint
 const BACK: u32 = 0x2B2B2B
 /// The same lift from BACK as in Zed's JetBrains New Dark theme.
 const OWN: u32 = 0x333437
+/// The same on DEEP.
+const OWN_DEEP: u32 = 0x292B30
 const INK: u32 = 0xF3F4F6
 const SELECTION: u32 = 0x214283
 const FOUND: u32 = 0x32593D
@@ -174,18 +176,18 @@ priv fn draw_block(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang
 priv fn corner(p: tang.editor.smear.Point, left: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: left + p.x, y: tang.editor.vim.PAD + p.y } }
 
 /// The rows of a text in `box`. They are cut at its edges.
-pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool) {
+pub fn draw_vim(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool, back: u32 = BACK) {
     let column = vim.column(faces, box)
     if column != box && !vim.search.is_open {
-        tang.paint.cut_on(mut v, "$key column", box, .Some(BACK)) { mut v =>
-            draw_text(mut v, key, vim, faces, ui.Rect.new(column.x - box.x, 0.0, column.w, column.h), has_keys)
+        tang.paint.cut_on(mut v, "$key column", box, .Some(back)) { mut v =>
+            draw_text(mut v, key, vim, faces, ui.Rect.new(column.x - box.x, 0.0, column.w, column.h), has_keys, back)
         }
-    } else { draw_text(mut v, key, vim, faces, box, has_keys) }
+    } else { draw_text(mut v, key, vim, faces, box, has_keys, back) }
 }
 
-priv fn draw_text(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool) {
-    if !vim.search.is_open { draw_box(mut v, key, vim, faces, box, has_keys); return }
-    draw_around(mut v, "$key around", vim, faces, box)
+priv fn draw_text(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool, back: u32 = BACK) {
+    if !vim.search.is_open { draw_box(mut v, key, vim, faces, box, has_keys, back); return }
+    draw_around(mut v, "$key around", vim, faces, box, back)
     // Else the window of the search is above all panes, see `draw_window`.
     if vim.stage.w <= 0.0 { draw_window(mut v, key, vim, faces, box, has_keys) }
 }
@@ -204,8 +206,8 @@ pub fn draw_window(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.
     draw_box(mut v, "$key window", vim, faces, at, has_keys)
 }
 
-priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool) {
-    let ground = if vim.search.is_open { DEEP } else { BACK }
+priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool, back: u32 = BACK) {
+    let ground = if vim.search.is_open { DEEP } else { back }
     tang.paint.cut_on(mut v, key, box, .Some(ground)) { mut v =>
         let row_h = vim.row()
         let left = tang.editor.vim.PAD + vim.gutter(faces)
@@ -224,7 +226,7 @@ priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vi
             let r = rows[k]
             let y = top + k.to_f32() * row_h
             let is_own = vim.cursor >= r.from && (vim.cursor < r.to || (r.ends_line && vim.cursor == r.to))
-            if is_own && has_keys && !is_one { tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, y, box.w, row_h), if vim.search.is_open { BACK } else { OWN }) }
+            if is_own && has_keys && !is_one { tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, y, box.w, row_h), if vim.search.is_open { BACK } else if back == DEEP { OWN_DEEP } else { OWN }) }
             if vim.has_numbers && r.begins_line {
                 let font = ui.Font { size_pt: 15.0 * vim.face(faces).scale, align: .Right }
                 tang.paint.write(mut v, DARK, "${line + 1}", ui.Rect.new(0.0, y + 1.0, left - tang.editor.vim.PAD, row_h), if line == own && !vim.is_glance { AMBER } else { NUMBER }, font)
@@ -374,7 +376,7 @@ priv fn draw_number(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, line: u6
 /// The hit which is chosen, and in the rows of the list the words which are found.
 const ACTIVE: u32 = 0x1C48B8
 /// Behind the text below the list.
-const DEEP: u32 = 0x1E1F22
+pub const DEEP: u32 = 0x1E1F22
 
 /// Which bytes of a line are found. `low` has small letters.
 priv fn found_in(low: Vec<u8>, words: Vec<Vec<u8>>) -> Vec<(u64, u64)> {
@@ -402,8 +404,8 @@ priv fn push_hits(mut found: Vec<(tang.editor.vim.Hit, u32)>, vim: tang.editor.v
 }
 
 /// The text as it was before the search, weaker, around its window.
-priv fn draw_around(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect) {
-    tang.paint.cut_on(mut v, key, box, .Some(BACK)) { mut v =>
+priv fn draw_around(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, back: u32 = BACK) {
+    tang.paint.cut_on(mut v, key, box, .Some(back)) { mut v =>
         let column = vim.column(faces, box)
         let x = column.x - box.x
         let left = tang.editor.vim.PAD + vim.gutter(faces)
@@ -607,7 +609,7 @@ priv fn draw_diff(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, d: tang.e
 }
 
 /// A file with its foot. All of it is in `area`.
-pub fn draw_doc(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.editor.State, path: str, area: ui.Rect, has_keys: bool, id: str) {
+pub fn draw_doc(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.editor.State, path: str, area: ui.Rect, has_keys: bool, id: str, back: u32 = BACK) {
     let .Some(k) = s.find(path) else { return }
     tang.paint.cut(mut v, "doc$id", area) { mut v =>
         let d = s.docs[k]
@@ -620,7 +622,7 @@ pub fn draw_doc(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.edit
             tang.paint.write(mut v, on, "⚠  ${d.name()} $what   ⌘D  what to do", foot, tang.look.ON)
         }
         if d.is_loading { tang.paint.write(mut v, look, "Reading ${d.name()} ...", ui.Rect.new(12.0, 10.0, all.w - 24.0, 18.0), tang.paint.DIM) }
-        if !d.is_loading { draw_vim(mut v, "vim", d.vim, s.faces, text, has_keys && d.question == .Nothing) }
+        if !d.is_loading { draw_vim(mut v, "vim", d.vim, s.faces, text, has_keys && d.question == .Nothing, back) }
         let name = d.name()
         match d.question {
             .Nothing => {}
