@@ -99,13 +99,7 @@ pub fn draw_over(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, h
 /// The color between the cards.
 pub const BEHIND: u32 = 0x0C0C0E
 
-/// How much the card without the keys is covered.
-const VEIL: f32 = 0.38
 pub const FRAME: f32 = 3.0
-
-priv fn veil(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, alpha: f32) {
-    if at.w > 0.0 && at.h > 0.0 && alpha > 0.0 { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, alpha) }) }
-}
 
 /// Makes the card without the keys paler and frames the other one.
 priv fn draw_cards(mut v: ui.View<tang.app.Msg>, s: State) {
@@ -114,7 +108,7 @@ priv fn draw_cards(mut v: ui.View<tang.app.Msg>, s: State) {
     let head = s.head_h()
     let main = ui.Rect.new(at.bar.x, at.bar.y - head, at.bar.w, s.side_h())
     // Beside another pane the window does it for all of them.
-    if !s.is_compact() || s.is_active { veil(mut v, main, BEHIND, (1.0 - lit) * VEIL) }
+    if !s.is_compact() || s.is_active { tang.paint.dim_pane(mut v, main, 1.0 - lit) }
     if s.is_compact() { return }
     // The project of the thread stays as it is.
     let side = at.side
@@ -124,7 +118,7 @@ priv fn draw_cards(mut v: ui.View<tang.app.Msg>, s: State) {
     for part in [
         ui.Rect.new(side.x, side.y, side.w, top), ui.Rect.new(side.x, end, side.w, side.y + side.h - end),
         ui.Rect.new(side.x, y, LEFT, tall), ui.Rect.new(right, y, RIGHT, tall),
-    ] { veil(mut v, part, BEHIND, lit * VEIL) }
+    ] { tang.paint.dim_pane(mut v, part, lit) }
     for (card, alpha) in [(side, 1.0 - lit), (main, lit)] {
         let around = ui.Rect.new(card.x - FRAME, card.y - FRAME, card.w + FRAME * 2.0, card.h + FRAME * 2.0)
         // The first one is not seen, it only makes the corners of the card round.

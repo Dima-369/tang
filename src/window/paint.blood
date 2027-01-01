@@ -541,7 +541,14 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
 /// The color between the cards.
 fn behind(look: tang.look.Look) -> u32 { if look.is_light { 0xD1D5DC } else { tang.agents.BEHIND } }
 
-/// The pane with the keys has a frame, the others are paler.
+/// Even in light mode a pane can contain a dark preview.
+pub fn dim_pane(mut v: ui.View<tang.app.Msg>, at: ui.Rect, amount: f32) {
+    if at.w > 0.0 && at.h > 0.0 && amount > 0.0 {
+        let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(tang.agents.BEHIND, amount * 0.18) })
+    }
+}
+
+/// The pane with the keys has a frame.
 priv fn frame_panes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     // Only one card is orange, the one with the keys.
     let is_side = s.program() == .Agents && s.apps.agents.has_side_above()
@@ -549,10 +556,7 @@ priv fn frame_panes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.
     let has_inner = s.program() == .Telegram && s.apps.telegram.card() is .Some(_)
     for i in 0..s.panes.len() {
         let at = s.pane_rect(i)
-        if i != s.active {
-            let is_dark = s.panes[i].program == .Editor || s.panes[i].program == .Agents
-            let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(if is_dark { tang.agents.BEHIND } else { behind(look) }, 0.3) })
-        }
+        if i != s.active { dim_pane(mut v, at, 1.0) }
         let edge = tang.agents.FRAME
         let around = ui.Rect.new(at.x - edge, at.y - edge, at.w + edge * 2.0, at.h + edge * 2.0)
         // The first one is not seen, it only makes the corners of the card round.
