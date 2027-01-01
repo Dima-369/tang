@@ -12,6 +12,7 @@ pub struct Job {
     /// Names the picture in the answer.
     pub key: str
     pub path: str
+    pub member: str = ""
     /// The longer side which is needed, in pixels of the screen.
     pub edge: u32
     pub is_own: bool
@@ -190,6 +191,19 @@ priv fn decode(job: Job, mut kept: Kept) -> Done needs { std.sys.Fs } fails { im
 priv fn work(job: Job, mut kept: Kept) -> Done needs { std.sys.Fs, std.sys.Clock, tang.mac.Pictures } {
     let began = std.sys.Clock.now()
     let done = if job.is_own { decode(job, mut kept) catch { _ => Done { key: job.key.clone(), is_thumb: job.is_thumb } } } else { Done { key: job.key.clone(), is_thumb: job.is_thumb } }
+    if tang.files.extension(job.path) == "epub" {
+        let data = tang.binary.book_image(job.path, job.member)
+        if !data.is_empty() {
+            let decoded = try image.decode(data.view_of(), image.Caps { max_pixels: MAX_PIXELS })
+            if move decoded is .Ok(pic) {
+                let (w, h) = fitted(pic.w, pic.h, std.num.min(job.edge, MAX_EDGE))
+                done.w = pic.w
+                done.h = pic.h
+                done.made = (try scaled(pic, w, h)).ok()
+            }
+        }
+    }
+    if !job.member.is_empty() { return done }
     if done.made is .None {
         // Also for a JPEG or PNG which Blood does not understand.
         let made = tang.mac.picture_of(job.path, std.num.min(job.edge, MAX_EDGE))

@@ -27,6 +27,7 @@ fn App.search_picker(mut s: App) {
 
 /// The preview of the taken row.
 fn App.picked_row(mut s: App) {
+    if s.top.dialog is .Pick { use } && (use is .BookChapter || use is .PdfBookmark { .. }) { return }
     let row = s.top.picker.row()
     s.top.side_line = if row is .Some(r) { r.line } else { 0 }
     s.wishes.push(.SideEntry { depth: s.below.len(), path: s.top.picked_path() })
@@ -77,6 +78,8 @@ fn App.confirm_picker(mut s: App) {
             s.switch_to(.Editor)
         }
         .Target => s.set_target("$path/")
+        .BookChapter => s.go_to_chapter(line)
+        .PdfBookmark { id } => s.go_to_bookmark(id, line)
         .Match => {}
     }
 }
@@ -84,6 +87,7 @@ fn App.confirm_picker(mut s: App) {
 /// The keys below the search.
 pub fn Layer.pick_keys(l: Layer) -> Vec<(str, str)> {
     if l.dialog is .Pick { use } && use is .Match { return [] }
+    if l.dialog is .Pick { use } && (use is .BookChapter || use is .PdfBookmark { .. }) { return [] }
     if !l.hunts() { return [("↓", "select next file"), ("↑", "select previous file"), ("⌘ e", "copy path")] }
     let shows = l.hunt.shows
     if l.finds_text() { [("⌃ c", "older search"), ("⌘ t", "jump to file"), ("⌘ f", "filter by file"), ("⌘ m", if l.hunt.is_exact { "all words" } else { "exact" }), ("⌘ n", if shows.hidden { "hide hidden" } else { "show hidden" })] } else {

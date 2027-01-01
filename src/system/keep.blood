@@ -39,10 +39,14 @@ fn there(dir: str) -> str needs { std.sys.Fs } {
     "/"
 }
 
+fn last_session(home: str) -> Option<tang.session.Session> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(tang.session.path(home)) catch { _ => return .None }
+    tang.session.parse(std.text.from_utf8_lossy(data))
+}
+
 /// Like it was at the end of the last start. True when there was one.
 fn go_on(mut d: tang.paint.Desk) -> bool needs { std.sys.Fs } {
-    let data = std.sys.Fs.read(tang.session.path(d.app.home)) catch { _ => return false }
-    let .Some(x) = tang.session.parse(std.text.from_utf8_lossy(data)) else { return false }
+    let .Some(x) = last_session(d.app.home) else { return false }
     if !(std.sys.Fs.exists(x.edited) catch { _ => false }) { x.edited = "" }
     for i in 0..x.panes.len() { x.panes[i].dir = there(x.panes[i].dir) }
     let marked: Vec<str> = []

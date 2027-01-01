@@ -1,0 +1,47 @@
+namespace tang.app
+
+fn App.open_book(mut s: App) {
+    let p = s.apps.files.all[s.shown(s.active)]
+    if p.binary_key != (tang.binary.key(p.files) ?? "") { s.say("The book is still loading"); return }
+    let .Some(c) = p.binary.contents else { return }
+    if c.text.is_empty() { s.say(if c.error.is_empty() { "This book has no readable text" } else { c.error.clone() }, true); return }
+    let path = p.files.path()
+    let at = s.apps.editor.saved_cursor(path)
+    s.apps.editor.open_shown(c.title, c.detail, c.text, 0)
+    let i = s.apps.editor.pages.len() - 1
+    s.apps.editor.pages[i].purpose = .Book { path, key: p.binary_key.clone(), rows: c.rows.clone(), illustrations: c.illustrations.clone() }
+    s.apps.editor.pages[i].vim.is_fixed = true
+    s.apps.editor.pages[i].vim.has_numbers = false
+    s.move_book(at)
+}
+
+fn App.open_contents(mut s: App, title: str, rows: Vec<(str, u64)>, use: PickUse) {
+    s.open(.Pick { use: use.clone() })
+    s.top.title = title.clone()
+    s.top.picker = tang.pick.List { rows: [tang.pick.Row { text: name.clone(), value: name.clone(), line: at } for (name, at) in rows] }
+    s.search_picker()
+}
+
+fn App.move_book(mut s: App, at: u64) {
+    if s.apps.editor.pages.is_empty() { return }
+    let i = s.apps.editor.pages.len() - 1
+    let .Book { path, .. } = s.apps.editor.pages[i].purpose else { return }
+    let area = tang.editor.page_text(tang.editor.page_box(i, s.apps.editor.pages[i].purpose, s.w, s.h), s.apps.editor.pages[i].purpose)
+    let faces = s.apps.editor.faces
+    let at = std.num.min(at, s.apps.editor.pages[i].vim.text.len())
+    let at = s.apps.editor.pages[i].vim.text.start_of(s.apps.editor.pages[i].vim.text.line_of(at))
+    s.apps.editor.pages[i].vim.set_area(faces, area)
+    s.apps.editor.pages[i].vim.cursor = at
+    s.apps.editor.pages[i].vim.follow_cursor(faces)
+    s.apps.editor.put_cursor(path, at)
+    s.is_dirty = true
+}
+
+fn App.go_to_chapter(mut s: App, at: u64) { s.move_book(at) }
+
+fn App.go_to_bookmark(mut s: App, id: str, at: u64) {
+    if at == 0 { s.open_page_grid(); return }
+    let .Some(k) = s.apps.files.find(id) else { return }
+    let (_, area) = s.areas(s.active)
+    s.apps.files.all[k].files.line = s.apps.files.all[k].pdf.page_top(area, at - 1) / tang.explorer.LINE
+}

@@ -102,6 +102,20 @@ fn App.edit_input(mut s: App, ev: ui.InputEvent) -> bool {
         // The window can always be closed.
         if ev.kind is .Key { key, .. } && ev.mods.cmd && letter_of(key) == "q" { return false }
         if ev.kind is .KeyUp { .. } { return false }
+        let i = s.apps.editor.pages.len().saturating_sub(1)
+        if !s.apps.editor.pages.is_empty() && s.apps.editor.pages[i].purpose is .Book { path, rows, .. } {
+            let path = path.clone()
+            let before = s.apps.editor.pages[i].vim.cursor
+            if !s.apps.editor.pages[i].vim.search.is_open && s.apps.editor.pages[i].vim.mode == .Normal && ev.kind is .Text { text } && text == "g" {
+                s.open_contents("Chapters", rows, .BookChapter)
+                return true
+            }
+            let asks = s.apps.editor.page_input(ev, s.w, s.h)
+            let after = if i < s.apps.editor.pages.len() { s.apps.editor.pages[i].vim.cursor } else { before }
+            if before != after { s.apps.editor.put_cursor(path, after); s.is_dirty = true }
+            s.do_asks(asks)
+            return true
+        }
         let asks = s.apps.editor.page_input(ev, s.w, s.h)
         s.do_asks(asks)
         if s.top.dialog is .Names { .. } { if s.page_on_top() { s.follow_names() } else { s.close() } }

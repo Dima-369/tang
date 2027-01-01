@@ -59,7 +59,7 @@ priv fn draw_stories(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Stat
 }
 
 /// A text of HTML, a line which quotes begins with >.
-priv fn write_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, page: tang.mail.layout.Page, left: f32, top: f32, h: f32) {
+priv fn write_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, page: tang.mail.layout.Page, left: f32, top: f32, h: f32, mut links: Vec<ui.Rect>) {
     let is_quote = false
     let before: f32 = -100.0
     for r in page.rows {
@@ -69,7 +69,9 @@ priv fn write_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, page: tan
         let y = top + r.y
         if y > h || y + r.h < 0.0 { continue }
         if r.has_dot && !r.pieces.is_empty() { tang.paint.write(mut v, look, "•", ui.Rect.new(left + r.pieces[0].x - 14.0, y, 14.0, r.h), tang.paint.INK, tang.paint.NAME) }
-        for p in r.pieces { tang.paint.write(mut v, look, p.text, ui.Rect.new(left + p.x, y, p.w + 6.0, r.h), if p.link > 0 { LINK } else if is_quote || r.quote > 0 { tang.paint.DIM } else { tang.paint.INK }, tang.mail.layout.FONTS[p.font.to_u64()]) }
+        for p in r.pieces {
+            if p.link > 0 { links.push(ui.Rect.new(left + p.x, std.f32.max(0.0, y), p.w, std.f32.min(y + r.h, h) - std.f32.max(0.0, y))) }
+            tang.paint.write(mut v, look, p.text, ui.Rect.new(left + p.x, y, p.w + 6.0, r.h), if p.link > 0 { LINK } else if is_quote || r.quote > 0 { tang.paint.DIM } else { tang.paint.INK }, tang.mail.layout.FONTS[p.font.to_u64()]) }
     }
 }
 
@@ -77,7 +79,8 @@ priv fn draw_comments(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Sta
     let dy = -s.list.y
     if x.title.is_empty() { return }
     tang.paint.write(mut v, look, "${many(x.comments, "comment")}  ·  ${many(x.points, "point")}  ·  ${x.author}  ·  ${ago(x.time, s.wall)}", ui.Rect.new(6.0, dy + 6.0, at.w - 12.0, 18.0), tang.paint.DIM, META)
-    write_page(mut v, look, s.text, 6.0, dy + 30.0, at.h)
+    let links: Vec<ui.Rect> = []
+    write_page(mut v, look, s.text, 6.0, dy + 30.0, at.h, mut links)
     let picked = s.comment_at()
     let starter = ""
     for k in 0..s.rows.len() {
@@ -97,7 +100,7 @@ priv fn draw_comments(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Sta
         let foot = y + h - FOOT - 5.0
         if s.is_folded(c.id) {
             tang.paint.write(mut v, look, if c.below == 0 { "▸ collapsed" } else { "▸ ${many(c.below.to_i64(), "reply")} hidden" }, ui.Rect.new(left + PAD, y + 6.0, 300.0, 18.0), tang.paint.WEAK, META)
-        } else { write_page(mut v, look, s.pages[s.rows[k]], left + PAD, y + 7.0, at.h) }
+        } else { write_page(mut v, look, s.pages[s.rows[k]], left + PAD, y + 7.0, at.h, mut links) }
         // From the right: the time, OP, the author.
         let small = ui.Font { size_pt: 13.0, face: tang.paint.TEXT }
         let right = left + w - PAD - (if s.is_folded(c.id) && c.depth > 0 { DEPTH_W } else { 0.0 })
@@ -113,4 +116,5 @@ priv fn draw_comments(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Sta
         right -= v.measure_text(name, font)
         tang.paint.write(mut v, look, name, ui.Rect.new(right, foot, 200.0, FOOT), if is_starter { LINK } else { tang.paint.DIM }, font)
     }
+    for i in 0..links.len() { if links[i].h > 0.0 { tang.paint.pointer(mut v, "hn-link$i", links[i]) } }
 }

@@ -29,6 +29,28 @@ pub fn App.pages_layer(s: App) -> Option<Layer> {
 
 fn App.open_pages(mut s: App) {
     let k = s.shown(s.active)
+    let p = s.apps.files.all[k]
+    if tang.files.extension(p.files.name()) == "epub" {
+        s.open_book()
+        if s.page_on_top() {
+            let i = s.apps.editor.pages.len() - 1
+            if s.apps.editor.pages[i].purpose is .Book { rows, .. } { s.open_contents("Chapters", rows, .BookChapter) }
+        }
+        return
+    }
+    if p.binary_key == (tang.binary.key(p.files) ?? "") && p.binary.contents is .Some(c) && !c.rows.is_empty() {
+        let rows: Vec<(str, u64)> = [("All pages", 0u64)]
+        for (name, at) in c.rows { rows.push(("$name  ·  ${at + 1}", at + 1)) }
+        let title = if c.title.is_empty() { p.files.name() } else { c.title.clone() }
+        let heading = if c.detail.is_empty() { title } else { "$title · ${c.detail}" }
+        s.open_contents(heading, rows, .PdfBookmark { id: p.id.clone() })
+        return
+    }
+    s.open_page_grid()
+}
+
+fn App.open_page_grid(mut s: App) {
+    let k = s.shown(s.active)
     if !s.apps.files.all[k].files.has_pages() { s.say("Selected file is not a PDF", true); return }
     if s.apps.files.all[k].pdf.pages.is_empty() { s.say("The pages are not there yet", true); return }
     let (_, area) = s.areas(s.active)

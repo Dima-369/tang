@@ -8,7 +8,7 @@ const H: f32 = 860.0
 const KEEP_NS: u64 = 5_000_000_000
 
 priv fn on(mut d: tang.paint.Desk, move msg: tang.app.Msg, move cmds: ui.Cmds<tang.app.Msg>) -> ui.Cmds<tang.app.Msg> {
-    match msg { .Input { ev } => d.app.take(ev) }
+    match msg { .Input { ev } => d.app.take(ev), .TrimRange { low, high } => d.app.trim_range(low, high) }
     cmds
 }
 
@@ -310,7 +310,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let second: u64 = 0
     let code: u8 = 0
     d.app.root = start.root.clone()
-    if start.goes_on { let _ = go_on(mut d) }
+    if start.goes_on { let _ = go_on(mut d) } else if last_session(home) is .Some(saved) { tang.session.restore_books(saved, mut d.app) }
     tang.mac.Mac.note_signals()
     d.app.now = std.sys.Clock.now()
     if !start.crash.is_empty() { tang.crash.tell(mut d.app, start.crash) }

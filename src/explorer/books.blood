@@ -1,0 +1,128 @@
+namespace tang.binary
+
+pub const IMAGE_LINES: u64 = 9
+
+@derive(Eq)
+pub struct Illustration { pub offset: u64, pub member: str }
+
+pub fn illustration_key(key: str, member: str) -> str { "epub $key\n$member" }
+
+pub struct Contents {
+    pub illustrations: Vec<Illustration> = []
+    pub title: str = ""
+    pub detail: str = ""
+    pub description: str = ""
+    pub rows: Vec<(str, u64)> = []
+    pub text: str = ""
+    pub error: str = ""
+}
+
+pub fn reads(name: str) -> bool {
+    match tang.files.extension(name) { "epub" | "pdf" | "bib" => true, _ => false }
+}
+
+fn read_contents(path: str, size: u64) -> Contents needs { std.sys.Fs } {
+    let kind = tang.files.extension(path)
+    if size > 64_000_000 { return Contents { error: "File is too large for a structured preview" } }
+    let bytes = read_bytes(path, size) catch { _ => return Contents { error: "Could not read the file" } }
+    let data = bytes.view_of()
+    match kind {
+        "epub" => read_book(data)
+        "pdf" => read_pdf(data)
+        _ => read_bib(std.text.from_utf8_lossy(data))
+    }
+}
+
+fn read_bytes(path: str, size: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    let bytes = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, size, mut bytes)?
+    move bytes
+}
+
+fn read_book(data: [u8]) -> Contents {
+    let book = epub.Book.open(data, epub.Options { max_spine_bytes: 8_000_000, max_spine_items: 2048 }) catch { _ => return Contents { error: "Could not read this EPUB" } }
+    let meta = book.metadata()
+    let out = Contents { title: meta.title.clone(), detail: std.text.join(meta.creators, ", "), description: tang.mail.html.read(meta.description).written(false) }
+    for chapter in book.chapters() {
+        let doc = tang.mail.html.read(std.text.from_utf8_lossy(chapter.bytes.view_of()), true)
+        let name = "Chapter ${out.rows.len() + 1}"
+        for b in doc.blocks {
+            if b.kind is .Heading { .. } && !b.runs.is_empty() {
+                name = std.text.join([r.text.clone() for r in b.runs], "")
+                break
+            }
+        }
+        if !out.text.is_empty() { out.text.push("\n\n") }
+        out.rows.push((name, out.text.len()))
+        for block in doc.blocks {
+            if out.text.len() > out.rows[out.rows.len() - 1].1 { out.text.push(if block.is_close { "\n" } else { "\n\n" }) }
+            if block.kind == .Image {
+                let member = image_path(book, chapter.path, block.src)
+                if !member.is_empty() {
+                    out.illustrations.push(Illustration { offset: out.text.len(), member })
+                    out.text.push(std.text.repeat("\n", IMAGE_LINES))
+                }
+            } else { doc.write_block(mut out.text, block, false) }
+        }
+    }
+    out
+}
+
+fn read_pdf(data: [u8]) -> Contents {
+    let doc = pdf.parse_doc(data) catch { _ => return Contents {} }
+    let info = pdf.read_info(data, mut doc) catch { _ => pdf.Info {} }
+    let pages = pdf.collect_pages(data, mut doc) catch { _ => [] }
+    let marks = pdf.read_outlines(data, mut doc, pages.view_of()) catch { _ => [] }
+    let rows: Vec<(str, u64)> = []
+    for mark in marks {
+        if mark.page is .Some(at) { rows.push(("${"  ".repeat(std.num.min(8, mark.depth))}${mark.title}", at)) }
+    }
+    Contents { title: info.title ?? "", detail: info.author ?? "", description: info.subject ?? "", rows }
+}
+
+fn read_bib(text: str) -> Contents {
+    let entries = bibtex.parse(text) catch { _ => return Contents { error: "Could not read this BibTeX file" } }
+    let rows: Vec<(str, u64)> = []
+    for entry in entries {
+        if rows.len() >= 600 { break }
+        let title = if entry.get("title") is .Some(t) { t.to_owned() } else { entry.key.clone() }
+        rows.push((title.clone(), 0))
+        let author = if entry.get("author") is .Some(t) { t.to_owned() } else { "" }
+        let year = if entry.get("year") is .Some(t) { t.to_owned() } else { "" }
+        let parts = [author, year, "@${entry.kind}{${entry.key}}"]
+        rows.push((std.text.join([p.clone() for p in parts if !p.is_empty()], " · "), 0))
+    }
+    Contents { title: "Bibliography", detail: "${entries.len()} entries", rows }
+}
+
+pub fn book_image(path: str, member: str) -> Vec<u8> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return [] }
+    if st.len > 64_000_000 { return [] }
+    let bytes = read_bytes(path, st.len) catch { _ => return [] }
+    let book = epub.Book.open(bytes.view_of(), epub.Options { max_spine_bytes: 8_000_000 }) catch { _ => return [] }
+    if !member.is_empty() { return book.read_resource(member) catch { _ => [] } }
+    for item in book.manifest() {
+        if item.media_type.starts_with("image/") && (item.properties.split(" ").contains("cover-image") || item.id == "cover" || item.id == "cover-image") {
+            return book.read_resource(item.path) catch { _ => [] }
+        }
+    }
+    []
+}
+
+/// Only images declared by the EPUB can be drawn.
+priv fn image_path(book: epub.Book, chapter: str, src: str) -> str {
+    if src.starts_with("/") || src.contains(":") || src.is_empty() { return "" }
+    let base = tang.files.parent(chapter) ?? ""
+    let parts: Vec<str> = []
+    for part in "$base/$src".split("/") {
+        if part == "." || part.is_empty() { continue }
+        if part == ".." { if parts.is_empty() { return "" }; let _ = try parts.pop() } else { parts.push(part.clone()) }
+    }
+    let path = std.text.join(parts, "/")
+    for item in book.manifest() {
+        if item.path == path && item.media_type.starts_with("image/") { return path }
+    }
+    ""
+}

@@ -70,6 +70,8 @@ pub enum Dialog {
 pub enum PickUse {
     Open
     /// A directory of the history, to go there.
+    BookChapter
+    PdfBookmark { id: str }
     Directory
     /// What tang has made or changed last.
     Changed
@@ -183,6 +185,12 @@ pub fn Layer.has_help(l: Layer) -> bool { l.dialog is .Help || l.dialog is .Keys
 pub fn App.side_areas(s: App, l: Layer) -> Side {
     let box = ui.Rect.new(30.0, 30.0, std.f32.max(s.w - 60.0, 100.0), std.f32.max(s.h - 60.0, 100.0))
     let half = (box.w - 36.0) / 2.0
+    if l.dialog is .Pick { use } && (use is .BookChapter || use is .PdfBookmark { .. }) {
+        let w = std.f32.min(560.0, std.f32.max(s.w - 32.0, 100.0))
+        let h = std.f32.min(460.0, std.f32.max(s.h - 32.0, 100.0))
+        let box = ui.Rect.new((s.w - w) / 2.0, (s.h - h) / 2.0, w, h)
+        return Side { box, field: ui.Rect.new(box.x + 12.0, box.y + 12.0, w - 24.0, 48.0), list: ui.Rect.new(box.x + 12.0, box.y + 76.0, w - 24.0, h - 116.0), preview: ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+    }
     let end = box.y + box.h - 40.0
     let x = box.x + 12.0
     let right = x + half + 12.0

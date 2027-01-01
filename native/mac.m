@@ -121,6 +121,16 @@ uint64_t fx_picture(const uint8_t *path, uint64_t len, uint32_t edge, uint32_t *
     @autoreleasepool {
         NSURL *url = url_of(path, len);
         if (!url || edge == 0) return 0;
+        if ([url.pathExtension.lowercaseString isEqualToString:@"app"]) {
+            NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:url.URLByResolvingSymlinksInPath.path];
+            CGFloat size = MIN(edge, 64);
+            NSRect rect = NSMakeRect(0, 0, size, size);
+            CGImageRef image = [icon CGImageForProposedRect:&rect context:nil hints:nil];
+            if (!image) return 0;
+            *w = *full_w = (uint32_t)CGImageGetWidth(image);
+            *h = *full_h = (uint32_t)CGImageGetHeight(image);
+            return (uint64_t)(uintptr_t)CGImageRetain(image);
+        }
         CGImageRef image = copy_with_image_io(url, edge, full_w, full_h);
         // A sound without a cover gets no icon of QuickLook.
         if (!image && fx_is_sound(url)) return 0;

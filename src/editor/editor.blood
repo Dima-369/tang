@@ -102,6 +102,7 @@ pub enum Purpose {
     App { program: tang.app.Program, tag: str }
     /// Only to read.
     Shown
+    Book { path: str, key: str, rows: Vec<(str, u64)>, illustrations: Vec<tang.binary.Illustration> }
     /// The text of a file which is not there yet.
     NewFile { path: str }
 }
@@ -432,7 +433,7 @@ pub fn State.unsaved(s: State) -> Vec<str> {
 /// `are_tabs_known` is false until the agents have read which there are.
 pub fn State.cursors(s: State, are_tabs_known: bool) -> Vec<(str, u64)> {
     let out: Vec<(str, u64)> = []
-    for (path, at) in s.places.entries() { if s.find(path) is .None && (!are_tabs_known || s.tabs.contains(path)) { out.push((path.clone(), at)) } }
+    for (path, at) in s.places.entries() { if s.find(path) is .None && (!are_tabs_known || s.tabs.contains(path) || tang.files.extension(path) == "epub") { out.push((path.clone(), at)) } }
     out.sort_by({ (a: (str, u64), b: (str, u64)) -> std.Ordering => a.0.cmp(b.0) })
     for d in s.docs { if !d.is_guide() { out.push((d.path.clone(), if d.is_loading { s.places.get(d.path) ?? 0 } else { d.vim.cursor })) } }
     out
@@ -943,6 +944,10 @@ pub fn names_box(w: f32, h: f32) -> ui.Rect {
 /// Each one is smaller than the one below.
 pub fn page_box(i: u64, purpose: Purpose, w: f32, h: f32) -> ui.Rect {
     if purpose is .Names { return names_box(w, h) }
+    if purpose is .Book { .. } {
+        let wide = std.f32.min(w - 24.0, 790.0)
+        return ui.Rect.new((w - wide) / 2.0, 12.0, wide, h - 24.0)
+    }
     let wide = std.f32.min(std.f32.max(w * 0.6, 800.0), w - 24.0) * (1.0 - 0.04 * i.to_f32())
     let high = h * 0.7 * (1.0 - 0.04 * i.to_f32())
     ui.Rect.new((w - wide) / 2.0, (h - high) / 2.0, wide, high)
@@ -984,7 +989,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
                 let .Ok(page) = try s.pages.pop() else { return asks }
                 match page.purpose {
                     .Clipboard => { asks.push(if page.vim.is_secret { tang.frame.copied_secret() } else { told(text, false) }); asks.push(if page.vim.is_secret { .CopySecret { text } } else { .Copy { text } }) }
-                    .Shown | .Names => {}
+                    .Shown | .Names | .Book { .. } => {}
                     .NewFile { path } => asks.push(.Create { path: path.clone(), text })
 
                     .App { program, tag } => asks.push(.Written { program, tag: tag.clone(), text })
@@ -1115,3 +1120,5 @@ pub fn app() -> tang.frame.Entry {
         takes_text: .Some({ a => a.editor.takes_text() })
     }
 }
+
+pub fn State.saved_cursor(s: State, path: str) -> u64 { s.places.get(path) ?? 0 }

@@ -128,7 +128,7 @@ pub fn break_at(name: str, most: u64) -> u64 {
 pub fn entry_of(path: str) -> Option<Entry> needs { std.sys.Fs } {
     let st = std.sys.Fs.stat(path) catch { _ => return .None }
     let name = last(path)
-    let kind = if st.kind is .Dir { Kind.Directory } else { kind_of(name) }
+    let kind = entry_kind(path, name, st)
     .Some(Entry { name, kind, size: st.len, modified: st.modified.ns })
 }
 
@@ -137,8 +137,9 @@ pub fn list(dir: str, hidden: bool) -> Vec<Entry> needs { std.sys.Fs } fails { s
     for e in std.sys.Fs.list(dir)? {
         if !hidden && e.name.starts_with(".") { continue }
         // A broken link has no target, it is still shown.
-        let st = std.sys.Fs.stat(join(dir, e.name)) catch { _ => { out.push(Entry { name: e.name.clone() }); continue } }
-        let kind = if st.kind is .Dir { Kind.Directory } else { kind_of(e.name) }
+        let path = join(dir, e.name)
+        let st = std.sys.Fs.stat(path) catch { _ => { out.push(Entry { name: e.name.clone() }); continue } }
+        let kind = entry_kind(path, e.name, st)
         out.push(Entry { name: e.name.clone(), kind, size: st.len, modified: st.modified.ns })
     }
     out
@@ -166,3 +167,13 @@ pub fn human(bytes: u64) -> str {
 }
 
 pub fn quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+priv fn entry_kind(path: str, name: str, st: std.sys.Stat) -> Kind needs { std.sys.Fs } {
+    if st.kind is .Dir { return .Directory }
+    if extension(name) == "app" && st.mode & 0o170000u16 == 0o120000u16 {
+        if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(target) && target.kind is .Dir { return .Other }
+    }
+    kind_of(name)
+}
+
+pub fn Entry.is_app(e: Entry) -> bool { (e.kind == .Directory || e.kind == .Other) && extension(e.name) == "app" }

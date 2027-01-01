@@ -11,13 +11,14 @@ pub struct Member { pub name: str, pub size: u64 }
 @derive(std.Json)
 pub struct Summary { pub count: u64, pub total: u64, pub largest: Vec<Member> }
 
-pub struct Info { pub kind: str = "", pub mime: str = "", pub header: Vec<u8> = [], pub zip: Option<Summary> = .None }
+pub struct Info { pub kind: str = "", pub mime: str = "", pub header: Vec<u8> = [], pub zip: Option<Summary> = .None, pub contents: Option<Contents> = .None }
 
 pub fn is_zip(name: str) -> bool { tang.files.extension(name) == "zip" }
 
 pub fn key(f: tang.explorer.Files) -> Option<str> {
     let e = f.entry()?
-    if f.all[e].kind != .Other { return .None }
+    if f.all[e].is_app() { return .None }
+    if f.all[e].kind != .Other && !reads(f.all[e].name) { return .None }
     .Some("${tang.paint.key_of(f, e)} ${f.all[e].size}")
 }
 
@@ -75,6 +76,7 @@ priv fn read_header(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.I
 priv fn read(path: str) -> Info needs { Native, std.sys.Fs, std.sys.Process } {
     let st = std.sys.Fs.stat(path) catch { _ => return Info {} }
     if st.mode & 0o170000u16 != 0o100000u16 { return Info {} }
+    if reads(path) { return Info { contents: .Some(read_contents(path, st.len)) } }
     if is_zip(path) { return Info { zip: read_zip(path) } }
     Info { kind: identify(path, false), mime: identify(path, true), header: read_header(path) catch { _ => [] } }
 }
@@ -105,7 +107,7 @@ pub fn Reader.serve(mut r: Reader, mut s: tang.app.App) -> bool {
     loop {
         let done = r.done.try_recv()
         let .Ok(x) = move done else { break }
-        if r.known.len() >= 128 { r.known = std.Map.new<str, Info>() }
+        if r.known.len() >= 16 { r.known = std.Map.new<str, Info>() }
         r.waits = [k.clone() for k in r.waits if k != x.key]
         r.known.insert(x.key.clone(), x.info.clone())
         changed = true

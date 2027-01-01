@@ -40,7 +40,7 @@ fn App.trim_seek(mut s: App, x: f32) {
 }
 
 fn App.trim_down(mut s: App, x: f32, y: f32) {
-    if s.top.trim.is_ready() && inside(s.trim_places().time, x, y) { s.top.trim.is_held = true; s.trim_seek(x) }
+    if s.top.trim.plays() && inside(s.trim_places().time, x, y) { s.top.trim.is_held = true; s.trim_seek(x) }
 }
 
 fn App.trim_letter(mut s: App, ch: str) {
@@ -93,3 +93,14 @@ fn App.save_trim(mut s: App) {
 
 /// Where ffmpeg writes how far it is.
 pub fn progress_of(temp: str) -> str { "$temp.txt" }
+
+pub fn App.trim_range(mut s: App, low: f32, high: f32) {
+    if !(s.top.dialog is .Trim { .. }) || !s.top.trim.is_ready() || s.top.trim.plays() { return }
+    let start = low.to_u64()
+    let end = high.to_u64()
+    if start == s.top.trim.start && end == s.top.trim.end { return }
+    s.top.trim.is_end = start == s.top.trim.start
+    s.top.trim.start = start
+    s.top.trim.end = end
+    s.top.trim.at = if s.top.trim.is_end { end } else { start }
+}

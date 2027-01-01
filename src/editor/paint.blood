@@ -206,14 +206,14 @@ pub fn draw_window(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.
     draw_box(mut v, "$key window", vim, faces, at, has_keys)
 }
 
-priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool, back: u32 = BACK) {
+priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool, back: u32 = BACK, look: tang.look.Look = DARK) {
     let ground = if vim.search.is_open { DEEP } else { back }
-    tang.paint.cut_on(mut v, key, box, .Some(ground)) { mut v =>
+    tang.paint.cut_on(mut v, key, box, .Some(look.of(ground))) { mut v =>
         let row_h = vim.row()
         let left = tang.editor.vim.PAD + vim.gutter(faces)
         let (rows, first) = vim.seen(faces)
         let top = tang.editor.vim.PAD + vim.panel() + first
-        tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, 0.0, box.w, box.h), ground)
+        tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, box.w, box.h), ground)
         let is_one = vim.text.lines() == 1
         let line = if vim.has_numbers { vim.text.line_of(rows[0].from) } else { 0 }
         let changed: Vec<(u64, bool)> = if vim.has_numbers { [(n, is_new) for (n, is_new) in vim.changed if n >= line && n <= line + rows.len()] } else { [] }
@@ -226,22 +226,22 @@ priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vi
             let r = rows[k]
             let y = top + k.to_f32() * row_h
             let is_own = vim.cursor >= r.from && (vim.cursor < r.to || (r.ends_line && vim.cursor == r.to))
-            if is_own && has_keys && !is_one { tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, y, box.w, row_h), if vim.search.is_open { BACK } else if back == DEEP { OWN_DEEP } else { OWN }) }
+            if is_own && has_keys && !is_one { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, box.w, row_h), if vim.search.is_open { BACK } else if back == DEEP { OWN_DEEP } else { OWN }) }
             if vim.has_numbers && r.begins_line {
                 let font = ui.Font { size_pt: 15.0 * vim.face(faces).scale, align: .Right }
-                tang.paint.write(mut v, DARK, "${line + 1}", ui.Rect.new(0.0, y + 1.0, left - tang.editor.vim.PAD, row_h), if line == own && !vim.is_glance { AMBER } else { NUMBER }, font)
+                tang.paint.write(mut v, look, "${line + 1}", ui.Rect.new(0.0, y + 1.0, left - tang.editor.vim.PAD, row_h), if line == own && !vim.is_glance { AMBER } else { NUMBER }, font)
             }
             for (n, is_new) in changed {
                 if n != line { continue }
                 let x = left - tang.editor.vim.PAD + 2.0
-                if is_new { tang.paint.fill(mut v, DARK, ui.Rect.new(x, y, 3.0, row_h), tang.agents.ADDED) } else if r.begins_line { tang.paint.fill(mut v, DARK, ui.Rect.new(x, y - 1.5, 7.0, 3.0), tang.agents.REMOVED) }
+                if is_new { tang.paint.fill(mut v, look, ui.Rect.new(x, y, 3.0, row_h), tang.agents.ADDED) } else if r.begins_line { tang.paint.fill(mut v, look, ui.Rect.new(x, y - 1.5, 7.0, 3.0), tang.agents.REMOVED) }
             }
             if r.ends_line { line += 1 }
         }
-        if vim.wraps { draw_lines(mut v, vim, faces, rows, found, left, top, box.w, has_keys) } else {
+        if vim.wraps { draw_lines(mut v, vim, faces, rows, found, left, top, box.w, has_keys, look) } else {
             // What is hidden at the left is not seen on the numbers.
             let edge = left - 2.0
-            tang.paint.cut(mut v, "lines", ui.Rect.new(edge, 0.0, std.f32.max(box.w - edge, 1.0), box.h)) { mut v => draw_lines(mut v, vim, faces, rows, found, 2.0 - vim.left, top, box.w - edge, has_keys) }
+            tang.paint.cut(mut v, "lines", ui.Rect.new(edge, 0.0, std.f32.max(box.w - edge, 1.0), box.h)) { mut v => draw_lines(mut v, vim, faces, rows, found, 2.0 - vim.left, top, box.w - edge, has_keys, look) }
         }
     }
     if has_keys && vim.smear.alpha > 0.0 {
@@ -262,10 +262,10 @@ priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vi
             // The area is in the window, this here in the box.
             let x = box.w - tang.editor.vim.PAD + (b.track.x - vim.area.x - vim.area.w)
             let y = tang.editor.vim.PAD + vim.panel() - vim.area.y
-            tang.paint.fill(mut v, DARK, ui.Rect.new(x, b.track.y + y, b.track.w, b.track.h), 0x3A3A3A, 3.0)
-            tang.paint.fill(mut v, DARK, ui.Rect.new(x, b.thumb.y + y, b.thumb.w, b.thumb.h), 0x7A7A7A, 3.0)
+            tang.paint.fill(mut v, look, ui.Rect.new(x, b.track.y + y, b.track.w, b.track.h), 0x3A3A3A, 3.0)
+            tang.paint.fill(mut v, look, ui.Rect.new(x, b.thumb.y + y, b.thumb.w, b.thumb.h), 0x7A7A7A, 3.0)
         }
-        for m in vim.issue_marks() { tang.paint.fill(mut v, DARK, ui.Rect.new(m.x - vim.box.x, m.y - vim.area.y + tang.editor.vim.PAD + vim.panel(), m.w, m.h), WRONG, 1.0) }
+        for m in vim.issue_marks() { tang.paint.fill(mut v, look, ui.Rect.new(m.x - vim.box.x, m.y - vim.area.y + tang.editor.vim.PAD + vim.panel(), m.w, m.h), WRONG, 1.0) }
         if vim.jump is .Hint { typed } {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, box.w, box.h), fill: ui.Color.from_rgb(0x000000, 0.3) })
             let tags: Vec<tang.paint.Tag> = []
@@ -283,27 +283,27 @@ priv fn draw_box(mut v: ui.View<tang.app.Msg>, key: str, vim: tang.editor.vim.Vi
             let lines = vim.text.line_of(last) - vim.text.line_of(from) + 1
             let text = "$count chars   $lines ${if lines == 1 { "line" } else { "lines" }}"
             let w = v.measure_text(text, ui.Font { size_pt: 14.0, face: tang.paint.TEXT }) + 14.0
-            let on = tang.paint.boxed(mut v, DARK, ui.Rect.new(box.w - w - 4.0, 4.0, w, 24.0), tang.paint.BLUE, 4.0)
+            let on = tang.paint.boxed(mut v, look, ui.Rect.new(box.w - w - 4.0, 4.0, w, 24.0), tang.paint.BLUE, 4.0)
             tang.paint.write(mut v, on, text, ui.Rect.new(box.w - w - 4.0, 7.0, w, 18.0), tang.look.ON, ui.Font { size_pt: 14.0, align: .Center })
         }
     }
     if vim.search.is_open {
-        tang.paint.cut_on(mut v, "$key panel", ui.Rect.new(box.x, box.y, box.w, std.f32.min(vim.panel(), box.h)), .Some(BACK)) { mut v => draw_search(mut v, DARK, vim, faces, box.w) }
-        tang.paint.cut(mut v, "$key rim", box) { mut v => tang.paint.frame(mut v, DARK, ui.Rect.new(0.0, 0.0, box.w, box.h), tang.paint.RIM, 1.0) }
+        tang.paint.cut_on(mut v, "$key panel", ui.Rect.new(box.x, box.y, box.w, std.f32.min(vim.panel(), box.h)), .Some(look.of(BACK))) { mut v => draw_search(mut v, look, vim, faces, box.w) }
+        tang.paint.cut(mut v, "$key rim", box) { mut v => tang.paint.frame(mut v, look, ui.Rect.new(0.0, 0.0, box.w, box.h), tang.paint.RIM, 1.0) }
     } else if vim.panel() > 0.0 {
         // On its own ground, else the letters are drawn thicker than those of the text.
         tang.paint.cut_on(mut v, "$key panel", ui.Rect.new(box.x, box.y, box.w, std.f32.min(vim.panel() + 1.0, box.h)), .Some(0x18181B)) { mut v =>
-            tang.paint.fill(mut v, DARK, ui.Rect.new(0.0, vim.panel(), box.w, 1.0), tang.paint.RIM)
-            draw_replace(mut v, DARK, vim, faces, box.w)
+            tang.paint.fill(mut v, look, ui.Rect.new(0.0, vim.panel(), box.w, 1.0), tang.paint.RIM)
+            draw_replace(mut v, look, vim, faces, box.w)
         }
     }
     tang.paint.cut(mut v, "$key top", box) { mut v =>
-        draw_menu(mut v, DARK, vim, box.w)
-        draw_context(mut v, DARK, vim)
+        draw_menu(mut v, look, vim, box.w)
+        draw_context(mut v, look, vim)
         if has_keys { draw_offers(mut v, vim, faces) }
         let is_jump = !(vim.jump is .Off)
         let is_leader = !(vim.leader is .Off)
-        if has_keys && (is_jump || is_leader) { tang.paint.frame(mut v, DARK, ui.Rect.new(1.0, 1.0, box.w - 2.0, box.h - 2.0), if is_jump { SKY } else { FUCHSIA }, 2.0) }
+        if has_keys && (is_jump || is_leader) { tang.paint.frame(mut v, look, ui.Rect.new(1.0, 1.0, box.w - 2.0, box.h - 2.0), if is_jump { SKY } else { FUCHSIA }, 2.0) }
     }
 }
 
@@ -662,7 +662,7 @@ priv fn draw_names(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.e
 }
 
 /// The dialogs above everything.
-pub fn draw_pages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.editor.State, w: f32, h: f32, id: str) {
+pub fn draw_pages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.editor.State, w: f32, h: f32, id: str, photos: tang.shelf.Shelf) {
     if s.pages.is_empty() && !s.quits { return }
     // The names are in their dialog, which has made the rest dark already.
     let has_names = s.pages.len() > 0 && s.pages[0].purpose is .Names
@@ -685,7 +685,27 @@ pub fn draw_pages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ed
                     tang.paint.write(mut v, look, p.note, ui.Rect.new(box.w * 0.5, 14.0, box.w * 0.5 - 16.0, 18.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Right })
                     // Where Enter is a new line, the normal mode comes first.
                     if p.vim.mode == .Insert && !p.vim.is_one_line && !p.hint.is_empty() { tang.paint.draw_foot(mut v, look, all, [("F3 ↵", p.hint.clone())]) }
-                    draw_vim(mut v, "vim", p.vim, s.faces, text, is_top && !p.asks && !s.quits)
+                    if p.purpose is .Book { .. } {
+                        tang.paint.draw_foot(mut v, look, all, [("g", "Contents"), ("⌘ + −", "Text size")])
+                        if !p.vim.search.is_open {
+                            draw_box(mut v, "vim", p.vim, s.faces, text, is_top && !s.quits, BACK, look)
+                            if is_top {
+                                let screen = tang.editor.page_box(i, p.purpose, w, h)
+                                let assets = book_images(s, w, h)
+                                for j in 0..assets.len() {
+                                    let (_, _, key, at) = assets[j]
+                                    if photos.get(key) is .Some(pic) && !pic.is_broken() {
+                                        let by = std.f32.min(at.w / pic.w.to_f32(), at.h / pic.h.to_f32())
+                                        let (pw, ph) = (pic.w.to_f32() * by, pic.h.to_f32() * by)
+                                        let rect = ui.Rect.new(at.x - screen.x + (at.w - pw) / 2.0, at.y - screen.y + (at.h - ph) / 2.0, pw, ph)
+                                        tang.paint.picture(mut v, "illustration$j", text, rect, pic.image)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        draw_vim(mut v, "vim", p.vim, s.faces, text, is_top && !p.asks && !s.quits)
+                    }
                     if p.asks { tang.paint.cut(mut v, "dim", all) { mut v => let _ = v.paint_rect(ui.PaintRect { at: all, fill: ui.Color.from_rgb(0x000000, 0.5), radius: 8.0 }) }; draw_ask(mut v, look, "ask", text, "Discard the text?", [("↵", "Discard it and close"), ("⎋", "Go on")]) }
                 }
                 if p.vim.search.is_open { draw_window(mut v, "find$i", p.vim, s.faces, p.vim.stage, is_top && !s.quits) }
@@ -700,4 +720,34 @@ pub fn draw_pages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ed
             tang.paint.shaded(mut v, look, "quits") { mut v => draw_ask(mut v, look, "quit", ui.Rect.new(w * 0.2, 0.0, w * 0.6, h), "There are unsaved edits", rows) }
         }
     }
+}
+
+pub fn book_images(s: tang.editor.State, w: f32, h: f32) -> Vec<(str, str, str, ui.Rect)> {
+    if s.pages.is_empty() { return [] }
+    let i = s.pages.len() - 1
+    let p = s.pages[i]
+    let .Book { path, key, illustrations, .. } = p.purpose else { return [] }
+    if illustrations.is_empty() || p.vim.search.is_open { return [] }
+    let text = tang.editor.page_text(tang.editor.page_box(i, p.purpose, w, h), p.purpose)
+    let (rows, y) = p.vim.seen(s.faces)
+    if rows.is_empty() { return [] }
+    let out: Vec<(str, str, str, ui.Rect)> = []
+    let row_h = p.vim.row()
+    let base = text.y + tang.editor.vim.PAD + y
+    let first = p.vim.text.line_of(rows[0].from)
+    for img in illustrations {
+        let line = p.vim.text.line_of(img.offset)
+        if line + tang.binary.IMAGE_LINES <= first { continue }
+        let row = if line < first {
+            (line.to_i64() - first.to_i64()).to_f32()
+        } else {
+            let found = std.u64.MAX
+            for j in 0..rows.len() { if rows[j].from == img.offset { found = j; break } }
+            if found == std.u64.MAX { continue }
+            found.to_f32()
+        }
+        let at = ui.Rect.new(text.x + 30.0, base + row * row_h, text.w - 60.0, tang.binary.IMAGE_LINES.to_f32() * row_h)
+        out.push((path.clone(), img.member.clone(), tang.binary.illustration_key(key, img.member), at))
+    }
+    out
 }

@@ -504,7 +504,7 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
         let is_page_below = !s.page_on_top()
         // A page in a dialog is drawn after it.
         let is_inside = s.top.dialog is .Names { .. } || (s.sees_below() && s.below[s.below.len() - 1].dialog is .Names { .. })
-        if is_page_below && !is_inside { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
+        if is_page_below && !is_inside { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below", d.photos) }
         if s.top.dialog is .Sound { draw_sound(mut v, look, d) } else if s.top.dialog is .Clips { cut(mut v, "clips", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => tang.pick_view.draw(mut v, look, "Clipboard history", s.top.line, s.top.picker, s.play_place(), [("⌘ d", "remove")]) } } else if s.sees_spotify() {
             // What was opened from it is above it.
             cut(mut v, "spotify", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_spotify(mut v, look, d) }
@@ -516,10 +516,10 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
             if s.sees_below() { cut(mut v, "below", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_side(mut v, look, d, s.below[s.below.len() - 1], false) } }
             // Each one makes those below it darker.
             for k in 0..s.below.len() { cut(mut v, "small$k", ui.Rect.new(0.0, 0.0, s.w, s.h)) { mut v => draw_small(mut v, look, s, s.below[k]) } }
-            if is_page_below && is_inside { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below") }
+            if is_page_below && is_inside { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "below", d.photos) }
             draw_dialog(mut v, look, s)
         }
-        if !is_page_below { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "") }
+        if !is_page_below { tang.editor.paint.draw_pages(mut v, look, s.apps.editor, s.w, s.h, "", d.photos) }
         draw_pill(mut v, s)
         if s.rotated_until > s.now {
             above(mut v, "rotate") { mut v =>
@@ -572,4 +572,12 @@ priv fn frame_panes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.
 pub fn term_box(s: tang.app.App, i: u64) -> ui.Rect {
     let all = s.pane_rect(i)
     ui.Rect.new(all.x + 7.0, all.y + 35.0, all.w - 14.0, std.f32.max(all.h - 42.0, 1.0))
+}
+
+/// The app still handles the click through its own input.
+pub fn pointer(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect) {
+    cut(mut v, key, at) { mut v =>
+        v.cursor(.Pointer)
+        v.on_input { move _e => ui.Reply<tang.app.Msg>.Pass }
+    }
 }

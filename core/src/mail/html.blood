@@ -34,6 +34,7 @@ const MAX_BLOCKS: u64 = 20_000
 priv struct Open { name: str, is_bold: bool, link: u64, is_hidden: bool, is_tiny: bool, is_code: bool, indent: u32, quote: u32 }
 
 priv struct Maker {
+    shows_images: bool = false
     doc: Doc = Doc {}
     block: Block = Block {}
     stack: Vec<Open> = []
@@ -223,7 +224,7 @@ priv fn Maker.image(mut m: Maker, t: Tag) {
     for w in t.get("alt").replace("\n", " ").split(" ") { if !w.trim().is_empty() { if !alt.is_empty() { alt.push(" ") }; alt.push(w.trim()) } }
     let src = t.get("src").trim()
     // Small ones without a name are only drawings of the page.
-    if alt.is_empty() && !src.starts_with("cid:") && (o.link == 0 || size_of(t, "width") < 60) { return }
+    if !m.shows_images && alt.is_empty() && !src.starts_with("cid:") && (o.link == 0 || size_of(t, "width") < 60) { return }
     m.finish()
     m.write(if alt.is_empty() { "Image" } else { alt })
     m.block.kind = .Image
@@ -281,8 +282,31 @@ priv fn Maker.start(mut m: Maker, t: Tag) {
     if t.name == "li" { m.block.kind = .Item; m.is_close = true }
 }
 
-pub fn read(source: str) -> Doc {
-    let m = Maker {}
+priv fn Maker.walk(mut m: Maker, nodes: [html.Node], at: u64) {
+    let n = nodes[at]
+    if n.kind is .Text { m.text(n.text); return }
+    if is_dropped(n.tag) { return }
+    if n.kind is .Element {
+        m.start(Tag { name: n.tag.clone(), is_end: false, closes_itself: false, attributes: [(a.name.clone(), a.value.clone()) for a in n.attrs], end: 0 })
+    }
+    for child in n.children { m.walk(nodes, child) }
+    if n.kind is .Element {
+        if is_block(n.tag) { m.finish() }
+        m.close(n.tag)
+        if n.tag == "tr" || n.tag == "table" { m.in_row = false }
+    }
+}
+
+pub fn read(source: str, shows_images: bool = false) -> Doc {
+    let tree = html.parse(source[0..source.len()]) catch { _ => return read_flat(source, shows_images) }
+    let m = Maker { shows_images }
+    m.walk(tree.nodes(), 0)
+    m.finish()
+    std.mem.replace(mut m.doc, Doc {})
+}
+
+priv fn read_flat(source: str, shows_images: bool) -> Doc {
+    let m = Maker { shows_images }
     let at: u64 = 0
     let n = source.len()
     while at < n {
@@ -368,23 +392,27 @@ pub fn Doc.written(d: Doc, is_markdown: bool) -> str {
     for b in d.blocks {
         if b.kind == .Image { continue }
         if !out.is_empty() { out.push(if b.is_close { "\n" } else { "\n\n" }) }
-        for _ in 0..b.quote { out.push("> ") }
-        match b.kind {
-            .Heading { level } => if is_markdown { out.push(std.text.repeat("#", level.to_u64())); out.push(" ") }
-            .Item => { for _ in 1..std.num.max(b.indent, 1) { out.push("  ") }; out.push("- ") }
-            .Rule => { out.push("---"); continue }
-            _ => {}
-        }
-        let is_heading = b.kind is .Heading { .. }
-        for r in b.runs {
-            let text = r.text.trim_end()
-            let space = r.text.len() > text.len()
-            if r.link > 0 && !text.is_empty() {
-                let to = d.links[r.link - 1].clone()
-                if is_markdown { out.push("[$text]($to)") } else if to == text || to == "mailto:$text" { out.push(text) } else { out.push("$text ($to)") }
-            } else if is_markdown && r.is_bold && !is_heading && !text.is_empty() { out.push("**$text**") } else { out.push(text) }
-            if space { out.push(" ") }
-        }
+        d.write_block(mut out, b, is_markdown)
     }
     out
+}
+
+pub fn Doc.write_block(d: Doc, mut out: str, b: Block, is_markdown: bool) {
+    for _ in 0..b.quote { out.push("> ") }
+    match b.kind {
+        .Heading { level } => if is_markdown { out.push(std.text.repeat("#", level.to_u64())); out.push(" ") }
+        .Item => { for _ in 1..std.num.max(b.indent, 1) { out.push("  ") }; out.push("- ") }
+        .Rule => { out.push("---"); return }
+        _ => {}
+    }
+    let is_heading = b.kind is .Heading { .. }
+    for r in b.runs {
+        let text = r.text.trim_end()
+        let space = r.text.len() > text.len()
+        if r.link > 0 && !text.is_empty() {
+            let to = d.links[r.link - 1].clone()
+            if is_markdown { out.push("[$text]($to)") } else if to == text || to == "mailto:$text" { out.push(text) } else { out.push("$text ($to)") }
+        } else if is_markdown && r.is_bold && !is_heading && !text.is_empty() { out.push("**$text**") } else { out.push(text) }
+        if space { out.push(" ") }
+    }
 }

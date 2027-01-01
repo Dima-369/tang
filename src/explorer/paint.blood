@@ -140,11 +140,11 @@ fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: tan
 }
 
 /// Fills the square, so what is too long is cut.
-fn thumb(mut v: ui.View<tang.app.Msg>, id: str, list: ui.Rect, box: ui.Rect, p: tang.shelf.Picture) {
+fn thumb(mut v: ui.View<tang.app.Msg>, id: str, list: ui.Rect, box: ui.Rect, p: tang.shelf.Picture, fits: bool = false) {
     let y = std.f32.max(box.y, list.y)
     let clip = ui.Rect.new(box.x, y, box.w, std.f32.min(box.y + box.h, list.y + list.h) - y)
     if clip.h <= 0.0 { return }
-    let by = std.f32.max(box.w / p.w.to_f32(), box.h / p.h.to_f32())
+    let by = if fits { std.f32.min(box.w / p.w.to_f32(), box.h / p.h.to_f32()) } else { std.f32.max(box.w / p.w.to_f32(), box.h / p.h.to_f32()) }
     let w = p.w.to_f32() * by
     let h = p.h.to_f32() * by
     picture(mut v, id, clip, ui.Rect.new(box.x + (box.w - w) / 2.0, box.y + (box.h - h) / 2.0, w, h), p.image)
@@ -161,6 +161,13 @@ fn draw_thumbs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: t
         let path = tang.files.join(f.dir, e.name)
         let marked = !is_inner && d.app.apps.files.is_marked(path)
         let own = tang.icons.key_of(e)
+        if f.thumbs == .List && e.is_app() {
+            let x = at.x + indent(f)
+            let small = ui.Rect.new(x, at.y + (at.h - 20.0) / 2.0, 20.0, 20.0)
+            if d.thumbs.get(key_of(f, f.shown[k])) is .Some(p) {
+                if !p.is_broken() { thumb(mut v, "app$id-$k", list, small, p); continue }
+            }
+        }
         if f.thumbs == .No || (f.thumbs == .List && !e.kind.is_read()) {
             let wide = e.kind == .Directory || marked
             let side: f32 = if wide { 18.0 } else { 16.0 }
@@ -169,9 +176,9 @@ fn draw_thumbs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: t
         }
         let box = square(f, at)
         let part = box.w / tang.explorer.THUMB
-        let cover = if e.kind.is_read() { d.thumbs.get(key_of(f, f.shown[k])) } else { Option<tang.shelf.Picture>.None }
+        let cover = if e.kind.is_read() || e.is_app() { d.thumbs.get(key_of(f, f.shown[k])) } else { Option<tang.shelf.Picture>.None }
         let is_made = if cover is .Some(p) { !p.is_broken() } else { false }
-        if is_made { if cover is .Some(p) { thumb(mut v, "thumb$id-$k", list, box, p) } } else if e.kind == .Audio {
+        if is_made { if cover is .Some(p) { thumb(mut v, "thumb$id-$k", list, box, p, tang.files.extension(e.name) == "epub" || e.is_app()) } } else if e.kind == .Audio {
             picture(mut v, "thumb$id-$k", list, ui.Rect.new(box.x + 13.0 * part, box.y + 13.0 * part, 64.0 * part, 64.0 * part), d.art.small_tile)
         } else { icon(mut v, d, "thumb$id-$k", list, ui.Rect.new(box.x + 27.0 * part, box.y + 27.0 * part, 36.0 * part, 36.0 * part), "${shade}big $own") }
         let corner = tang.icons.corner_of(e.name)
@@ -187,7 +194,7 @@ fn draw_thumbs(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, f: t
 fn draw_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.explorer.Explorer, area: ui.Rect, has_keys: bool) {
     let f = p.files
     // The same ground as the text, else a darker strip is seen beside it.
-    if f.kind() == .Text { fill(mut v, tang.editor.paint.DARK, area, tang.editor.paint.BACK, 6.0) } else { fill(mut v, look, area, DEEP, 6.0) }
+    if f.kind() == .Text && !tang.binary.reads(f.name()) { fill(mut v, tang.editor.paint.DARK, area, tang.editor.paint.BACK, 6.0) } else { fill(mut v, look, area, DEEP, 6.0) }
     frame(mut v, look, area, if has_keys { BLUE } else { 0x333333 }, if has_keys { 2.0 } else { 1.0 })
     let .Some(e) = f.entry() else { return }
     let entry = f.all[e]
@@ -434,6 +441,16 @@ priv fn draw_hex(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, bytes: Vec<
 /// What is in the preview: a text, directory, binary file or picture.
 fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.explorer.Explorer, i: str, preview: ui.Rect) {
     let f = p.files
+    if f.entry() is .Some(e) && f.all[e].is_app() {
+        let size = std.f32.min(98.0, std.f32.min(preview.w - 24.0, preview.h - 70.0))
+        if size <= 0.0 { return }
+        let box = ui.Rect.new(preview.x + (preview.w - size) / 2.0, preview.y + 24.0, size, size)
+        write(mut v, look, f.name(), ui.Rect.new(preview.x + 12.0, box.y + size + 10.0, preview.w - 24.0, 24.0), INK, ui.Font { size_pt: 16.0, align: .Center })
+        if d.thumbs.get(key_of(f, e)) is .Some(p) && !p.is_broken() {
+            thumb(mut v, "app-preview$i", preview, box, p, true)
+        } else { icon(mut v, d, "app-preview$i", preview, box, "big squares 51A2FF") }
+        return
+    }
     if p.pdf.is_on() {
         draw_pdf(mut v, look, d, f, p.pdf, i, preview)
         // The first page of an office file is there at once.
@@ -442,6 +459,7 @@ fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: t
     }
     if p.video.is_on() { draw_video(mut v, look, d, f, p.video, i, preview); return }
     if tang.binary.key(f) is .Some(key) {
+        if tang.binary.reads(f.name()) { draw_contents(mut v, look, d, p, key, i, preview); return }
         if tang.binary.is_zip(f.name()) { draw_zip(mut v, look, p, key, i, preview) } else { draw_binary(mut v, look, p, key, i, preview) }
         return
     }
@@ -469,4 +487,32 @@ fn draw_list_and_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: 
         draw_thumbs(mut v, look, d, f, "$i", list, false)
     }
     if s.edited(i) is .Some((path, area)) && s.apps.editor.is_ready(path, s.now) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.apps.files.all[s.shown(i)], "$i", preview) }
+}
+
+priv fn draw_contents(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.explorer.Explorer, key: str, id: str, area: ui.Rect) {
+    let text = tang.explorer.text_box(area)
+    let is_book = tang.files.extension(p.files.name()) == "epub"
+    cut(mut v, "contents$id", text) { mut v =>
+        let y = 12.0 - p.files.line * tang.explorer.LINE
+        let w = text.w - 24.0
+        if p.binary_key != key {
+            write(mut v, look, "Loading preview", ui.Rect.new(12.0, y, w, 28.0), DIM)
+        } else if p.binary.contents is .Some(c) {
+            write(mut v, look, if c.error.is_empty() { c.title.clone() } else { c.error.clone() }, ui.Rect.new(12.0, y, w, 32.0), INK, ui.Font { size_pt: 18.0, face: ui.FACE_SEMIBOLD })
+            write(mut v, look, c.detail, ui.Rect.new(12.0, y + 35.0, w, 24.0), DIM)
+            if is_book && c.error.is_empty() {
+                write(mut v, look, "${c.rows.len()} chapters · Enter to read · G for contents", ui.Rect.new(12.0, y + 63.0, w, 24.0), DIM)
+                write(mut v, look, c.description, ui.Rect.new(12.0, y + 90.0, w, 25.0), INK)
+            } else {
+                for i in 0..c.rows.len() {
+                    let top = y + 68.0 + i.to_f32() * tang.explorer.LINE
+                    if top >= -tang.explorer.LINE && top < text.h { write(mut v, look, c.rows[i].0, ui.Rect.new(12.0, top, w, tang.explorer.LINE), if i % 2 == 0 { INK } else { DIM }) }
+                }
+            }
+        }
+    }
+    if is_book {
+        let cover = ui.Rect.new(text.x + 12.0, text.y + 130.0 - p.files.line * tang.explorer.LINE, std.f32.min(210.0, text.w - 24.0), 270.0)
+        if cover.y >= text.y && cover.y + cover.h <= text.y + text.h { draw_picture(mut v, look, d, p.files, "cover$id", cover) }
+    }
 }
