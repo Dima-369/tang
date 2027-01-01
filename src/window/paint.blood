@@ -275,11 +275,10 @@ const TAG_FONT: ui.Font = ui.Font { size_pt: 18.6, face: ui.FACE_BOLD, letter_sp
 
 /// The amber tags of Kotlin Explorer, the same in both modes. The first `typed` letters are pressed already and fade.
 /// `mono` is the slot of the font in a text of code. It has no bold letters, so they are drawn twice.
-fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.Size, mono: Option<u8> = .None, compact: bool = false) {
-    let style = if compact { ui.Font { size_pt: 14.0, letter_spacing: 0.0, ..TAG_FONT } } else { TAG_FONT }
-    let font = if mono is .Some(slot) { ui.Font { face: slot, explicit_face: true, ..style } } else { style }
-    let h: f32 = if compact { 19.0 } else { 22.0 }
-    let pad = if compact { tang.editor.vim.HINT_PAD } else { 5.0 }
+fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.Size, mono: Option<u8> = .None) {
+    let font = if mono is .Some(slot) { ui.Font { face: slot, explicit_face: true, ..TAG_FONT } } else { TAG_FONT }
+    let h: f32 = 22.0
+    let pad = tang.editor.vim.HINT_PAD
     let ink: u32 = 0x422006
     // Texts are above all paints of their group, so tags which overlap are in groups above each other.
     let boxes: Vec<ui.Rect> = []
@@ -287,7 +286,7 @@ fn draw_tags(mut v: ui.View<tang.app.Msg>, tags: Vec<Tag>, typed: u64, area: ui.
     let last: u64 = 0
     for i in 0..tags.len() {
         let t = tags[i]
-        let w = if compact { tang.editor.vim.hint_width(t.keys.len()) } else { v.measure_text(std.text.ascii_upper_str(t.keys), font) + 10.0 - (if t.keys.is_empty() { 0.0f32 } else { 0.65f32 }) }
+        let w = v.measure_text(std.text.ascii_upper_str(t.keys), font) + pad * 2.0 - (if t.keys.is_empty() { 0.0f32 } else { 0.65f32 })
         let at = ui.Rect.new(t.x - pad, t.y + (t.h - h) / 2.0, w, h)
         let layer: u64 = 0
         if i > 0 {
