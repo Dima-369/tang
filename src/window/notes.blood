@@ -80,15 +80,14 @@ fn App.let_in(mut s: App) {
     }
 }
 
-/// Work has ended, and its card stays where it is: the title is the same, below it is now `detail`. Was it over before
-/// anyone saw it and all is well, `text` is an ordinary notification.
-pub fn App.finish(mut s: App, key: str, detail: str, text: str, is_error: bool = false, title: str = "") {
+/// Work has ended, and its card stays where it is. `text` says what has happened ("Copied 3 items", "Failed to copy"), its
+/// first line is the title. Was it over before anyone saw it and all is well, it is an ordinary notification.
+pub fn App.finish(mut s: App, key: str, text: str, is_error: bool = false) {
+    let whole = text.trim().clone()
     let found: Option<Task> = .None
     for t in s.tasks { if t.key == key && (is_error || t.visible(s.now)) { found = .Some(t.clone()) } }
     s.has_done(key)
-    let .Some(t) = found else { s.say(text, is_error); return }
-    let head = if title.is_empty() { t.title.clone() } else { title.clone() }
-    let whole = if detail.is_empty() { head.clone() } else { "$head\n$detail" }
+    let .Some(t) = found else { s.say(whole, is_error); return }
     let word = if is_error { "Failed" } else { "Done" }
     s.apps.notices.add(whole, is_error, word)
     s.notes.insert(0, Note { text: whole, is_error, word, seq: t.seq, is_seen: true, left: if is_error { ERROR_NS } else { NOTE_NS } }) catch { _ => return }

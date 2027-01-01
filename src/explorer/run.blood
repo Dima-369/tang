@@ -271,9 +271,9 @@ fn transfer(mut s: tang.app.App, sources: Vec<str>, typed: str, is_copy: bool, o
     s.close_all()
     moving.made += 1
     for (from, to) in pairs { tang.mac.Mac.transfer(from[0..from.len()], to[0..to.len()], if is_copy { 0 } else { 1 }, moving.made) }
-    let what = "${if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }} to ${s.short(target)}"
-    s.apps.processes.begin("transfer ${moving.made}", "${if is_copy { "Copy" } else { "Move" }} $what", [], "", true)
-    moving.batches.push(Batch { id: moving.made, made: [to.clone() for (_, to) in pairs], moved: if is_copy { [] } else { pairs }, text: "${if is_copy { "Copied" } else { "Moved" }} $what", title: "${if is_copy { "Copying" } else { "Moving" }} ${if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }}", target: "to ${s.short(target)}" })
+    let (what, place) = (if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }, "to ${s.short(target)}")
+    s.apps.processes.begin("transfer ${moving.made}", "${if is_copy { "Copy" } else { "Move" }} $what $place", [], "", true)
+    moving.batches.push(Batch { id: moving.made, made: [to.clone() for (_, to) in pairs], moved: if is_copy { [] } else { pairs }, text: "${if is_copy { "Copied" } else { "Moved" }} $what\n$place", title: "${if is_copy { "Copying" } else { "Moving" }} $what", target: place })
 }
 
 /// What someone moves or copies at once.
@@ -310,8 +310,8 @@ fn finish(mut s: tang.app.App, mut m: Moving) -> bool needs { std.sys.Fs, tang.m
             continue
         }
         let b = m.batches[i]
-        let why = if failed == 0 { "" } else if b.is_stopped { "Stopped, $failed not moved or copied" } else { "Failed to move or copy $failed" }
-        if why.is_empty() { s.finish(key, "To ${b.target}", b.text) } else { s.finish(key, why, why, true) }
+        let why = if failed == 0 { "" } else { "${if b.is_stopped { "Stopped, did not" } else { "Failed to" }} ${if b.moved.is_empty() { "copy" } else { "move" }} $failed item${if failed == 1 { "" } else { "s" }}" }
+        s.finish(key, if why.is_empty() { b.text } else { "$why\n${b.target}" }, !why.is_empty())
         s.apps.processes.end("transfer ${b.id}", if failed == 0 { 0 } else { 1 }, why)
         for path in b.made { if is_there(path) { s.apps.files.has_changed(path) } }
         for (from, to) in b.moved {

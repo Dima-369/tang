@@ -162,13 +162,13 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         .Changed => s.wishes.push(.Recent { use: .Changed })
         .Sites => s.open_last_site()
         .Phone => s.toggle_phone()
-        .Zoxide => s.start_flow(Plan { what: "Directories of zoxide", title: "Select zoxide directory", dir: s.home.clone(), steps: [["zoxide", "query", "--list"]], after: .PickDirectory })
+        .Zoxide => s.start_flow(Plan { what: "Loading zoxide directories", failed: "Failed to load zoxide directories", title: "Select zoxide directory", dir: s.home.clone(), steps: [["zoxide", "query", "--list"]], after: .PickDirectory })
         .Kitty => {
             if !s.has_files(s.active) { s.say("Open in kitty shell is only available in file explorer", true); return }
             let f = s.apps.files.all[s.shown(s.active)].files
             let dir = if f.kind() == .Directory { f.path() } else { f.dir.clone() }
             // The port on which the kitty of Kotlin Explorer listens too.
-            s.start_flow(Plan { what: "Open a tab in kitty", title: "Opened ${s.short(dir)} in kitty", dir: dir.clone(), steps: [["kitten", "@", "--to", "tcp:localhost:50005", "launch", "--type=tab", "--cwd", dir.clone()], ["open", "-a", "kitty"]] })
+            s.start_flow(Plan { what: "Opening in kitty", failed: "Failed to open in kitty", title: "Opened in kitty\n${s.short(dir)}", dir: dir.clone(), steps: [["kitten", "@", "--to", "tcp:localhost:50005", "launch", "--type=tab", "--cwd", dir.clone()], ["open", "-a", "kitty"]] })
         }
         .Missing => s.say("SPC $keys is only in Kotlin Explorer")
     }

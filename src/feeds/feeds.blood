@@ -334,11 +334,11 @@ priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame
                 }
                 _ if video.is_empty() => return [tang.frame.fail("Not a YouTube video\n${e.title}")]
                 .Download => return [.Form { form: tang.form.Form { title: "Download YouTube video", sub: e.title.clone(), tag: e.link.clone(), program: .Feeds, is_list: true, rows: [tang.form.Row { id: "what", title: "Download", kind: .Pick, choices: ["Video to ~/Downloads", "Audio to ~/Downloads"] }] } }]
-                .Transcript => return [.Flow { plan: tang.app.Plan { what: "Transcript of ${e.title}", title: "Transcript copied", dir: "${s.home}/Downloads", steps: [["/bin/sh", "-c", TRANSCRIPT, "sh", e.link.clone()]], after: .CopyAll } }]
+                .Transcript => return [.Flow { plan: tang.app.Plan { what: "Loading transcript", about: e.title.clone(), failed: "Failed to load transcript", title: "Transcript copied\n${e.title}", dir: "${s.home}/Downloads", steps: [["/bin/sh", "-c", TRANSCRIPT, "sh", e.link.clone()]], after: .CopyAll } }]
                 .Save => {
                     s.read(area)
                     let name = "${file_name(e.title)}.md"
-                    return [.Flow { plan: tang.app.Plan { what: "Transcript of ${e.title}", title: "Saved the transcript in ~/Downloads/$name", dir: "${s.home}/Downloads", steps: [["/bin/sh", "-c", TRANSCRIPT, "sh", e.link.clone(), name]] } }]
+                    return [.Flow { plan: tang.app.Plan { what: "Saving transcript to ~/Downloads", about: e.title.clone(), failed: "Failed to save transcript", title: "Saved transcript to ~/Downloads\n$name", dir: "${s.home}/Downloads", steps: [["/bin/sh", "-c", TRANSCRIPT, "sh", e.link.clone(), name]] } }]
                 }
                 _ => {}
             }
@@ -354,7 +354,7 @@ pub fn State.formed(s: State, form: tang.form.Form) -> Vec<tang.frame.Ask> {
     for a in (if is_sound { "-x --audio-format mp3" } else { "-S vcodec:h264,res,acodec:m4a --merge-output-format mp4" }).split(" ") { args.push(a.clone()) }
     for a in ["-o", "%(title).150B.%(ext)s", "--"] { args.push(a.clone()) }
     args.push(form.tag.clone())
-    [.Flow { plan: tang.app.Plan { what: "Download of ${form.sub}", title: "Downloaded to ~/Downloads", dir: "${s.home}/Downloads", steps: [args] } }]
+    [.Flow { plan: tang.app.Plan { what: "Downloading to ~/Downloads", about: form.sub.clone(), failed: "Failed to download", title: "Downloaded to ~/Downloads\n${form.sub}", dir: "${s.home}/Downloads", steps: [args] } }]
 }
 
 pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.frame.Ask> {

@@ -31,15 +31,14 @@ printf '%s\n' "$mirror"
 "#
 
 fn App.toggle_phone(mut s: App) {
-    s.start_flow(Plan { what: "Android screen", dir: s.home.clone(), steps: [["/bin/sh", "-c", SCRCPY.clone()]], title: "", after: .Phone })
+    s.start_flow(Plan { what: "Opening Android screen", failed: "Failed to open Android screen", dir: s.home.clone(), steps: [["/bin/sh", "-c", SCRCPY.clone()]], title: "", after: .Phone })
 }
 
 fn App.phone_done(mut s: App, row: str, out: str) {
     if !out.is_empty() {
         let pid = std.text.parse_u64(out) catch { _ => 0 }
-        if pid == 0 || pid > 2_147_483_647 { s.finish(row, "", "Could not focus scrcpy", true, "Could not focus scrcpy"); return }
+        if pid == 0 || pid > 2_147_483_647 { s.finish(row, "Could not focus scrcpy", true); return }
         s.wishes.push(.FocusPhone { pid: pid.to_i32() })
     }
-    let text = if out.is_empty() { "Android screen closed" } else { "Android screen opened" }
-    s.finish(row, "", text, false, text)
+    s.finish(row, if out.is_empty() { "Android screen closed" } else { "Android screen opened" })
 }

@@ -13,7 +13,7 @@ pub enum After {
     /// The PID of the new scrcpy window, or no output when it was closed.
     Phone
     /// Refresh the project's changes, even if the push failed.
-    Git { action: str }
+    Git
     /// This file is new or changed, so it is selected.
     Select { path: str }
     /// This file is somewhere else, it is shown there.
@@ -37,8 +37,13 @@ pub enum After {
 }
 
 /// Each step is a program with its arguments. The next one only runs when the one before it went well.
+/// Its card says `what` while it runs ("Converting to PNG"), then `title` ("Converted to PNG") or `failed`. Below is `about`, a
+/// name or else the directory. `title` brings its own second line.
 @derive(Eq)
-pub struct Plan { pub what: str, pub dir: str, pub steps: Vec<Vec<str>>, pub title: str, pub after: After = .Nothing }
+pub struct Plan { pub what: str, pub about: str = "", pub failed: str, pub dir: str, pub steps: Vec<Vec<str>>, pub title: str, pub after: After = .Nothing }
+
+/// Git does only one thing at a time in a directory.
+fn Plan.is_same(p: Plan, o: Plan) -> bool { p.dir == o.dir && (if p.after == .Git { o.after == .Git } else { p.what == o.what && p.about == o.about }) }
 
 pub struct Flow { pub id: u64, plan: Plan, at: u64 = 0 }
 
@@ -47,19 +52,21 @@ fn Flow.key(f: Flow) -> str { "tool ${f.id} ${f.at}" }
 fn Flow.row(f: Flow) -> str { "flow ${f.id}" }
 
 pub fn App.start_flow(mut s: App, plan: Plan) {
-    for f in s.flows { if f.plan.what == plan.what { s.say("${plan.what} is still running", true); return } }
+    for f in s.flows { if f.plan.is_same(plan) { s.say("${f.plan.what}\nThis is still running", true); return } }
     s.asked += 1
     s.flows.push(Flow { id: s.asked, plan: plan.clone() })
     s.flow_step(s.flows.len() - 1)
 }
 
+/// Below the title while it runs.
+priv fn App.about(s: App, p: Plan) -> str { if p.about.is_empty() { s.short(p.dir) } else { p.about.clone() } }
+
 fn App.flow_step(mut s: App, i: u64) {
     let f = s.flows[i]
     let (all, dir, key, id) = (f.plan.steps[f.at].clone(), f.plan.dir.clone(), f.key(), f.id)
     s.apps.processes.begin(key, all[0], all[1..all.len()].to_vec(), dir)
-    let what = if f.plan.after is .Git { action } { "$action…" } else { f.plan.what.clone() }
-    let (row, at) = (f.row(), s.short(f.plan.dir))
-    s.works(row, what, at)
+    let (row, what, about) = (f.row(), f.plan.what.clone(), s.about(f.plan))
+    s.works(row, what, about)
     s.wishes.push(.Tool { job: .Run { id, dir, args: all } })
 }
 
@@ -73,7 +80,7 @@ pub fn App.trim_runs(s: App) -> Option<(str, u64)> {
 pub fn App.trim_progress(mut s: App, percent: u64) {
     if s.flows.is_empty() { return }
     let f = s.flows[s.flows.len() - 1]
-    if f.plan.after is .Trimmed { .. } { let (key, what, dir) = (f.row(), f.plan.what.clone(), s.short(f.plan.dir)); s.works(key, what, dir, .Some(percent)) }
+    if f.plan.after is .Trimmed { .. } { let (key, what, about) = (f.row(), f.plan.what.clone(), s.about(f.plan)); s.works(key, what, about, .Some(percent)) }
 }
 
 /// The answer of a program.
@@ -97,24 +104,21 @@ pub fn App.flow_done(mut s: App, done: tang.tools.Done) {
             let _ = s.flows.try_remove(i)
             let words = "${out.trim()}\n${err.trim()}".trim().clone()
             if plan.after is .Trimmed { temp, .. } { if code != 0 { s.wishes.push(.Forget { paths: [temp.clone(), progress_of(temp)] }) } }
-            if code == 0 { s.go_on(plan, out, words, row) } else {
-                let title = "${plan.what} failed"
-                s.finish(row, words, if words.is_empty() { title.clone() } else { "$title\n$words" }, true, plan.what)
-            }
+            if code == 0 { s.go_on(plan, out, words, row) } else { s.finish(row, "${plan.failed}\n${if words.is_empty() { s.about(plan) } else { words }}", true) }
             // Those which say nothing. A trimmed video is only ready when it has its name.
             if code != 0 || !(plan.after is .Trimmed { .. }) { s.has_done(row) }
-            if plan.after is .Git { .. } { s.apps.agents.look_again(plan.dir) }
+            if plan.after == .Git { s.apps.agents.look_again(plan.dir) }
         }
     }
 }
 
 priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str, row: str) {
     match plan.after {
-        .Git { .. } => { let text = "${plan.title}${if words.is_empty() { "" } else { "\n$words" }}"; s.finish(row, words, text, false, plan.title) }
-        .Nothing => if !plan.title.is_empty() { s.finish(row, plan.title, plan.title) }
+        .Git => s.finish(row, "${plan.title}\n$words")
+        .Nothing => if !plan.title.is_empty() { s.finish(row, plan.title) }
         .Phone => s.phone_done(row, out.trim())
         .Select { path } => {
-            s.finish(row, plan.title, plan.title)
+            s.finish(row, plan.title)
             s.apps.files.has_changed(path)
             let i = s.active
             // Someone went on meanwhile.
@@ -126,19 +130,19 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str, row: str) {
         .CopyWord => {
             let word = out.trim().split(" ")[0].clone()
             s.wishes.push(.Copy { text: word.clone() })
-            s.finish(row, "${plan.title}: $word", "${plan.title}: $word")
+            s.finish(row, "${plan.title}\n$word")
         }
-        .CopyAll => { s.wishes.push(.Copy { text: out.trim().clone() }); s.finish(row, plan.title, plan.title) }
-        .Read => if out.trim().is_empty() { s.finish(row, "Nothing found", "Nothing found", true) } else { s.apps.editor.open_shown(plan.title, "", out.trim(), 0) }
+        .CopyAll => { s.wishes.push(.Copy { text: out.trim().clone() }); s.finish(row, plan.title) }
+        .Read => if out.trim().is_empty() { s.finish(row, "Nothing found\n${s.about(plan)}", true) } else { s.apps.editor.open_shown(plan.title, "", out.trim(), 0) }
         .Size => {
             let lines = out.trim().split("\n")
-            let kb = std.text.parse_u64(lines[lines.len() - 1].split("\t")[0].trim()) catch { _ => { s.finish(row, "du says: $words", "du says: $words", true); return } }
-            { let text = "${plan.title}: ${tang.files.human(kb * 1024)}"; s.finish(row, text, text) }
+            let kb = std.text.parse_u64(lines[lines.len() - 1].split("\t")[0].trim()) catch { _ => { s.finish(row, "${plan.failed}\n$words", true); return } }
+            s.finish(row, "${plan.title}: ${tang.files.human(kb * 1024)}")
         }
         .Split { path } => {
             let length = std.num.parse_f64(out.trim()) catch { _ => 0.0 }
             let starts = segments(length)
-            if starts.len() < 2 { s.finish(row, "The video is not longer than one segment", "The video is not longer than one segment", true); return }
+            if starts.len() < 2 { s.finish(row, "${plan.failed}\nIt is not longer than one segment", true); return }
             let kind = match tang.files.extension(path) { "mov" => "mov", "m4v" => "m4v", _ => "mp4" }
             let from = path.clone()
             let name = tang.files.last(from)
@@ -148,15 +152,15 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str, row: str) {
                 while number.len() < "${starts.len()}".len() { number = "0$number" }
                 steps.push(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-ss", std.text.fmt_f64_fixed(starts[i], 3), "-t", "7", "-i", from.clone(), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", tang.files.join(plan.dir, "${tang.files.stem(name)}_part$number.$kind")])
             }
-            s.start_flow(Plan { what: "Split $name into ${steps.len()} segments", title: "Split into ${steps.len()} segments, is the original still needed?", dir: plan.dir.clone(), steps, after: .Trash { path: from } })
+            s.start_flow(Plan { what: "Splitting into ${steps.len()} segments", about: name.clone(), failed: "Failed to split video", title: "Split into ${steps.len()} segments\nIs the original still needed?", dir: plan.dir.clone(), steps, after: .Trash { path: from } })
         }
         .PickDirectory => {
             let all: Vec<str> = [l.trim().clone() for l in out.split("\n") if !l.trim().is_empty()]
             // Someone went on meanwhile.
             if !(s.top.dialog is .Nothing) { return }
-            if all.is_empty() { s.finish(row, "No directories found", "No directories found", true) } else { s.open_picker(plan.title, all, .Directory) }
+            if all.is_empty() { s.finish(row, "No directories found", true) } else { s.open_picker(plan.title, all, .Directory) }
         }
-        .Trash { path } => { s.finish(row, plan.title, plan.title); if s.top.dialog is .Nothing { s.open(.Trash { paths: [path.clone()] }) } }
+        .Trash { path } => { s.finish(row, plan.title); if s.top.dialog is .Nothing { s.open(.Trash { paths: [path.clone()] }) } }
     }
 }
 
@@ -187,15 +191,12 @@ priv fn App.show_git(mut s: App, dir: str, lines: Vec<str>, error: str) {
 }
 
 fn App.git_key(mut s: App, dir: str, key: str) {
-    let (title, steps): (str, Vec<Vec<str>>) = match key {
-        "c" => ("Pushed all changes for ${s.short(dir)}", [["git", "add", "-A"], ["git", "commit", "-m", MESSAGE], ["git", "push"]])
-        "l" => ("Pull complete", [["git", "pull"]])
-        "p" => ("Push complete", [["git", "push"]])
+    let (what, failed, title, steps): (str, str, str, Vec<Vec<str>>) = match key {
+        "c" => ("Committing and pushing", "Failed to commit and push", "Pushed all changes for ${s.short(dir)}", [["git", "add", "-A"], ["git", "commit", "-m", MESSAGE], ["git", "push"]])
+        "l" => ("Pulling", "Failed to pull", "Pull complete", [["git", "pull"]])
+        "p" => ("Pushing", "Failed to push", "Push complete", [["git", "push"]])
         _ => return
     }
     s.close()
-    // All actions in one directory share the same lock, only their labels differ.
-    for (on, action) in git_rows() {
-        if on == key { s.start_flow(Plan { what: "Git in ${s.short(dir)}", dir: dir.clone(), steps, title: title.clone(), after: .Git { action: action.clone() } }); return }
-    }
+    s.start_flow(Plan { what, failed, dir: dir.clone(), steps, title, after: .Git })
 }

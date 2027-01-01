@@ -31,8 +31,8 @@ test "what works has a card which stays until its result was read, with a bar on
     s.works("a", "Trashing email", "Waiting for the server")
     // What is over at once does not flicker, its result is an ordinary notification.
     assert s.cards().is_empty()
-    s.finish("a", "Hello", "Email trashed")
-    assert s.tasks.is_empty() && s.notes[0].text == "Email trashed" && s.notes[0].end().is_empty()
+    s.finish("a", "Email trashed\nHello")
+    assert s.tasks.is_empty() && s.notes[0].text == "Email trashed\nHello" && s.notes[0].end().is_empty()
     s.notes.clear()
     s.works("a", "Trashing email", "Waiting for the server")
     let _ = s.tick(SHOWN_NS, 0.016)
@@ -47,11 +47,11 @@ test "what works has a card which stays until its result was read, with a bar on
     assert s.tasks.len() == 2 && s.tasks[1].since == SHOWN_NS && s.tasks[1].time(s.now) == "60 %"
     assert s.tasks[0].time(s.now) == "" && s.tasks[0].time(s.now + 3_000_000_000) == "3 s"
     // The result takes the place of the work.
-    s.finish("a", "Hello", "Email trashed")
-    assert s.notes[0].text == "Trashing email\nHello" && s.notes[0].end() == "Done"
+    s.finish("a", "Email trashed\nHello")
+    assert s.notes[0].text == "Email trashed\nHello" && s.notes[0].end() == "Done"
     let after = s.cards()
     assert after.len() == 3 && after[0].seq == cards[0].seq && after[0].of == .Note { at: 0 } && after[0].at.y == cards[0].at.y
-    s.finish("b", "No room", "It failed", true)
+    s.finish("b", "It failed\nNo room", true)
     assert s.cards()[1].seq == cards[1].seq && s.notes[0].end().is_empty() && s.tasks.is_empty()
     // The history knows it too.
     assert s.apps.notices.rows[0].end() == "Failed" && s.apps.notices.rows[1].end() == "Done"
@@ -118,7 +118,7 @@ test "nobody misses a notification: the time only counts while one is seen" {
     s.works("a", "Work", "b")
     let _ = s.tick(21_000_000_000, 0.05)
     for n in 0..6u64 { s.say("next $n") }
-    s.finish("a", "Result", "Result")
+    s.finish("a", "Result")
     assert s.cards().len() == 7 && s.cards()[6].of == .More { count: 1 }
     // Again the same one which waits: it still waits.
     s.say("next 5")
@@ -159,6 +159,6 @@ test "Mail has a loading card immediately and finishes on the same card" {
     s.works("mail", "Trashing email", "Waiting for the server")
     let card = s.cards()[0]
     assert card.of is .Task { .. }
-    s.finish("mail", "An example", "Email trashed", false, "Email trashed")
+    s.finish("mail", "Email trashed\nAn example")
     assert s.tasks.is_empty() && s.cards()[0].seq == card.seq && s.notes[0].text == "Email trashed\nAn example"
 }

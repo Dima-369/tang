@@ -82,7 +82,7 @@ fn State.in_menu(mut s: State, k: u64, does: InMenu) -> bool {
         .RotateLeft | .RotateRight => {
             let (dir, name) = (s.all[k].files.dir.clone(), s.all[k].files.name())
             let path = tang.files.join(dir, name)
-            s.asks.push(.Flow { plan: tang.app.Plan { what: "Rotate $name", dir, title: "Rotated $name", after: .Select { path: path.clone() }
+            s.asks.push(.Flow { plan: tang.app.Plan { what: "Rotating picture", about: name.clone(), failed: "Failed to rotate picture", dir, title: "Rotated picture\n$name", after: .Select { path: path.clone() }
                 steps: [["magick", path.clone(), "-auto-orient", "-rotate", if does == .RotateLeft { "-90" } else { "90" }, path]] } })
             return false
         }
@@ -116,23 +116,25 @@ fn State.ask_size(mut s: State, k: u64) {
     let steps: Vec<str> = ["/usr/bin/du", "-skc"]
     if n == 0 { steps.push(path.clone()) } else { for m in s.marked { steps.push(m.clone()) } }
     let title = if n == 0 { short(s.home, path) } else { "Total size of $n marked path${if n == 1 { "" } else { "s" }}" }
-    let what = if n == 0 { "Size of ${f.name()}" } else { "Size of the marked paths" }
-    s.asks.push(.Flow { plan: tang.app.Plan { what, dir: f.dir.clone(), title, after: .Size, steps: [steps] } })
+    let about = if n == 0 { f.name() } else { "$n marked path${if n == 1 { "" } else { "s" }}" }
+    s.asks.push(.Flow { plan: tang.app.Plan { what: "Calculating size", about, failed: "Failed to calculate size", dir: f.dir.clone(), title, after: .Size, steps: [steps] } })
 }
 
 fn State.ask_tool(mut s: State, k: u64, does: InMenu) {
     let f = s.all[k].files
     let (dir, name, path) = (f.dir.clone(), f.name(), f.path())
     let stem = if f.kind() == .Directory { name.clone() } else { tang.files.stem(name) }
-    let plan = tang.app.Plan { what: "", dir: dir.clone(), steps: [], title: "" }
+    let plan = tang.app.Plan { what: "", about: name.clone(), failed: "", dir: dir.clone(), steps: [], title: "" }
     match does {
         .Zip => {
             let names: Vec<str> = []
             for m in s.marked { if (tang.files.parent(m) ?? "") == dir { names.push(tang.files.last(m)) } }
             if names.is_empty() { names.push(name.clone()) }
             let to = f.free_name(if names.len() == 1 { if names[0] == name { stem } else { tang.files.stem(names[0]) } } else { "Archive" }, "zip")
-            plan.what = "Compress to $to"
-            plan.title = "Compressed to $to"
+            plan.what = "Compressing to ZIP"
+            plan.about = if names.len() == 1 { names[0].clone() } else { "${names.len()} items" }
+            plan.failed = "Failed to compress"
+            plan.title = "Compressed to ZIP\n$to"
             plan.after = .Select { path: tang.files.join(dir, to) }
             // The names begin with ./, else one with a hyphen is an option.
             let step: Vec<str> = ["zip", "-r", "-q", "./$to"]
@@ -140,12 +142,14 @@ fn State.ask_tool(mut s: State, k: u64, does: InMenu) {
             plan.steps = [step]
         }
         .InZed => {
-            plan.what = "Open $name in Zed"
-            plan.title = "Opened $name in Zed"
+            plan.what = "Opening in Zed"
+            plan.failed = "Failed to open in Zed"
+            plan.title = "Opened in Zed\n$name"
             plan.steps = [["zed", path]]
         }
         .SplitVideo => {
-            plan.what = "Length of $name"
+            plan.what = "Splitting video"
+            plan.failed = "Failed to split video"
             plan.after = .Split { path: path.clone() }
             plan.steps = [["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]]
         }
@@ -154,8 +158,10 @@ fn State.ask_tool(mut s: State, k: u64, does: InMenu) {
             for m in s.marked { if (tang.files.parent(m) ?? "") == dir && tang.files.kind_of(tang.files.last(m)) == .Photo { all.push(m.clone()) } }
             if all.len() < 2 { s.say("Mark at least two pictures here first", true); return }
             let to = f.free_name("Merged", "pdf")
-            plan.what = "Merge ${all.len()} pictures"
-            plan.title = "Merged ${all.len()} pictures to $to"
+            plan.what = "Merging ${all.len()} pictures to PDF"
+            plan.about = to.clone()
+            plan.failed = "Failed to merge pictures"
+            plan.title = "Merged ${all.len()} pictures to PDF\n$to"
             plan.after = .Select { path: tang.files.join(dir, to) }
             let step: Vec<str> = ["magick"]
             for p in all { step.push(p.clone()) }
@@ -163,42 +169,48 @@ fn State.ask_tool(mut s: State, k: u64, does: InMenu) {
             plan.steps = [step]
         }
         .Hash => {
-            plan.what = "Hash of $name"
+            plan.what = "Computing SHA-256"
+            plan.failed = "Failed to hash file"
             plan.title = "SHA-256 copied"
             plan.after = .CopyWord
             plan.steps = [["shasum", "-a", "256", path]]
         }
         .FirstPage => {
             let to = "${s.home}/.cache/tang/pages"
-            plan.what = "First page of $name"
+            plan.what = "Rendering first page"
+            plan.failed = "Failed to render first page"
             plan.title = "The first page of $name"
             plan.after = .Show { path: "$to/$stem.png" }
             plan.steps = [["mkdir", "-p", to.clone()], ["pdftoppm", "-png", "-singlefile", "-f", "1", "-l", "1", "-r", "150", path, "$to/$stem"]]
         }
         .Properties => {
-            plan.what = "Properties of $name"
+            plan.what = "Reading PDF properties"
+            plan.failed = "Failed to read PDF properties"
             plan.title = "PDF Properties: $name"
             plan.after = .Read
             plan.steps = [["pdf-meta-extractor", path]]
         }
         .ToSound => {
             let to = f.free_name(stem, "mp3")
-            plan.what = "Convert $name to MP3"
-            plan.title = "Converted to $to"
+            plan.what = "Converting to MP3"
+            plan.failed = "Failed to convert to MP3"
+            plan.title = "Converted to MP3\n$to"
             plan.after = .Select { path: tang.files.join(dir, to) }
             plan.steps = [["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i", path, "-vn", "-acodec", "libmp3lame", "-q:a", "0", tang.files.join(dir, to)]]
         }
         .ToPicture => {
             let to = f.free_name(stem, "png")
-            plan.what = "Convert $name to PNG"
-            plan.title = "Converted to $to"
+            plan.what = "Converting to PNG"
+            plan.failed = "Failed to convert to PNG"
+            plan.title = "Converted to PNG\n$to"
             plan.after = .Select { path: tang.files.join(dir, to) }
             plan.steps = [["magick", path, tang.files.join(dir, to)]]
         }
         .CopyPicture => {
             let kind = if tang.files.extension(name) == "png" { "«class PNGf»" } else { "JPEG picture" }
-            plan.what = "Copy $name"
-            plan.title = "Copied the picture"
+            plan.what = "Copying picture"
+            plan.failed = "Failed to copy picture"
+            plan.title = "Copied picture\n$name"
             plan.after = .Trash { path: path.clone() }
             plan.steps = [["osascript", "-e", "on run argv", "-e", "set the clipboard to (read (POSIX file (item 1 of argv)) as $kind)", "-e", "end run", path]]
         }
@@ -281,7 +293,7 @@ const MPV: str = "log=$$(mktemp) && { nohup mpv --screenshot-dir=\"$$1\" --autof
 
 fn State.play_video(mut s: State, k: u64) {
     let (dir, path, name) = (s.all[k].files.dir.clone(), s.all[k].files.path(), s.all[k].files.name())
-    s.asks.push(.Flow { plan: tang.app.Plan { what: "Open $name in mpv", dir: dir.clone(), title: "", steps: [["/bin/sh", "-c", MPV.clone(), "mpv", dir, path]] } })
+    s.asks.push(.Flow { plan: tang.app.Plan { what: "Opening in mpv", about: name, failed: "Failed to open in mpv", dir: dir.clone(), title: "", steps: [["/bin/sh", "-c", MPV.clone(), "mpv", dir, path]] } })
 }
 
 /// The keys move a picture, all other previews are scrolled with them.
