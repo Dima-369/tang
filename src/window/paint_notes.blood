@@ -6,16 +6,17 @@ pub const NOTICE_DETAIL: ui.Font = ui.Font { size_pt: 13.0, face: TEXT }
 
 /// The colors of a card. They are the same in both modes, because the agents are dark in both and a card is above any app:
 /// what works goes from violet to fuchsia, what went wrong is red, all else is white with a dark rim.
-struct Paper { ground: u32, end: u32, rim: ui.Color, rim_w: f32, title: u32, detail: u32, word: u32 }
+struct Paper { ground: u32, end: u32, rim: ui.Color, rim_w: f32, title: u32, detail: u32 }
 
 const PALE: u32 = 0xF4E6FA
 
-fn colored(ground: u32, end: u32) -> Paper { Paper { ground, end, rim: ui.Color.from_rgb(ground, 1.0), rim_w: 0.0, title: WHITE, detail: PALE, word: WHITE } }
-fn plain(ground: u32) -> Paper { Paper { ground, end: ground, rim: ui.Color.from_rgb(0x52525C, 1.0), rim_w: 1.5, title: 0x18181B, detail: 0x4B4B55, word: 0x08703A } }
+fn colored(ground: u32, end: u32) -> Paper { Paper { ground, end, rim: ui.Color.from_rgb(ground, 1.0), rim_w: 0.0, title: WHITE, detail: PALE } }
+fn working() -> Paper { colored(0x7F22FE, 0xA800B7) }
+fn plain(ground: u32) -> Paper { Paper { ground, end: ground, rim: ui.Color.from_rgb(0x52525C, 1.0), rim_w: 1.5, title: 0x18181B, detail: 0x4B4B55 } }
 
 fn paper_of(s: tang.app.App, of: tang.app.Of) -> Paper {
     match of {
-        .Task { .. } => colored(0x7F22FE, 0xA800B7)
+        .Task { .. } => working()
         .Note { at } if s.notes[at].is_error => Paper { detail: 0xFFE4E6, ..colored(0xC10007, 0xC10007) }
         _ => plain(0xFFFFFF)
     }
@@ -81,9 +82,14 @@ priv fn draw_stack(mut v: ui.View<tang.app.Msg>, s: tang.app.App, count: u64, at
     }
 }
 
-/// How it stands, at the right end of the first line.
-fn draw_word(mut v: ui.View<tang.app.Msg>, p: Paper, word: str, right: f32, y: f32) {
-    write(mut v, p.look(), word, ui.Rect.new(right - 70.0, y + 1.0, 70.0, 18.0), p.word, ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD, align: .Right })
+const WORD: ui.Font = ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD, align: .Right }
+
+/// What the work has become, in the colors which its card had.
+fn draw_done(mut v: ui.View<tang.app.Msg>, key: str, word: str, right: f32, y: f32) {
+    let font = ui.Font { size_pt: 12.0, align: .Center, ..WORD }
+    let w = v.measure_text(word, font) + 14.0
+    let p = working()
+    draw_paper(mut v, key, p, ui.Rect.new(right - w, y, w, 18.0), 1.0) { mut v => write(mut v, p.look(), word, ui.Rect.new(0.0, 1.5, w, 16.0), p.title, font) }
 }
 
 /// The title and beside it what is known more.
@@ -97,7 +103,8 @@ fn draw_line(mut v: ui.View<tang.app.Msg>, p: Paper, title: str, detail: str, y:
 fn draw_task(mut v: ui.View<tang.app.Msg>, p: Paper, t: tang.app.Task, now: u64, at: ui.Rect, fresh: f32) {
     let y = tang.app.CARD_PAD
     let right = at.w - tang.app.CARD_RIGHT
-    draw_word(mut v, p, t.time(now), right, y)
+    // How it stands.
+    write(mut v, p.look(), t.time(now), ui.Rect.new(right - 70.0, y + 1.0, 70.0, 18.0), p.title, WORD)
     draw_line(mut v, p, t.title, "", y, right - tang.app.CARD_WORD)
     write(mut v, p.look(), t.detail, ui.Rect.new(tang.app.CARD_LEFT, tang.app.card_line(1), right - tang.app.CARD_LEFT, 18.0), p.detail, NOTICE_DETAIL, p.coming(fresh))
     if t.percent is .Some(n) {
@@ -112,13 +119,14 @@ fn draw_note(mut v: ui.View<tang.app.Msg>, p: Paper, n: tang.app.Note, at: ui.Re
     let y = tang.app.CARD_PAD
     let word = n.end()
     let right = at.w - tang.app.CARD_RIGHT
-    if !word.is_empty() { draw_word(mut v, p, word, right, y) }
     let first = if word.is_empty() { right } else { right - tang.app.CARD_WORD }
-    if n.lines.is_empty() { draw_line(mut v, p, n.text, "", y, first); return }
-    for i in 0..n.rows() {
+    if n.lines.is_empty() { draw_line(mut v, p, n.text, "", y, first) }
+    for i in 0..std.num.min(n.lines.len(), n.rows()) {
         let row = ui.Rect.new(tang.app.CARD_LEFT, tang.app.card_line(i), (if i == 0 { first } else { right }) - tang.app.CARD_LEFT, 18.0)
         if i == 0 { write(mut v, p.look(), n.lines[i], row, p.title, NOTICE_TITLE) } else { write(mut v, p.look(), n.lines[i], row, p.detail, NOTICE_DETAIL, p.coming(fresh)) }
     }
+    // A child, so it comes last.
+    if !word.is_empty() { draw_done(mut v, "done${n.seq}", word, right, y) }
 }
 
 /// From the first color to the second.
