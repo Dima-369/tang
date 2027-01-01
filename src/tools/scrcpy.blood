@@ -5,7 +5,6 @@ const SCRCPY: str = r#"PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 export PATH
 
 if pkill -x -u "$(id -u)" scrcpy; then
-    printf '%s\n' 'Android screen closed'
     exit 0
 fi
 scrcpy=$(command -v scrcpy) && adb=$(command -v adb) || {
@@ -28,24 +27,19 @@ if ! kill -0 "$mirror" 2>/dev/null; then
     exit 1
 fi
 
-nohup osascript -l JavaScript -e '
-ObjC.import("AppKit");
-ObjC.import("CoreGraphics");
-function run(args) {
-    var pid = Number(args[0]);
-    for (var attempt = 0; attempt < 50; attempt++) {
-        var windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)));
-        if (windows.some(function (w) { return w.kCGWindowOwnerPID === pid && w.kCGWindowLayer === 0; })) {
-            $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid).activateWithOptions(2);
-            return;
-        }
-        $.NSThread.sleepForTimeInterval(0.2);
-    }
-}
-' "$mirror" </dev/null >/dev/null 2>&1 &
-printf '%s\n' 'Android screen opened'
+printf '%s\n' "$mirror"
 "#
 
 fn App.toggle_phone(mut s: App) {
-    s.start_flow(Plan { what: "Android screen", dir: s.home.clone(), steps: [["/bin/sh", "-c", SCRCPY.clone()]], title: "", after: .Report })
+    s.start_flow(Plan { what: "Android screen", dir: s.home.clone(), steps: [["/bin/sh", "-c", SCRCPY.clone()]], title: "", after: .Phone })
+}
+
+fn App.phone_done(mut s: App, row: str, out: str) {
+    if !out.is_empty() {
+        let pid = std.text.parse_u64(out) catch { _ => 0 }
+        if pid == 0 || pid > 2_147_483_647 { s.finish(row, "", "Could not focus scrcpy", true, "Could not focus scrcpy"); return }
+        s.wishes.push(.FocusPhone { pid: pid.to_i32() })
+    }
+    let text = if out.is_empty() { "Android screen closed" } else { "Android screen opened" }
+    s.finish(row, "", text, false, text)
 }

@@ -290,7 +290,11 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                 let label = x + 20.0
                 let picture = images.logos.of(t, false)
                 if picture is .None { picture = pic }
-                if t.mark == .Works { marks.push((icon, .Works, 0)) } else if t.codex is .Some(status) {
+                let blocked = ""
+                if t.codex is .Some(_) && t.mark != .Works && s.term_at(t.id) is .Some(i) { blocked = s.terms[i].blocked.clone() }
+                if !blocked.is_empty() {
+                    tang.paint.write(mut v, on, "!", icon, tang.paint.AMBER, bold)
+                } else if t.mark == .Works { marks.push((icon, .Works, 0)) } else if t.codex is .Some(status) {
                     tang.paint.write(mut v, on, status.icon(), ui.Rect.new(x, text_y, 16.0, 18.0), status_ink(status, color), ui.Font { size_pt: 14.0, align: .Center })
                 } else if t.mark == .Other && t.glyph != "⏸" {
                     tang.paint.write(mut v, on, t.glyph, ui.Rect.new(x, text_y, 22.0, 18.0), color, regular)
@@ -299,7 +303,8 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, has_k
                     marks.push((icon, mark, on.ink(color)))
                 }
                 let face = if s.is_strong(index) { bold } else { regular }
-                tang.paint.write(mut v, on, s.title(index), ui.Rect.new(label, text_y, end - label, 18.0), name_ink, face)
+                let title = if blocked.is_empty() { s.title(index) } else { blocked.clone() }
+                tang.paint.write(mut v, on, title, ui.Rect.new(label, text_y, end - label, 18.0), if blocked.is_empty() { name_ink } else { tang.paint.AMBER }, face)
             }
             .Tab { desk, index } => {
                 let x = leaf + 2.0

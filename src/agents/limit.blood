@@ -1,0 +1,62 @@
+namespace tang.agents
+
+/// Only the last response counts. The prompt and footer can still be below it.
+fn retry_minute(pane: ui.terminal.PaneState) -> Option<u64> {
+    let text = ""
+    let n = pane.snap.rows.len()
+    for i in n.saturating_sub(16)..n {
+        let line = ""
+        let end: u64 = 0
+        for run in pane.snap.rows[i].runs {
+            if run.start_col > end { line.push(" ") }
+            line.push(run.text)
+            end = run.end_col
+        }
+        let row = line.trim()
+        if row.starts_with("■") || row.starts_with("•") { text = "" }
+        if row.starts_with("■") || !text.is_empty() { text.push(row); text.push(" ") }
+    }
+    let flat = text.replace(" ", "").replace("’", "'")
+    if !flat.starts_with("■You'vehityourusagelimit.") { return .None }
+    let key = "tryagainat"
+    let at = std.text.find(flat, key) catch { _ => return .None }
+    let rest = flat[at + key.len()..flat.len()]
+    let colon = std.text.find(rest, ":") catch { _ => return .None }
+    if colon < 1 || colon > 2 || rest.len() < colon + 5 { return .None }
+    let hour = std.text.parse_u64(rest[0..colon]) catch { _ => return .None }
+    let minute = std.text.parse_u64(tang.cut.part(rest, colon + 1, colon + 3)) catch { _ => return .None }
+    let half = tang.cut.part(rest, colon + 3, colon + 5)
+    if hour < 1 || hour > 12 || minute >= 60 || (half != "AM" && half != "PM") { return .None }
+    .Some((hour % 12 + (if half == "PM" { 12 } else { 0 })) * 60 + minute)
+}
+
+fn Term.check_limit(mut t: Term, now: u64) -> bool {
+    let old = t.blocked.clone()
+    let minute = retry_minute(t.pane)
+    if minute != t.retry {
+        t.retry = minute
+        t.blocked = ""
+        if minute is .Some(m) {
+            let wait = (m + 1440 - now % 1440) % 1440
+            if wait > 0 && wait <= 300 {
+                t.until = now + wait
+                let zero = if m % 60 < 10 { "0" } else { "" }
+                t.blocked = "Limit · ${m / 60}:$zero${m % 60}"
+            }
+        }
+    }
+    if now >= t.until { t.blocked = "" }
+    old != t.blocked
+}
+
+test "Codex limit is read across rows, expires and stays gone on repaint" {
+    let t = Term { id: "test", pane: ui.terminal.PaneState.new(10, 48, .Dark) }
+    let actions: Vec<ui.terminal.PaneAction> = []
+    let bytes = std.bytes.of_str("■ You’ve hit your usage limit. Upgrade to Pro\r\nor try again at 4:35 PM.\r\n› Ask Codex")
+    t.pane.feed(bytes.view_of(), 1, mut actions)
+    assert t.check_limit(960) && t.blocked == "Limit · 16:35"
+    assert t.check_limit(995) && t.blocked.is_empty()
+    assert !t.check_limit(996)
+    t.pane.feed("\r\n• New answer", 2, mut actions)
+    assert retry_minute(t.pane) is .None
+}

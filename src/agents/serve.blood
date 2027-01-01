@@ -125,6 +125,7 @@ priv fn pump(mut s: State, i: u64, mut e: Engine, k: u64, is_seen: bool, now: u6
         let actions: Vec<ui.terminal.PaneAction> = []
         if is_seen { s.terms[i].pane.feed(e.room.view_of(), now, mut actions) } else { s.terms[i].pane.feed_deferred(e.room.view_of(), now, mut actions) }
         s.act(i, move actions)
+        s.terms[i].changed_output = true
         any = is_seen
     }
     if s.terms[i].resized {
@@ -237,6 +238,14 @@ pub fn serve(mut s: State, mut e: Engine, settings: tang.settings.Agents, sh: ui
         let is_seen = false
         for (x, _) in seen { is_seen = is_seen || (is_shown && x == id) }
         let (moved, lives) = pump(mut s, i, mut e, k, is_seen, now)
+        if s.terms[i].changed_output && !s.terms[i].is_scrolled && s.thread_at(id) is .Some(j) {
+            if s.threads[j].codex is .Some(_) {
+                s.terms[i].pane.flush_snapshot()
+                s.terms[i].changed_output = false
+                any = s.terms[i].check_limit(s.local_minute) || any
+            }
+        }
+        if !s.terms[i].blocked.is_empty() && s.local_minute >= s.terms[i].until { s.terms[i].blocked = ""; any = true }
         any = any || moved
         if !lives { gone.push((id.clone(), e.links[k].said_end)); continue }
         // Only what is seen wakes the app.

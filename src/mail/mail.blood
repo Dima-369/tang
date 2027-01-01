@@ -426,7 +426,7 @@ pub fn State.hear(mut s: State, move x: tang.mail.post.News) -> Vec<tang.frame.A
                 s.doing_why = why.clone()
                 let title = if deed == .Trash { "Failed to trash email" } else { "Failed to move email" }
                 let detail = if deed == .Trash { why.clone() } else { "${tang.mail.imap.shown_name(target)} · $why" }
-                if s.under_way.is_empty() { return [.Finish { key: "mail", detail: detail.clone(), text: "$title\n$detail", is_error: true }] }
+                if s.under_way.is_empty() { return [.Finish { key: "mail", title: title.clone(), detail: detail.clone(), text: "$title\n$detail", is_error: true }] }
                 return [tang.frame.fail("$title\n$detail")]
             }
             // The card says it when the last one is done.
@@ -434,7 +434,7 @@ pub fn State.hear(mut s: State, move x: tang.mail.post.News) -> Vec<tang.frame.A
             if !s.doing_why.is_empty() { return [.Finish { key: "mail", detail: s.doing_why.clone(), text: s.doing_why.clone(), is_error: true }] }
             let more = if s.doing_n > 1 { " and ${s.doing_n - 1} more" } else { "" }
             let text = if was_gone { "Email already removed" } else if deed == .Trash { "Email trashed" } else { "Email moved to ${tang.mail.imap.shown_name(target)}" }
-            return [.Finish { key: "mail", detail: if was_gone { "Already removed" } else { "${s.doing_what}$more" }, text, is_error: false }]
+            return [.Finish { key: "mail", title: text.clone(), detail: "${s.doing_what}$more", text, is_error: false }]
         }
         .Sent { why } => {
             s.letter.is_sending = false

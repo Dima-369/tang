@@ -549,11 +549,18 @@ priv fn at(s: tang.agents.State) -> str { let .Some(d) = s.desk() else { return 
 
 test "a mouse wheel moves the changes by its points, like a trackpad" {
     for precise in [true, false] {
-        let s = with_diff()
+        let s = start()
+        let _ = s.take(.Looked { dir: "/a", look: many(100) })
+        text(mut s, "i")
         let page = tang.agents.page_of(s.places().tabs)
         let _ = s.input(ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 40.0, precise }, x: page.x + 9.0, y: page.y + 9.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
         let .Some(d) = s.desk() else { assert false; return }
         assert s.desks[d].tabs[0].scroll == 40.0
+        let end = s.desks[d].tabs[0].most_scroll(s.desks[d].len(), page.h)
+        for dy in [100000.0f32, 80.0f32, -1.0f32] {
+            let _ = s.input(ui.InputEvent { kind: .Wheel { dx: 0.0, dy, precise }, x: page.x + 9.0, y: page.y + 9.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
+            assert scrolled(s) == (if dy < 0.0 { end - 1.0 } else { end })
+        }
     }
 }
 
@@ -1001,4 +1008,25 @@ test "a folded project shows a sign for each thread, first those which work or a
     s.threads[0].unread = true
     assert s.folded_signs("/a", 5) == ([tang.agents.Folded.Works, .News], 0)
     assert s.folded_signs("/a", 1) == ([tang.agents.Folded.Works], 1)
+}
+
+test "Option-click finds paths and links in terminal cells with mouse reporting on" {
+    for word in ["/private/tmp/demo.png", "http://example.com"] {
+        let s = start()
+        s.metrics = .Some(ui.terminal.CellMetrics.default_mono())
+        key(mut s, .Enter)
+        let _ = s.tick(20_000_000_000, 0.016, area(), tang.editor.face.Face.fixed(0, 7.0))
+        let (id, box) = s.seen_terms()[0].clone()
+        let .Some(i) = s.term_at(id) else { assert false; return }
+        let none: Vec<ui.terminal.PaneAction> = []
+        let bytes = std.bytes.of_str("\x1b[?1000h\x1b[?1006h$word")
+        s.terms[i].pane.feed(bytes.view_of(), s.now, mut none)
+        let asks = s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: box.x + 30.0, y: box.y + 8.0, rect: area(), mods: ui.Mods { opt: true }, time_ns: 0 }, area())
+        let app = tang.app.App.new("/home", "/work", "")
+        app.switch_to(.Agents)
+        for ask in asks { app.do_ask(ask) }
+        if word.starts_with("/") {
+            assert app.panes.len() == 2 && app.program() == .Agents && app.apps.files.all[app.shown(1)].files.dir == "/private/tmp"
+        } else { assert app.wishes.contains(tang.app.Wish.Open { path: word.clone() }) }
+    }
 }

@@ -61,7 +61,16 @@ fn run_term(mut d: tang.paint.Desk, mut shell: ui.terminal.LocalSession, sh: ui.
     let lives = true
     let events: Vec<ui.InputEvent> = std.mem.replace(mut d.app.to_terminal, [])
     for ev in events {
-        if term_input(ev) is .Some(input) { d.term.handle_input(input, now, mut actions) }
+        if ev.kind is .Down { .. } {
+            let at = tang.paint.term_box(d.app, d.app.active)
+            if !tang.app.inside(at, ev.x, ev.y) { continue }
+            let (x, y) = (ev.x - at.x, ev.y - at.y)
+            let size = d.term.metrics.grid_for(at.w, at.h)
+            let (col, row) = d.term.metrics.hit_cell(x, y, size)
+            if tang.agents.path_at(d.term, row, col) is .Some(target) { actions.push(.OpenLink(target.clone())); continue }
+            d.term.handle_input(.PointerDown { button: .Left, col, row, x_pt: x, y_pt: y, clicks: .Single, mods: vt.KeyMods { super_key: true } }, now, mut actions)
+            d.term.handle_input(.PointerUp { button: .Left, col, row, x_pt: x, y_pt: y, mods: vt.KeyMods { super_key: true } }, now, mut actions)
+        } else if term_input(ev) is .Some(input) { d.term.handle_input(input, now, mut actions) }
         any = true
     }
     // At most 1 MB per round, so that the window stays quick.
@@ -79,6 +88,11 @@ fn run_term(mut d: tang.paint.Desk, mut shell: ui.terminal.LocalSession, sh: ui.
             .SendBytes(bytes) => { let _ = shell.send(bytes.view_of()) catch { _ => 0 } }
             .ResizePty { size, pixels } => { let _ = try shell.resize(size, pixels) }
             .CopyText(text) => { let _ = sh.clipboard_write(text) }
+            .OpenLink(target) => {
+                let cwd = d.term.published_cwd()
+                let dir = if cwd.is_empty() { d.app.apps.files.all[d.app.shown(d.app.active)].files.dir.clone() } else { cwd.clone() }
+                d.app.do_ask(.TerminalLink { target: target.clone(), dir })
+            }
             _ => {}
         }
         any = true

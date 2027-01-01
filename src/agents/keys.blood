@@ -801,6 +801,18 @@ fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
     }
     if is_in(at.term, ev.x, ev.y) { s.go(.Terminal) } else if is_in(at.tabs, ev.x, ev.y) { s.go(.Tabs) } else { return }
     if s.typed_term() is .Some(id) {
+        if button == .Left && (ev.mods.opt || ev.mods.cmd) && s.term_at(id) is .Some(i) {
+            let p = s.terms[i].pane
+            for (name, box) in s.seen_terms() {
+                if name != id { continue }
+                let (col, row) = p.metrics.hit_cell(ev.x - box.x, ev.y - box.y, p.snap.size)
+                if path_at(p, row, col) is .Some(target) {
+                    let dir = s.dir()
+                    s.asks.push(.TerminalLink { target: target.clone(), dir })
+                    return
+                }
+            }
+        }
         s.drags = id.clone()
         s.pointer(ev, id) { col, row, x, y => .PointerDown { button: mouse(button), col, row, x_pt: x, y_pt: y, clicks: if clicks >= 3 { .Triple } else if clicks == 2 { .Double } else { .Single }, mods: mods(ev.mods) } }
         return
@@ -824,7 +836,7 @@ fn State.down(mut s: State, ev: ui.InputEvent, button: ui.Button, clicks: u32) {
 }
 
 priv fn mouse(b: ui.Button) -> vt.MouseButton { match b { .Left => .Left, .Right => .Right, .Middle => .Middle } }
-priv fn mods(m: ui.Mods) -> vt.KeyMods { vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.ctrl } }
+priv fn mods(m: ui.Mods) -> vt.KeyMods { vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.ctrl, super_key: m.opt || m.cmd } }
 
 /// Gives the terminal an input of the mouse, with the cell and the place in it.
 fn State.pointer(mut s: State, ev: ui.InputEvent, id: str, make: (u64, u64, f32, f32) -> ui.terminal.PaneInput) {
@@ -906,8 +918,10 @@ fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, precise: bool) {
     if is_in(page_of(at.tabs), ev.x, ev.y) && s.desk() is .Some(d) {
         let k = s.desks[d].tab
         s.desks[d].tabs[k].follows = false
-        s.desks[d].tabs[k].to += dy
-        s.desks[d].tabs[k].scroll = std.f32.max(s.desks[d].tabs[k].scroll + dy, 0.0)
+        let most = s.desks[d].tabs[k].most_scroll(s.desks[d].len(), page_of(at.tabs).h)
+        let top = std.f32.min(most, std.f32.max(s.desks[d].tabs[k].scroll + dy, 0.0))
+        s.desks[d].tabs[k].to = top
+        s.desks[d].tabs[k].scroll = top
     }
 }
 

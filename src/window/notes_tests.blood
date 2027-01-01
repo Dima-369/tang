@@ -153,3 +153,12 @@ test "only the first lines of a long text are shown" {
     n.trim()
     assert n.lines[2] == "Done…"
 }
+
+test "Mail has a loading card immediately and finishes on the same card" {
+    let s = App.new("/home", "/m", "")
+    s.works("mail", "Trashing email", "Waiting for the server")
+    let card = s.cards()[0]
+    assert card.of is .Task { .. }
+    s.finish("mail", "An example", "Email trashed", false, "Email trashed")
+    assert s.tasks.is_empty() && s.cards()[0].seq == card.seq && s.notes[0].text == "Email trashed\nAn example"
+}

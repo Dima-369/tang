@@ -135,3 +135,16 @@ test "a held key glides over every story to the last one and back" {
     for _ in 0..400 { let _ = press_at(mut s, "c", HIGH); wait(mut s, 1) }
     assert s.memory.story == 1 && s.list.y < 1.0
 }
+
+test "Escape cancels even a restored story before its comments arrive" {
+    let s = State.new()
+    s.wall = 1000
+    s.memory.open = 12
+    s.look()
+    let run = s.run
+    assert s.is_loading
+    assert s.input(ui.InputEvent { kind: .Key { key: .Escape, repeat: false }, x: 0.0, y: 0.0, mods: ui.Mods {}, rect: AREA, time_ns: 0 }, AREA).is_empty()
+    s.look()
+    let _ = s.hear(.Comments { run, story: Story { id: 12 }, comments: [] })
+    assert s.memory.open == 0 && s.open is .None && s.jobs.len() == 1 && s.jobs[0] is .Front { .. }
+}

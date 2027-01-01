@@ -188,6 +188,7 @@ priv fn State.open_story(mut s: State) {
 }
 
 priv fn State.close_story(mut s: State) {
+    s.jobs.clear()
     s.run += 1
     s.is_loading = false
     s.error = ""
@@ -349,7 +350,7 @@ const FRONT_KEYS: [tang.keys.Key<Does>; 14] = [
     tang.keys.Key { on: "c", text: "Go one story up", does: .Up },
     tang.keys.Key { on: "m", text: "Go 3 stories down", does: .More },
     tang.keys.Key { on: "v", text: "Go 3 stories up", does: .Less },
-    tang.keys.Key { on: "o", text: "Open the article in the browser app", does: .Page },
+    tang.keys.Key { on: "o", text: "Open the article in your chosen browser", does: .Page },
     tang.keys.Key { on: "e", text: "Open the article in the browser of macOS", does: .Outside },
     tang.keys.Key { on: "p", text: "Show the title and the text of the story in the vim text dialog", does: .Text },
     tang.keys.Key { on: "+", text: "Load it again", does: .Reload },
@@ -374,7 +375,7 @@ const COMMENT_KEYS: [tang.keys.Key<Does>; 23] = [
     tang.keys.Key { on: "c", text: "Go up, inside of a long comment first", does: .Up },
     tang.keys.Key { on: "m", text: "Go 3 comments down", does: .More },
     tang.keys.Key { on: "v", text: "Go 3 comments up", does: .Less },
-    tang.keys.Key { on: "o", text: "Open the article in the browser app", does: .Page },
+    tang.keys.Key { on: "o", text: "Open the article in your chosen browser", does: .Page },
     tang.keys.Key { on: "e", text: "Open the article in the browser of macOS", does: .Outside },
     tang.keys.Key { on: "p", text: "Show the title and the text of the story in the vim text dialog", does: .Text },
     tang.keys.Key { on: "b", text: "Search stories", does: .Search },
@@ -425,7 +426,7 @@ priv fn State.links(s: State) -> Vec<str> {
     out
 }
 
-/// In the browser app, in a new tab.
+/// In the browser chosen in the settings.
 priv fn page(url: str) -> Vec<tang.frame.Ask> { [.Page { url: url.clone() }] }
 
 priv fn State.search_form(s: State) -> tang.frame.Ask {
@@ -449,7 +450,7 @@ pub fn State.formed(mut s: State, form: tang.form.Form) -> Vec<tang.frame.Ask> {
 priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame.Ask> {
     let in_comments = !(s.open is .None)
     match does {
-        .Back => if in_comments { s.close_story() } else if s.query is .None { return [.Leader { first: "", key: "e" }] } else { s.close_search() }
+        .Back => if in_comments || s.memory.open != 0 { s.close_story() } else if s.query is .None { return [.Leader { first: "", key: "e" }] } else { s.close_search() }
         .Search => return [s.search_form()]
         .Reload => s.reload()
         .Page | .Outside => {

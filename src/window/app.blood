@@ -54,6 +54,7 @@ pub enum Wish {
     Restart
     /// Runs a program.
     Tool { job: tang.tools.Job }
+    FocusPhone { pid: i32 }
     /// All directories which are seen.
     ListAll
     /// The new names in a directory, and what goes to the trash.
@@ -92,6 +93,7 @@ pub struct App {
     /// The seconds since 1970.
     pub wall: i64 = 0
     /// Where the sites are in the settings.
+    pub system_browser: bool = true
     pub sites_line: u64 = 1
     /// So many searches were started.
     pub asked: u64 = 0
@@ -166,6 +168,11 @@ pub fn App.short(s: App, path: str) -> str { tang.explorer.short(s.home, path) }
 
 // Changes of the place.
 
+fn App.open_link(mut s: App, url: str) {
+    if !url.starts_with("https://") && !url.starts_with("http://") { return }
+    if s.system_browser { s.wishes.push(.Open { path: url.clone() }) } else { s.apps.browser.open(url); s.switch_to(.Browser) }
+}
+
 pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
     match ask {
         .Say { text, is_error } => s.say(text, is_error)
@@ -173,7 +180,15 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .CopySecret { text } => s.wishes.push(.CopySecret { text: text.clone() })
         .Show { path } => s.wishes.push(.Show { path: path.clone() })
         .Open { path } => s.wishes.push(.Open { path: path.clone() })
-        .Page { url } => { s.apps.browser.open(url); s.switch_to(.Browser) }
+        .TerminalLink { target, dir } => match target {
+            .Url(url) => s.open_link(url)
+            .File { path, .. } => {
+                let full = if path.starts_with("/") { path.clone() } else if path.starts_with("~/") { tang.files.join(s.home, path[2..path.len()]) } else { tang.files.join(dir, path) }
+                let why = s.show_beside(full)
+                if !why.is_empty() { s.say(why, true) }
+            }
+        }
+        .Page { url } => if s.program() == .HackerNews { s.open_link(url) } else { s.apps.browser.open(url); s.switch_to(.Browser) }
         .Edit { path } => { s.apps.editor.show(path); s.switch_to(.Editor) }
         .Switch { to } => s.switch_to(to)
         .Write { title, text, tag, is_secret } => { let program = s.program(); s.apps.editor.open_text(title, text, program, tag, is_secret) }

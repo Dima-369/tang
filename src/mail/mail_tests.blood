@@ -52,6 +52,9 @@ test "mails go to the trash only after the question" {
     assert s.dialog is .Confirm { .. } && deeds(s).is_empty() && s.shown.len() == 3
     enter(mut s)
     assert deeds(s) == ["3 to M&APw-ll"] && s.shown.len() == 2 && s.current() == "2@INBOX"
+    assert s.work() == .Some("Trashing email")
+    let result = s.hear(.Done { deed: .Trash, folder: "INBOX", uid: 3, target: "", why: "", was_gone: false })
+    assert s.work() is .None && result[0] is .Finish { title: "Email trashed", .. }
 }
 
 test "marked mails go together" {

@@ -382,6 +382,44 @@ static void allow_keys(SEL name) {
 
 int32_t fx_is_in_front(void) { return NSApp.isActive; }
 
+static BOOL has_window(pid_t pid) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    for (NSDictionary *window in windows) {
+        if ([window[(id)kCGWindowOwnerPID] intValue] == pid && [window[(id)kCGWindowLayer] intValue] == 0) return YES;
+    }
+    return NO;
+}
+
+// Hand over the focus from tang itself. A background script cannot do this.
+static BOOL activate_phone(pid_t pid) {
+    NSRunningApplication *phone = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if (!phone || phone.terminated) return NO;
+    if (@available(macOS 14.0, *)) {
+        [NSApp yieldActivationToApplication:phone];
+        return [phone activateFromApplication:NSRunningApplication.currentApplication options:0];
+    }
+    return [phone activateWithOptions:0];
+}
+
+// scrcpy connects to the phone before it opens a window.
+static void wait_for_phone(pid_t pid, int attempts) {
+    if (!attempts || !NSApp.isActive) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (kill(pid, 0) != 0) return;
+        BOOL shown = has_window(pid);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!NSApp.isActive || (shown && activate_phone(pid))) return;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                wait_for_phone(pid, attempts - 1);
+            });
+        });
+    });
+}
+
+void fx_focus_phone(int32_t pid) {
+    if (borderless && pid > 0) wait_for_phone(pid, 50);
+}
+
 void fx_place_window(int32_t is_half) {
     @autoreleasepool {
         if (!borderless) {

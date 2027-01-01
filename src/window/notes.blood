@@ -84,7 +84,7 @@ fn App.let_in(mut s: App) {
 /// anyone saw it and all is well, `text` is an ordinary notification.
 pub fn App.finish(mut s: App, key: str, detail: str, text: str, is_error: bool = false, title: str = "") {
     let found: Option<Task> = .None
-    for t in s.tasks { if t.key == key && (is_error || s.now.saturating_sub(t.since) >= SHOWN_NS) { found = .Some(t.clone()) } }
+    for t in s.tasks { if t.key == key && (is_error || t.visible(s.now)) { found = .Some(t.clone()) } }
     s.has_done(key)
     let .Some(t) = found else { s.say(text, is_error); return }
     let head = if title.is_empty() { t.title.clone() } else { title.clone() }
@@ -129,7 +129,7 @@ pub fn App.cards(s: App) -> Vec<Card> {
     let all: Vec<Card> = []
     for i in 0..s.tasks.len() {
         let t = s.tasks[i]
-        if s.now.saturating_sub(t.since) < SHOWN_NS { continue }
+        if !t.visible(s.now) { continue }
         let h = card_h(if t.detail.is_empty() { 1 } else { 2 }) + (if t.percent is .Some(_) { CARD_BAR } else { 0.0f32 })
         all.push(Card { seq: t.seq, of: .Task { at: i }, at: ui.Rect.new(x, 0.0, w, h) })
     }

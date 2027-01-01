@@ -113,6 +113,38 @@ test "e says the size of a file at once, that of a directory comes from du" {
 
 namespace tang.app
 
+test "the Git card names the chosen action through all its steps" {
+    for (key, label, steps) in [("c", "Commit and push…", 3u64), ("l", "Pull…", 1), ("p", "Push…", 1)] {
+        let s = App.new("/home", "/home/project", "")
+        s.git_key("/home/project", key)
+        let id = s.flows[0].id
+        let seq = s.tasks[0].seq
+        s.now += SHOWN_NS
+        for _ in 0..steps {
+            assert s.tasks.len() == 1 && s.tasks[0].seq == seq
+            assert s.tasks[0].title == label && s.tasks[0].detail == "~/project"
+            s.flow_done(.Ran { id, code: 0, out: "", err: "" })
+        }
+        assert s.tasks.is_empty() && s.notes[0].seq == seq && !s.notes[0].text.contains("…")
+    }
+}
+
+test "only opening the Android screen hands over the focus to scrcpy" {
+    let s = App.new("/home", "/home", "")
+    for (code, out) in [(0i32, "4321\n"), (0, ""), (1, "4321\n")] {
+        s.toggle_phone()
+        s.wishes.clear()
+        s.flow_done(.Ran { id: s.flows[0].id, code, out: out.clone(), err: "" })
+        if code == 0 && !out.is_empty() {
+            assert s.wishes == [Wish.FocusPhone { pid: 4321 }]
+            assert s.notes[0].text == "Android screen opened"
+        } else {
+            assert s.wishes.is_empty()
+            if code == 0 { assert s.notes[0].text == "Android screen closed" } else { assert s.notes[0].is_error }
+        }
+    }
+}
+
 test "a video is cut into equal parts, the last one ends with it" {
     assert segments(21.0) == [0.0, 7.0, 14.0]
     assert segments(13.999) == [0.0, 7.0]

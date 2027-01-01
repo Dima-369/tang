@@ -1,0 +1,38 @@
+namespace tang.agents
+
+/// Blood recognizes URLs and compiler locations. Also take a plain path without a line number.
+pub fn path_at(p: ui.terminal.PaneState, row: u64, col: u64) -> Option<ui.terminal.LinkTarget> {
+    if row >= p.snap.rows.len() { return .None }
+    let line = ""
+    let rows: Vec<u64> = []
+    let left: Vec<u64> = []
+    let right: Vec<u64> = []
+    let first = row
+    while first > 0 && row - first < 8 && p.snap.rows[first - 1].wrapped { first -= 1 }
+    for i in first..std.num.min(row + 9, p.snap.rows.len()) {
+        let r = p.snap.rows[i]
+        for run in r.runs { if run.style.has_attr(vt.ATTR_HIDDEN) { return .None } }
+        for link in r.links { if i == row && col >= link.start_col && col < link.end_col { return .None } }
+        ui.terminal.snap_row_text_and_cols(r, i, p.snap.size.cols, p.snap_width_method, p.snap_unmerged_ri.view_of(), p.snap_wide_pua.view_of(), mut line, mut rows, mut left, mut right)
+        if !r.wrapped { break }
+    }
+    let from: u64 = 0
+    let hit = false
+    for i in 0..line.len() + 1 {
+        if i == line.len() || boundary(line.byte(i)) {
+            if hit {
+                let end = i
+                while end > from && (line.byte(end - 1) == '.' || line.byte(end - 1) == ',') { end -= 1 }
+                let path = line[from..end]
+                if !path.contains("/") || path.len() < 2 || path.contains(":") || path.starts_with("//") { return .None }
+                return .Some(.File { path: path.clone(), line: .None, col: .None })
+            }
+            from = i + 1
+        } else if rows[i] == row && left[i] <= col && col < right[i] { hit = true }
+    }
+    .None
+}
+
+priv fn boundary(b: u8) -> bool {
+    b <= 32 || b == 34 || b == 39 || b == 96 || b == '(' || b == ')' || b == '[' || b == ']' || b == '<' || b == '>'
+}

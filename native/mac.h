@@ -30,6 +30,7 @@ uint64_t fx_translate(const uint8_t *key, uint64_t key_len, const uint8_t *body,
 void fx_place_window(int32_t is_half);
 // Whether the keys go to this app and not to another one.
 int32_t fx_is_in_front(void);
+void fx_focus_phone(int32_t pid);
 
 int32_t fx_trash(const uint8_t *path, uint64_t len);
 int32_t fx_open(const uint8_t *path, uint64_t len);

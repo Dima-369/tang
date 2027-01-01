@@ -10,10 +10,10 @@ const STATUS_LINES: u64 = 10
 @derive(Eq)
 pub enum After {
     Nothing
-    /// The command already wrote its notification.
-    Report
-    /// The changes of the project are other ones.
-    Look
+    /// The PID of the new scrcpy window, or no output when it was closed.
+    Phone
+    /// Refresh the project's changes, even if the push failed.
+    Git { action: str }
     /// This file is new or changed, so it is selected.
     Select { path: str }
     /// This file is somewhere else, it is shown there.
@@ -57,7 +57,8 @@ fn App.flow_step(mut s: App, i: u64) {
     let f = s.flows[i]
     let (all, dir, key, id) = (f.plan.steps[f.at].clone(), f.plan.dir.clone(), f.key(), f.id)
     s.apps.processes.begin(key, all[0], all[1..all.len()].to_vec(), dir)
-    let (row, what, at) = (f.row(), f.plan.what.clone(), s.short(f.plan.dir))
+    let what = if f.plan.after is .Git { action } { "$action…" } else { f.plan.what.clone() }
+    let (row, at) = (f.row(), s.short(f.plan.dir))
     s.works(row, what, at)
     s.wishes.push(.Tool { job: .Run { id, dir, args: all } })
 }
@@ -96,20 +97,22 @@ pub fn App.flow_done(mut s: App, done: tang.tools.Done) {
             let _ = s.flows.try_remove(i)
             let words = "${out.trim()}\n${err.trim()}".trim().clone()
             if plan.after is .Trimmed { temp, .. } { if code != 0 { s.wishes.push(.Forget { paths: [temp.clone(), progress_of(temp)] }) } }
-            if code == 0 { s.go_on(plan, out, words, row) } else { s.finish(row, words, if words.is_empty() { "${plan.what} failed" } else { "${plan.what} failed\n$words" }, true) }
+            if code == 0 { s.go_on(plan, out, words, row) } else {
+                let title = "${plan.what} failed"
+                s.finish(row, words, if words.is_empty() { title.clone() } else { "$title\n$words" }, true, plan.what)
+            }
             // Those which say nothing. A trimmed video is only ready when it has its name.
             if code != 0 || !(plan.after is .Trimmed { .. }) { s.has_done(row) }
-            // Also after a push which failed, the commit before it is there.
-            if plan.after == .Look { s.apps.agents.look_again(plan.dir) }
+            if plan.after is .Git { .. } { s.apps.agents.look_again(plan.dir) }
         }
     }
 }
 
 priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str, row: str) {
     match plan.after {
-        .Look => { let text = "${plan.title}${if words.is_empty() { "" } else { "\n$words" }}"; s.finish(row, text, text) }
+        .Git { .. } => { let text = "${plan.title}${if words.is_empty() { "" } else { "\n$words" }}"; s.finish(row, words, text, false, plan.title) }
         .Nothing => if !plan.title.is_empty() { s.finish(row, plan.title, plan.title) }
-        .Report => if !words.is_empty() { s.finish(row, words, words) }
+        .Phone => s.phone_done(row, out.trim())
         .Select { path } => {
             s.finish(row, plan.title, plan.title)
             s.apps.files.has_changed(path)
@@ -191,6 +194,8 @@ fn App.git_key(mut s: App, dir: str, key: str) {
         _ => return
     }
     s.close()
-    // Two of them at once would wait for the lock of the other one.
-    s.start_flow(Plan { what: "Git in ${s.short(dir)}", dir: dir.clone(), steps, title: title.clone(), after: .Look })
+    // All actions in one directory share the same lock, only their labels differ.
+    for (on, action) in git_rows() {
+        if on == key { s.start_flow(Plan { what: "Git in ${s.short(dir)}", dir: dir.clone(), steps, title: title.clone(), after: .Git { action: action.clone() } }); return }
+    }
 }

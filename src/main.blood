@@ -180,6 +180,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                     if !why.is_empty() { d.app.say(why, true) } else if tang.mac.Mac.build(d.app.root[0..d.app.root.len()], log[0..log.len()]) == 1 { d.app.is_building = true; let root = d.app.root.clone(); d.app.apps.processes.begin(BUILD, "tools/build.sh", [], root) } else { d.app.say("tools/build.sh does not start", true) }
                 }
                 .Tool { job } => tools.ask(job)
+                .FocusPhone { pid } => tang.mac.Mac.focus_phone(pid)
                 .ListAll => list_all(mut d.app)
                 .Names { dir, renames, trashes } => rename_all(mut d.app, dir, renames, trashes)
                 .Trimmed { from, temp, to, title, key } => trimmed(mut d.app, from, temp, to, title, key)
@@ -349,6 +350,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         changed = collect(mut d, mut busy, mut sh, makers.done) || changed
         changed = hear(mut d) || changed
         d.app.wall = std.time.wall_ns() / 1_000_000_000
+        d.app.apps.agents.local_minute = ((d.app.wall + d.offset) / 60).to_u64()
         changed = services.clips.serve(mut d.app) || changed
         changed = services.spotify.serve(mut d.app) || spotify_moved(d.app, mut second) || changed
         while services.finder.take() is .Some(done) { d.app.found(move done); changed = true }
@@ -364,6 +366,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if live.serve(d.app.home, now) is .Some(error) { d.app.say(error, true) }
         let settings = live.now
         if d.app.apps.sites.sites != settings.sites { d.app.apps.sites.sites = settings.sites.clone(); changed = true }
+        d.app.system_browser = settings.system_browser
         d.app.sites_line = settings.sites_line
         // Nobody wants the icons of a test in his menu bar.
         if !start.is_test { changed = tray.serve(mut d.app, settings.has_menu_bar) || changed }

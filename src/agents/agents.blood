@@ -36,6 +36,10 @@ pub enum Wish {
 
 /// A terminal which is connected to its session in tmux.
 pub struct Term {
+    retry: Option<u64> = .None
+    until: u64 = 0
+    blocked: str = ""
+    changed_output: bool = true
     pub id: str
     pub pane: ui.terminal.PaneState
     /// None until its place is known.
@@ -151,6 +155,7 @@ pub struct State {
     pub metrics: Option<ui.terminal.CellMetrics> = .None
     pub now: u64 = 0
     /// On the wall, so that ids of another day are others.
+    pub local_minute: u64 = 0
     pub stamp: u64 = 0
     pub command: str = "claude"
     pub is_open: bool = false
@@ -616,10 +621,7 @@ fn State.act(mut s: State, i: u64, move actions: Vec<ui.terminal.PaneAction>) {
             }
             .CopyText(text) => s.asks.push(.Copy { text: text.clone() })
             .RequestPaste => { let id = s.terms[i].id.clone(); s.wishes.push(.Paste { term: id }) }
-            .OpenLink(target) => match target {
-                .Url(url) => s.asks.push(.Open { path: url.clone() })
-                .File { path, .. } => { let dir = s.dir(); s.asks.push(.Show { path: if path.starts_with("/") { path.clone() } else { tang.files.join(dir, path) } }) }
-            }
+            .OpenLink(target) => { let dir = s.dir(); s.asks.push(.TerminalLink { target: target.clone(), dir }) }
             _ => {}
         }
     }
@@ -1207,7 +1209,7 @@ fn State.settle(mut s: State, dt: f32) -> bool {
         to = t.top(t.at).to_f32() * ROW - std.f32.max((h - tall) / 2.0, 0.0)
     }
     to = std.f32.max(std.f32.min(to, most), 0.0)
-    let at = t.scroll
+    let at = std.f32.min(most, std.f32.max(t.scroll, 0.0))
     let gap = to - at
     if gap.abs() < 0.5 { at = to } else {
         // A far jump starts near its end.
