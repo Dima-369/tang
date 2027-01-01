@@ -119,6 +119,20 @@ pub fn App.open_pane(mut s: App) {
     }
 }
 
+/// For `tang --show`: always a new pane, and the keys stay where they are. Returns why it was not possible.
+pub fn App.show_beside(mut s: App, path: str) -> str {
+    if s.panes.len() >= 4 { return "No room for another pane, there are four already" }
+    let at = path.clone()
+    while at.len() > 1 && at.ends_with("/") { at = at[0..at.len() - 1].clone() }
+    let name = tang.files.last(at)
+    let files = tang.explorer.Files.new(tang.files.parent(at) ?? "/", name)
+    files.is_wide = true
+    files.shows_hidden = name.starts_with(".")
+    s.add_pane(.Files, move files)
+    s.ask_list(s.panes.len() - 1)
+    ""
+}
+
 pub fn App.close_pane(mut s: App) {
     if s.panes.len() == 1 { s.say("Can not close the last pane", true) } else {
         s.apps.files.held.clear()

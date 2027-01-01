@@ -21,7 +21,14 @@ pub struct Row { pub kind: Kind, pub text: str, pub old: u32 = 0, pub new: u32 =
 @derive(Copy, Eq, Show)
 pub enum Status { Modified, New, Deleted, Renamed }
 
-pub struct File { pub path: str, pub old_path: str = "", pub status: Status = .Modified, pub added: u64 = 0, pub removed: u64 = 0, pub rows: Vec<Row> = [], pub chars: u64 = 0 }
+/// A picture before or after the change. `key` is another one when the file changes.
+pub struct Shot { pub path: str, pub key: str, pub bytes: u64 }
+/// A new picture has no old one, a deleted one no new one.
+pub struct Shots { pub old: Option<Shot> = .None, pub new: Option<Shot> = .None }
+
+pub struct File { pub path: str, pub old_path: str = "", pub status: Status = .Modified, pub added: u64 = 0, pub removed: u64 = 0, pub rows: Vec<Row> = [], pub chars: u64 = 0
+    /// The name which git has for the old content.
+    pub blob: str = "", pub shots: Option<Shots> = .None }
 
 pub fn File.is_large(f: File) -> bool { f.rows.len() > 500 || f.chars > 40_000 }
 pub fn File.is_binary(f: File) -> bool { !f.rows.is_empty() && f.rows[0].kind == .Note && f.rows[0].text == "binary" }
@@ -221,7 +228,7 @@ pub fn parse(source: str) -> Vec<File> {
                 if !x.rows.is_empty() { x.rows.push(Row { kind: .Gap, text: "" }) }
             } else if line.starts_with("\\ ") { x.rows.push(note("    no newline at the end of the file")) } else if line.starts_with("--- ") {
                 if !line.starts_with("--- /dev/null") { x.old_path = name_of(line[4..line.len()]); if x.path.is_empty() || x.status == .Deleted { x.path = x.old_path.clone() } }
-            } else if line.starts_with("+++ ") { if !line.starts_with("+++ /dev/null") { x.path = name_of(line[4..line.len()]) } } else if line.starts_with("new file") { x.status = .New } else if line.starts_with("deleted file") { x.status = .Deleted } else if line.starts_with("rename from ") {
+            } else if line.starts_with("+++ ") { if !line.starts_with("+++ /dev/null") { x.path = name_of(line[4..line.len()]) } } else if line.starts_with("new file") { x.status = .New } else if line.starts_with("index ") { x.blob = line[6..std.text.find(line, "..") catch { _ => 6 }].clone() } else if line.starts_with("deleted file") { x.status = .Deleted } else if line.starts_with("rename from ") {
                 x.status = .Renamed
                 x.old_path = line[12..line.len()].clone()
             } else if line.starts_with("rename to ") { x.path = line[10..line.len()].clone() } else if line.starts_with("Binary files ") { x.rows.push(note("binary")) }

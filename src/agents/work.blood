@@ -153,7 +153,37 @@ priv fn untracked(program: str, root: str) -> Vec<str> needs { std.sys.Process }
     names
 }
 
-priv fn look(program: str, dir: str) -> Look needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+/// Where the old pictures are, for the thread which reads them.
+priv fn shots_dir(home: str) -> str { "${tang.store.dir(home)}/changed-pictures" }
+/// Those of the last start.
+pub fn forget_shots(home: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(shots_dir(home)) }
+
+priv fn shot_of(path: str) -> Option<tang.agents.diff.Shot> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return .None }
+    .Some(tang.agents.diff.Shot { path: path.clone(), key: "change $path|${st.modified.ns}|${st.len}", bytes: st.len })
+}
+
+/// git writes the old picture into a file, which then has the name of its content.
+priv fn old_shot(program: str, root: str, f: tang.agents.diff.File, home: str) -> Option<tang.agents.diff.Shot> needs { std.sys.Process, std.sys.Fs } {
+    if f.blob.is_empty() { return .None }
+    let dir = shots_dir(home)
+    let path = "$dir/${f.blob}.${tang.files.extension(f.path)}"
+    if shot_of(path) is .Some(x) { return .Some(x) }
+    let command = "mkdir -p ${tang.files.quoted(dir)} && ${tang.files.quoted(program)} cat-file blob ${tang.files.quoted(f.blob)} > ${tang.files.quoted("$path.part")} && mv ${tang.files.quoted("$path.part")} ${tang.files.quoted(path)}"
+    let _ = run("/bin/sh", ["-c", command], root)
+    shot_of(path)
+}
+
+priv fn add_shots(program: str, root: str, mut files: Vec<tang.agents.diff.File>, home: str) needs { std.sys.Process, std.sys.Fs } {
+    for i in 0..files.len() {
+        if !files[i].is_binary() || tang.files.kind_of(files[i].path) != .Photo { continue }
+        let old = if files[i].status == .New { Option<tang.agents.diff.Shot>.None } else { old_shot(program, root, files[i], home) }
+        let new = if files[i].status == .Deleted { Option<tang.agents.diff.Shot>.None } else { shot_of("$root/${files[i].path}") }
+        if old is .Some(_) || new is .Some(_) { files[i].shots = .Some(tang.agents.diff.Shots { old, new }) }
+    }
+}
+
+priv fn look(program: str, dir: str, home: str) -> Look needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let began = std.sys.Clock.now()
     let out = Look { root: line_of(git(program, dir, ["rev-parse", "--show-toplevel"])) }
     if out.root.is_empty() { return out }
@@ -175,10 +205,12 @@ priv fn look(program: str, dir: str) -> Look needs { std.sys.Process, std.sys.Fs
         let path = "$root/$name"
         if name.ends_with("/") { continue }
         let st = std.sys.Fs.stat(path) catch { _ => continue }
+        if tang.files.kind_of(name) == .Photo { out.files.push(tang.agents.diff.File { path: name.clone(), status: .New, rows: [tang.agents.diff.note("binary")] }); continue }
         if st.len.to_i64() > UNTRACKED_MAX { out.files.push(tang.agents.diff.untracked(name, .None)); continue }
         let data = std.sys.Fs.read(path) catch { _ => { out.files.push(tang.agents.diff.File { path: name.clone(), status: .New, rows: [tang.agents.diff.note("could not be read")] }); continue } }
         out.files.push(tang.agents.diff.untracked(name, .Some(data.view_of())))
     }
+    add_shots(program, root, mut out.files, home)
     out.files.sort_by({ (a: tang.agents.diff.File, b: tang.agents.diff.File) -> std.Ordering => a.path.cmp(b.path) })
     if out.files.is_empty() && from == "HEAD" {
         out.ahead = std.text.parse_i64(line_of(git(program, root, ["rev-list", "--count", "@{upstream}..HEAD"]))) catch { _ => -1 }
@@ -348,7 +380,7 @@ priv fn work(job: Job, socket: str, home: str, tmux: str, git_program: str) -> O
             .Some(.Cancelled { name: name.clone() })
         }
         .Compacted { id, cwd, session } => .Some(.Compacted { id: id.clone(), was: was_compacted(home, cwd, session) })
-        .Look { dir } => .Some(.Looked { dir: dir.clone(), look: look(git_program, dir) })
+        .Look { dir } => .Some(.Looked { dir: dir.clone(), look: look(git_program, dir, home) })
         .Numbers { dir } => .Some(numbers(git_program, dir))
         .Dirs => {
             let paths: Vec<str> = []

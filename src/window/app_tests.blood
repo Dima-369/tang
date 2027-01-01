@@ -371,6 +371,34 @@ test "F3 goes into the project of the files, from elsewhere into the downloads" 
     assert s.program() == .Agents && s.apps.agents.goes_to == "/home/Downloads"
 }
 
+test "Cmd Escape is F3, but Escape for the program of the terminal" {
+    let s = start()
+    let cmd_escape = ui.InputEvent { kind: .Key { key: .Escape, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 0.0, 0.0), mods: ui.Mods { cmd: true }, time_ns: 0 }
+    s.input(cmd_escape)
+    assert s.program() == .Agents
+    s.switch_to(.Terminal)
+    let n = s.to_terminal.len()
+    s.input(cmd_escape)
+    assert s.program() == .Terminal && s.to_terminal.len() == n + 1
+    assert s.to_terminal[n].kind is .Key { key: .Escape, .. }
+    s = start()
+    s.open(.Rename { from: "/home/pics/a.txt" })
+    s.input(cmd_escape)
+    assert s.top.dialog is .Rename { .. } && s.top.line.vim == .Some(tang.app.FieldMode.Normal)
+}
+
+test "a file from outside is shown in a new pane, the keys stay" {
+    let s = start()
+    s.switch_to(.Agents)
+    assert s.show_beside("/home/pics/a.txt").is_empty()
+    assert s.panes.len() == 2 && s.active == 0 && s.program() == .Agents
+    let f = s.apps.files.all[s.shown(1)].files.clone()
+    assert f.dir == "/home/pics" && f.want == "a.txt"
+    assert s.show_beside("/home/.config/").is_empty() && s.apps.files.all[s.shown(2)].files.want == ".config"
+    assert s.show_beside("/x").is_empty() && s.apps.files.all[s.shown(3)].files.dir == "/"
+    assert s.show_beside("/x").starts_with("No room") && s.panes.len() == 4
+}
+
 test "2 beside the agents opens the app before them, or the files as they were" {
     let s = start()
     text(mut s, "t")

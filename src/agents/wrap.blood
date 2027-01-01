@@ -57,13 +57,14 @@ pub fn State.wrap_lines(mut s: State, code: tang.editor.face.Face) -> bool {
     let tops: Vec<u64> = []
     let cuts: Vec<Vec<u64>> = []
     let pair_cuts: Vec<Vec<u64>> = []
-    if s.wraps {
+    // The line of a picture is higher.
+    if s.wraps || (k == 0 && s.desks[d].has_shots()) {
         let row: u64 = 0
         for i in 0..n {
             tops.push(row)
-            let own = s.desks[d].cuts_of(i, code, w)
-            let old = if is_split { cuts_in(s.desks[d].pair_text(i), code, w) } else { [] }
-            row += std.num.max(own.len(), old.len()) + 1
+            let own = if s.wraps { s.desks[d].cuts_of(i, code, w) } else { [] }
+            let old = if is_split && s.wraps { cuts_in(s.desks[d].pair_text(i), code, w) } else { [] }
+            row += if s.desks[d].shots(i) is .Some(_) { PICTURE_ROWS } else { std.num.max(own.len(), old.len()) + 1 }
             if is_split { pair_cuts.push(move old) }
             cuts.push(move own)
         }

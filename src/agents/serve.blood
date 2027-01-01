@@ -27,7 +27,7 @@ pub fn Engine.open(home: str) -> Engine needs { std.sys.Threads, std.sys.Process
     let asks_tmux = tang.worker.Lane.new<tang.agents.work.Job>()
     let asks_git = tang.worker.Lane.new<tang.agents.work.Job>()
     asks_tmux.add(std.sys.Thread.spawn(asks_tmux.ends(done, (socket.clone(), home.clone())), { move e => tang.agents.work.worker(e.jobs, e.done, e.with.0, e.with.1); e.close() }))
-    asks_git.add(std.sys.Thread.spawn(asks_git.ends(done, (socket.clone(), home.clone())), { move e => tang.agents.work.worker(e.jobs, e.done, e.with.0, e.with.1); e.close() }))
+    asks_git.add(std.sys.Thread.spawn(asks_git.ends(done, (socket.clone(), home.clone())), { move e => tang.agents.work.forget_shots(e.with.1); tang.agents.work.worker(e.jobs, e.done, e.with.0, e.with.1); e.close() }))
     Engine { home: home.clone(), socket, tmux: tang.agents.work.tmux_path(), shell: std.sys.Env.var("SHELL") ?? "/bin/zsh", asks_tmux: move asks_tmux, asks_git: move asks_git, done: move done, links: [], room: std.bytes.Bytes.new(), saved_at: 0, wanted: "" }
 }
 

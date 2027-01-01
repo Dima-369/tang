@@ -171,9 +171,23 @@ fn collect(mut d: tang.paint.Desk, mut b: Busy, mut sh: ui.Window, done: std.syn
         }
         if b.photo == key { b.photo = "" }
         if b.ahead == key { b.ahead = "" }
+        if key.starts_with("change ") { d.changed.put(mut sh, key, x); return true }
         // A broken larger size must not take away the smaller one.
         if x.made is .Some(_) || d.photos.get(key) is .None { d.photos.put(mut sh, key, x) }
         return true
+    }
+}
+
+/// The changed pictures which are seen in the agents.
+fn plan_changed(mut d: tang.paint.Desk, mut b: Busy, photos: tang.worker.Lane<tang.photo.Job>) {
+    let is_shown = false
+    for p in d.app.panes { is_shown = is_shown || p.program == .Agents }
+    if !is_shown { return }
+    for one in d.app.apps.agents.seen_shots() {
+        if d.changed.get(one.key) is .Some(_) { d.changed.touch(one.key) } else if b.photo.is_empty() {
+            b.photo = one.key.clone()
+            photos.ask(tang.photo.Job { key: one.key.clone(), path: one.path.clone(), edge: tang.agents.PICTURE_EDGE, is_own: tang.files.is_own_photo(one.path) })
+        }
     }
 }
 
@@ -332,6 +346,7 @@ fn Makers.serve(m: Makers, mut b: Busy, mut d: tang.paint.Desk, mut sh: ui.Windo
     plan_crop(mut d, mut b, m.photos)
     plan_cover(mut d, mut b, m.photos)
     plan_spotify(d, mut b, m)
+    plan_changed(mut d, mut b, m.photos)
     keep_in_sight(mut d)
     need_icons(mut d, mut sh)
     plan(d, mut b, m)

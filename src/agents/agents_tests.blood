@@ -21,6 +21,16 @@ test "a diff has its files, numbers and changed words" {
     assert all[3].is_binary() && !all[0].is_binary()
 }
 
+test "changed pictures have a high line, and their head what is known of them" {
+    let shot = tang.agents.diff.Shot { path: "/a/b.png", key: "change b", bytes: 84_000 }
+    let shots = tang.agents.diff.Shots { old: .Some(shot.clone()), new: .Some(tang.agents.diff.Shot { bytes: 97_000, ..shot.clone() }) }
+    assert tang.agents.facts_of(shots, [Option<(u32, u32)>.None, .None]) == "84 KB → 97 KB"
+    assert tang.agents.facts_of(shots, [Option<(u32, u32)>.Some((1200, 600)), .Some((1200, 600))]) == "1200 × 600   84 KB → 97 KB"
+    assert tang.agents.facts_of(shots, [Option<(u32, u32)>.Some((1200, 600)), .Some((1600, 800))]) == "1200 × 600 → 1600 × 800   84 KB → 97 KB"
+    assert tang.agents.facts_of(tang.agents.diff.Shots { new: .Some(shot) }, [Option<(u32, u32)>.None, .Some((40, 40))]) == "40 × 40   84 KB"
+    assert tang.agents.diff.parse("diff --git a/b.png b/b.png\nindex 12ab..34cd 100644\nBinary files a/b.png and b/b.png differ\n")[0].blob == "12ab"
+}
+
 test "a hunk becomes a patch again, also with tabs" {
     let all = tang.agents.diff.parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -3,2 +3,3 @@\n \tx\n+\ty\n z\n")
     assert all[0].rows[0].text == "    x"

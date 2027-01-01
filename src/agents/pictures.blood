@@ -1,0 +1,82 @@
+/// The changed pictures: the old one at the left and the new one at the right, their sizes are in the head of the file.
+namespace tang.agents
+
+/// So high is the line with them, in rows.
+const PICTURE_ROWS: u64 = 12
+/// The longer side in pixels of the screen, wide enough for a half of a large window.
+pub const PICTURE_EDGE: u32 = 1_600
+
+/// The pictures of the line, none when it is another one.
+pub fn Desk.shots(d: Desk, i: u64) -> Option<tang.agents.diff.Shots> {
+    let .Some(l) = d.look else { return .None }
+    if i >= d.spots.len() || d.spots[i].row < 0 { return .None }
+    l.files[d.spots[i].file].shots.clone()
+}
+
+fn Desk.has_shots(d: Desk) -> bool {
+    if d.look is .Some(l) { for f in l.files { if f.shots is .Some(_) { return true } } }
+    false
+}
+
+/// Those which are seen now, for the thread which reads them.
+pub fn State.seen_shots(s: State) -> Vec<tang.agents.diff.Shot> {
+    let out: Vec<tang.agents.diff.Shot> = []
+    let .Some(k) = s.desk() else { return out }
+    let d = s.desks[k]
+    if d.tab != 0 || !d.has_shots() { return out }
+    let t = d.tabs[0]
+    let h = page_of(s.places().tabs).h
+    for i in t.line_of((t.scroll / ROW).to_u64())..d.spots.len() {
+        if t.top(i).to_f32() * ROW - t.scroll > h { break }
+        if d.shots(i) is .Some(x) { for one in [x.old, x.new] { if one is .Some(y) { out.push(y.clone()) } } }
+    }
+    out
+}
+
+/// Like "1200 × 600   84 KB → 97 KB". What is the same in both is there once, the size in pixels only when the picture was read.
+pub fn facts_of(shots: tang.agents.diff.Shots, sizes: [Option<(u32, u32)>; 2]) -> str {
+    let (pixels, bytes): (Vec<str>, Vec<str>) = ([], [])
+    let both = [shots.old.clone(), shots.new.clone()]
+    for k in 0..2u64 {
+        let .Some(shot) = both[k] else { continue }
+        let size = tang.files.human(shot.bytes)
+        if !bytes.contains(size) { bytes.push(size) }
+        if sizes[k] is .Some((w, h)) { let text = "$w × $h"; if !pixels.contains(text) { pixels.push(text) } }
+    }
+    let out = std.text.join(pixels, " → ")
+    if !out.is_empty() { out.push("   ") }
+    out.push(std.text.join(bytes, " → "))
+    out
+}
+
+priv fn size_of(all: std.Map<str, tang.shelf.Picture>, shot: Option<tang.agents.diff.Shot>) -> Option<(u32, u32)> {
+    let p = all.get_cloned_str((shot?).key)?
+    if p.is_broken() { .None } else { .Some((p.w, p.h)) }
+}
+
+fn shot_facts(f: tang.agents.diff.File, all: std.Map<str, tang.shelf.Picture>) -> str {
+    let .Some(x) = f.shots else { return "" }
+    facts_of(x, [size_of(all, x.old), size_of(all, x.new)])
+}
+
+/// `half` is where the new side begins.
+fn draw_shots(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, k: Desk, all: std.Map<str, tang.shelf.Picture>, half: f32, w: f32, h: f32) {
+    let t = k.tabs[0]
+    let page = ui.Rect.new(0.0, 0.0, w, h)
+    for i in t.line_of((t.scroll / ROW).to_u64())..k.spots.len() {
+        let y = t.top(i).to_f32() * ROW - t.scroll
+        if y > h { break }
+        let .Some(x) = k.shots(i) else { continue }
+        let tall = t.tall(i).to_f32() * ROW
+        for (side, shot, left, right) in [("old", x.old, 0.0f32, half), ("new", x.new, half, half * 2.0)] {
+            let .Some(one) = shot else { continue }
+            let .Some(p) = all.get_cloned_str(one.key) else { continue }
+            let room = ui.Rect.new(left + 12.0, y + 10.0, right - left - 24.0, tall - 14.0)
+            if p.is_broken() { tang.paint.write(mut v, look, "This picture can not be shown", ui.Rect.new(room.x, y + tall / 2.0 - 9.0, room.w, 18.0), GRAY, ui.Font { size_pt: 14.0, align: .Center }); continue }
+            // A small one is not made larger.
+            let by = std.f32.min(std.f32.min(room.w / p.w.to_f32(), room.h / p.h.to_f32()), 1.0)
+            let (pw, ph) = (p.w.to_f32() * by, p.h.to_f32() * by)
+            tang.paint.picture(mut v, "$side $i", page, ui.Rect.new(room.x + (room.w - pw) / 2.0, room.y + (room.h - ph) / 2.0, pw, ph), p.image)
+        }
+    }
+}

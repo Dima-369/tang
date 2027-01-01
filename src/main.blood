@@ -290,6 +290,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         pages: tang.shelf.Shelf.new(100)
         frames: tang.shelf.Shelf.new(24)
         stills: tang.shelf.Shelf.new(48)
+        changed: tang.shelf.Shelf.new(24)
         term: fresh_term(sh)
         offset: seconds(here) - seconds(std.time.utc(wall))
         art: tang.paint.Art { tile: drawn(mut sh, 0, 300, 300), small_tile: drawn(mut sh, 0, 128, 128), play: drawn(mut sh, 1, 104, 104), pause: drawn(mut sh, 2, 104, 104), bar: drawn(mut sh, 3, 600, 12), stripes: stripes(mut sh) }
@@ -406,7 +407,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, tang.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
         let wait = if lively > 0 || w.wants_frame() { tang.app.FRAME } else { d.app.rest() }
-        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.zip.rest(), services.telegram.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
+        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.zip.rest(), services.telegram.rest(), services.show.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
         rested = wait > tang.app.SOON
         if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {
@@ -446,7 +447,7 @@ priv fn follow_sun(mut d: tang.paint.Desk, mut sh: ui.Window, settings: tang.set
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, tang.zip.Native, tang.telegram.Native } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, tang.zip.Native, tang.telegram.Native, tang.show.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()
@@ -465,6 +466,7 @@ pub fn main() -> u8 {
             return 1
         }
         if args.len() == 3 && args[0] == "--agent-status" { return tang.agents.status.listen(args[1], args[2]) }
+        if args.len() == 2 && args[0] == "--show" { return tang.show.ask(home, if args[1].starts_with("/") { args[1].clone() } else { tang.files.join(std.sys.Env.var("PWD") ?? home, args[1]) }) }
         for a in args {
             if reads_script {
                 reads_script = false

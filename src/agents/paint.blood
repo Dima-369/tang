@@ -27,6 +27,8 @@ pub struct Logos { pub waits: Option<ui.ImageId> = .None, pub picked: Option<ui.
 pub struct Images {
     pub logos: Logos = Logos {}
     pub stripes: ui.ImageId = ui.ImageId.none()
+    /// The changed pictures by their keys.
+    pub shots: std.Map<str, tang.shelf.Picture> = std.Map.new<str, tang.shelf.Picture>()
     pub tabs: Vec<Option<ui.ImageId>> = []
     pub side: std.Map<str, ui.ImageId> = std.Map.new<str, ui.ImageId>()
 }
@@ -81,7 +83,7 @@ fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: 
         tang.paint.cut_on(mut v, "$id-bar", others, .Some(0x1E1F22)) { mut v => draw_bar(mut v, DARK, s, d, at.bar.w, others.w, pinned, keys, images, term_back) }
         if at.tabs.w > 0.0 && s.tab_term() is .None && (!s.has_guest() || s.desks[d].tabs[s.desks[d].tab].kind is .File { .. }) {
             let body = body_of(at.tabs)
-            tang.paint.cut_on(mut v, "$id-page", body, .Some(tab_back)) { mut v => draw_page(mut v, DARK, s, code, d, body.w, body.h, tab_keys, images.stripes) }
+            tang.paint.cut_on(mut v, "$id-page", body, .Some(tab_back)) { mut v => draw_page(mut v, DARK, s, code, d, body.w, body.h, tab_keys, images) }
         }
     }
     // The files come between.
@@ -299,7 +301,7 @@ fn draw_word(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, r: tang.agents.
     if to > from { tang.paint.fill(mut v, look, ui.Rect.new(x + from - left, y + 2.0, to - from, ROW - 4.0), if r.kind == .Added { 0x2A5836 } else { 0x59168B }, 3.0) }
 }
 
-fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, d: u64, w: f32, full: f32, has_keys: bool, stripes: ui.ImageId) {
+fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code: tang.editor.face.Face, d: u64, w: f32, full: f32, has_keys: bool, images: Images) {
     let k = s.desks[d]
     let t = k.tabs[k.tab]
     let h = full - STRIP
@@ -314,7 +316,7 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code:
     // The head of the file stays while its lines go by.
     let first = std.num.min(t.line_of((t.scroll / ROW).to_u64()), n - 1)
     let top = k.spots[first]
-    if top.row >= 0 { draw_head(mut v, look, l.files[top.file], false, 3.0, w, false) } else {
+    if top.row >= 0 { draw_head(mut v, look, images.shots, l.files[top.file], false, 3.0, w, false) } else {
         let (added, removed) = (0u64, 0u64)
         let has_text = false
         for f in l.files {
@@ -327,7 +329,7 @@ fn draw_page(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, code:
         let summary = if has_text { "$branch  ·  +$added −$removed" } else { branch }
         tang.paint.write(mut v, look, summary, ui.Rect.new(14.0, 5.0, w - 28.0, 20.0), GRAY, ui.Font { size_pt: 16.0 })
     }
-    tang.paint.cut(mut v, "lines", ui.Rect.new(0.0, STRIP, w, h)) { mut v => draw_changes(mut v, look, code, k, l, w, h, has_keys, stripes) }
+    tang.paint.cut(mut v, "lines", ui.Rect.new(0.0, STRIP, w, h)) { mut v => draw_changes(mut v, look, code, k, l, w, h, has_keys, images) }
     draw_tab_bar(mut v, look, s)
 }
 
@@ -352,20 +354,22 @@ fn draw_line_back(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: Tab, i:
     if i == t.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, 4.0, h), if has_keys { ORANGE } else { GRAY }) }
 }
 
-fn draw_changes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, code: tang.editor.face.Face, k: Desk, l: tang.agents.work.Look, w: f32, h: f32, has_keys: bool, stripes: ui.ImageId) {
+fn draw_changes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, code: tang.editor.face.Face, k: Desk, l: tang.agents.work.Look, w: f32, h: f32, has_keys: bool, images: Images) {
     let t = k.tabs[0]
     for i in t.line_of((t.scroll / ROW).to_u64())..k.spots.len() {
         let y = t.top(i).to_f32() * ROW - t.scroll
         if y > h { break }
         if k.spots[i].row != -1 { continue }
         let f = l.files[k.spots[i].file]
-        draw_head(mut v, look, f, k.is_folded(f), y, w - EDGE + 6.0, i == t.at)
+        draw_head(mut v, look, images.shots, f, k.is_folded(f), y, w, i == t.at)
         if i == t.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, 4.0, ROW), if has_keys { ORANGE } else { GRAY }) }
     }
-    if !k.splits { draw_side_of(mut v, look, code, k, l, .All, w, h, has_keys, stripes); return }
     let half = half_of(w)
+    let stripes = images.stripes
+    if !k.splits { draw_side_of(mut v, look, code, k, l, .All, w, h, has_keys, stripes); draw_shots(mut v, look, k, images.shots, half, w, h); return }
     tang.paint.cut(mut v, "old lines", ui.Rect.new(0.0, 0.0, half, h)) { mut v => draw_side_of(mut v, look, code, k, l, .Old, half, h, has_keys, stripes) }
     tang.paint.cut(mut v, "new lines", ui.Rect.new(half, 0.0, w - half, h)) { mut v => draw_side_of(mut v, look, code, k, l, .New, w - half, h, has_keys, stripes) }
+    draw_shots(mut v, look, k, images.shots, half, w, h)
 }
 
 fn draw_side_of(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, code: tang.editor.face.Face, k: Desk, l: tang.agents.work.Look, side: Side, w: f32, h: f32, has_keys: bool, stripes: ui.ImageId) {
@@ -382,7 +386,9 @@ fn draw_side_of(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, code: tang.e
         let tall = t.tall(i).to_f32() * ROW
         let is_pair = side == .Old && p.pair >= 0
         let r = l.files[p.file].rows[(if is_pair { p.pair } else { p.row }).to_u64()]
-        let is_empty = (side == .Old && r.kind == .Added) || (side == .New && r.kind == .Removed)
+        let shots = k.shots(i)
+        let has_none = if shots is .Some(x) { (side == .Old && x.old is .None) || (side == .New && x.new is .None) } else { false }
+        let is_empty = has_none || (side == .Old && r.kind == .Added) || (side == .New && r.kind == .Removed)
         let back = if is_empty { Option<u32>.Some(0x191A1D) } else { match r.kind { .Added => Option<u32>.Some(0x28322C), .Removed => Option<u32>.Some(0x2F263C), _ => Option<u32>.None } }
         draw_line_back(mut v, look, t, i, y, w, tall, has_keys, back)
         // The mark of the cursor is only at the left edge of the page.
@@ -394,6 +400,7 @@ fn draw_side_of(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, code: tang.e
             if last > 0 && gaps[last - 1].x == x && (gaps[last - 1].y + gaps[last - 1].h - y).abs() < 0.5 { gaps[last - 1].h += tall } else { gaps.push(ui.Rect.new(x, y, w, tall)) }
             continue
         }
+        if shots is .Some(_) { if side == .All { tang.paint.fill(mut v, look, ui.Rect.new(half_of(w), y, 1.0, tall), 0x3A3C40) }; continue }
         if r.kind == .Gap { tang.paint.fill(mut v, look, ui.Rect.new(12.0, y + ROW / 2.0, w - 24.0, 1.0), 0x4A5565); continue }
         if r.kind == .Note { if side != .New { tang.paint.write(mut v, look, r.text, ui.Rect.new(x, y + 2.0, w - x, ROW), 0xFFD230, ui.Font { size_pt: CODE_PT }) }; continue }
         let number = if side == .Old || r.kind == .Removed { r.old } else { r.new }
@@ -434,23 +441,41 @@ fn draw_stripes(mut v: ui.View<tang.app.Msg>, image: ui.ImageId, gaps: Vec<ui.Re
     }
 }
 
-/// The card with the name of a file.
-fn draw_head(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: tang.agents.diff.File, folded: bool, y: f32, w: f32, is_at: bool) {
-    let at = ui.Rect.new(6.0, y, w - 12.0, ROW)
-    let _ = v.paint_rect(ui.PaintRect { at, fill: tang.paint.rgb(DARK, if is_at { 0x5A3515 } else { 0x3D2410 }), radius: 5.0, border_w: 1.0, border_color: tang.paint.rgb(DARK, 0x8A4A1A) })
-    let name = "${if folded { "▸ " } else { "" }}${tang.files.last(f.path)}"
+/// The name of a file on the line between the old and the new side.
+fn draw_head(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, shots: std.Map<str, tang.shelf.Picture>, f: tang.agents.diff.File, folded: bool, y: f32, w: f32, is_at: bool) {
+    let small = ui.Font { size_pt: 14.0, face: tang.paint.TEXT }
     let status = match f.status { .Modified => "", .New => "new", .Deleted => "deleted", .Renamed => "renamed from ${f.old_path}" }
-    let info = if f.is_binary() { "" } else { "+${f.added} −${f.removed}" }
-    let room = if info.is_empty() { 0.0 } else { info.len().to_f32() * 7.6 + 8.0 }
-    tang.paint.write(mut v, look, info, ui.Rect.new(at.x + at.w - room - 8.0, y + 2.0, room, 18.0), GRAY, ui.Font { size_pt: 14.0, align: .Right })
-    let name_w = std.f32.min(count(name).to_f32() * 8.6 + 10.0, at.w - room - 20.0)
-    tang.paint.write(mut v, look, name, ui.Rect.new(at.x + 8.0, y + 2.0, name_w, 18.0), 0x00BCFF, ui.Font { size_pt: 15.0, face: ui.FACE_BOLD })
-    let x = at.x + 8.0 + name_w
-    let left = at.x + at.w - room - 12.0 - x
-    let status_w = if status.is_empty() { 0.0f32 } else { std.f32.min(count(status).to_f32() * 7.6 + 10.0, left) }
-    tang.paint.write(mut v, look, status, ui.Rect.new(x, y + 2.0, status_w, 18.0), 0xFFD230)
-    tang.paint.write(mut v, look, tang.files.parent(f.path) ?? "", ui.Rect.new(x + status_w, y + 2.0, left - status_w, 18.0), GRAY)
+    let parts: Vec<(str, u32, ui.Font)> = [("${if folded { "▸ " } else { "" }}${tang.files.last(f.path)}", 0x00BCFF, ui.Font { size_pt: 15.0, face: ui.FACE_BOLD })]
+    for (text, color) in [
+        (tang.files.parent(f.path) ?? "", GRAY), (status, 0xFFD230), (shot_facts(f, shots), GRAY)
+        (if f.added > 0 { "+${f.added}" } else { "" }, ADDED), (if f.removed > 0 { "−${f.removed}" } else { "" }, REMOVED)
+    ] { if !text.is_empty() { parts.push((text.clone(), color, small)) } }
+    let line = ui.Rect.new(6.0, y, 2.0 * half_of(w) - 12.0, ROW)
+    let widths = [std.f32.ceil(v.measure_text(text, font)) + 2.0 for (text, _, font) in parts]
+    let all = 2.0 * HEAD_PAD - HEAD_GAP
+    for x in widths { all += x + HEAD_GAP }
+    // The folder and then the name give their room to the rest.
+    for i in [1u64, 0] {
+        if i >= widths.len() || all <= line.w { continue }
+        let less = std.f32.min(all - line.w, widths[i])
+        widths[i] -= less
+        all -= less
+    }
+    let pill = ui.Rect.new(std.f32.floor(line.x + (line.w - all) / 2.0), y, all, ROW)
+    let ground = tang.paint.rgb(DARK, if is_at { 0x5A3515 } else { 0x3D2410 })
+    let rim: u32 = 0x8A4A1A
+    tang.paint.fill(mut v, DARK, ui.Rect.new(line.x, y + ROW / 2.0, line.w, 1.0), rim)
+    let _ = v.paint_rect(ui.PaintRect { at: pill, fill: ground, radius: ROW / 2.0, border_w: 1.0, border_color: tang.paint.rgb(DARK, rim) })
+    let look = look.on(.Box { color: if is_at { 0x5A3515 } else { 0x3D2410 } })
+    let x = pill.x + HEAD_PAD
+    for i in 0..parts.len() {
+        let (text, color, font) = parts[i]
+        tang.paint.write(mut v, look, text, ui.Rect.new(x, y + 2.0, widths[i], 18.0), color, font)
+        x += widths[i] + HEAD_GAP
+    }
 }
+const HEAD_PAD: f32 = 14.0
+const HEAD_GAP: f32 = 10.0
 
 /// Nothing is uncommitted.
 fn draw_clean(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, l: tang.agents.work.Look, w: f32, h: f32) {

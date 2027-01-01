@@ -47,6 +47,7 @@ its tests are beside it.
 - A file in a tab of the agents is a `Doc` of the editor too: saving, comparing with the disk and asking are not written twice.
 - The agents app is dark in both modes, also the files in its tabs (their icon keys begin with "dark "). Its cards never change their size with the focus, else tmux writes everything anew. No bold text for what is picked, it moves the letters.
 - `Engine.stop` only saves what was loaded. The agents are read when their app is shown for the first time, before that the file must stay as it is.
+- A changed picture is one high line of the changes (`agents/pictures.blood`), old and new beside each other. git writes the old one into `~/.config/tang/changed-pictures`, which is emptied at the start.
 - Calendar: Google writes the times in the zone it is asked for, so there is no arithmetic with zones. Never test with a real calendar, `TANG_NET` leads to a fake one.
 - The Residence Tracker shares its file with Kotlin Explorer and never writes over a change of it.
 - Reddit is asked at most every 10 minutes.
@@ -61,7 +62,9 @@ its tests are beside it.
   What it does not know in the XML stays as it is. A save checks that nobody else changed the file, reads the new one again before it counts, keeps the old one in `keepass-backups` (30) and renames it over the old.
   Never show a password or a code in a notification (they stay in Space H E), never log one. Copy secrets only with `tang.keepass.copy_secret` or `Wish.CopySecret`: concealed for clipboard histories, cleared after 30 seconds. A `Row` of a form with a password is `is_secret`.
   Tests use `test3.kdbx` and `test4.kdbx` (password "tang test"), the app without a window `TANG_KEEPASS_PASSWORD` and `TANG_PASTEBOARD`. Never open the file of the user or ask the keychain for its password. The app is only in one pane and never the previous one.
+- `./tang --show FILE` (`system/show.blood`) lets the running tang show a file or directory in a new pane, the keys stay where they are. It fails with a text when there are four panes or tang does not run. Show pictures to the user with it, never with `open`.
 - Work which takes a while is announced with `App.works(key, title, detail, percent)` and ended with `App.has_done(key)` (`task.blood`). It is a row in the card at the top right, above the notifications. Give `percent` only when it is really known, there is no moving bar for what waits.
+- The cards at the top right (`paint_notes.blood`) have the same colors in both modes, because they are above dark and light apps: a gradient while something works, red for an error, else white with a dark rim. Space H N shows all kinds.
 - A list which can be searched writes its rows with `tang.paint.write_found`, so that the found words are marked. `tang.pick.List` keeps its `query` for that.
 - `tools/readme-pictures.py` makes the pictures of the README from the invented files in `tools/pictures/`. Run it when the look changes.
 - Requests to servers go through `tang.net.fetch` (`src/system/net.blood`), on a thread. For tests `TANG_NET=http://127.0.0.1:PORT` sends all of them to a server of this computer.
@@ -71,7 +74,7 @@ its tests are beside it.
 - The colors: `native/syntax.c` on its own thread, a new language is a file in `native/grammars`, one in `native/tree-sitter/queries`, rules in `syntax_colors.h`
   and a line in `languages` and `language_of`. CSV and TSV have no parser, their columns are counted. Lines in the list of a search are asked for with `listed_parts`.
 - Spotify: `just spotify` after a change of `spicetify/tang-bridge.js`. Tests: `TANG_OSASCRIPT` and `TANG_SPOTIFY_PORT`. It must work without Kotlin Explorer.
-- Every field is a `tang.app.Line`. F3 uses the text editor's normal mode in the same line, never a second dialog. The cursor is painted separately from the text. Cmd A, C, X and V are in `window/field.blood` for all of them: a new field of an app has to be named in `Apps.line` and `Apps.put_line`. Draw it with `write_line`.
+- Every field is a `tang.app.Line`. F3 uses the text editor's normal mode in the same line, never a second dialog. Cmd Escape becomes F3 in `App.input`, for keyboards without it. The cursor is painted separately from the text. Cmd A, C, X and V are in `window/field.blood` for all of them: a new field of an app has to be named in `Apps.line` and `Apps.put_line`. Draw it with `write_line`.
 - `native/video.m` may only be used by one thread.
 - `NSPasteboard` is one object for the whole program and only for the main thread. The history looks from its own queue, so it has a `PasteboardRef` of its own. Two threads with the same one end the program.
 - The clipboard history (`native/clips.m`, `system/clips.blood`, `core/src/clips.blood`) skips what password managers mark as concealed, before it reads the text. A secret which tang copies itself has to be marked the same way. Tests use another pasteboard with `TANG_PASTEBOARD`, never the one of the user, and end before Enter, which copies to the real one.

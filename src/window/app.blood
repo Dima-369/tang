@@ -391,8 +391,19 @@ pub fn App.take(mut s: App, ev: ui.InputEvent) {
     let _ = s.tick(now, 0.0)
 }
 
+/// The keyboard of a MacBook has no F3, there it is Cmd Escape. Only the terminal takes that itself, as Escape for its program.
+fn App.as_f3(s: App, ev: ui.InputEvent) -> ui.InputEvent {
+    let out = ev.clone()
+    let .Key { key, repeat } = ev.kind else { return out }
+    if key_name(key, ev.mods) != "⌘ ⎋" || (s.program() == .Terminal && s.types_in_terminal && s.top.dialog is .Nothing) { return out }
+    out.kind = .Key { key: .F { n: 3 }, repeat }
+    out.mods = ui.Mods {}
+    out
+}
+
 /// Every key goes to one place, which is decided here from the state alone.
 pub fn App.input(mut s: App, ev: ui.InputEvent) {
+    let ev = s.as_f3(ev)
     let pressed = match ev.kind {
         .Key { key, .. } => Option<ui.KeyIn>.Some(key)
         .Text { text } => if text.len() == 1 { Option<ui.KeyIn>.Some(.Char { ch: std.text.ascii_lower_str(text).byte(0).to_u32() }) } else { Option<ui.KeyIn>.None }

@@ -26,7 +26,7 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r
     tang.paint.cut_on(mut v, "row${r.id}", at, .None, 6.0) { mut v =>
         let all = ui.Rect.new(0.0, 0.0, at.w, at.h)
         if is_picked { let _ = tang.paint.ground(mut v, look, all, look.ground, 6.0) } else { tang.paint.fill(mut v, look, all, 0x18181B, 6.0) }
-        if !r.end().is_empty() { tang.paint.draw_word(mut v, look, r.end(), at.w - LEFT, PAD) }
+        if !r.end().is_empty() { draw_word(mut v, look, r.end(), at.w - LEFT, PAD) }
         if !is_picked { tang.paint.frame(mut v, look, all, 0x333333, 1.0) }
         let is_weak = s.in_text && !is_picked
         let y = PAD
@@ -35,4 +35,10 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, r
         if r.beside > 0.0 { tang.processes.line(mut v, look, r.more[0], LEFT + r.beside, PAD, at.w - LEFT - r.beside, ink); return }
         for l in r.more { tang.processes.line(mut v, look, l, LEFT, y, at.w - LEFT, ink); y += LINE }
     }
+}
+
+/// How it ended.
+priv fn draw_word(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, word: str, right: f32, y: f32) {
+    let color: u32 = if word == "Done" { tang.paint.GREEN } else { 0xFF6467 }
+    tang.paint.write(mut v, look, word, ui.Rect.new(right - 70.0, y + 1.0, 70.0, 18.0), color, ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD, align: .Right })
 }

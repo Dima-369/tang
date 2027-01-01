@@ -1,0 +1,55 @@
+/// `tang --show FILE`: the running tang shows it in a new pane, for agents and scripts.
+namespace tang.show
+
+pub extern service Native {
+    fn open(path: [u8]) -> i32 = "fx_show_open"
+    fn next(mut out: [u8]) -> u64 = "fx_show_next"
+    fn is_busy() -> i32 = "fx_show_is_busy"
+    fn answer(text: [u8]) = "fx_show_answer"
+    fn send(path: [u8], file: [u8], mut out: [u8]) -> u64 = "fx_show_send"
+}
+
+const LONGEST: u64 = 4_096
+const SHOWN: str = "ok"
+
+priv fn socket(home: str) -> str { "${tang.store.dir(home)}/show.sock" }
+
+pub struct Door { wake: Option<ui.FdWake> = .None, room: Vec<u8> }
+
+pub fn Door.start(home: str, sh: ui.Window) -> Door needs { Native, ui.WindowHost } {
+    let at = socket(home)
+    let fd = Native.open(at[0..at.len()])
+    Door { wake: if fd >= 0 { sh.watch_fd(fd) } else { Option<ui.FdWake>.None }, room: Vec.filled(LONGEST, 0u8) }
+}
+
+/// True when there is a new pane.
+pub fn Door.serve(mut d: Door, mut s: tang.app.App) -> bool needs { Native, ui.WindowHost } {
+    let n = { let out: [u8] = d.room.slice_mut(0, LONGEST); Native.next(mut out) }
+    if d.wake is .Some(w) { let _ = w.rearm() }
+    if n == 0 { return false }
+    let why = s.show_beside(std.text.from_utf8_lossy(d.room[0..n]))
+    let answer = if why.is_empty() { SHOWN } else { why }
+    Native.answer(answer[0..answer.len()])
+    why.is_empty()
+}
+
+pub fn Door.rest(_d: Door) -> u64 needs { Native } { if Native.is_busy() == 1 { tang.app.SOON } else { tang.app.LONG } }
+
+pub fn Door.stop(move d: Door) needs { ui.WindowHost } {
+    let Door { wake, .. } = move d
+    if wake is .Some(w) { let last = w; last.close() }
+}
+
+/// The other side, what the command does.
+pub fn ask(home: str, path: str) -> u8 needs { Native, std.sys.Fs, std.sys.Stdio } {
+    if !(std.sys.Fs.exists(path) catch { _ => false }) { std.sys.Stdio.eprintln("tang: there is no $path"); return 1 }
+    if path.len() >= LONGEST { std.sys.Stdio.eprintln("tang: the path is too long"); return 1 }
+    let at = socket(home)
+    let room: Vec<u8> = Vec.filled(LONGEST, 0u8)
+    let n = { let out: [u8] = room.slice_mut(0, LONGEST); Native.send(at[0..at.len()], path[0..path.len()], mut out) }
+    if n == 0 { std.sys.Stdio.eprintln("tang: it is not running, or it does not answer"); return 1 }
+    let answer = std.text.from_utf8_lossy(room[0..n])
+    if answer == SHOWN { return 0 }
+    std.sys.Stdio.eprintln("tang: $answer")
+    1
+}
