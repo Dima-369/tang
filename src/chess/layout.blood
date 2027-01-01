@@ -57,7 +57,8 @@ priv fn row(panel: ui.Rect, y: f32, h: f32) -> ui.Rect { ui.Rect.new(panel.x, y,
 pub fn State.places(s: State, area: ui.Rect) -> Places {
     let all = ui.Rect.new(area.x + 16.0, area.y + 6.0, std.f32.max(area.w - 32.0, 1.0), std.f32.max(area.h - 22.0, 1.0))
     let is_narrow = all.w < NARROW
-    let least: f32 = if s.in_analysis { 420.0 } else { 250.0 }
+    let has_feedback = !(s.feedback is .None)
+    let least: f32 = if s.in_analysis { 315.0 } else if has_feedback { 215.0 } else { 152.0 }
     let side = std.f32.floor(std.f32.max(if is_narrow { std.f32.min(all.w - BAR_W, all.h - GAP - least) } else { std.f32.min(all.w - PANEL_W - GAP - BAR_W, all.h) }, 8.0))
     let room = if is_narrow { all.w } else { all.w - PANEL_W - GAP }
     let left = std.f32.floor(all.x + (room - side - BAR_W) / 2.0)
@@ -74,12 +75,13 @@ pub fn State.places(s: State, area: ui.Rect) -> Places {
         at.back = ui.Rect.new(panel.x, y, 28.0, 24.0)
         y += 24.0 + gap
         if s.is_over() { at.status = row(panel, y, 18.0); y += 18.0 + gap }
-        at.graph = row(panel, y, 96.0)
-        y += 96.0 + gap
+        let graph = if is_narrow { 64.0f32 } else { 96.0f32 }
+        at.graph = row(panel, y, graph)
+        y += graph + gap
         at.table = row(panel, y, 82.0)
         y += 82.0 + gap
         at.feedback = row(panel, below - 112.0, 112.0)
-        at.list = row(panel, y, std.f32.max(below - 112.0 - gap - y, 0.0))
+        at.list = row(panel, y, std.f32.max(at.feedback.y - gap - y, 0.0))
         return at
     }
     let rows = s.opening_rows()
@@ -103,8 +105,10 @@ pub fn State.places(s: State, area: ui.Rect) -> Places {
         at.own_taken = row(panel, below - 20.0, 20.0)
         below -= 20.0 + gap
     }
-    at.feedback = row(panel, below - 64.0, 64.0)
-    below -= 64.0 + gap
+    if is_narrow && !has_feedback { at.feedback = row(panel, below, 0.0) } else {
+        at.feedback = row(panel, below - 64.0, 64.0)
+        below -= 64.0 + gap
+    }
     if !is_narrow {
         at.status = row(panel, below - 21.0, 21.0)
         below -= 21.0 + gap
@@ -125,7 +129,7 @@ pub fn State.action_box(_s: State, at: Places, i: u64) -> ui.Rect {
 /// The place of a move in the list, which is scrolled.
 pub fn State.cell(s: State, at: Places, i: u64) -> ui.Rect {
     let k = i + s.offset_of()
-    let w: f32 = if s.in_analysis { 130.0 } else { 120.0 }
+    let w = std.f32.min(if s.in_analysis { 130.0 } else { 120.0 }, std.f32.max((at.list.w - NUMBER_W - 24.0) / 2.0, 1.0))
     ui.Rect.new(at.list.x + 12.0 + NUMBER_W + (k % 2).to_f32() * w, at.list.y + 12.0 + (k / 2).to_f32() * ROW - s.list_y + 2.0, w, ROW - 4.0)
 }
 

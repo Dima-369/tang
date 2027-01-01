@@ -8,13 +8,13 @@ pub bundle System = {
     tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post,
     tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native,
     tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native,
-    pty.PtySys, std.os.Libc, tang.zip.Native, tang.telegram.Native, tang.show.Native
+    pty.PtySys, std.os.Libc, tang.binary.Native, tang.telegram.Native, tang.show.Native
 }
 
 pub struct Services {
     pub pdfs: tang.pdfs.Reader
     pub videos: tang.videos.Reader
-    pub zip: tang.zip.Reader
+    pub binary: tang.binary.Reader
     pub editor: tang.editor.host.Host
     pub finder: tang.finder.Finder
     pub tools: tang.tools.Runner
@@ -40,7 +40,7 @@ pub fn Services.start(mut s: tang.app.App, sh: ui.Window, home: str, is_test: bo
     Services {
         pdfs: tang.pdfs.Reader.start(home)
         videos: tang.videos.Reader.start()
-        zip: tang.zip.Reader.start()
+        binary: tang.binary.Reader.start()
         editor: tang.editor.host.Host.start()
         finder: tang.finder.Finder.start()
         tools: tang.tools.Runner.start()
@@ -74,7 +74,9 @@ pub fn Services.serve(mut all: Services, mut s: tang.app.App, settings: tang.set
     let sees_telegram = !areas_of(s, .Telegram).is_empty()
     if sees_telegram { s.apps.telegram.is_open = true }
     let wants_telegram = s.apps.telegram.is_open || settings.has_menu_bar
-    changed = all.telegram.serve(mut s.apps.telegram, s.home, settings.telegram, wants_telegram) || changed
+    changed = all.telegram.serve(mut s.apps.telegram, s.home, settings.telegram, wants_telegram, mut sh) || changed
+    let media = std.mem.take(mut s.apps.telegram.open_media)
+    if !media.is_empty() && sees_telegram { s.do_ask(.Open { path: move media }) }
     if !areas_of(s, .Residence).is_empty() {
         let (is_new, said) = all.trips.serve(mut s.apps.residence, settings.trips, s.home, s.today, s.now, mut sh)
         for ask in said { s.do_ask(ask) }
@@ -160,5 +162,5 @@ pub fn Services.stop(move all: Services, mut s: tang.app.App, code: u8) needs { 
     if !s.flows.is_empty() || all.pdfs.converts() { all.tools.leave(code) } else { all.tools.stop() }
     all.pdfs.stop()
     all.videos.stop()
-    all.zip.stop()
+    all.binary.stop()
 }

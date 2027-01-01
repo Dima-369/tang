@@ -55,6 +55,26 @@ test "the list moves, and another entry hides its password" {
     assert s.id() == "a"
 }
 
+test "revealing a password keeps the details in place before the database answers" {
+    let s = made()
+    let masked = Answer { state: "open", id: "a", has_password: true, time: "Yesterday", old: [Version {}] }
+    let face = tang.editor.face.Face.fixed(0, 7.0)
+    let _ = s.has_read(masked)
+    let _ = s.tick(0.0, area(), face)
+    let before = s.items.clone()
+    let _ = typed(mut s, "s")
+    let _ = s.tick(0.0, area(), face)
+    assert s.shows && s.entry == .Some(masked.clone()) && s.items == before
+    let revealed = masked.clone()
+    revealed.password = "example"
+    let _ = s.has_read(revealed)
+    let _ = s.tick(0.0, area(), face)
+    assert s.items != before
+    let _ = typed(mut s, "s")
+    let _ = s.tick(0.0, area(), face)
+    assert !s.shows && s.entry == .Some(masked.clone()) && s.items == before
+}
+
 test "a search selects its best match, and Escape goes back" {
     let s = made()
     let _ = typed(mut s, "bmail")
@@ -110,8 +130,8 @@ test "what is copied is asked for by its name, never by its text" {
     let s = made()
     let _ = typed(mut s, "tt")
     assert typed(mut s, "pk").is_empty()
-    assert s.wants.len() == 2 && s.wants[0] is .Copy { name, .. } && name == "password of Mail"
-    assert s.wants[1] is .Copy { name, .. } && name == "TOTP code of Mail"
+    assert s.wants.len() == 2 && s.wants[0] is .Copy { name, .. } && name == "password"
+    assert s.wants[1] is .Copy { name, .. } && name == "TOTP code"
     let _ = typed(mut s, "c")
     assert typed(mut s, "k") == [tang.frame.fail("forum 日本 has no TOTP")]
     assert typed(mut s, "j") == [tang.frame.fail("forum 日本 has no address")]

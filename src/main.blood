@@ -12,20 +12,20 @@ priv fn on(mut d: tang.paint.Desk, move msg: tang.app.Msg, move cmds: ui.Cmds<ta
     cmds
 }
 
-priv fn width(sh: ui.Window, name: str) -> f32 needs { ui.WindowHost } { sh.measure_text(name, tang.paint.NAME.size_pt, tang.paint.NAME.face, "") }
+priv fn width(sh: ui.Window, name: str, font: ui.Font = tang.paint.NAME) -> f32 needs { ui.WindowHost } { sh.measure_text(name, font.size_pt, font.face, "") }
 
-priv fn broken(sh: ui.Window, name: str, w: f32) -> Vec<str> needs { ui.WindowHost } {
+priv fn broken(sh: ui.Window, name: str, w: f32, font: ui.Font = tang.paint.NAME) -> Vec<str> needs { ui.WindowHost } {
     let out: Vec<str> = []
     // No letter is wider than its size, so most names need no measuring.
-    if name.len().to_f32() * tang.paint.NAME.size_pt <= w || width(sh, name) <= w { return out }
+    if name.len().to_f32() * font.size_pt <= w || width(sh, name, font) <= w { return out }
     let rest = name.clone()
-    while width(sh, rest) > w && rest.len() > 1 {
+    while width(sh, rest, font) > w && rest.len() > 1 {
         let bytes = std.bytes.of_str(rest)
         let fits: u64 = 1
         let over = rest.len()
         while fits + 1 < over {
             let mid = (fits + over) / 2
-            if width(sh, std.text.from_utf8_lossy(bytes.view_of()[0..mid])) <= w { fits = mid } else { over = mid }
+            if width(sh, std.text.from_utf8_lossy(bytes.view_of()[0..mid]), font) <= w { fits = mid } else { over = mid }
         }
         let at = tang.files.break_at(rest, fits)
         out.push(rest[0..at].trim().clone())
@@ -37,19 +37,16 @@ priv fn broken(sh: ui.Window, name: str, w: f32) -> Vec<str> needs { ui.WindowHo
 
 /// The lines of a note as they fit, its text can have own line breaks. The first one is the title.
 priv fn lay_out_note(mut n: tang.app.Note, sh: ui.Window) needs { ui.WindowHost } {
-    // The title is bold, so it is a bit wider than what is measured.
-    let room = tang.app.note_room() * 0.95
+    let room = tang.app.note_room() - 2.0
     n.lines = []
-    n.heads = 0
     let word = if n.end().is_empty() { 0.0f32 } else { tang.app.CARD_WORD }
     for l in n.text.split("\n") {
-        // The word is only beside the title.
-        let parts = broken(sh, l, if n.heads == 0 { room - word } else { room })
+        if l.trim().is_empty() { continue }
+        let first = n.lines.is_empty()
+        let parts = broken(sh, l, if first { room - word } else { room }, if first { tang.paint.NOTICE_TITLE } else { tang.paint.NOTICE_DETAIL })
         if parts.is_empty() { n.lines.push(l.clone()) } else { for p in parts { n.lines.push(p.clone()) } }
-        if n.heads == 0 { n.heads = n.lines.len() }
     }
     n.trim()
-    n.is_beside = n.word.is_empty() && n.heads == 1 && n.lines.len() == 2 && width(sh, n.lines[0]) + width(sh, n.lines[1]) + 16.0 <= room - word
 }
 
 /// Breaks the long names of a list, only when it has another place or other entries than before.
@@ -268,7 +265,7 @@ priv fn follow(mut script: tang.script.Script, now: u64, mut w: ui.Scene<tang.ap
 }
 
 /// How it was started.
-priv struct Start { root: str = "", is_again: bool = false, crash: str = "", goes_on: bool = true, times_frames: bool = false, is_test: bool = false }
+priv struct Start { root: str = "", crash: str = "", goes_on: bool = true, times_frames: bool = false, is_test: bool = false }
 
 priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.script.Script) -> u8 needs { tang.services.System } {
     let sh = ui.Window.open(W, H, "tang", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
@@ -313,7 +310,6 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     if start.goes_on { let _ = go_on(mut d) }
     tang.mac.Mac.note_signals()
     d.app.now = std.sys.Clock.now()
-    if start.is_again { d.app.say("Restarted with the new code") }
     if !start.crash.is_empty() { tang.crash.tell(mut d.app, start.crash) }
     tang.crash.recover(d.app.home)
     tang.editor.host.remind(mut d.app)
@@ -395,7 +391,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         changed = services.editor.show_glances(mut d.app, mut sh) || changed
         changed = services.pdfs.serve(mut d, mut sh) || changed
         changed = services.videos.serve(mut d, mut sh) || changed
-        changed = services.zip.serve(mut d.app) || changed
+        changed = services.binary.serve(mut d.app) || changed
         makers.serve(mut busy, mut d, mut sh)
         changed = shell.serve(mut d, sh) || changed
         changed = list_news(mut d.app, mut services.folders) || changed
@@ -407,7 +403,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, tang.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
         let wait = if lively > 0 || w.wants_frame() { tang.app.FRAME } else { d.app.rest() }
-        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.zip.rest(), services.telegram.rest(), services.show.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
+        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.binary.rest(), services.telegram.rest(), services.show.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
         rested = wait > tang.app.SOON
         if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {
@@ -447,7 +443,7 @@ priv fn follow_sun(mut d: tang.paint.Desk, mut sh: ui.Window, settings: tang.set
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, tang.zip.Native, tang.telegram.Native, tang.show.Native } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, tang.binary.Native, tang.telegram.Native, tang.show.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()
@@ -482,7 +478,7 @@ pub fn main() -> u8 {
                     std.sys.Stdio.eprintln("tang: --mail-test-cert is only for tests with --headless-daemon")
                     return 1
                 }
-            } else if reads_crash { reads_crash = false; start.crash = a.clone() } else if a == "--crashed" { reads_crash = true } else if a == "--fresh" { start.goes_on = false } else if reads_root { reads_root = false; start.root = a.clone() } else if a == "--root" { reads_root = true } else if a == "--again" { start.is_again = true } else if a == "--mail-test-cert" { reads_cert = true } else if a == "--times" { start.times_frames = true } else if a == "--script" { reads_script = true } else if a != "--headless-daemon" { path = a.clone(); start.goes_on = false }
+            } else if reads_crash { reads_crash = false; start.crash = a.clone() } else if a == "--crashed" { reads_crash = true } else if a == "--fresh" { start.goes_on = false } else if reads_root { reads_root = false; start.root = a.clone() } else if a == "--root" { reads_root = true } else if a == "--mail-test-cert" { reads_cert = true } else if a == "--times" { start.times_frames = true } else if a == "--script" { reads_script = true } else if a != "--headless-daemon" && a != "--again" { path = a.clone(); start.goes_on = false }
         }
         if !path.starts_with("/") { path = tang.files.join(std.sys.Env.var("PWD") ?? home, path) }
         while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }

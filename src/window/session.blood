@@ -51,6 +51,7 @@ pub struct Session {
     @std.Json(default: true) is_light: Option<bool>,
     @std.Json(default: true) was_night: bool,
     @std.Json(default: true) edited: str,
+    @std.Json(default: true) editor_zoom: i64,
     /// The last web site of Space F.
     @std.Json(default: true) site: str,
     @std.Json(default: true) site_login: str,
@@ -88,7 +89,7 @@ pub fn of(s: tang.app.App, mode: tang.look.Mode) -> Session {
     let m = s.apps.mail.place_of()
     Session {
         panes, active: s.active, is_half: s.is_half, ring, marked: s.apps.files.marked.clone(), is_light: mode.chosen, was_night: mode.was_night
-        edited: s.apps.editor.shown.clone(), site: s.apps.sites.shown.clone(), site_login: s.apps.sites.shown_login.clone(), cursors, changed, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, mail_text: !s.apps.mail.is_web, draft: draft_of(s.apps.mail), finance: .Some(s.apps.finance.last())
+        edited: s.apps.editor.shown.clone(), editor_zoom: s.apps.editor.zoom(), site: s.apps.sites.shown.clone(), site_login: s.apps.sites.shown_login.clone(), cursors, changed, mail_folder: m.folder.clone(), mail: m.mail.clone(), mail_preview: m.in_preview, mail_text: !s.apps.mail.is_web, draft: draft_of(s.apps.mail), finance: .Some(s.apps.finance.last())
     }
 }
 
@@ -108,6 +109,7 @@ pub fn parse(text: str) -> Option<Session> {
 
 /// Everything but the listings, for which `tang.main` asks the disk before it calls `settle`.
 pub fn put(x: Session, mut s: tang.app.App, mut mode: tang.look.Mode) {
+    s.apps.editor.set_zoom(x.editor_zoom)
     s.panes.clear()
     for p in x.panes {
         let f = tang.explorer.Files.new(p.dir, p.name)

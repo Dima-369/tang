@@ -207,14 +207,16 @@ fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u6
     // Above a text which is edited is where its cursor is.
     let part = ""
     let right = ui.Rect.new(all.x, all.y + 10.0, all.w - 12.0, 17.0)
-    if d.app.edited(i) is .Some((path, _)) {
-        part = d.app.apps.editor.place_name(path)
-        right = tang.paint.draw_saved(mut v, look, d.app.apps.editor, path, right)
+    if preview.y > all.y + tang.explorer.PAD {
+        if d.app.edited(i) is .Some((path, _)) {
+            part = d.app.apps.editor.place_name(path)
+            right = tang.paint.draw_saved(mut v, look, d.app.apps.editor, path, right)
+        }
     }
     let all = ui.Rect.new(all.x, all.y, right.w + 12.0, all.h)
     let has_part = !part.is_empty() && preview.x > all.x + 200.0
     if has_part { tang.paint.draw_where(mut v, look, "", part, ui.Rect.new(preview.x + 4.0, all.y + 10.0, all.x + all.w - preview.x - 12.0, 17.0), DIM) }
-    let all = if has_part { ui.Rect.new(all.x, all.y, preview.x - all.x, all.h) } else { all }
+    let all = if !f.is_wide { ui.Rect.new(all.x, all.y, preview.x - all.x, all.h) } else { all }
     draw_place(mut v, look, d, f, all, if i == d.app.active && d.app.in_file_list() { WHITE } else { DIM })
     if list.y - all.y > 40.0 {
         let field = ui.Rect.new(list.x, all.y + 34.0, all.w - tang.explorer.PAD * 2.0, 26.0)
@@ -222,7 +224,7 @@ fn draw_files(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, i: u6
         if f.is_searching { frame(mut v, look, field, BLUE, 1.5) }
         write_line(mut v, look, f.search, ui.Rect.new(field.x + 9.0, field.y + 4.0, field.w - 18.0, 17.0), f.is_searching, WHITE)
     }
-    draw_bar(mut v, look, tang.explorer.list_bar(f, list))
+    if list.w > 0.0 { draw_bar(mut v, look, tang.explorer.list_bar(f, list)) }
     draw_preview(mut v, look, d, d.app.apps.files.all[d.app.shown(i)], preview, f.in_preview && i == d.app.active)
 }
 
@@ -315,9 +317,9 @@ priv fn draw_zip(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, p: tang.exp
         let value = text.w - label
         write(mut v, look, "File size", ui.Rect.new(0.0, top, label, 20.0), DIM)
         write(mut v, look, size, ui.Rect.new(label, top, value, 20.0), INK)
-        if p.zip_key != key {
+        if p.binary_key != key {
             write(mut v, look, "Loading ZIP preview…", ui.Rect.new(0.0, top + 28.0, text.w, 20.0), DIM)
-        } else if p.zip is .Some(z) {
+        } else if p.binary.zip is .Some(z) {
             write(mut v, look, "Files", ui.Rect.new(0.0, top + 28.0, label, 20.0), DIM)
             write(mut v, look, "${z.count}, ${tang.files.human(z.total)} unpacked", ui.Rect.new(label, top + 28.0, value, 20.0), INK)
             if !z.largest.is_empty() { write(mut v, look, "Largest", ui.Rect.new(0.0, top + 56.0, label, 20.0), DIM) }
@@ -331,7 +333,54 @@ priv fn draw_zip(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, p: tang.exp
     }
 }
 
-/// What is in the preview: a text, directory, ZIP or picture.
+const HEX: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+
+priv fn hex_byte(b: u8) -> str { "${HEX[(b >> 4).to_u64()]}${HEX[(b & 15).to_u64()]}" }
+
+priv fn draw_binary(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, p: tang.explorer.Explorer, key: str, id: str, area: ui.Rect) {
+    let text = tang.explorer.text_box(area)
+    if text.w <= 12.0 { return }
+    let .Some(e) = p.files.entry() else { return }
+    let info = if p.binary_key == key { p.binary.clone() } else { tang.binary.Info {} }
+    let top = 4.0 - p.files.line * tang.explorer.LINE
+    cut(mut v, "binary$id", text) { mut v =>
+        let label = std.f32.min(72.0, text.w * 0.35)
+        let y = top
+        for (name, value) in [("File size", tang.files.human(p.files.all[e].size)), ("Type", info.kind.clone()), ("MIME", info.mime.clone())] {
+            if value.is_empty() { continue }
+            write(mut v, look, name, ui.Rect.new(0.0, y, label, 20.0), DIM)
+            write(mut v, look, value, ui.Rect.new(label, y, text.w - label, 20.0), INK)
+            y += 24.0
+        }
+        if info.header.is_empty() { return }
+        write(mut v, look, "First ${info.header.len()} bytes", ui.Rect.new(0.0, y + 4.0, text.w, 20.0), DIM)
+        y += 28.0
+        draw_hex(mut v, look, info.header, y, text.w)
+    }
+}
+
+priv fn draw_hex(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, bytes: Vec<u8>, top: f32, w: f32) {
+    let font = ui.Font { size_pt: 12.0, face: TEXT }
+    let cols = tang.binary.columns(w)
+    let from: u64 = 0
+    let y = top
+    while from < bytes.len() {
+        let end = std.num.min(from + cols, bytes.len())
+        write(mut v, look, "00${hex_byte(from.to_u8())}", ui.Rect.new(0.0, y, 36.0, 18.0), DIM, font)
+        let ascii = ""
+        for k in from..end {
+            let b = bytes[k]
+            write(mut v, look, hex_byte(b), ui.Rect.new(42.0 + (k - from).to_f32() * 21.0, y, 20.0, 18.0), INK, font)
+            std.text.push_char(mut ascii, if b >= 32 && b <= 126 { std.text.Char.check(b.to_u32()) ?? '.' } else { '.' })
+        }
+        let x = 50.0 + cols.to_f32() * 21.0
+        if w - x >= cols.to_f32() * 9.0 { write(mut v, look, ascii, ui.Rect.new(x, y, w - x, 18.0), DIM, font) }
+        from = end
+        y += tang.explorer.LINE
+    }
+}
+
+/// What is in the preview: a text, directory, binary file or picture.
 fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: tang.explorer.Explorer, i: str, preview: ui.Rect) {
     let f = p.files
     if p.pdf.is_on() {
@@ -341,7 +390,10 @@ fn draw_inside(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, p: t
         return
     }
     if p.video.is_on() { draw_video(mut v, look, d, f, p.video, i, preview); return }
-    if tang.zip.key(f) is .Some(key) { draw_zip(mut v, look, p, key, i, preview); return }
+    if tang.binary.key(f) is .Some(key) {
+        if tang.binary.is_zip(f.name()) { draw_zip(mut v, look, p, key, i, preview) } else { draw_binary(mut v, look, p, key, i, preview) }
+        return
+    }
     if f.kind() == .Directory {
         let text = tang.explorer.text_box(preview)
         cut(mut v, "text$i", text) { mut v => draw_list(mut v, look, d, p.inner, "", ui.Rect.new(0.0, 0.0, text.w, text.h), false, true) }
@@ -357,7 +409,9 @@ fn draw_list_and_preview(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: 
     let (list, preview) = s.areas(i)
     let f = s.apps.files.all[s.shown(i)].files
     let has_keys = i == s.active && s.in_file_list() && !f.in_preview
-    cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, f.search.text, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
-    draw_thumbs(mut v, look, d, f, "$i", list, false)
+    if list.w > 0.0 {
+        cut(mut v, "list$i", list) { mut v => draw_list(mut v, look, d, f, f.search.text, ui.Rect.new(0.0, 0.0, list.w, list.h), has_keys, false) }
+        draw_thumbs(mut v, look, d, f, "$i", list, false)
+    }
     if s.edited(i) is .Some((path, area)) && s.apps.editor.is_ready(path, s.now) { tang.editor.paint.draw_doc(mut v, look, s.apps.editor, path, area, s.edits() && i == s.active, "$i") } else { draw_inside(mut v, look, d, s.apps.files.all[s.shown(i)], "$i", preview) }
 }

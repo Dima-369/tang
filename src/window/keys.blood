@@ -2,13 +2,41 @@
 namespace tang.app
 
 @derive(Copy, Eq)
-enum InWindow { Browser, Reload, Single, Open, Next, Terminal, Half, Help, Close, Quit, OtherApp, Spotify, Missing }
+enum EditorZoom { Out, In, Reset }
 
-const WINDOW: [tang.keys.Key<InWindow>; 15] = [
+const EDITOR_ZOOM: [tang.keys.Key<EditorZoom>; 3] = [
+    tang.keys.Key { on: "⌘ -", text: "Make editor text smaller", does: .Out },
+    tang.keys.Key { on: "⌘ +", also: "⌘ =", text: "Make editor text larger", does: .In },
+    tang.keys.Key { on: "⌘ 0", text: "Reset the editor text size", does: .Reset },
+]
+
+pub fn editor_zoom_keys() -> tang.keys.Group { tang.keys.group("Editor zoom", EDITOR_ZOOM) }
+
+fn App.editor_zoom(mut s: App, ev: ui.InputEvent) -> bool {
+    if !ev.mods.cmd || ev.mods.ctrl || ev.mods.opt { return false }
+    let .Key { key, .. } = ev.kind else { return false }
+    let .Some(which) = find_key(EDITOR_ZOOM, key, ev.mods) else { return false }
+    if !s.page_on_top() {
+        if !(s.top.dialog is .Nothing) { return false }
+        let i = s.active
+        let preview = s.has_files(i) && s.apps.files.all[s.shown(i)].files.kind() == .Text
+        if !(s.program() == .Editor || s.program() == .Telegram || s.text_in(i) is .Some(_) || s.edited(i) is .Some(_) || preview) { return false }
+    }
+    let step = s.apps.editor.zoom()
+    s.apps.editor.set_zoom(match which { .Out => step - 1, .In => step + 1, .Reset => 0 })
+    s.is_dirty = true
+    true
+}
+
+@derive(Copy, Eq)
+enum InWindow { Browser, Reload, Single, Open, Rotate, Next, Terminal, Half, Help, Close, Quit, OtherApp, Spotify, Missing }
+
+const WINDOW: [tang.keys.Key<InWindow>; 16] = [
     tang.keys.Key { on: "=", text: "Open the browser app, like Space T L", does: .Browser },
     tang.keys.Key { on: "+", text: "Reload entry", does: .Reload },
     tang.keys.Key { on: "1", text: "Make single pane", does: .Single },
     tang.keys.Key { on: "2", text: "Open new pane", does: .Open },
+    tang.keys.Key { on: "3", text: "Rotate panes clockwise", does: .Rotate },
     tang.keys.Key { on: "w", text: "Go to next pane", does: .Next },
     tang.keys.Key { on: "F3", text: "Terminal of the project in the agents app, in a field normal mode, also ⌘ ⎋", does: .Terminal },
     tang.keys.Key { on: "4", text: "Window over the left half of the screen, and back", does: .Half },
@@ -28,6 +56,7 @@ fn App.in_window(mut s: App, does: InWindow) {
         .Reload => { for p in 0..s.panes.len() { s.ask_list(p) }; s.say("Reloaded") }
         .Single => s.single_pane()
         .Open => s.open_pane()
+        .Rotate => s.rotate_panes()
         .Next => s.next_pane()
         .Terminal => {
             // Only the files have a directory.
@@ -54,11 +83,11 @@ fn is_window_key(key: ui.KeyIn, mods: ui.Mods) -> bool { !(find_key(WINDOW, key,
 
 @derive(Copy, Eq)
 enum AfterSpace {
-    Clipboard, Git, Restart, Settings, Home, Downloads, Desktop, Last, Top, Bottom, Sound, Hush, Demo, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Missing
+    Clipboard, Git, Restart, Settings, Home, Downloads, Desktop, Last, Top, Bottom, Sound, Hush, Demo, Look, Recent, RecentDir, Changed, Zoxide, Kitty, Sites, Clips, FindFile, FindText, Phone, Missing
 }
 
 /// The keys which show an app are in its `tang.frame.Entry`.
-const LEADER: [tang.keys.Key<AfterSpace>; 29] = [
+const LEADER: [tang.keys.Key<AfterSpace>; 30] = [
     tang.keys.Key { on: "␣ t n", text: "Edit the clipboard in a vim dialog", does: .Clipboard },
     tang.keys.Key { on: "␣ -", text: "Open audio player dialog", does: .Sound },
     tang.keys.Key { on: "␣ b", text: "Scroll to bottom", does: .Bottom },
@@ -70,6 +99,7 @@ const LEADER: [tang.keys.Key<AfterSpace>; 29] = [
     tang.keys.Key { on: "␣ h n", text: "Test all kinds of notifications", does: .Demo },
     tang.keys.Key { on: "␣ m", text: "Open home directory in file explorer", does: .Home },
     tang.keys.Key { on: "␣ n h", text: "Clipboard history of all apps", does: .Clips },
+    tang.keys.Key { on: "␣ o", text: "Toggle the Android screen with scrcpy", does: .Phone },
     tang.keys.Key { on: "␣ t g", text: "Find file recursively, below the directory or home", does: .FindFile },
     tang.keys.Key { on: "␣ t s", text: "Open Desktop (screenshots) in file explorer", does: .Desktop },
     tang.keys.Key { on: "␣ t z", text: "Open Downloads in file explorer", does: .Downloads },
@@ -131,6 +161,7 @@ fn App.leader_key(mut s: App, first: str, key: str) {
         .RecentDir => s.wishes.push(.Recent { use: .Directory })
         .Changed => s.wishes.push(.Recent { use: .Changed })
         .Sites => s.open_last_site()
+        .Phone => s.toggle_phone()
         .Zoxide => s.start_flow(Plan { what: "Directories of zoxide", title: "Select zoxide directory", dir: s.home.clone(), steps: [["zoxide", "query", "--list"]], after: .PickDirectory })
         .Kitty => {
             if !s.has_files(s.active) { s.say("Open in kitty shell is only available in file explorer", true); return }

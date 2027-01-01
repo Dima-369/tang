@@ -96,7 +96,7 @@ test "when it loads" {
     assert s.left == 0 && s.progress() == "" && s.step() == 0
     // Reddit is left alone for a while.
     s.jobs.clear()
-    s.load(true)
+    s.load()
     assert s.jobs.len() == 1
 }
 
@@ -139,4 +139,17 @@ test "letters of several bytes do not break it anywhere" {
             assert time_of("$pad$word 2026-12-28") is .None && time_of("2026-12-28T$pad$word") is .None
         }
     }
+}
+
+test "offline and gateway failures finish the feed without a notification" {
+    let s = State.new("/home")
+    let ch = Channel { name: "Blog", url: "https://b.example/feed.xml" }
+    s.channels = [ch.clone()]
+    for status in [0u32, 502, 503, 504] {
+        s.load()
+        assert s.hear(.Failed { run: s.run, channel: ch.clone(), status, why: "Offline" }).is_empty()
+        assert s.left == 0
+    }
+    s.load()
+    assert s.hear(.Failed { run: s.run, channel: ch.clone(), status: 404, why: "Not found" }).len() == 1
 }

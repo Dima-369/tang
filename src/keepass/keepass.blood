@@ -225,7 +225,7 @@ pub fn State.opened(mut s: State, a: Answer) -> Vec<tang.frame.Ask> {
         "open" => {
             let was_open = s.status == .Open
             s.load(a)
-            if was_open { return [tang.frame.say("${s.file} was changed by another program\nIt is loaded again")] }
+            if was_open { return [tang.frame.say("Database reloaded\n${s.file} changed in another app")] }
         }
         "failed" => { s.lock(); s.status = .Failed; s.error = a.error.clone() }
         "locked" => s.lock()
@@ -237,7 +237,7 @@ pub fn State.opened(mut s: State, a: Answer) -> Vec<tang.frame.Ask> {
 /// The answer to a change.
 pub fn State.changed(mut s: State, a: Answer, what: str) -> Vec<tang.frame.Ask> {
     match a.state {
-        "open" => { s.load(a); return [tang.frame.say("Saved ${s.file}\n$what")] }
+        "open" => { s.load(a); return [tang.frame.say("Database saved\n$what · ${s.file}")] }
         "changed" => {
             s.wants.push(.Open)
             return [tang.frame.fail("${s.file} was changed by another program\nIt is loaded again, do the change once more: $what")]
@@ -299,7 +299,10 @@ fn State.make_items(s: State, face: tang.editor.face.Face, w: f32) -> Vec<Item> 
     out.push(Item { label: "", lines: tang.processes.wrapped(if r.title.is_empty() { "Without a title" } else { r.title }, face, w * 0.6), is_title: true })
     let put: Vec<(str, str)> = [("User name (U copies)", r.user.clone())]
     if s.entry is .Some(e) {
-        if e.has_password { put.push(("Password (P copies, S ${if s.shows { "hides" } else { "shows" }})", if s.shows { e.password.clone() } else { HIDDEN })) }
+        if e.has_password {
+            let visible = s.shows && !e.password.is_empty()
+            put.push(("Password (P copies, S ${if visible { "hides" } else { "shows" }})", if visible { e.password.clone() } else { HIDDEN }))
+        }
         if !e.code.is_empty() { put.push(("TOTP code (K copies), ${e.left} s left", e.code.clone())) }
     }
     put.push(("Address (J copies, E opens it outside, O here)", r.url.clone()))
@@ -420,15 +423,15 @@ fn State.run(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame.Ask> {
     }
     let .Some(r) = s.row() else { return [tang.frame.fail("No entry selected")] }
     match does {
-        .Password => s.wants.push(.Copy { job: Job { op: "copy", id: r.id.clone(), what: "password" }, name: "password of ${r.title}" })
+        .Password => s.wants.push(.Copy { job: Job { op: "copy", id: r.id.clone(), what: "password" }, name: "password" })
         .Code => {
             if !r.has_code { return [tang.frame.fail("${r.title} has no TOTP")] }
-            s.wants.push(.Copy { job: Job { op: "copy", id: r.id.clone(), what: "code" }, name: "TOTP code of ${r.title}" })
+            s.wants.push(.Copy { job: Job { op: "copy", id: r.id.clone(), what: "code" }, name: "TOTP code" })
         }
         .User => {
             if r.user.is_empty() { return [tang.frame.fail("The user name is empty")] }
             s.has_used(r.id)
-            return [.Copy { text: r.user.clone() }, tang.frame.copied(r.user, "the user name of ${r.title}")]
+            return [.Copy { text: r.user.clone() }, tang.frame.copied(r.user, "user name")]
         }
         .Address | .Outside | .Here => {
             if r.url.trim().is_empty() { return [tang.frame.fail("${r.title} has no address")] }
@@ -436,7 +439,13 @@ fn State.run(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame.Ask> {
             if does == .Address { return [.Copy { text: r.url.clone() }, tang.frame.copied(r.url, "the address of ${r.title}")] }
             return if does == .Here { [.Page { url: with_scheme(r.url) }] } else { [.Open { path: with_scheme(r.url) }] }
         }
-        .Show => { s.shows = !s.shows; s.entry = .None; s.is_new = true }
+        .Show => {
+            s.shows = !s.shows
+            if !s.shows {
+                if s.entry.take() is .Some(e) { e.password = ""; s.entry = .Some(move e) }
+                s.is_new = true
+            }
+        }
         .Edit => s.wants.push(.Edit { id: r.id.clone() })
         // They often have recovery codes.
         .Notes => return [.Write { title: "Notes of ${r.title}", text: r.notes.clone(), tag: r.id.clone(), is_secret: true }]

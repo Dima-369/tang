@@ -54,7 +54,7 @@ fn list(mut s: tang.app.App, id: str) needs { std.sys.Fs } {
     let shows = s.apps.files.all[k].files.shows_hidden
     let all = tang.files.list(dir, shows) catch {
         _ => {
-            s.say("Failed to list ${s.short(dir)}", true)
+            s.say("Could not list folder\n${s.short(dir)}", true)
             []
         }
     }
@@ -67,7 +67,7 @@ fn list_all(mut s: tang.app.App) needs { std.sys.Fs } { for id in s.seen_explore
 fn rename(mut s: tang.app.App, from: str, to: str) needs { std.sys.Fs } {
     let is_case = std.text.eq_fold(from, to)
     if !is_case && (std.sys.Fs.exists(to) catch { _ => true }) {
-        s.say("${tang.files.last(to)} exists already", true)
+        s.say("Name already exists\n${tang.files.last(to)}", true)
         return
     }
     if (try std.sys.Fs.rename(from, to)) is .Err(_) {
@@ -107,7 +107,7 @@ fn rename_all(mut s: tang.app.App, dir: str, renames: Vec<(str, str)>, trashes: 
     for (a, b) in renames { if a == was { s.apps.files.all[s.shown(i)].files.want = b.clone() } }
     list_all(mut s)
     if failed > 0 { s.say("Failed to trash $failed", true) }
-    if !missed.is_empty() { s.say("Could not rename ${std.text.join(missed, ", ")}", true) }
+    if !missed.is_empty() { s.say("Could not rename files\n${std.text.join(missed, ", ")}", true) }
     if failed == 0 && missed.is_empty() {
         let n = renames.len() + trashes.len()
         s.say(if n == 1 { "Changed 1 file" } else { "Changed $n files" })
@@ -232,7 +232,7 @@ fn create(mut s: tang.app.App, path: str, text: Option<str>) needs { std.sys.Fs 
         if is_file { s.apps.editor.open_new(path, s.short(path), text.clone()) }
         return
     }
-    s.say(if is_file { "File created: $name" } else { "Directory created: $name" })
+    s.say(if is_file { "File created\n$name" } else { "Folder created\n$name" })
     s.apps.files.has_changed(path)
     let k = s.shown(s.active)
     if s.apps.files.all[k].files.dir == (tang.files.parent(path) ?? "") { s.apps.files.all[k].files.want = name }
@@ -249,7 +249,7 @@ fn transfer(mut s: tang.app.App, sources: Vec<str>, typed: str, is_copy: bool, o
     for from in sources {
         let to = if into { tang.files.join(target, tang.files.last(from)) } else { target.clone() }
         if from == to {
-            s.say("${tang.files.last(from)} is there already", true)
+            s.say("Name already exists\n${tang.files.last(from)}", true)
             return
         }
         if to.starts_with("$from/") {

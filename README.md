@@ -74,7 +74,7 @@ It needs less than a minute. With a name it makes only that one, like `tools/rea
 
 ## Get started
 
-You need macOS 15 or newer on Apple Silicon, the Xcode Command Line Tools and [Blood 0.0.28](https://blood-lang.org).
+You need macOS 15 or newer on Apple Silicon, the Xcode Command Line Tools and [Blood 0.0.30](https://blood-lang.org).
 
 ```sh
 git clone https://github.com/Dima-369/tang && cd tang

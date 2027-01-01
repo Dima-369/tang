@@ -52,6 +52,19 @@ test "a held key scrolls until it is released" {
     assert s.wishes == [Wish.Script { js: "tang.hold(0)", what: .Nothing }]
 }
 
+test "Enter reaches the page in normal mode" {
+    let s = State.new()
+    s.open("https://example.test")
+    s.wishes.clear()
+    let _ = pressed(mut s, .Enter)
+    assert s.wishes == [Wish.Script { js: "tang.enter()", what: .Nothing }] && s.mode == .Normal
+    let _ = typed(mut s, "u")
+    let _ = s.answered(.Hints, "open")
+    s.wishes.clear()
+    let _ = pressed(mut s, .Enter)
+    assert s.wishes.is_empty() && s.mode == .Hints
+}
+
 test "the letters of a hint go to the page, a field starts the insert mode and Escape leaves it" {
     let s = State.new()
     s.open("https://a.de")

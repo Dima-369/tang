@@ -86,11 +86,11 @@ pub fn Keeper.serve(mut k: Keeper, mut s: State, file: str, service: str, home: 
     }
     if is_seen != k.is_seen {
         k.is_seen = is_seen
-        if is_seen { if !path.is_empty() { s.seen() } } else if s.shows { s.shows = false; s.entry = .None }
+        if is_seen { if !path.is_empty() { s.seen() } } else if s.shows { s.shows = false; s.entry = .None; s.items = []; s.is_new = true }
     }
     if s.status == .Open && wall - s.touched >= LOCK_S {
         s.wants.push(.Lock)
-        asks.push(tang.frame.say("${s.file} is locked, after 60 minutes without use"))
+        asks.push(tang.frame.say("KeePass locked\n${s.file} · 60 minutes without use"))
     }
     for want in std.mem.take(mut s.wants) {
         any = true
@@ -117,8 +117,8 @@ pub fn Keeper.serve(mut k: Keeper, mut s: State, file: str, service: str, home: 
                 let a = ask(job)
                 if a.state == "open" {
                     s.has_used(job.id)
-                    asks.push(tang.frame.say("Copied the $name\nThe clipboard is cleared in 30 seconds"))
-                } else { asks.push(tang.frame.fail(if a.error == "empty" { "The $name is empty" } else { a.error })) }
+                    asks.push(tang.frame.say("Copied $name\nClipboard clears in 30 seconds"))
+                } else { asks.push(tang.frame.fail(if a.error == "empty" { if job.what == "code" { "TOTP code is empty" } else { "Password is empty" } } else { a.error })) }
             }
             .Edit { id } => {
                 let a = ask(Job { op: "entry", id: id.clone(), shows: true })
@@ -141,7 +141,8 @@ pub fn Keeper.serve(mut k: Keeper, mut s: State, file: str, service: str, home: 
     if is_seen && s.status == .Open && s.row() is .Some(r) {
         // The code and its seconds go on.
         let now = (r.id.clone(), s.shows, if r.has_code { wall } else { 0i64 })
-        if s.entry is .None || now != k.read_for {
+        let missing = match s.entry { .None => true, .Some(e) => s.shows && e.has_password && e.password.is_empty() }
+        if missing || now != k.read_for {
             k.read_for = now
             let a = ask(Job { op: "entry", id: r.id.clone(), shows: s.shows })
             if a.state == "open" { any = s.has_read(a) || any }

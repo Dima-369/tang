@@ -34,7 +34,7 @@ pub extern service Syntax {
 pub linear struct Host {
     jobs: tang.worker.Lane<tang.editor.disk.Job>
     done: std.sync.Channel<tang.editor.disk.Done>
-    has_fonts: bool, has_small: bool
+    measured_scale: f32, has_small: bool
     /// The texts of the previews which have colors.
     glances: Vec<u64>
     /// A preview still waits for its colors.
@@ -62,7 +62,7 @@ pub fn Host.start() -> Host needs { std.sys.Host, std.sys.Threads, tang.editor.d
     let answers = std.sync.Channel.unbounded<tang.editor.translate.Done>()
     let asks = tang.worker.Lane.new<tang.editor.translate.Job>()
     asks.add(std.sys.Thread.spawn(asks.ends(answers, 0u8), { move e => tang.editor.translate.worker(e.jobs, e.done); e.close() }))
-    Host { asks: move asks, answers: move answers, asked: 0, said: [], key: "", kept: tang.editor.vim.Kept {}, secrets: [], searches: [], emojis: [], jobs: move jobs, done: move done, has_fonts: false, has_small: false, glances: [], waits: false, room: Vec.filled(MAX_SPANS, 0u64) }
+    Host { asks: move asks, answers: move answers, asked: 0, said: [], key: "", kept: tang.editor.vim.Kept {}, secrets: [], searches: [], emojis: [], jobs: move jobs, done: move done, measured_scale: 0.0, has_small: false, glances: [], waits: false, room: Vec.filled(MAX_SPANS, 0u64) }
 }
 
 /// Ends after the last file is written.
@@ -81,14 +81,16 @@ priv fn width(sh: ui.Window, text: str, slot: u8, size: f32 = tang.editor.vim.SI
     sh.measure_text(text, size, slot, "")
 }
 
-priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str, weight: u8) -> tang.editor.face.Face needs { ui.WindowHost } {
+priv fn fresh_face(mut sh: ui.Window, slot: u8, name: str, weight: u8, scale: f32) -> tang.editor.face.Face needs { ui.WindowHost } {
     let _ = sh.font(slot, name, weight)
     let _ = sh.font_features(slot, PLAIN)
-    let face = tang.editor.face.Face.fixed(slot, width(sh, "n", slot))
+    let size = tang.editor.vim.SIZE * scale
+    let face = tang.editor.face.Face.fixed(slot, width(sh, "n", slot, size) / scale)
+    face.scale = scale
     for c in 32..127u32 {
         let text = ""
         std.text.push_char(mut text, std.text.Char.check(c) ?? ' ')
-        face.set(c, width(sh, text, slot))
+        face.set(c, width(sh, text, slot, size) / scale)
     }
     face
 }
@@ -111,15 +113,18 @@ priv fn small_face(mut sh: ui.Window) -> tang.editor.face.Face needs { ui.Window
 }
 
 priv fn Host.need_fonts(mut h: Host, mut s: tang.editor.State, mut sh: ui.Window) needs { ui.WindowHost } {
-    if h.has_fonts { return }
-    h.has_fonts = true
+    let scale = s.faces.text.scale
+    if h.measured_scale == scale { return }
+    h.measured_scale = scale
     let tab = s.faces.text.tab
     // Menlo has no medium weight, asking for it gives the bold one.
-    let text = fresh_face(mut sh, TEXT_SLOT, ".AppleSystemUIFont", 1)
+    let text = fresh_face(mut sh, TEXT_SLOT, ".AppleSystemUIFont", 1, scale)
     text.has_pairs()
-    s.faces = tang.editor.vim.Faces { text, mono: fresh_face(mut sh, MONO_SLOT, "Menlo", 0) }
+    s.faces = tang.editor.vim.Faces { text, mono: fresh_face(mut sh, MONO_SLOT, "Menlo", 0, scale) }
     let _ = s.set_tab(tab)
     for i in 0..s.docs.len() { s.docs[i].vim.rewrap(s.faces) }
+    for i in 0..s.pages.len() { s.pages[i].vim.rewrap(s.faces) }
+    for i in 0..s.aside.len() { s.aside[i].vim.rewrap(s.faces) }
 }
 
 /// The texts in the previews, after they were read. True when one looks different.
@@ -205,7 +210,7 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
     let wants_small = false
     for p in app.panes { wants_small = wants_small || tang.frame.entry(p.program).needs_small }
     if wants_small && !h.has_small { h.has_small = true; s.small = small_face(mut sh); changed = true }
-    if !(s.docs.is_empty() && s.pages.is_empty() && s.aside.is_empty()) { h.need_fonts(mut s, mut sh) }
+    if app.program() == .Telegram || !(s.docs.is_empty() && s.pages.is_empty() && s.aside.is_empty()) { h.need_fonts(mut s, mut sh) }
     let waits = false
     let jobs = std.mem.take(mut s.jobs)
     for job in move jobs {
@@ -247,6 +252,16 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
     if s.wants_clipboard() { s.fill_notes(sh.clipboard_read() ?? ""); changed = true }
     for i in 0..s.docs.len() { if !s.docs[i].is_loading { changed = h.care(mut s.docs[i].vim, mut s.faces, sh) || changed; changed = name_place(mut s.docs[i].vim) || changed } }
     for i in 0..s.aside.len() { changed = h.care(mut s.aside[i].vim, mut s.faces, sh) || changed }
+    if app.program() == .Telegram {
+        if app.apps.telegram.composing { changed = h.care(mut app.apps.telegram.composer, mut s.faces, sh) || changed }
+        if app.apps.telegram.history is .Some(_) {
+            if app.apps.telegram.history.take() is .Some(v) {
+                let text = v.clone()
+                changed = h.care(mut text, mut s.faces, sh) || changed
+                app.apps.telegram.history = .Some(text)
+            }
+        }
+    }
     for id in asked..h.asked { s.asks.push(.Began { key: "translate ${id + 1}", name: "Translate a text with DeepL" }) }
     for id in std.mem.take(mut s.closed) { Syntax.close(id) }
     let asks = std.mem.take(mut s.asks)
@@ -334,16 +349,18 @@ priv fn learn_text(d: Vec<u8>, mut face: tang.editor.face.Face, sh: ui.Window) -
     let any = false
     let i: u64 = 0
     let (before, from) = (0u32, 0u64)
+    let size = tang.editor.vim.SIZE * face.scale
     while i < d.len() {
         let g = tang.editor.face.glyph_at(d, i)
         if !face.knows(g.code) {
-            face.set(g.code, width(sh, std.text.from_utf8_lossy(d.view_of()[i..i + g.len]), face.slot))
+            face.set(g.code, width(sh, std.text.from_utf8_lossy(d.view_of()[i..i + g.len]), face.slot, size) / face.scale)
             any = true
         }
         if g.code >= 32 && face.asks_pair(before, g.code) {
             let last = std.text.from_utf8_lossy(d.view_of()[from..i])
             let own = std.text.from_utf8_lossy(d.view_of()[i..i + g.len])
-            face.set_pair(before, g.code, width(sh, "$last$own", face.slot) - width(sh, last, face.slot) - width(sh, own, face.slot))
+            let gap = width(sh, "$last$own", face.slot, size) - width(sh, last, face.slot, size) - width(sh, own, face.slot, size)
+            face.set_pair(before, g.code, gap / face.scale)
             any = true
         }
         // A line does not go on in the next one.

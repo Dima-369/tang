@@ -93,6 +93,7 @@ pub struct State {
     pub list: tang.pick.List = tang.pick.List {}
     pub letter: Letter = Letter {}
     pub is_busy: bool = false
+    pub manual_sync: bool = false
     pub turn: f32 = 0.0
     pub jobs: Vec<tang.mail.post.Job> = []
     pub errands: Vec<tang.mail.post.Errand> = []
@@ -184,10 +185,12 @@ pub fn State.set_account(mut s: State, email: tang.settings.Email) -> bool {
 }
 
 pub fn State.sync(mut s: State, is_asked: bool) {
+    if s.manual_sync { return }
+    s.manual_sync = is_asked
     let all = s.servers()
     for k in s.kinds { if k.is_synced { for f in k.server { if !all.contains(f) { all.push(f.clone()) } } } }
     s.synced = s.wall
-    s.jobs.push(.Sync { folders: all, is_asked: is_asked || s.folders.is_empty() })
+    s.jobs.push(.Sync { folders: all, is_asked: is_asked || s.folders.is_empty(), manual: is_asked })
 }
 
 /// All again: the order, what is found and where the selected mail is now.
@@ -380,9 +383,15 @@ pub fn State.hear(mut s: State, move x: tang.mail.post.News) -> Vec<tang.frame.A
             }
         }
         .Updated { folder, at } => { let b = s.box_of(folder); if b != NO { s.boxes[b].updated = at }; s.problem = "" }
-        .Synced { why } => {
+        .Synced { why, manual } => {
             s.sync_failed = if why.is_empty() { 0 } else if s.sync_failed == 0 { s.wall } else { s.sync_failed }
-            s.sync_why = why
+            s.sync_why = why.clone()
+            if manual {
+                s.manual_sync = false
+                if why.is_empty() { return [.Finish { key: "mail-sync", text: "Email synced", title: "Email synced", detail: s.email.address.clone(), is_error: false }] }
+                let lines = why.split("\n")
+                return [.Finish { key: "mail-sync", text: why.clone(), title: lines[0].clone(), detail: std.text.join(lines[1..lines.len()].to_vec(), "\n"), is_error: true }]
+            }
         }
         .Busy { is_on } => s.is_busy = is_on
         .Body { folder, uid, why } => {
@@ -406,8 +415,10 @@ pub fn State.hear(mut s: State, move x: tang.mail.post.News) -> Vec<tang.frame.A
                 let _ = s.hidden.remove(key)
                 s.arrange()
                 s.doing_why = why.clone()
-                if s.under_way.is_empty() { return [.Finish { key: "mail", detail: why.clone(), text: "${if deed == .Trash { "Failed to trash email" } else { "Failed to move email to ${tang.mail.imap.shown_name(target)}" }}: $why", is_error: true }] }
-                return [tang.frame.fail("${if deed == .Trash { "Failed to trash email" } else { "Failed to move email to ${tang.mail.imap.shown_name(target)}" }}: $why")]
+                let title = if deed == .Trash { "Failed to trash email" } else { "Failed to move email" }
+                let detail = if deed == .Trash { why.clone() } else { "${tang.mail.imap.shown_name(target)} · $why" }
+                if s.under_way.is_empty() { return [.Finish { key: "mail", detail: detail.clone(), text: "$title\n$detail", is_error: true }] }
+                return [tang.frame.fail("$title\n$detail")]
             }
             // The card says it when the last one is done.
             if !s.under_way.is_empty() { return [] }
@@ -428,7 +439,7 @@ pub fn State.hear(mut s: State, move x: tang.mail.post.News) -> Vec<tang.frame.A
         }
         .Saved { path, count } => {
             if count == 0 { return [tang.frame.say("No attachments found to download or save.")] }
-            return [tang.frame.say("Downloaded email attachments to ${tang.files.last(path)}"), .Show { path }]
+            return [tang.frame.say("Attachments downloaded\n${tang.files.last(path)}"), .Show { path }]
         }
         .Say { text, is_error } => { if is_error { s.problem = text.clone(); s.widths.missing(tang.mail.layout.PLAIN, text, mut s.letters) }; return [.Say { text, is_error }] }
     }

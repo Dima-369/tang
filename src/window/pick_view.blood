@@ -11,7 +11,7 @@ pub const NO_FOOT: f32 = 10.0
 pub fn place(area: ui.Rect, foot: f32 = NO_FOOT) -> Place {
     let w = std.f32.min(area.w - 24.0, 760.0)
     let h = std.f32.min(area.h - 24.0, 620.0)
-    let box = ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + std.f32.max((area.h - h) / 3.0, 12.0), w, h)
+    let box = ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h)
     Place { box, field: ui.Rect.new(box.x + 14.0, box.y + 9.0, w - 28.0, 46.0), list: ui.Rect.new(box.x + 8.0, box.y + 62.0, w - 24.0, std.f32.max(h - 62.0 - foot, 0.0)) }
 }
 
@@ -48,12 +48,66 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, title: str, line
 // The question.
 
 const LINES: u64 = 12
+const CONFIRM_W: f32 = 420.0
+const CONFIRM_ROW: f32 = 21.0
 
-pub fn confirm_box(area: ui.Rect, lines: u64) -> ui.Rect {
-    let w = std.f32.min(area.w - 24.0, 560.0)
-    let shown = std.num.min(lines, LINES) + (if lines > LINES { 1 } else { 0 })
-    let h = 110.0 + shown.to_f32() * 21.0
-    ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + std.f32.max((area.h - h) / 3.0, 0.0), w, h)
+pub struct Confirmation { pub box: ui.Rect, title: Vec<str>, detail: Vec<str> }
+
+/// The layout also runs for mouse input. Leave room for wide glyphs and font fallbacks.
+priv fn confirm_lines(text: str, w: f32, size: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let bytes = std.bytes.of_str(line)
+        let start: u64 = 0
+        let at: u64 = 0
+        let used = 0.0f32
+        while at < bytes.len() {
+            let g = tang.editor.face.glyph_at(bytes.view_of(), at)
+            let width = size * (match g.code {
+                ' ' | 'i' | 'l' | 'j' | 't' | 'f' | 'r' | 'I' | '.' | ',' => 0.46
+                'm' | 'w' | 'M' | 'W' | '@' | '%' | '&' => 1.05
+                c if c >= 0x2000 || g.len > 4 => 1.6
+                _ => 0.76
+            })
+            if used + width > w && at > start {
+                let end = start + tang.files.break_at(tang.cut.part(line, start, line.len()), at - start)
+                out.push(tang.cut.part(line, start, end).trim_end().clone())
+                start = end
+                at = end
+                used = 0.0
+            } else {
+                used += width
+                at += g.len
+            }
+        }
+        if start < line.len() || line.is_empty() { out.push(tang.cut.part(line, start, line.len())) }
+    }
+    out
+}
+
+pub fn confirmation(area: ui.Rect, title: str, lines: Vec<str>) -> Confirmation {
+    let w = std.f32.min(area.w - 24.0, CONFIRM_W)
+    let room = w - tang.app.EDGE * 2.0
+    let head = confirm_lines(title, room, tang.paint.TITLE.size_pt)
+    let detail: Vec<str> = []
+    for i in 0..std.num.min(lines.len(), LINES) { detail.append_move(confirm_lines(lines[i], room, tang.paint.NAME.size_pt)) }
+    if lines.len() > LINES { detail.push("and ${lines.len() - LINES} more") }
+    let h = 89.0 + (head.len() + detail.len()).to_f32() * CONFIRM_ROW
+    Confirmation { box: ui.Rect.new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h), title: head, detail }
+}
+
+test "confirmations center on their own pane and use a compact width" {
+    let area = ui.Rect.new(100.0, 24.0, 900.0, 600.0)
+    let title = "Close the thread Padding rechts in tang beheben und das Layout überprüfen?"
+    let body: Vec<str> = ["Its terminal stops, its content is gone"]
+    let p = confirmation(area, title, body)
+    let box = p.box
+    assert box.w == CONFIRM_W
+    assert box.x + box.w / 2.0 == 550.0 && box.y + box.h / 2.0 == 324.0
+    assert p.title.len() > 1 && std.text.join(p.title, " ") == title
+    let (_, yes) = buttons(box, "Close")
+    let click = ui.InputEvent { kind: .Down { clicks: 1, button: .Left }, x: yes.x + 1.0, y: yes.y + 1.0, rect: area, mods: ui.Mods {}, time_ns: 0 }
+    assert confirm_mouse(click, box, "Close") == .Take
 }
 
 /// About how wide a text of a button is. The mouse needs the place too, where nothing can be measured.
@@ -70,25 +124,28 @@ fn buttons(b: ui.Rect, text: str) -> (ui.Rect, ui.Rect) {
     (ui.Rect.new(b.x + b.w - w - 92.0, y, 68.0, 28.0), ui.Rect.new(b.x + b.w - w - tang.app.EDGE, y, w, 28.0))
 }
 
-pub fn confirm_mouse(ev: ui.InputEvent, area: ui.Rect, lines: u64, button: str) -> Done {
+pub fn confirm_mouse(ev: ui.InputEvent, b: ui.Rect, button: str) -> Done {
     if !(ev.kind is .Down { .. }) { return .Nothing }
-    let b = confirm_box(area, lines)
     let (no, yes) = buttons(b, button)
     if !is_in(b, ev.x, ev.y) || is_in(no, ev.x, ev.y) { .Close } else if is_in(yes, ev.x, ev.y) { .Take } else { .Nothing }
 }
 
 pub fn draw_confirm(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, area: ui.Rect, title: str, lines: Vec<str>, button: str) {
-    let box = confirm_box(area, lines.len())
+    let p = confirmation(area, title, lines)
+    let box = p.box
     tang.paint.over_all(mut v, look, box) { mut v =>
         let x = box.x + tang.app.EDGE
         let w = box.w - tang.app.EDGE * 2.0
-        tang.paint.write(mut v, look, title, ui.Rect.new(x, box.y + 15.0, w, 21.0), tang.paint.WHITE, tang.paint.TITLE)
-        let y = box.y + 45.0
-        for k in 0..std.num.min(lines.len(), LINES) {
-            tang.paint.write(mut v, look, lines[k], ui.Rect.new(x, y, w, 20.0), tang.paint.INK, tang.paint.NAME)
-            y += 21.0
+        let y = box.y + 15.0
+        for line in p.title {
+            tang.paint.write(mut v, look, line, ui.Rect.new(x, y, w, CONFIRM_ROW), tang.paint.WHITE, tang.paint.TITLE)
+            y += CONFIRM_ROW
         }
-        if lines.len() > LINES { tang.paint.write(mut v, look, "and ${lines.len() - LINES} more", ui.Rect.new(x, y, w, 20.0), tang.paint.DIM, tang.paint.NAME) }
+        y += 9.0
+        for line in p.detail {
+            tang.paint.write(mut v, look, line, ui.Rect.new(x, y, w, CONFIRM_ROW), tang.paint.INK, tang.paint.NAME)
+            y += CONFIRM_ROW
+        }
         let (no, yes) = buttons(box, button)
         tang.paint.draw_button(mut v, look, no, "Cancel", false)
         tang.paint.draw_button(mut v, look, yes, button, true)

@@ -13,6 +13,22 @@ priv fn of(text: str) -> tang.editor.vim.Vim {
 
 priv fn text(v: tang.editor.vim.Vim) -> str { v.text.text(0, v.text.len()) }
 
+test "the reading column is centered and keeps its character width when zoomed" {
+    let v = of("Text")
+    v.is_column = true
+    let fonts = faces()
+    let box = ui.Rect.new(10.0, 20.0, 1800.0, 500.0)
+    v.set_area(fonts, box)
+    assert v.area.w == 1100.0 && v.area.x == 360.0
+    fonts.text.scale = 1.25
+    v.set_area(fonts, box)
+    assert v.area.w == 1375.0 && v.row() == 25.0
+    let small = ui.Rect.new(10.0, 20.0, 400.0, 500.0)
+    assert v.column(fonts, small) == small
+    v.wraps = false
+    assert v.column(fonts, box) == box
+}
+
 priv fn hit(mut v: tang.editor.vim.Vim, key: ui.KeyIn, cmd: bool = false, shift: bool = false) {
     let mods = ui.Mods {}
     mods.cmd = cmd
@@ -684,6 +700,9 @@ test "a right click into the selection keeps it, and its menu copies, cuts and p
     let picked = v.selection()
     assert !(picked is .None)
     press(mut v, .Right, x, y)
+    for kind in [ui.InputKind.Cancel, .KeyUp { key: .Char { ch: 'r' } }] {
+        v.input(faces(), ui.InputEvent { kind: kind.clone(), x, y, rect: v.area, mods: ui.Mods {}, time_ns: 0 })
+    }
     assert v.selection() == picked && v.is_busy()
     let .Some(c) = v.context else { assert false; return }
     assert c.rows == [tang.editor.vim.InContext.Copy, .Cut, .Paste, .All]

@@ -1,0 +1,113 @@
+/// Message bubbles share the transcript's rows, so selection and the caret stay with the text.
+namespace tang.telegram
+
+const GUTTER: f32 = 10.0
+
+fn history_area(box: ui.Rect) -> ui.Rect {
+    ui.Rect.new(box.x, box.y, std.f32.min(552.0, std.f32.max(box.w * 0.85 - GUTTER * 2.0, 1.0)), box.h)
+}
+
+@derive(Copy)
+struct Bubble { message: u64, first: u64, last: u64, at: ui.Rect }
+
+priv fn history_shift(v: tang.editor.vim.Vim, rows: Vec<tang.editor.rows.Row>, h: f32) -> f32 {
+    if rows.is_empty() || rows[0].from != 0 || rows[rows.len() - 1].to != v.text.len() { return 0.0 }
+    std.f32.max(h - rows.len().saturating_sub(1).to_f32() * v.row() - tang.editor.vim.PAD * 2.0, 0.0)
+}
+
+priv fn preview_width(s: State, m: Seen, v: tang.editor.vim.Vim) -> f32 {
+    if m.media_from == 0 { return 116.0 }
+    for p in s.thumbs {
+        if p.id == m.message.id { return std.f32.min(320.0, (MEDIA_ROWS.to_f32() * v.row() - 6.0) * p.w.to_f32() / p.h.to_f32()) + GUTTER * 2.0 }
+    }
+    340.0
+}
+
+priv fn bubbles(s: State, v: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, rows: Vec<tang.editor.rows.Row>, first: f32, w: f32) -> Vec<Bubble> {
+    let out: Vec<Bubble> = []
+    let k: u64 = 0
+    for i in 0..s.messages.len() {
+        let m = s.messages[i]
+        while k < rows.len() && rows[k].from < m.from { k += 1 }
+        if k >= rows.len() { break }
+        if rows[k].from > m.end { continue }
+        let begin = k
+        let wide = 0.0f32
+        while k < rows.len() && rows[k].from <= m.end {
+            let bytes = v.text.slice(rows[k].from, rows[k].to)
+            let width = v.face(faces).x_of(bytes, bytes.len())
+            wide = std.f32.max(wide, width * (if rows[k].from <= m.to { 1.1 } else { 1.0 }))
+            k += 1
+        }
+        let width = std.f32.min(std.f32.max(wide + GUTTER * 2.0, preview_width(s, m, v)), v.area.w + GUTTER * 2.0)
+        let x = if m.message.out { std.f32.max(w - width - GUTTER, 0.0) } else { GUTTER }
+        let y = tang.editor.vim.PAD + first + begin.to_f32() * v.row()
+        let tall = (k - begin).to_f32() * v.row()
+        out.push(Bubble { message: i, first: begin, last: k, at: ui.Rect.new(x, y, width, tall) })
+    }
+    out
+}
+
+priv fn bubble_color(s: State, m: Message) -> u32 {
+    if s.reply > 0 && m.id == s.reply { 0x513A1F } else if m.out { 0x273B56 } else { 0x30333D }
+}
+
+fn history_point(s: State, v: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, x: f32, y: f32) -> (f32, f32) {
+    let (rows, first) = v.seen(faces)
+    let y = y - history_shift(v, rows, box.h)
+    for b in bubbles(s, v, faces, rows, first, box.w) {
+        let top = box.y + b.at.y
+        if y >= top && y < top + b.at.h { return (x - box.x - b.at.x - GUTTER + v.area.x, y) }
+    }
+    (x, y)
+}
+
+fn draw_thread(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, history: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, box: ui.Rect, has_keys: bool) {
+    tang.paint.cut(mut v, "telegram-messages", box) { mut v =>
+        let (rows, first) = history.seen(faces)
+        let bands = bubbles(s, history, faces, rows, first + history_shift(history, rows, box.h), box.w)
+        for b in bands {
+            let color = bubble_color(s, s.messages[b.message].message)
+            tang.paint.fill(mut v, look, ui.Rect.new(b.at.x, b.at.y - 3.0, b.at.w, b.at.h + 6.0), color, 10.0)
+        }
+        for b in bands {
+            let m = s.messages[b.message]
+            let on = look.on(.Box { color: look.of(bubble_color(s, m.message)) })
+            let pad = ui.Rect.new(b.at.x + GUTTER, b.at.y, b.at.w - GUTTER * 2.0, b.at.h)
+            tang.paint.cut(mut v, "telegram-bubble${m.message.id}", pad) { mut v =>
+                let media_y: Option<f32> = .None
+                for k in b.first..b.last {
+                    let r = rows[k]
+                    let y = (k - b.first).to_f32() * history.row()
+                    if m.media_from > 0 && r.from >= m.media_from {
+                        if media_y is .None { media_y = .Some(y - (r.from - m.media_from).to_f32() * history.row()) }
+                        continue
+                    }
+                    tang.paint.cut(mut v, "row$k", ui.Rect.new(0.0, y, pad.w, history.row())) { mut v =>
+                        let at = ui.Rect.new(0.0, 0.0, pad.w, history.row())
+                        let is_attachment = m.attachment > 0 && r.from >= m.attachment
+                        let ink = if is_attachment && m.media_from == 0 { tang.paint.boxed(mut v, on, at, tang.paint.DEEP, 4.0) } else { on }
+                        tang.editor.paint.draw_chat_row(mut v, ink, history, faces, r, at, has_keys, r.from <= m.to || is_attachment)
+                    }
+                }
+                if media_y is .Some(y) { draw_thumb(mut v, on, s, m.message, pad, y, MEDIA_ROWS.to_f32() * history.row()) }
+            }
+        }
+    }
+}
+
+priv fn draw_thumb(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, m: Message, pad: ui.Rect, y: f32, tall: f32) {
+    let area = ui.Rect.new(0.0, y + 3.0, std.f32.min(320.0, pad.w), tall - 6.0)
+    for photo in s.thumbs {
+        if photo.id != m.id { continue }
+        let size = std.f32.min(area.w / photo.w.to_f32(), area.h / photo.h.to_f32())
+        let rect = ui.Rect.new(area.x, area.y, photo.w.to_f32() * size, photo.h.to_f32() * size)
+        tang.paint.picture(mut v, "telegram-media", area, rect, photo.image)
+        return
+    }
+    tang.paint.cut(mut v, "telegram-media", area) { mut v =>
+        tang.paint.fill(mut v, look, ui.Rect.new(0.0, 0.0, area.w, area.h), tang.paint.DEEP, 6.0)
+        let text = if !s.asked_media.contains(m.id) || s.waiting { "Loading preview…" } else { "Preview unavailable" }
+        tang.paint.write(mut v, look, text, ui.Rect.new(0.0, area.h / 2.0 - 10.0, area.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 13.0, align: .Center })
+    }
+}

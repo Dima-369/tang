@@ -12,6 +12,7 @@ test "the session comes back from its JSON" {
     s.ring = [.Chess, .Files]
     s.apps.files.marked = ["/h/a/m"]
     s.apps.editor.put_cursor("/h/n", 7)
+    s.apps.editor.set_zoom(4)
     s.apps.editor.put_changes("/h/n", [3, 9])
     s.apps.mail.resume(tang.mail.Last { folder: "Work", mail: "k", in_preview: true })
     s.apps.mail.is_web = false
@@ -29,6 +30,7 @@ test "the session comes back from its JSON" {
     assert t.apps.files.marked == ["/h/a/m"]
     assert t.apps.mail.letter.text.text == "a\nb" && t.apps.mail.place_of().folder == "Work" && !t.apps.mail.is_web
     assert t.apps.editor.changes() == [("/h/n", [3, 9])]
+    assert t.apps.editor.zoom() == 4
     assert m.is_light("sun", true)
     // The same again, so nothing is lost by a second restart.
     assert tang.session.text_of(tang.session.of(t, m)).contains("\"was_night\": true")
@@ -42,6 +44,7 @@ test "a broken session or one of an older version" {
     let m = tang.look.Mode {}
     tang.session.put(x, mut s, mut m)
     assert s.active == 0 && s.apps.files.all[s.shown(0)].files.dir == "/h" && s.panes[0].program == .Files
+    assert s.apps.editor.zoom() == 0
 }
 
 test "the preview goes on only at the same entry" {

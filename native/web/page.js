@@ -150,6 +150,20 @@ window.tang = (() => {
         for (const e of deep(document)) { const r = e.getBoundingClientRect(); if (isEditable(e) && r.top < innerHeight && r.bottom > 0 && isShown(e, r) && isOnTop(e, r)) { e.focus(); break; } }
         return '';
     }
+    function enter() {
+        let e = document.activeElement;
+        while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+        if (!e) return '';
+        const key = {key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, composed: true};
+        const activate = e.dispatchEvent(new KeyboardEvent('keydown', key));
+        const submit = 'input:not([type]),input[type=text],input[type=search],input[type=password],input[type=email],input[type=url],input[type=tel],input[type=number]';
+        if (activate && e.isConnected) {
+            if (e.matches('a[href],button,summary,input[type=button],input[type=submit],input[type=reset],input[type=image],[role=button],[role=link],[role=menuitem],[role=tab]')) e.click();
+            else if (e.matches(submit)) e.form?.querySelector('button:not([type]),button[type=submit],input[type=submit],input[type=image]')?.click();
+        }
+        e.dispatchEvent(new KeyboardEvent('keyup', key));
+        return '';
+    }
     function icon() {
         const all = [...document.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"]')].filter(l => l.href);
         const size = l => l.type === 'image/svg+xml' ? 64 : parseInt(l.sizes?.value) || (l.rel === 'apple-touch-icon' ? 180 : 16);
@@ -167,7 +181,7 @@ window.tang = (() => {
         if (on) { d.setFetchMethod(window.fetch.bind(window)); d.enable({brightness: 100, contrast: 100, sepia: 0}, {invert: [], css: '', ignoreInlineStyle: ['.tang-hints', '.tang-hints *'], ignoreImageAnalysis: []}); } else d.disable();
         return '';
     }
-    return {scroll, hold, show, pick, clear, insert, icon, count, dom, dark, blur: () => { document.activeElement?.blur(); return ''; },
+    return {scroll, hold, show, pick, clear, insert, enter, icon, count, dom, dark, blur: () => { document.activeElement?.blur(); return ''; },
         // Another site is shown, so this one is silent and has no hints.
         rest: () => { clear(); document.activeElement?.blur(); for (const m of document.querySelectorAll('video, audio')) m.pause(); return ''; }};
 })();

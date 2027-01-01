@@ -1,6 +1,6 @@
 # tang
 
-A port of Kotlin Explorer (`~/Developer/kotlin-emacs`) to Blood 0.0.28. Look, keys, texts and behavior are copied from there.
+A port of Kotlin Explorer (`~/Developer/kotlin-emacs`) to Blood 0.0.30. Look, keys, texts and behavior are copied from there.
 Read the Kotlin code of a feature first. Never read or change its `CustomSettings.kt`, never restart that app.
 
 ## Rules
@@ -89,7 +89,7 @@ its tests are beside it.
 - The size of the window is `w.vp()`. `w.draft.vp()` is that of the last drawing and stays wrong after the start.
   what runs in every page in its own world (hints, scrolling). A page is a view between the picture of the window and Blood's own view for overlays: only
   what is drawn with `overlay: true` (`over_all`, `above`, the notifications) is above it, all else is behind it. `App.is_covered` says when the mouse is
-  not for the page. Only the insert mode gives a page the keyboard. The tabs and the history are in `~/.config/tang/browser.json`. Never log in, send or buy anything there for a test.
+  not for the page. Insert mode gives a page the keyboard. In normal mode Enter goes to its focused element. The tabs and the history are in `~/.config/tang/browser.json`. Never log in, send or buy anything there for a test.
 
 ## An app beside the files
 

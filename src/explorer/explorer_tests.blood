@@ -92,3 +92,27 @@ test "whole names unless the preview is wide, and the line above says what is no
     f.is_wide = true
     assert !f.shows_whole_names()
 }
+
+test "wide preview gets all the room inside the pane" {
+    let f = tang.explorer.Files.new("/home", "")
+    let (list, preview) = f.areas(ALL)
+    assert list.w > 0.0 && preview.w > 0.0
+    f.is_wide = true
+    let (hidden, wide) = f.areas(ALL)
+    assert hidden.w == 0.0 && wide.y == list.y && wide.x == ALL.x + tang.explorer.PAD
+    assert wide.w == ALL.w - 2.0 * tang.explorer.PAD
+}
+
+test "the split preview starts above the list and its search" {
+    let f = tang.explorer.Files.new("/home", "")
+    let (list, preview) = f.areas(ALL)
+    assert preview.y == ALL.y + tang.explorer.PAD && preview.y < list.y
+    f.is_searching = true
+    let (search, still) = f.areas(ALL)
+    assert search.y > list.y && still == preview
+    f.fill([tang.files.Entry { name: "notes.txt", kind: .Text }])
+    f.is_searching = false
+    f.in_preview = true
+    let (list, edit) = f.areas(ALL)
+    assert edit.y == list.y
+}

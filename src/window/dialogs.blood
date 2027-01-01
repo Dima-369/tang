@@ -107,7 +107,8 @@ fn App.picker_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 
 /// Glides to the selected row. True while it moves.
 fn Layer.settle(mut l: Layer, at: Side, dt: f32) -> bool {
-    let moved = l.side.files.settle(at.list, at.preview, l.side.preview_h(at.preview), dt)
+    let most = (l.side.preview_h(at.preview) - at.preview.h) / l.side.preview_row()
+    let moved = l.side.files.settle(at.list, most, dt)
     l.side.inner.scroll = l.side.files.line * tang.explorer.LINE
     if l.has_path() { moved } else { l.picker.settle(at.list.h, dt) }
 }
@@ -139,7 +140,7 @@ fn App.side_down(mut s: App, x: f32, y: f32, clicks: u32) {
 
 fn App.side_wheel(mut s: App, x: f32, y: f32, dy: f32) {
     let at = s.side_areas(s.top)
-    if inside(at.preview, x, y) { s.top.side.files.line += dy / tang.explorer.LINE } else if s.top.dialog is .Pick { .. } {
+    if inside(at.preview, x, y) { s.top.side.files.line += dy / s.top.side.preview_row() } else if s.top.dialog is .Pick { .. } {
         s.top.picker.wheel(dy)
     } else {
         s.top.side.files.is_free = true
@@ -176,7 +177,7 @@ const WIDEST: f32 = 760.0
 pub fn App.box_place(s: App, l: Layer) -> ui.Rect {
     let w = std.f32.min(if l.dialog is .Failed { .. } { WIDEST } else { 560.0 }, s.w - 40.0)
     let h = if s.box_shown(l) is .Some(b) { b.h() } else { 0.0 }
-    ui.Rect.new((s.w - w) / 2.0, std.f32.max((s.h - h) / 2.5, 10.0), w, h)
+    ui.Rect.new((s.w - w) / 2.0, (s.h - h) / 2.0, w, h)
 }
 
 /// Cancel and the blue button.

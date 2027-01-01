@@ -387,7 +387,7 @@ pub fn Form.places(f: Form, w: f32, h: f32) -> Places {
     for r in f.rows { tops.push(all); all += r.h() }
     let room = std.f32.min(all, h - 60.0 - top - 40.0)
     let whole = top + room + 40.0
-    let box = ui.Rect.new((w - wide) / 2.0, std.f32.max((h - whole) / 2.5, 10.0), wide, whole)
+    let box = ui.Rect.new((w - wide) / 2.0, (h - whole) / 2.0, wide, whole)
     let list = ui.Rect.new(box.x + 8.0, box.y + top, wide - 16.0, room)
     // The row with the keys is in the middle when not all have room.
     let by = std.f32.max(std.f32.min(tops[f.at] + f.rows[f.at].h() / 2.0 - room / 2.0, all - room), 0.0)
@@ -427,7 +427,9 @@ pub fn Form.grid(f: Form, w: f32, h: f32) -> (i64, ui.Rect) {
 
 pub fn Form.mouse(mut f: Form, ev: ui.InputEvent, w: f32, h: f32) -> Did {
     if f.above == .Discard {
-        return match tang.pick_view.confirm_mouse(ev, ui.Rect.new(0.0, 0.0, w, h), 0, "Discard") { .Take => .Close, .Close => { f.above = .Nothing; .Nothing }, .Nothing => .Nothing }
+        let area = ui.Rect.new(0.0, 0.0, w, h)
+        let box = tang.pick_view.confirmation(area, "Discard the changes?", []).box
+        return match tang.pick_view.confirm_mouse(ev, box, "Discard") { .Take => .Close, .Close => { f.above = .Nothing; .Nothing }, .Nothing => .Nothing }
     }
     if f.above == .List {
         return match tang.pick_view.mouse(mut f.list, ev, f.list_place(w, h)) { .Take => f.take_choice(), .Close => { f.above = .Nothing; if f.is_list { .Close } else { .Nothing } }, .Nothing => .Nothing }

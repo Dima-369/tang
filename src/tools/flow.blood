@@ -10,6 +10,8 @@ const STATUS_LINES: u64 = 10
 @derive(Eq)
 pub enum After {
     Nothing
+    /// The command already wrote its notification.
+    Report
     /// The changes of the project are other ones.
     Look
     /// This file is new or changed, so it is selected.
@@ -107,6 +109,7 @@ priv fn App.go_on(mut s: App, plan: Plan, out: str, words: str, row: str) {
     match plan.after {
         .Look => { let text = "${plan.title}${if words.is_empty() { "" } else { "\n$words" }}"; s.finish(row, text, text) }
         .Nothing => if !plan.title.is_empty() { s.finish(row, plan.title, plan.title) }
+        .Report => if !words.is_empty() { s.finish(row, words, words) }
         .Select { path } => {
             s.finish(row, plan.title, plan.title)
             s.apps.files.has_changed(path)
@@ -171,7 +174,7 @@ fn App.ask_git(mut s: App) {
 }
 
 priv fn App.show_git(mut s: App, dir: str, lines: Vec<str>, error: str) {
-    if !error.is_empty() { s.say("Not a git repository: ${s.short(dir)}", true); return }
+    if !error.is_empty() { s.say("Not a Git repository\n${s.short(dir)}", true); return }
     // Someone went on meanwhile.
     if !(s.top.dialog is .Nothing) { return }
     let shown = lines[0..std.num.min(lines.len(), STATUS_LINES)].to_vec()

@@ -109,3 +109,18 @@ test "the keys which the settings name exist" {
     // The table of an app names the key of this app.
     assert tang.settings.docs().contains("The calendar app, Space T K") && tang.calendar.app().on == "␣ t k"
 }
+
+namespace tang.app
+
+test "3 rotates the pane contents clockwise and keeps the same pane active" {
+    let s = App.new("/home", "/home", "")
+    for _ in 0..3 { s.open_pane() }
+    let before = [p.own.clone() for p in s.panes]
+    let active = s.active
+    s.take(ui.InputEvent { kind: .Text { text: "3" }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 900.0, 640.0), mods: ui.Mods {}, time_ns: 0 })
+    assert [p.own.clone() for p in s.panes] == [before[3].clone(), before[0].clone(), before[1].clone(), before[2].clone()]
+    assert s.active == (active + 1) % 4 && s.rotated_until > s.now
+    let until = s.rotated_until
+    let _ = s.tick(until, 0.016)
+    assert s.rotated_until == 0
+}

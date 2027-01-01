@@ -98,6 +98,15 @@ pub fn App.app_area(s: App, i: u64) -> ui.Rect {
 
 pub fn App.program(s: App) -> Program { s.panes[s.active].program }
 
+fn App.rotate_panes(mut s: App) {
+    let n = s.panes.len()
+    if n < 2 { return }
+    s.apps.files.held.clear()
+    s.panes = [s.panes[(i + n - 1) % n].clone() for i in 0..n]
+    s.active = (s.active + 1) % n
+    s.rotated_until = s.now + 650_000_000
+}
+
 fn App.next_pane(mut s: App) {
     if s.panes.len() == 1 { s.say("There is only one pane", true) } else {
         s.apps.files.held.clear()

@@ -13,18 +13,31 @@ pub struct Chat {
 
 @derive(std.Json)
 pub struct Message {
+    id: u64 = 0
     text: Option<str> = .None
     date: str = ""
     out: bool = false
     sender_name: Option<str> = .None
     media_label: Option<str> = .None
+    media_title: Option<str> = .None
+    media_size: Option<u64> = .None
+    media_duration: Option<u64> = .None
 }
 
 @derive(Eq, std.Json)
 pub struct Place { id: str, topic: str = "" }
 
 @derive(Eq)
-enum Work { Chats, Topics { chat: str }, History { place: Place }, Send { place: Place, text: str }, Mark { place: Place } }
+enum Work {
+    Chats
+    Topics { chat: str }
+    History { place: Place }
+    Send { place: Place, text: str, reply: u64, edit: u64 }
+    Forward { from: Place, id: u64, to: Place }
+    Delete { place: Place, id: u64 }
+    Mark { place: Place }
+    Media { place: Place, ids: Vec<u64>, folder: str, thumbnail: bool }
+}
 
 enum Answer {
     Ready
@@ -34,9 +47,19 @@ enum Answer {
     History { place: Place, messages: Vec<Message> }
     Sent { place: Place }
     Marked
+    Changed { place: Place }
     Failed { work: Work, error: str }
     Update { kind: str, chat: str }
+    Previews { place: Place, folder: str, files: Vec<Downloaded> }
+    Pictures { place: Place, pictures: Vec<Decoded> }
+    Download { place: Place, folder: str, file: Option<Downloaded> }
 }
+
+@derive(std.Json)
+struct Downloaded { id: u64, path: str }
+struct Decoded { id: u64, image: image.Image }
+@derive(Copy)
+struct Thumb { id: u64, image: ui.ImageId, w: u32, h: u32 }
 
 fn args_of(work: Work) -> Vec<str> {
     let args: Vec<str> = []
@@ -44,8 +67,22 @@ fn args_of(work: Work) -> Vec<str> {
         .Chats => return ["--list-contacts"]
         .Topics { chat } => return ["--list-topics", "--user-ids", chat.clone()]
         .History { place } => { args = ["--get-chat-history", "--history-limit", "80"]; place.clone() }
-        .Send { place, text } => { args = ["--message=$text"]; place.clone() }
+        .Send { place, text, reply, edit } => {
+            args = ["--message=$text"]
+            if reply > 0 { args.push("--reply-to-message"); args.push("$reply") }
+            if edit > 0 { args.push("--edit-message"); args.push("$edit") }
+            place.clone()
+        }
+        .Forward { from, id, to } => { args = ["--forward-messages", "$id", "--from-chat", from.id.clone()]; to.clone() }
+        .Delete { place, id } => { args = ["--delete-message", "$id"]; place.clone() }
         .Mark { place } => { args = ["--mark-read"]; place.clone() }
+        .Media { place, ids, folder, thumbnail } => {
+            args = ["--download-message-media"]
+            for id in ids { args.push("$id") }
+            if thumbnail { args.push("--thumbnails") }
+            args.append_move(["--media-download-path", folder.clone(), "--user-ids", place.id.clone()])
+            return args
+        }
     }
     args.push("--user-ids")
     args.push(place.id.clone())
@@ -62,8 +99,37 @@ fn answer(work: Work, text: str, good: bool) -> Answer {
         .History { place } => .History { place: place.clone(), messages: std.json.decode<Vec<Message>>(text) catch { _ => return bad } }
         .Send { place, .. } => .Sent { place: place.clone() }
         .Mark { .. } => .Marked
+        .Forward { to, .. } => .Changed { place: to.clone() }
+        .Delete { place, .. } => .Changed { place: place.clone() }
+        .Media { place, folder, ids, thumbnail } => {
+            let files = std.json.decode<Vec<Downloaded>>(text) catch { _ => return bad }
+            if thumbnail { .Previews { place: place.clone(), folder: folder.clone(), files: move files } } else {
+                let file = Option<Downloaded>.None
+                for f in files { if ids.contains(f.id) { file = .Some(f.clone()); break } }
+                .Download { place: place.clone(), folder: folder.clone(), file: move file }
+            }
+        }
     }
 }
+
+struct Draft { place: Place, vim: tang.editor.vim.Vim, reply: u64, edit: u64 }
+const MEDIA_ROWS: u64 = 8
+struct Seen { message: Message, from: u64, to: u64, end: u64, attachment: u64 = 0, media_from: u64 = 0 }
+
+fn Message.has_picture(m: Message) -> bool {
+    let label = std.text.lower(m.media_label ?? "")
+    match label {
+        "photo" | "sticker" | "gif" | "video" | "video message" => true
+        _ => label.ends_with(".jpg") || label.ends_with(".jpeg") || label.ends_with(".png") || label.ends_with(".webp")
+    }
+}
+fn Message.has_file(m: Message) -> bool {
+    match m.media_label ?? "" { "" | "Poll" | "Location" | "Contact" => false, _ => true }
+}
+@derive(std.Json)
+struct Target { place: Place, id: u64 }
+@derive(std.Json)
+struct Forward { source: Target, places: Vec<Place> }
 
 pub struct State {
     pub is_open: bool = false
@@ -79,26 +145,54 @@ pub struct State {
     at: Option<Place> = .None
     title: str = ""
     in_chat: bool = false
-    history: Option<tang.editor.glance.Glance> = .None
-    line_at: f32 = 0.0
-    scrolls: bool = false
+    pub history: Option<tang.editor.vim.Vim> = .None
+    messages: Vec<Seen> = []
+    thumbs: Vec<Thumb> = []
+    visible_media: Vec<u64> = []
+    asked_media: Vec<u64> = []
+    download: Option<Target> = .None
+    pub open_media: str = ""
+    message: u64 = 0
+    offset: u64 = 0
+    follows_send: bool = false
+    aim: bool = false
+    pub composing: bool = false
+    pub composer: tang.editor.vim.Vim = composer()
+    drafts: Vec<Draft> = []
+    reply: u64 = 0
+    edit: u64 = 0
     gets_chats: bool = true
     gets_topics: bool = false
     gets_history: bool = false
     outgoing: Option<Work> = .None
     sending: bool = false
-    draft: str = ""
-    draft_at: Option<Place> = .None
     error: str = ""
     pub unread: u64 = 0
 }
 
-fn State.next(mut s: State) -> Option<Work> {
+fn State.next(mut s: State, folder: str = "") -> Option<Work> {
     if !s.ready { return .None }
     if s.outgoing is .Some(_) { return std.mem.replace(mut s.outgoing, .None) }
     if std.mem.replace(mut s.gets_topics, false) && !s.forum.is_empty() { return .Some(.Topics { chat: s.forum.clone() }) }
     if std.mem.replace(mut s.gets_history, false) { if s.at is .Some(place) { return .Some(.History { place: place.clone() }) } }
     if std.mem.replace(mut s.gets_chats, false) { return .Some(.Chats) }
+    if !folder.is_empty() {
+        if std.mem.take(mut s.download) is .Some(target) {
+            return .Some(.Media { place: target.place.clone(), ids: [target.id], folder: "$folder/files", thumbnail: false })
+        }
+        if s.at is .Some(place) {
+            let ids: Vec<u64> = []
+            for id in s.visible_media {
+                if s.asked_media.contains(id) { continue }
+                ids.push(id)
+                if ids.len() == 4 { break }
+            }
+            if !ids.is_empty() {
+                s.asked_media.append_move(ids.clone())
+                return .Some(.Media { place: place.clone(), ids, folder: "$folder/previews", thumbnail: true })
+            }
+        }
+    }
     .None
 }
 
@@ -130,30 +224,29 @@ fn State.hear(mut s: State, a: Answer) {
             if s.forum.is_empty() { s.list_chats() }
         }
         .Topics { chat, topics } => if s.forum == chat { s.topics = topics.clone(); s.list_chats() }
-        .History { place, messages } => if s.at == .Some(place.clone()) {
-            let text: Vec<str> = []
-            for m in messages {
-                let who = if m.out { "You" } else { m.sender_name ?? s.title.clone() }
-                let date = if m.date.len() >= 16 { "${tang.cut.part(m.date, 0, 10)} ${tang.cut.part(m.date, 11, 16)}" } else { m.date.clone() }
-                let body = m.text ?? ""
-                text.push("$who   $date\n$body${if m.media_label is .Some(label) { if body.is_empty() { label.clone() } else { "\n$label" } } else { "" }}")
-            }
-            let data = std.bytes.of_str(std.text.join(text, "\n\n"))
-            let g = tang.editor.glance.Glance.of("", data.view_of())
-            g.vim.has_numbers = false
-            s.history = .Some(g)
-            s.error = ""
-        }
+        .History { place, messages } => if s.at == .Some(place.clone()) { s.show_messages(messages); s.error = "" }
         .Sent { place } => {
             s.sending = false
-            s.draft = ""
-            s.draft_at = .None
             s.gets_chats = true
-            if s.at == .Some(place.clone()) { s.gets_history = true; s.line_at = 0.0 }
+            if s.at == .Some(place.clone()) {
+                s.composer = composer()
+                s.reply = 0
+                s.edit = 0
+                s.gets_history = true
+                s.follows_send = true
+            } else { s.drafts = [d.clone() for d in s.drafts if d.place != place] }
         }
         .Marked => { s.gets_chats = true; s.gets_topics = true }
-        .Failed { work, error } => { if work is .Send { .. } { s.sending = false }; s.error = error.clone() }
-        .Update { .. } => {}
+        .Changed { place } => {
+            s.gets_chats = true
+            if s.at == .Some(place.clone()) { s.gets_history = true }
+        }
+        .Failed { work, error } => { if work is .Media { thumbnail: true, .. } { return }; if work is .Send { .. } { s.sending = false }; s.error = error.clone() }
+        .Download { place, folder, file } => if s.at == .Some(place.clone()) {
+            if file is .Some(f) { if is_media_path(folder, f.path) { s.open_media = f.path.clone(); return } }
+            s.error = "Could not download the attachment"
+        }
+        .Update { .. } | .Previews { .. } | .Pictures { .. } => {}
     }
 }
 
@@ -174,21 +267,120 @@ fn State.take(mut s: State) {
     }
     let at = if s.forum.is_empty() { Place { id: row.value.clone() } } else { Place { id: s.forum.clone(), topic: row.value.clone() } }
     if s.at != .Some(at.clone()) {
-        s.at = .Some(at)
+        s.change_draft(at)
+        s.at = .Some(at.clone())
+        if !s.sending && s.outgoing is .None {
+            let all = if s.forum.is_empty() { s.chats } else { s.topics }
+            for c in all { if c.id == row.value && c.unread_count > 0 { s.outgoing = .Some(.Mark { place: at.clone() }); break } }
+        }
         s.title = row.text.clone()
         s.gets_history = true
         s.history = .None
-        s.line_at = 0.0
+        s.messages = []
+        s.visible_media = []
+        s.asked_media = []
+        s.download = .None
+        s.message = 0
+        s.offset = 0
+        s.follows_send = false
     }
     s.in_chat = true
     s.searching = false
 }
 
-fn State.written(mut s: State, tag: str, text: str) {
-    let p = std.json.decode<Place>(tag) catch { _ => return }
-    if text.trim().is_empty() || s.sending || s.outgoing is .Some(_) { return }
-    s.draft_at = .Some(p.clone())
-    s.draft = text.clone()
+fn composer() -> tang.editor.vim.Vim {
+    let v = tang.editor.vim.Vim.typing("")
+    v.is_secret = true
+    v.types_enter = false
+    v
+}
+
+fn State.change_draft(mut s: State, to: Place) {
+    if s.at is .Some(place) && (s.composer.text.len() > 0 || s.reply > 0 || s.edit > 0) {
+        s.drafts.push(Draft { place: place.clone(), vim: s.composer.clone(), reply: s.reply, edit: s.edit })
+    }
+    let draft = Draft { place: to.clone(), vim: composer(), reply: 0, edit: 0 }
+    for i in 0..s.drafts.len() {
+        if s.drafts[i].place == to { draft = s.drafts.remove(i) catch { _ => draft.clone() }; break }
+    }
+    s.composer = draft.vim.clone()
+    s.reply = draft.reply
+    s.edit = draft.edit
+}
+
+fn State.send(mut s: State) {
+    let .Some(place) = s.at else { return }
+    if !s.ready || s.sending || s.outgoing is .Some(_) { return }
+    let text = s.composer.text.text(0, s.composer.text.len())
+    if text.trim().is_empty() { return }
     s.sending = true
-    s.outgoing = .Some(.Send { place: p, text: text.clone() })
+    s.outgoing = .Some(.Send { place: place.clone(), text, reply: s.reply, edit: s.edit })
+}
+
+fn State.show_messages(mut s: State, messages: Vec<Message>) {
+    let was = if !std.mem.replace(mut s.follows_send, false) && s.message < s.messages.len() { s.messages[s.message].message.id } else { 0 }
+    let text = ""
+    s.messages = []
+    for k in 0..messages.len() {
+        let m = messages[messages.len() - 1 - k]
+        let who = if m.out { "You" } else { m.sender_name ?? s.title.clone() }
+        let date = if m.date.len() >= 16 { "${tang.cut.part(m.date, 0, 10)} ${tang.cut.part(m.date, 11, 16)}" } else { m.date.clone() }
+        let body = m.text ?? ""
+        let header = "$who   $date".trim_end().clone()
+        let from = text.len()
+        text.push(header)
+        let to = text.len()
+        if !body.trim().is_empty() { text.push("\n"); text.push(body.trim_end()) }
+        let media_from: u64 = 0
+        let attachment: u64 = 0
+        if m.media_label is .Some(label) {
+            text.push("\n")
+            attachment = text.len()
+            text.push(m.media_title ?? label.clone())
+            if m.media_size is .Some(size) { text.push(" · ${tang.files.human(size)}") }
+            if m.media_duration is .Some(d) { if d > 0 { text.push(" · ${d / 60}:${if d % 60 < 10 { "0" } else { "" }}${d % 60}") } }
+            if m.has_picture() {
+                media_from = text.len() + 1
+                for _ in 0..MEDIA_ROWS { text.push("\n") }
+            }
+        }
+        s.messages.push(Seen { message: m.clone(), from, to, end: text.len(), attachment, media_from })
+        text.push("\n\n")
+    }
+    s.message = s.messages.len().saturating_sub(1)
+    let kept = false
+    if was > 0 { for k in 0..s.messages.len() { if s.messages[k].message.id == was { s.message = k; kept = true; break } } }
+    if !kept { s.offset = 0 }
+    let data = std.bytes.of_str(text)
+    let v = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(data.view_of()))
+    v.is_secret = true
+    v.is_fixed = true
+    v.trail = .No
+    s.history = .Some(v)
+    s.aim = true
+}
+
+fn State.selected(s: State) -> Option<Message> {
+    if !s.in_chat || s.message >= s.messages.len() { .None } else { .Some(s.messages[s.message].message.clone()) }
+}
+
+fn State.start_composing(mut s: State) {
+    if s.at is .None || s.sending { return }
+    s.in_chat = true
+    s.searching = false
+    s.composing = true
+    s.composer.mode = .Insert
+}
+
+fn State.formed(mut s: State, f: tang.form.Form) -> (Vec<tang.frame.Ask>, str) {
+    if !s.ready || s.outgoing is .Some(_) { return ([], "Telegram is busy") }
+    if f.tag.starts_with("forward:") {
+        let w = std.json.decode<Forward>(f.tag[8..f.tag.len()]) catch { _ => return ([], "No message to forward") }
+        if f.picked >= w.places.len() { return ([], "Choose a chat") }
+        s.outgoing = .Some(.Forward { from: w.source.place.clone(), id: w.source.id, to: w.places[f.picked].clone() })
+    } else if f.tag.starts_with("delete:") {
+        let w = std.json.decode<Target>(f.tag[7..f.tag.len()]) catch { _ => return ([], "No message to delete") }
+        s.outgoing = .Some(.Delete { place: w.place.clone(), id: w.id })
+    }
+    ([], "")
 }

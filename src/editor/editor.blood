@@ -158,8 +158,20 @@ pub struct State {
     goes_to: Option<(str, u64, Vec<str>)> = .None
 }
 
+const DEFAULT_SIZE: f32 = 17.0
+
 pub fn State.new(_home: str) -> State {
-    State { small: tang.editor.face.Face.fixed(0, 7.0), faces: tang.editor.vim.Faces { text: tang.editor.face.Face.fixed(0, 8.0), mono: tang.editor.face.Face.fixed(tang.paint.MONO, 9.6) } }
+    let state = State { small: tang.editor.face.Face.fixed(0, 7.0), faces: tang.editor.vim.Faces { text: tang.editor.face.Face.fixed(0, 8.0), mono: tang.editor.face.Face.fixed(tang.paint.MONO, 9.6) } }
+    state.set_zoom(0)
+    state
+}
+
+pub fn State.zoom(s: State) -> i64 { (s.faces.text.scale * tang.editor.vim.SIZE - DEFAULT_SIZE).to_i64() }
+
+pub fn State.set_zoom(mut s: State, steps: i64) {
+    let scale = (DEFAULT_SIZE + std.num.max(-7, std.num.min(steps, 13)).to_f32()) / tang.editor.vim.SIZE
+    s.faces.text.scale = scale
+    s.faces.mono.scale = scale
 }
 
 /// How many spaces a tab is wide. True when that is new.
@@ -481,6 +493,7 @@ pub fn State.doc_input(mut s: State, path: str, ev: ui.InputEvent, area: ui.Rect
     if s.docs[i].question != .Nothing { return s.answer(i, ev) }
     // The Enter which opened the file is still held.
     if ev.kind is .Key { key: .Enter, repeat: true } && s.docs[i].vim.mode == .Normal { return [] }
+    s.docs[i].vim.is_column = path != MAIL
     s.docs[i].vim.set_area(s.faces, text_area(area, s.docs[i].side != .Same))
     if tang.settings.is_path(path) {
         let is_done = s.offer_input(i, ev)
@@ -879,13 +892,11 @@ pub fn State.open_copy(mut s: State, selected: str, language: str = "", has_numb
 /// For an app: its text comes back with `tang.frame.Apps.written`.
 pub fn State.open_text(mut s: State, title: str, text: str, program: tang.app.Program, tag: str, is_secret: bool = false) {
     // A secret text is mostly opened to read it.
-    let writes_message = program == .Telegram
-    let vim = if is_secret && !writes_message { tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text))) } else { tang.editor.vim.Vim.typing(text) }
+    let vim = if is_secret { tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text))) } else { tang.editor.vim.Vim.typing(text) }
     // The name of a tab or the line of a site, so Enter takes it at once.
     vim.is_one_line = program == .Browser
     vim.is_secret = is_secret
-    if writes_message { vim.types_enter = false }
-    s.pages.push(Page { title: title.clone(), hint: if writes_message { "send" } else { "take" }, vim: move vim, purpose: .App { program, tag: tag.clone() } })
+    s.pages.push(Page { title: title.clone(), hint: "take", vim: move vim, purpose: .App { program, tag: tag.clone() } })
 }
 
 /// A text to read and copy from, with the cursor at `at`.
@@ -965,7 +976,7 @@ pub fn State.page_input(mut s: State, ev: ui.InputEvent, w: f32, h: f32) -> Vec<
             .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
             .Help => asks.push(.TextHelp)
             // The panes are behind it.
-            .Window { key } => if !"124".contains(key) { asks.push(.Window { key: key.clone() }) }
+            .Window { key } => if !"1234".contains(key) { asks.push(.Window { key: key.clone() }) }
             .Link { url } => asks.push(.Open { path: url.clone() })
             .Enter => {
                 let text = s.pages[i].vim.text.text(0, s.pages[i].vim.text.len())
@@ -1046,6 +1057,7 @@ pub fn State.tick(mut s: State, _now: u64, _dt: f32, area: ui.Rect) -> bool {
 pub fn State.place(mut s: State, path: str, area: ui.Rect) {
     let .Some(i) = s.find(path) else { return }
     s.docs[i].box = text_area(area, s.docs[i].side != .Same)
+    s.docs[i].vim.is_column = path != MAIL
     s.docs[i].vim.set_area(s.faces, s.docs[i].box)
 }
 
@@ -1095,7 +1107,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
 pub fn app() -> tang.frame.Entry {
     tang.frame.Entry {
         name: "editor", title: "Text Editor"
-        keys: { => tang.editor.vim.keys() }
+        keys: { => let keys = tang.editor.vim.keys(); keys.push(tang.app.editor_zoom_keys()); keys }
         draw: { mut v, look, a, at => draw(mut v, look, a.editor, at.area, at.has_keys, at.id) }
         input: { mut a, ev, area => a.editor.input(ev, area) }
         tick: { mut a, beat, area => a.editor.tick(beat.now, beat.dt, area) }

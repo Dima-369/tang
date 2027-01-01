@@ -10,6 +10,7 @@ pub struct Glance {
     rows: Vec<u64> = []
     made_w: f32 = 0.0
     made_tab: f32 = 0.0
+    made_row: f32 = 0.0
     /// The line which was found with its words, the first one is 1.
     aim_line: u64 = 0
     aim_words: Vec<str> = []
@@ -55,6 +56,7 @@ pub fn Glance.of(path: str, data: [u8]) -> Glance {
     let vim = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(data))
     vim.has_numbers = true
     vim.is_glance = true
+    vim.is_column = true
     vim.is_free = true
     vim.language = tang.editor.language_of(path)
     Glance { vim: move vim }
@@ -65,7 +67,7 @@ pub fn area_of(preview: ui.Rect) -> ui.Rect {
 }
 
 /// The height of all rows with the room around them.
-pub fn Glance.height(g: Glance) -> f32 { g.rows.len().to_f32() * tang.editor.vim.ROW + tang.editor.vim.PAD * 2.0 + EDGE * 2.0 }
+pub fn Glance.height(g: Glance) -> f32 { g.rows.len().to_f32() * g.vim.row() + tang.editor.vim.PAD * 2.0 + EDGE * 2.0 }
 
 /// The rows are made again, because letters have another width.
 pub fn Glance.forget(mut g: Glance) {
@@ -78,32 +80,33 @@ pub fn Glance.forget(mut g: Glance) {
 pub fn Glance.line_at(g: Glance, top: u64, hidden: f32) -> f32 {
     let k: u64 = 0
     while k + 1 < g.rows.len() && g.rows[k + 1] <= top { k += 1 }
-    k.to_f32() + hidden / tang.editor.vim.ROW
+    k.to_f32() + hidden / g.vim.row()
 }
 
 /// Scrolls to `line`, counted in rows.
 pub fn Glance.place(mut g: Glance, faces: tang.editor.vim.Faces, preview: ui.Rect, line: f32) {
     g.vim.set_area(faces, tang.editor.text_area(area_of(preview), false))
-    if g.made_w != g.vim.area.w || g.made_tab != faces.text.tab {
+    if g.made_w != g.vim.area.w || g.made_tab != faces.text.tab || g.made_row != g.vim.row() {
         g.made_w = g.vim.area.w
         g.made_tab = faces.text.tab
+        g.made_row = g.vim.row()
         let n = tang.editor.rows.near(g.vim.text, g.vim.face(faces), g.vim.area.w, 0, 0, g.vim.text.len() + 1)
         let rows: Vec<u64> = Vec.with_capacity(n.rows.len())
         for r in n.rows { rows.push(r.from) }
         g.rows = move rows
     }
-    let most = std.f32.max((g.height() - preview.h) / tang.editor.vim.ROW, 0.0)
+    let most = std.f32.max((g.height() - preview.h) / g.vim.row(), 0.0)
     let to = line
     if g.aims {
         g.aims = false
         let start = g.vim.text.start_of(g.aim_line - 1)
         let k: u64 = 0
         while k + 1 < g.rows.len() && g.rows[k + 1] <= start { k += 1 }
-        to = std.f32.max(std.f32.min(k.to_f32() - preview.h / tang.editor.vim.ROW / 2.0 + 1.0, most), 0.0)
+        to = std.f32.max(std.f32.min(k.to_f32() - preview.h / g.vim.row() / 2.0 + 1.0, most), 0.0)
         g.goes_to = .Some(to)
     }
     let at = std.f32.max(std.f32.min(to, most), 0.0)
     let i = std.num.min(at.to_u64(), g.rows.len().saturating_sub(1))
     g.vim.top = if g.rows.is_empty() { 0 } else { g.rows[i] }
-    g.vim.hidden = (at - i.to_f32()) * tang.editor.vim.ROW
+    g.vim.hidden = (at - i.to_f32()) * g.vim.row()
 }

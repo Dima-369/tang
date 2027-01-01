@@ -359,8 +359,16 @@ fn draw_changes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, code: tang.e
     for i in t.line_of((t.scroll / ROW).to_u64())..k.spots.len() {
         let y = t.top(i).to_f32() * ROW - t.scroll
         if y > h { break }
-        if k.spots[i].row != -1 { continue }
-        let f = l.files[k.spots[i].file]
+        let p = k.spots[i]
+        if p.row == -2 { continue }
+        let f = l.files[p.file]
+        if p.row >= 0 {
+            if f.is_binary() && k.shots(i) is .None {
+                draw_line_back(mut v, look, t, i, y, w, ROW, has_keys, .None)
+                tang.paint.write(mut v, look, "binary", ui.Rect.new(0.0, y + 2.0, w, ROW), 0xFFD230, ui.Font { size_pt: CODE_PT, align: .Center })
+            }
+            continue
+        }
         draw_head(mut v, look, images.shots, f, k.is_folded(f), y, w, i == t.at)
         if i == t.at { tang.paint.fill(mut v, look, ui.Rect.new(0.0, y, 4.0, ROW), if has_keys { ORANGE } else { GRAY }) }
     }
@@ -387,6 +395,7 @@ fn draw_side_of(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, code: tang.e
         let is_pair = side == .Old && p.pair >= 0
         let r = l.files[p.file].rows[(if is_pair { p.pair } else { p.row }).to_u64()]
         let shots = k.shots(i)
+        if l.files[p.file].is_binary() && shots is .None { continue }
         let has_none = if shots is .Some(x) { (side == .Old && x.old is .None) || (side == .New && x.new is .None) } else { false }
         let is_empty = has_none || (side == .Old && r.kind == .Added) || (side == .New && r.kind == .Removed)
         let back = if is_empty { Option<u32>.Some(0x191A1D) } else { match r.kind { .Added => Option<u32>.Some(0x28322C), .Removed => Option<u32>.Some(0x2F263C), _ => Option<u32>.None } }
@@ -464,7 +473,7 @@ fn draw_head(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, shots: std.Map<
     let pill = ui.Rect.new(std.f32.floor(line.x + (line.w - all) / 2.0), y, all, ROW)
     let ground = tang.paint.rgb(DARK, if is_at { 0x5A3515 } else { 0x3D2410 })
     let rim: u32 = 0x8A4A1A
-    tang.paint.fill(mut v, DARK, ui.Rect.new(line.x, y + ROW / 2.0, line.w, 1.0), rim)
+    if !folded { tang.paint.fill(mut v, DARK, ui.Rect.new(line.x, y + ROW / 2.0, line.w, 1.0), rim) }
     let _ = v.paint_rect(ui.PaintRect { at: pill, fill: ground, radius: ROW / 2.0, border_w: 1.0, border_color: tang.paint.rgb(DARK, rim) })
     let look = look.on(.Box { color: if is_at { 0x5A3515 } else { 0x3D2410 } })
     let x = pill.x + HEAD_PAD

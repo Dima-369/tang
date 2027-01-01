@@ -76,6 +76,7 @@ pub enum Leader { Off, Waits { first: str } }
 pub struct App {
     pub panes: Vec<Pane>
     pub active: u64 = 0
+    pub rotated_until: u64 = 0
     /// So many panes were made, for their IDs.
     made: u64 = 0
     /// The dialog which has the keys, and those it was opened from, the nearest one last.
@@ -213,7 +214,7 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Named { text } => s.name_all(text)
         .Flow { plan } => s.start_flow(plan)
         .Began { key, name } => s.apps.processes.begin(key, name, [], "", true)
-        .Finish { key, detail, text, is_error } => s.finish(key, detail, text, is_error)
+        .Finish { key, detail, text, is_error, title } => s.finish(key, detail, text, is_error, title)
         .Ended { key, error } => s.apps.processes.end(key, if error.is_empty() { 0 } else { 1 }, error)
         .Dialog { dialog } => {
             s.open(dialog.clone())
@@ -241,6 +242,7 @@ pub fn App.tick(mut s: App, now: u64, dt: f32) -> bool {
     s.apps.processes.now = now
     let k = s.shown(s.active)
     let any = s.apps.files.hold_on(k, now, dt)
+    if s.rotated_until != 0 && now >= s.rotated_until { s.rotated_until = 0; any = true }
     s.demo_tick()
     any = s.settle_notes(dt) || any
     any = s.top.trim.tick(now) || any
@@ -440,6 +442,7 @@ pub fn App.input(mut s: App, ev: ui.InputEvent) {
 }
 
 fn App.route(mut s: App, ev: ui.InputEvent) {
+    if s.editor_zoom(ev) { return }
     if s.program() == .Agents && s.top.dialog is .Nothing && s.leader is .Off && s.apps.agents.dialog is .Nothing && s.apps.agents.focus == .Sidebar {
         if ev.kind is .Key { key, .. } && key_name(key, ev.mods) == "⌘ v" && (s.edited(s.active) is .Some(_) || s.in_tab(s.active) is .Some(_)) {
             s.apps.agents.to_tabs()
@@ -511,6 +514,7 @@ pub fn App.rest(s: App) -> u64 {
     if hunts || s.sound.state == .Loading { return SOON }
     let ms = if s.sound.state == .Playing { if s.top.dialog is .Sound { 50 } else { 250 } } else if !s.tasks.is_empty() || s.demo is .Some(_) { 50 } else if !s.notes.is_empty() { 200 } else { LONG }
     for p in s.panes { ms = std.num.min(ms, s.apps.rest(p.program)) }
+    if s.rotated_until > s.now { ms = std.num.min(ms, (s.rotated_until - s.now + 999_999) / 1_000_000) }
     // Its files are also in the tabs of the agents.
     std.num.min(ms, s.apps.editor.rest())
 }

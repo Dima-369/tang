@@ -20,7 +20,7 @@ pub struct Account { pub email: tang.settings.Email, pub dir: str }
 /// For the thread of the servers.
 pub enum Job {
     Account { of: Account }
-    Sync { folders: Vec<str>, is_asked: bool }
+    Sync { folders: Vec<str>, is_asked: bool, manual: bool = false }
     Body { folder: str, uid: u64 }
     Do { deed: tang.mail.box.Deed, folder: str, uid: u64, target: str }
     Send { draft: tang.mail.smtp.Draft, sent: str, folder: str, uid: u64 }
@@ -63,7 +63,7 @@ pub enum News {
     Updated { folder: str, at: i64 }
     Busy { is_on: bool }
     /// The folders were read, or `why` not.
-    Synced { why: str }
+    Synced { why: str, manual: bool = false }
     /// The mail is on the disk now, or `why` not.
     Body { folder: str, uid: u64, why: str }
     Done { deed: tang.mail.box.Deed, folder: str, uid: u64, target: str, why: str, was_gone: bool }
@@ -376,7 +376,14 @@ priv fn Net.all(mut n: Net, folder: str, out: std.sync.Sink<News>) needs { std.s
     say(out, .Say { text: if n.todo.is_empty() { "All emails are downloaded" } else { "Downloading ${n.todo.len()} emails in the background" }, is_error: false })
 }
 
-priv fn trouble(e: tang.mail.wire.Fail, user: str) -> str { if e.is_login { "Email login failed for $user: ${e.msg}" } else { "Email connection failed: ${e.msg}" } }
+priv fn trouble(e: tang.mail.wire.Fail, user: str) -> str {
+    if !e.is_login { return "Email connection failed\n${e.msg}" }
+    let code = "[AUTHENTICATIONFAILED]"
+    let reason = if e.msg.starts_with(code) { tang.cut.part(e.msg, code.len(), e.msg.len()).trim().clone() } else { e.msg.trim().clone() }
+    if reason.is_empty() || std.text.eq_fold(reason, "authentication failed") {
+        "Email login failed\n$user"
+    } else { "Email login failed\n$user · $reason" }
+}
 
 priv fn Net.fetch(mut n: Net, folder: str, uid: u64) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } fails { tang.mail.wire.Fail } {
     let path = mail_path(n.account.dir, folder, uid)
@@ -509,7 +516,7 @@ pub fn serve_net(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs {
                     }
                     if !all.is_empty() { say(out, .Folders { all }) }
                 }
-                .Sync { folders, is_asked } => n.sync_all(folders, is_asked, jobs, out)
+                .Sync { folders, is_asked, manual } => n.sync_all(folders, is_asked, manual, jobs, out)
                 .All { folder } => n.all(folder, out)
                 _ => {}
             }
@@ -530,24 +537,28 @@ pub fn serve_net(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs {
     n.imap.drop()
 }
 
-priv fn Net.sync_all(mut n: Net, folders: Vec<str>, is_asked: bool, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } {
+priv fn Net.sync_all(mut n: Net, folders: Vec<str>, is_asked: bool, manual: bool, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<News>) needs { std.sys.Fs, std.sys.Clock, tang.mail.net.Post } {
     // The disk first, it does not need the server.
     for f in folders { let _ = n.open_box(f, out) }
     if is_asked { n.refused = "" }
     say(out, .Busy { is_on: true })
     let why = ""
+    let folder_error = ""
     if folders.is_empty() || is_asked { if (try n.names(out)) is .Err(e) { n.failed(e); why = trouble(e, n.user()) } }
     for f in folders {
         if !why.is_empty() || n.is_closed { break }
         if (try n.sync(f, jobs, out)) is .Err(e) {
             n.failed(e)
             // Without a connection the others fail too, but one folder may only be missing.
-            if e.is_lost || e.is_login { why = trouble(e, n.user()) } else { say(out, .Say { text: "${tang.mail.imap.shown_name(f)}: ${e.msg}", is_error: true }) }
+            if e.is_lost || e.is_login { why = trouble(e, n.user()) } else {
+                let text = "Mailbox sync failed\n${tang.mail.imap.shown_name(f)} · ${e.msg}"
+                if manual { folder_error = text } else { say(out, .Say { text, is_error: true }) }
+            }
         }
     }
     say(out, .Busy { is_on: false })
-    if !n.is_closed { say(out, .Synced { why: why.clone() }) }
-    if !why.is_empty() && !n.is_closed && (is_asked || why != n.told) { say(out, .Say { text: why.clone(), is_error: true }) }
+    if !n.is_closed { say(out, .Synced { why: if why.is_empty() { folder_error } else { why.clone() }, manual }) }
+    if !manual && !why.is_empty() && !n.is_closed && (is_asked || why != n.told) { say(out, .Say { text: why.clone(), is_error: true }) }
     n.told = why
 }
 

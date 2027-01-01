@@ -9,7 +9,7 @@ const FOUND_MAX: u64 = 200
 /// The one with the cursor.
 fn State.field(s: State) -> Option<tang.app.Line> { if s.dialog is .Nothing || s.dialog is .Confirm { .. } { .None } else { .Some(s.line.clone()) } }
 fn State.put_field(mut s: State, line: tang.app.Line, is_new: bool) { s.line = line.clone(); if is_new && s.dialog is .Pick { .. } { s.filter() } }
-fn State.question(s: State, area: ui.Rect) -> Option<(str, ui.Rect)> { if s.dialog is .Confirm { title, text, .. } { .Some(("$title\n\n$text", tang.pick_view.confirm_box(area, 1))) } else { .None } }
+fn State.question(s: State, area: ui.Rect) -> Option<(str, ui.Rect)> { if s.dialog is .Confirm { title, text, .. } { .Some(("$title\n\n$text", tang.pick_view.confirmation(area, title, [text.clone()]).box)) } else { .None } }
 
 pub fn State.takes_text(s: State) -> bool { !(s.dialog is .Nothing) || s.hints || s.typed_term() is .Some(_) }
 
@@ -984,7 +984,7 @@ priv fn State.dialog_mouse(mut s: State, ev: ui.InputEvent) {
     let area = s.area
     let done = match s.dialog {
         .Pick { .. } => tang.pick_view.mouse(mut s.list, ev, tang.pick_view.place(area))
-        .Confirm { button, .. } => tang.pick_view.confirm_mouse(ev, area, 1, button)
+        .Confirm { title, text, button, .. } => tang.pick_view.confirm_mouse(ev, tang.pick_view.confirmation(area, title, [text.clone()]).box, button)
         _ => if ev.kind is .Down { .. } && !is_in(field_box(area), ev.x, ev.y) { tang.pick_view.Done.Close } else { tang.pick_view.Done.Nothing }
     }
     if done == .Close { s.dialog = .Nothing } else if done == .Take { s.confirm() }

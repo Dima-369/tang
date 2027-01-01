@@ -34,9 +34,9 @@ priv struct Cancel { cancel: u64 }
 enum Job { Start { dir: str, run: u64 }, Ask { work: Work }, Stop }
 struct Notice { run: u64, answer: Answer }
 
-pub linear struct Runner { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Notice>, wake: Option<ui.FdWake>, dir: str = "", started: bool = false, run: u64 = 0 }
+pub linear struct Runner { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Notice>, wake: Option<ui.FdWake>, dir: str = "", started: bool = false, run: u64 = 0, picture_chat: Option<Place> = .None }
 
-pub fn Runner.start(sh: ui.Window) -> Runner needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, Native, ui.WindowHost } {
+pub fn Runner.start(sh: ui.Window) -> Runner needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, tang.mac.Pictures, Native, ui.WindowHost } {
     let done = std.sync.Channel.unbounded<Notice>()
     let lane = tang.worker.Lane.new<Job>()
     let fd = Native.open()
@@ -56,10 +56,16 @@ pub fn Runner.stop(move r: Runner) needs { Native, ui.WindowHost } {
 
 pub fn Runner.rest(r: Runner) -> u64 { if r.started && r.wake is .None { 100 } else { tang.app.LONG } }
 
-pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bool) -> bool needs { Native, ui.WindowHost } {
+pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bool, mut sh: ui.Window) -> bool needs { Native, ui.WindowHost } {
     if Native.drain() != 0 { if r.wake is .Some(w) { let _ = w.rearm() } }
     let changed = false
     let dir = if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
+    if r.picture_chat != s.at || dir != r.dir {
+        for p in std.mem.take(mut s.thumbs) { sh.release_image(p.image) }
+        s.asked_media = []
+        r.picture_chat = s.at.clone()
+        changed = true
+    }
     if !wants || dir != r.dir {
         if r.started { r.lane.ask(.Stop); r.started = false; s.hear(.Stopped { error: "" }); s.connect = true; changed = true }
         r.dir = dir.clone()
@@ -69,6 +75,13 @@ pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bo
         let .Ok(n) = move next else { break }
         if !r.started || n.run != r.run { continue }
         if n.answer is .Stopped { .. } { r.started = false }
+        if n.answer is .Pictures { place, pictures } && s.at == .Some(place.clone()) {
+            for p in pictures {
+                let m = p.image
+                let id = sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64())
+                if !id.is_none() { s.thumbs.push(Thumb { id: p.id, image: id, w: m.w, h: m.h }) }
+            }
+        }
         s.hear(n.answer)
         changed = true
     }
@@ -82,7 +95,7 @@ pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bo
         r.lane.ask(.Start { dir, run: r.run })
         changed = true
     }
-    if r.started && !s.waiting { if s.next() is .Some(work) { s.waiting = true; r.lane.ask(.Ask { work: work.clone() }); changed = true } }
+    if r.started && !s.waiting { if s.next("$home/.cache/tang/telegram-thumbnails") is .Some(work) { s.waiting = true; r.lane.ask(.Ask { work: work.clone() }); changed = true } }
     changed
 }
 
@@ -99,7 +112,7 @@ priv fn deliver(done: std.sync.Sink<Notice>, run: u64, move a: Answer) -> bool n
     true
 }
 
-priv fn worker(jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, Native } {
+priv fn worker(jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, tang.mac.Pictures, Native } {
     loop {
         let job = jobs.recv() catch { _ => return }
         let .Start { dir, run } = job else { continue }
@@ -138,7 +151,22 @@ priv fn hear_errors(mut c: std.sys.IoChild, mut said: std.bytes.Bytes) {
 
 priv struct Pending { id: u64, work: Work, text: str = "", since: u64 }
 
-priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64) -> str needs { std.sys.Clock, Native } {
+fn is_media_path(folder: str, path: str) -> bool {
+    let name = tang.files.last(path)
+    !name.is_empty() && name != "." && name != ".." && path == "$folder/$name"
+}
+
+priv fn decode(move a: Answer) -> Answer needs { tang.mac.Pictures } {
+    let .Previews { place, folder, files } = a else { return move a }
+    let pictures: Vec<Decoded> = []
+    for f in files {
+        if !is_media_path(folder, f.path) { continue }
+        if tang.mac.picture_of(f.path, 480) is .Some(p) { pictures.push(Decoded { id: f.id, image: p.image.clone() }) }
+    }
+    .Pictures { place: place.clone(), pictures: move pictures }
+}
+
+priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64) -> str needs { std.sys.Clock, tang.mac.Pictures, Native } {
     let buf = std.bytes.Bytes.new()
     let chunk = std.bytes.Bytes.new()
     let said = std.bytes.Bytes.new()
@@ -186,7 +214,7 @@ priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.s
                 if !deliver(done, run, .Update { kind: w.update.clone(), chat: w.chat_id ?? "" }) { return "" }
             } else if pending is .Some(p) && p.id == w.id {
                 if w.done {
-                    if !deliver(done, run, answer(p.work, p.text, w.exit == 0)) { return "" }
+                    if !deliver(done, run, decode(answer(p.work, p.text, w.exit == 0))) { return "" }
                     pending = .None
                 } else if w.out is .Some(text) { pending = .Some(Pending { text: text.clone(), ..p.clone() }) }
             }

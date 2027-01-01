@@ -100,6 +100,8 @@ pub struct Vim {
     pub wraps: bool = true
     pub left: f32 = 0.0
     pub has_numbers: bool = false
+    pub is_column: bool = false
+    scale: f32 = 1.0
     /// Like the notes of a password. What is copied out of it is cleared again, and it is neither kept nor sent anywhere.
     pub is_secret: bool = false
     /// Only to look at, so it has no cursor.
@@ -204,21 +206,33 @@ pub fn modal(box: ui.Rect) -> ui.Rect {
 /// Where the text and its panel are.
 pub fn Vim.frame(v: Vim, box: ui.Rect) -> ui.Rect { if !v.search.is_open { box } else if v.stage.w > 0.0 { modal(v.stage) } else { modal(box) } }
 
+pub fn Vim.row(v: Vim) -> f32 { ROW * v.scale }
+
+/// Center a reading column using the measured widths of common characters.
+pub fn Vim.column(v: Vim, faces: Faces, box: ui.Rect) -> ui.Rect {
+    if !v.is_column || !v.wraps { return box }
+    let word = std.bytes.of_str("some words to read")
+    let average = v.face(faces).x_of(word, word.len()) / word.len().to_f32()
+    let wide = std.f32.ceil(110.0 * average + v.gutter(faces) + PAD * 2.0)
+    if box.w <= wide { return box }
+    ui.Rect.new(box.x + std.f32.floor((box.w - wide) / 2.0), box.y, wide, box.h)
+}
+
 /// So many rows fit into the list of the search.
-pub fn Vim.search_rows(v: Vim) -> u64 { std.num.min(SEARCH_ROWS, (std.f32.max(v.frame(v.box).h * 0.5 - SEARCH_HEAD - 8.0, 0.0) / ROW).to_u64()) }
+pub fn Vim.search_rows(v: Vim) -> u64 { std.num.min(SEARCH_ROWS, (std.f32.max(v.frame(v.box).h * 0.5 - SEARCH_HEAD - 8.0, 0.0) / v.row()).to_u64()) }
 
 /// The panel above the text.
 pub fn Vim.panel(v: Vim) -> f32 {
-    if v.search.is_open { return SEARCH_HEAD + v.search_rows().to_f32() * ROW + 8.0 }
+    if v.search.is_open { return SEARCH_HEAD + v.search_rows().to_f32() * v.row() + 8.0 }
     let head = if v.replace.is_open { REPLACE_HEAD } else { return 0.0 }
     let n = v.listed()
-    head + (if n > 0 { n.to_f32() * ROW + 6.0 } else { 0.0 })
+    head + (if n > 0 { n.to_f32() * v.row() + 6.0 } else { 0.0 })
 }
 
 /// So many rows of the list are on the screen.
 pub fn Vim.listed(v: Vim) -> u64 {
     if v.search.is_open { return std.num.min(v.search.hits.len(), v.search_rows()) }
-    std.num.min(v.replace.rows.len(), (std.f32.max(v.box.h * 0.75 - REPLACE_HEAD - 6.0, 0.0) / ROW).to_u64())
+    std.num.min(v.replace.rows.len(), (std.f32.max(v.box.h * 0.75 - REPLACE_HEAD - 6.0, 0.0) / v.row()).to_u64())
 }
 
 /// So much of a line a list measures, more does not fit.
@@ -504,19 +518,19 @@ fn Vim.follow(mut v: Vim, faces: Faces) {
     v.follow_side(faces)
     let face = v.face(faces)
     let h = v.area.h
-    let half = (h / ROW).to_u64() / 2 + 2
+    let half = (h / v.row()).to_u64() / 2 + 2
     let n = tang.editor.rows.near(v.text, face, v.w(), v.cursor, half * 2, half * 2)
-    let above = n.at.to_f32() * ROW
-    let below = (n.rows.len() - n.at).to_f32() * ROW
+    let above = n.at.to_f32() * v.row()
+    let below = (n.rows.len() - n.at).to_f32() * v.row()
     // How far the row of the cursor is from the top.
-    let y = std.f32.max((h - ROW) / 2.0, 0.0)
+    let y = std.f32.max((h - v.row()) / 2.0, 0.0)
     if below < h - y { y = h - below }
     if above < y { y = above }
     let up = above - y
-    let k = std.f32.floor(up / ROW)
+    let k = std.f32.floor(up / v.row())
     let i = std.num.min(k.to_u64(), n.rows.len() - 1)
     let to = n.rows[i].from
-    let hidden = up - k * ROW
+    let hidden = up - k * v.row()
     if to == v.top {
         v.slide += hidden - v.hidden
     } else {
@@ -526,7 +540,7 @@ fn Vim.follow(mut v: Vim, faces: Faces) {
         let rows: Option<f32> = .None
         for r in 0..way.rows.len() { if way.rows[r].from == to { rows = .Some(r.to_f32() - way.at.to_f32()) } }
         let most = 2.0 * h
-        v.slide = if rows is .Some(r) { v.slide + r * ROW + hidden - v.hidden } else if is_down { most } else { -most }
+        v.slide = if rows is .Some(r) { v.slide + r * v.row() + hidden - v.hidden } else if is_down { most } else { -most }
         v.slide = std.num.clamp(v.slide, -most, most)
     }
     v.top = to
@@ -546,15 +560,15 @@ pub fn Vim.rewrap(mut v: Vim, faces: Faces) {
 /// By the wheel, the cursor stays where it is.
 pub fn Vim.scroll(mut v: Vim, faces: Faces, dy: f32) {
     let face = v.face(faces)
-    let count = ((v.area.h + dy.abs()) / ROW).to_u64() + 2
+    let count = ((v.area.h + dy.abs()) / v.row()).to_u64() + 2
     let n = tang.editor.rows.near(v.text, face, v.w(), v.top, count, count * 2)
-    let whole = (n.rows.len() - n.at).to_f32() * ROW
-    let to = n.at.to_f32() * ROW + v.hidden + dy
+    let whole = (n.rows.len() - n.at).to_f32() * v.row()
+    let to = n.at.to_f32() * v.row() + v.hidden + dy
     // The last row stays at the bottom.
-    to = std.f32.max(std.f32.min(to, n.at.to_f32() * ROW + whole - v.area.h), 0.0)
-    let i = std.num.min((to / ROW).to_u64(), n.rows.len() - 1)
+    to = std.f32.max(std.f32.min(to, n.at.to_f32() * v.row() + whole - v.area.h), 0.0)
+    let i = std.num.min((to / v.row()).to_u64(), n.rows.len() - 1)
     v.top = n.rows[i].from
-    v.hidden = to - i.to_f32() * ROW
+    v.hidden = to - i.to_f32() * v.row()
     v.slide = 0.0
     v.is_free = true
 }
@@ -575,8 +589,8 @@ pub fn Vim.look_from(mut v: Vim, faces: Faces, top: u64, hidden: f32) {
 pub fn Vim.sees_cursor(v: Vim, faces: Faces) -> bool {
     let (rows, first) = v.seen(faces)
     for i in 0..rows.len() {
-        let y = first + i.to_f32() * ROW
-        if y >= -0.5 && y + ROW <= v.area.h + 0.5 && v.cursor >= rows[i].from && (v.cursor < rows[i].to || i + 1 == rows.len() || v.cursor < rows[i + 1].from) { return true }
+        let y = first + i.to_f32() * v.row()
+        if y >= -0.5 && y + v.row() <= v.area.h + 0.5 && v.cursor >= rows[i].from && (v.cursor < rows[i].to || i + 1 == rows.len() || v.cursor < rows[i + 1].from) { return true }
     }
     false
 }
@@ -585,33 +599,36 @@ pub fn Vim.sees_cursor(v: Vim, faces: Faces) -> bool {
 pub fn Vim.seen(v: Vim, faces: Faces) -> (Vec<tang.editor.rows.Row>, f32) {
     let face = v.face(faces)
     let y = v.slide - v.hidden
-    let above = if y > 0.0 { (y / ROW).to_u64() + 1 } else { 0 }
-    let below = (std.f32.max(v.area.h - y, 0.0) / ROW).to_u64() + 1
+    let above = if y > 0.0 { (y / v.row()).to_u64() + 1 } else { 0 }
+    let below = (std.f32.max(v.area.h - y, 0.0) / v.row()).to_u64() + 1
     let n = tang.editor.rows.near(v.text, face, v.w(), v.top, above, below)
-    let first = y - n.at.to_f32() * ROW
+    let first = y - n.at.to_f32() * v.row()
     let skip: u64 = 0
-    while skip + 1 < n.rows.len() && first + ROW <= 0.0 {
-        first += ROW
+    while skip + 1 < n.rows.len() && first + v.row() <= 0.0 {
+        first += v.row()
         skip += 1
     }
-    let end = std.num.min(skip + (v.area.h / ROW).to_u64() + 2, n.rows.len())
+    let end = std.num.min(skip + (v.area.h / v.row()).to_u64() + 2, n.rows.len())
     (n.rows[skip..end].to_vec(), first)
 }
 
 fn Vim.place_of(v: Vim, faces: Faces, x: f32, y: f32) -> u64 {
     let (rows, first) = v.seen(faces)
-    let i = std.num.min((std.f32.max(y - v.area.y - first, 0.0) / ROW).to_u64(), rows.len() - 1)
+    let i = std.num.min((std.f32.max(y - v.area.y - first, 0.0) / v.row()).to_u64(), rows.len() - 1)
     tang.editor.rows.place_at(v.text, v.face(faces), rows[i], x - v.area.x + v.left)
 }
 
 /// Its place is new when the pane or the numbers became wider.
 pub fn Vim.set_area(mut v: Vim, faces: Faces, box: ui.Rect) {
+    let scale = v.face(faces).scale
+    let zoomed = v.scale != scale
+    if zoomed { v.hidden = v.hidden * scale / v.scale; v.slide = 0.0; v.scale = scale }
     let left = PAD + v.gutter(faces)
-    v.box = box
+    v.box = if v.search.is_open { box } else { v.column(faces, box) }
     let top = PAD + v.panel()
-    let at = v.frame(box)
+    let at = v.frame(v.box)
     let area = ui.Rect.new(at.x + left, at.y + top, std.f32.max(at.w - left - PAD, 1.0), std.f32.max(at.h - top - PAD, 1.0))
-    if area == v.area { return }
+    if area == v.area && !zoomed { return }
     // Into the window of the search or out of it, the cursor does not fly there.
     if area.y != v.area.y { v.smear.rest() }
     v.area = area
@@ -628,7 +645,7 @@ pub fn Vim.gutter(v: Vim, faces: Faces) -> f32 {
         n /= 10
     }
     // All digits of the font are as wide as each other.
-    digits.to_f32() * DIGIT + PAD
+    digits.to_f32() * DIGIT * v.face(faces).scale + PAD
 }
 
 // The scrollbar. How many rows a text has is only known where it was wrapped, so it counts lines and their parts.
@@ -645,8 +662,8 @@ priv fn Vim.spans(v: Vim, faces: Faces) -> (f64, f64, f64) {
     let all = v.text.lines().to_f64()
     let top = v.line_part(rows[0].from)
     let next = if rows.len() > 1 { v.line_part(rows[1].from) } else { all }
-    let above = top + (next - top) * std.f32.max(-first / ROW, 0.0).to_f64()
-    let k = (std.f32.max(v.area.h - first, 0.0) / ROW).to_u64()
+    let above = top + (next - top) * std.f32.max(-first / v.row(), 0.0).to_f64()
+    let k = (std.f32.max(v.area.h - first, 0.0) / v.row()).to_u64()
     let end = if k < rows.len() { v.line_part(rows[k].from) } else { all }
     (above, std.f64.max(end - above, 0.0), all)
 }
@@ -660,7 +677,7 @@ pub fn Vim.bar(v: Vim, faces: Faces) -> Option<tang.app.Bar> {
     let track = ui.Rect.new(v.area.x + v.area.w + (PAD - 6.0) / 2.0, v.area.y, 6.0, v.area.h)
     // As many letters as fit into a row. It does not depend on what is seen, so the thumb keeps its size.
     let rows = std.f32.max(v.text.lines().to_f32(), if v.wraps { v.text.len().to_f32() * 8.0 / v.area.w } else { 0.0 })
-    let h = std.f32.min(std.f32.max(track.h * track.h / (rows * ROW), 32.0), track.h * 0.95)
+    let h = std.f32.min(std.f32.max(track.h * track.h / (rows * v.row()), 32.0), track.h * 0.95)
     let y = track.y + (track.h - h) * (above / (above + std.f64.max(left, 0.0))).to_f32()
     .Some(tang.app.Bar { track, thumb: ui.Rect.new(track.x, y, track.w, h), most: track.h - h })
 }
@@ -725,10 +742,10 @@ pub fn Vim.cursor_box(v: Vim, faces: Faces, rows: Vec<tang.editor.rows.Row>, fir
         let d = v.text.slice(r.from, r.to)
         let i = v.cursor - r.from
         let x = v.face(faces).x_of(d, i) - v.left
-        let y = first + k.to_f32() * ROW
-        if v.mode == .Insert { return .Some(ui.Rect.new(x - 1.0, y, 2.0, ROW)) }
+        let y = first + k.to_f32() * v.row()
+        if v.mode == .Insert { return .Some(ui.Rect.new(x - 1.0, y, 2.0, v.row())) }
         let g = if i < d.len() { tang.editor.face.glyph_at(d, i) } else { tang.editor.face.Glyph { code: ' ', len: 0 } }
-        return .Some(ui.Rect.new(x, y, std.f32.max(v.face(faces).width(g, x + v.left), 4.0), ROW))
+        return .Some(ui.Rect.new(x, y, std.f32.max(v.face(faces).width(g, x + v.left), 4.0), v.row()))
     }
     .None
 }
@@ -740,7 +757,7 @@ priv fn Vim.smear_on(mut v: Vim, faces: Faces, dt: f32) -> bool {
     let .Some(box) = v.cursor_box(faces, rows, first) else { return v.smear.is_moving }
     let places: Vec<u64> = []
     for r in rows { places.push(r.from) }
-    v.smear.step(box, places, first, ROW, dt, v.trail)
+    v.smear.step(box, places, first, v.row(), dt, v.trail)
 }
 
 /// Nothing moves and nothing is still searched.
@@ -796,8 +813,8 @@ pub fn Vim.input(mut v: Vim, faces: Faces, ev: ui.InputEvent) {
         .Move => {
             if !(v.grab is .None) { v.drag_bar(faces, ev.y); return }
             if !v.is_dragging { return }
-            if ev.x < v.area.x { v.scroll_side(faces, -ROW) } else if ev.x > v.area.x + v.area.w { v.scroll_side(faces, ROW) }
-            if ev.y < v.area.y { v.scroll(faces, -ROW) } else if ev.y > v.area.y + v.area.h { v.scroll(faces, ROW) }
+            if ev.x < v.area.x { v.scroll_side(faces, -v.row()) } else if ev.x > v.area.x + v.area.w { v.scroll_side(faces, v.row()) }
+            if ev.y < v.area.y { v.scroll(faces, -v.row()) } else if ev.y > v.area.y + v.area.h { v.scroll(faces, v.row()) }
             let at = v.place_of(faces, ev.x, ev.y)
             if at != v.anchor && v.mode != .VisualLine { v.mode = .Visual }
             v.go(at)
@@ -834,7 +851,7 @@ priv fn Vim.click_over(mut v: Vim, faces: Faces, x: f32, y: f32) -> bool {
         // The text below is only to look at.
         if y >= at.y + v.panel() { return true }
     } else if y >= at.y + v.panel() { v.replace_key(faces, .Escape, ui.Mods {}); return true }
-    let i = (y - at.y - (if v.replace.is_open { REPLACE_HEAD } else { SEARCH_HEAD + 4.0 })) / ROW
+    let i = (y - at.y - (if v.replace.is_open { REPLACE_HEAD } else { SEARCH_HEAD + 4.0 })) / v.row()
     if i < 0.0 || i.to_u64() >= v.listed() { return true }
     let row = v.list_from() + i.to_u64()
     if v.search.is_open {
@@ -1102,6 +1119,7 @@ fn Vim.in_normal(mut v: Vim, faces: Faces, does: InNormal) {
         .Spotify => v.wants.push(.Window { key: "-" })
         .Single => v.wants.push(.Window { key: "1" })
         .Open => v.wants.push(.Window { key: "2" })
+        .Rotate => v.wants.push(.Window { key: "3" })
         .Half => v.wants.push(.Window { key: "4" })
     }
 }

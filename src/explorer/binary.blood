@@ -1,0 +1,120 @@
+/// The type and first bytes of a binary file. ZIP contents are listed without extracting them.
+namespace tang.binary
+
+pub shareable extern service Native {
+    fn summary(path: [u8], mut out: [u8]) -> u64 = "fx_zip_summary"
+}
+
+@derive(std.Json)
+pub struct Member { pub name: str, pub size: u64 }
+
+@derive(std.Json)
+pub struct Summary { pub count: u64, pub total: u64, pub largest: Vec<Member> }
+
+pub struct Info { pub kind: str = "", pub mime: str = "", pub header: Vec<u8> = [], pub zip: Option<Summary> = .None }
+
+pub fn is_zip(name: str) -> bool { tang.files.extension(name) == "zip" }
+
+pub fn key(f: tang.explorer.Files) -> Option<str> {
+    let e = f.entry()?
+    if f.all[e].kind != .Other { return .None }
+    .Some("${tang.paint.key_of(f, e)} ${f.all[e].size}")
+}
+
+/// Narrow previews show fewer bytes on a line.
+pub fn columns(w: f32) -> u64 { if w >= 560.0 { 16 } else if w >= 305.0 { 8 } else { 4 } }
+
+const MOST: u64 = 2
+struct Job { key: str, path: str }
+struct Done { key: str, info: Info }
+pub linear struct Reader { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Done>, waits: Vec<str>, known: std.Map<str, Info> }
+
+pub fn Reader.start() -> Reader needs { std.sys.Threads, std.sys.Fs, std.sys.Process, Native } {
+    let done = std.sync.Channel.unbounded<Done>()
+    let lane = tang.worker.Lane.new<Job>()
+    lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e => worker(e.jobs, e.done); e.close() }))
+    Reader { lane: move lane, done: move done, waits: [], known: std.Map.new<str, Info>() }
+}
+
+pub fn Reader.stop(move r: Reader) {
+    let Reader { lane, done, .. } = move r
+    std.sync.Channel.close(done)
+    lane.stop()
+    std.sync.Channel.release(move done)
+}
+
+pub fn Reader.rest(r: Reader) -> u64 { if r.waits.is_empty() { tang.app.LONG } else { tang.app.SOON } }
+
+priv fn read_zip(path: str) -> Option<Summary> needs { Native } {
+    let bytes = Vec.filled(65_536, 0u8)
+    let n = { let out = bytes.slice_mut(0, bytes.len()); Native.summary(path[0..path.len()], mut out) }
+    if n == 0 || n > bytes.len() { return .None }
+    let data = std.json.decode<Summary>(std.text.from_utf8_lossy(bytes[0..n])) catch { _ => return .None }
+    .Some(data)
+}
+
+priv fn identify(path: str, mime: bool) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/file")
+    std.sys.arg(mut cmd, "-bL")
+    if mime { std.sys.arg(mut cmd, "--mime-type") }
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, path)
+    cmd.timeout_ns = 2_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { _ => return "" }
+    if out.status is .Code { code: 0 } { out.stdout.trim().clone() } else { "" }
+}
+
+priv fn read_header(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    let bytes = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, 128, mut bytes)?
+    bytes.view_of().to_vec()
+}
+
+priv fn read(path: str) -> Info needs { Native, std.sys.Fs, std.sys.Process } {
+    let st = std.sys.Fs.stat(path) catch { _ => return Info {} }
+    if st.mode & 0o170000u16 != 0o100000u16 { return Info {} }
+    if is_zip(path) { return Info { zip: read_zip(path) } }
+    Info { kind: identify(path, false), mime: identify(path, true), header: read_header(path) catch { _ => [] } }
+}
+
+priv fn worker(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>) needs { Native, std.sys.Fs, std.sys.Process } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        if out.send(Done { key: job.key.clone(), info: read(job.path) }) is .Err(_) { return }
+    }
+}
+
+priv fn Reader.plan(mut r: Reader, mut p: tang.explorer.Explorer) -> bool {
+    let .Some(at) = key(p.files) else { return false }
+    if p.binary_key == at { return false }
+    if (try r.known.get(at)) is .Ok(result) {
+        p.binary_key = at.clone()
+        p.binary = result.clone()
+        return true
+    }
+    if r.waits.contains(at) || r.waits.len() >= MOST || !r.lane.is_running() { return false }
+    r.waits.push(at.clone())
+    r.lane.ask(Job { key: at, path: p.files.path() })
+    false
+}
+
+pub fn Reader.serve(mut r: Reader, mut s: tang.app.App) -> bool {
+    let changed = false
+    loop {
+        let done = r.done.try_recv()
+        let .Ok(x) = move done else { break }
+        if r.known.len() >= 128 { r.known = std.Map.new<str, Info>() }
+        r.waits = [k.clone() for k in r.waits if k != x.key]
+        r.known.insert(x.key.clone(), x.info.clone())
+        changed = true
+    }
+    for step in 0..s.panes.len() {
+        let i = (s.active + step) % s.panes.len()
+        if s.has_files(i) { let k = s.shown(i); changed = r.plan(mut s.apps.files.all[k]) || changed }
+    }
+    if s.top.has_side() { changed = r.plan(mut s.top.side) || changed }
+    if s.sees_below() { let k = s.below.len() - 1; changed = r.plan(mut s.below[k].side) || changed }
+    changed
+}

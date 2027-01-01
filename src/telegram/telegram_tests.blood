@@ -4,7 +4,7 @@ pub fn example(mut s: State) {
     s.hear(.Ready)
     s.hear(.Chats { chats: [Chat { id: "42", name: "Erika Ü", unread_count: 2 }, Chat { id: "314", name: "Forum", is_forum: true }] })
     s.take()
-    s.hear(.History { place: Place { id: "42" }, messages: [Message { text: .Some("Ein Text mit 日本 und 📦."), date: "2026-12-30T11:02:00Z", sender_name: .Some("Erika Ü") }] })
+    s.hear(.History { place: Place { id: "42" }, messages: [Message { id: 18, text: .Some("Ein Text mit 日本 und 📦."), date: "2026-12-30T11:02:00Z", sender_name: .Some("Erika Ü") }] })
 }
 
 test "Telegram handles chat, forum and message responses from the sender" {
@@ -25,16 +25,18 @@ test "Telegram handles chat, forum and message responses from the sender" {
     assert s.history is .None
     s.hear(answer(.History { place: place.clone() }, "[{\"id\":88,\"text\":null,\"media_label\":\"Photo\"}]", true))
     assert s.history is .Some(_)
-    let tag = std.json.encode(place)
-    s.written(tag, "--literal text")
+    s.composer.set_text(std.bytes.of_str("--literal text").view_of())
+    s.reply = 88
+    s.send()
     let .Some(send) = s.next() else { assert false; return }
-    assert args_of(send) == ["--message=--literal text", "--user-ids", "314", "--topic-id", "7"]
+    assert args_of(send) == ["--message=--literal text", "--reply-to-message", "88", "--user-ids", "314", "--topic-id", "7"]
     s.hear(answer(send, "", false))
-    assert s.draft == "--literal text" && !s.sending
-    s.written(tag, "Retry")
-    assert s.next() == .Some(.Send { place: place.clone(), text: "Retry" })
+    assert s.composer.text.text(0, s.composer.text.len()) == "--literal text" && !s.sending
+    s.composer.set_text(std.bytes.of_str("Retry").view_of())
+    s.send()
+    assert s.next() == .Some(.Send { place: place.clone(), text: "Retry", reply: 88, edit: 0 })
     s.hear(.Sent { place })
-    assert s.draft.is_empty() && !s.sending
+    assert s.composer.text.len() == 0 && !s.sending
 }
 
 test "Telegram pushes refresh the active chat and unread counts" {
@@ -47,4 +49,30 @@ test "Telegram pushes refresh the active chat and unread counts" {
     assert s.gets_chats && !s.gets_history && s.waiting
     s.hear(.Update { kind: "reconnected", chat: "" })
     assert s.gets_history && s.waiting
+}
+
+test "the cursor moves within the transcript and c and t jump between messages" {
+    let s = State {}
+    example(mut s)
+    s.show_messages([
+        Message { id: 19, text: .Some("Zeile eins\nZeile zwei\nZeile drei"), sender_name: .Some("Erika Ü") },
+        Message { id: 18, text: .Some("Ältere Nachricht"), sender_name: .Some("Erika Ü") },
+    ])
+    let area = ui.Rect.new(0.0, 0.0, 900.0, 580.0)
+    let faces = tang.editor.State.new("").faces
+    let event = ui.InputEvent { kind: .Text { text: "n" }, x: 0.0, y: 0.0, rect: area, mods: ui.Mods {}, time_ns: 0 }
+    let _ = s.input(ui.InputEvent { kind: .Key { key: .End, repeat: false }, ..event }, area, faces)
+    let _ = s.tick(area, faces, 0.0)
+    let _ = s.input(event, area, faces)
+    assert s.composing
+    let _ = s.input(ui.InputEvent { kind: .Text { text: "Entwurf" }, ..event }, area, faces)
+    let _ = s.input(ui.InputEvent { kind: .Key { key: .Escape, repeat: false }, ..event }, area, faces)
+    assert !s.composing && s.in_chat && s.composer.text.len() == 7
+    let _ = s.input(ui.InputEvent { kind: .Key { key: .Down, repeat: false }, ..event }, area, faces)
+    assert s.offset > 0 && s.selected() is .Some(Message { id: 19, .. })
+    let _ = s.input(ui.InputEvent { kind: .Text { text: "c" }, ..event }, area, faces)
+    let _ = s.tick(area, faces, 0.0)
+    assert s.offset == 0 && s.selected() is .Some(Message { id: 18, .. })
+    let _ = s.input(ui.InputEvent { kind: .Text { text: "r" }, ..event }, area, faces)
+    assert s.composing && s.reply == 18 && s.composer.text.len() == 7
 }

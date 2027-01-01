@@ -8,16 +8,29 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
+
+
+def fake_photo(path):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    size = 120
+    rows = b"".join(b"\0" + bytes((48, 134, 189) if y < 70 else (35, 174, 122)) * size for y in range(size))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 def fake_daemon():
     requests = Path(__file__).with_name("requests.jsonl")
     messages = [{
         "id": 18, "sender_name": "Erika Ü", "out": False,
-        "date": "2026-12-30T18:02:11Z", "text": "Die Fähre fährt um 9 Uhr. 📦",
+        "date": "2026-12-30T18:02:11Z",
+        "text": "Die Fähre fährt um 9 Uhr. 📦\nDer Anleger ist auf der linken Seite.\nWir treffen uns dort am Eingang.",
     }, {
         "id": 17, "out": True, "date": "2026-12-30T17:42:12Z",
         "text": None, "media_label": "Photo",
@@ -45,11 +58,22 @@ def fake_daemon():
             data = messages
         elif "--get-chat-history" in args and chat == "314" and "--topic-id" in args:
             data = [{"id": 1, "text": "Willkommen im Forum", "media_label": None}]
+        elif "--download-message-media" in args and chat == "42":
+            assert "--thumbnails" in args and "17" in args, args
+            folder = Path(args[args.index("--media-download-path") + 1])
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / "photo-17.png"
+            fake_photo(path)
+            data = [{"id": 17, "path": str(path)}]
+        elif "--forward-messages" in args:
+            data = {"id": 20}
         elif send and chat == "42":
-            messages.insert(0, {"id": 19, "out": True, "text": send.removeprefix("--message=")})
-            data = {"id": 19}
-        elif "--mark-read" in args and chat == "42":
-            unread = 0
+            number = messages[0]["id"] + 1
+            messages.insert(0, {"id": number, "out": True, "text": send.removeprefix("--message=")})
+            data = {"id": number}
+        elif "--mark-read" in args:
+            if chat == "42":
+                unread = 0
             data = None
         else:
             raise ValueError(args)
@@ -76,11 +100,12 @@ def run(app, work, mode, shots):
 
     keys = [
         "wait", "spc t c ms:1700", shot("chats"),
-        "ret ms:700", shot("conversation"),
-        "o ms:300", shot("composer"), "Bis spc morgen ret ms:850",
-        "m ms:600", shot("sent"),
+        "ret ms:850", shot("composer"), "Bis spc morgen esc arrow:right", shot("cursor"),
+        "c t m n ret ms:900", shot("sent"),
+        "esc c r ms:300", shot("reply"), "Danke ret ms:800",
+        "esc f ms:500", shot("forward"), "Projekt ret ms:700",
         "esc / Projekt ret ms:700", shot("topics"),
-        "ret ms:700", shot("topic"),
+        "ret ms:700 esc", shot("topic"),
         "size:560,640 ms:500", shot("compact"),
     ]
     script = work / "keys.txt"
@@ -101,8 +126,11 @@ def run(app, work, mode, shots):
     requests = [json.loads(line) for line in log.read_text().splitlines()]
     assert requests.count(["--message=Bis morgen", "--user-ids", "42"]) == 1, requests
     assert ["--mark-read", "--user-ids", "42"] in requests, requests
+    assert ["--message=Danke", "--reply-to-message", "18", "--user-ids", "42"] in requests, requests
+    assert ["--forward-messages", "20", "--from-chat", "42", "--user-ids", "314"] in requests, requests
     assert ["--list-topics", "--user-ids", "314"] in requests, requests
     assert ["--get-chat-history", "--history-limit", "80", "--user-ids", "314", "--topic-id", "7"] in requests, requests
+    assert any("--thumbnails" in args and "17" in args for args in requests), requests
     assert requests.count(["--list-contacts"]) >= 2, requests
 
 

@@ -94,7 +94,12 @@ priv fn connect(mut s: State, i: u64, mut e: Engine) needs { std.sys.Fs, pty.Pty
         s.terms[i].note = "$dir is gone"
         return
     }
-    let args: Vec<str> = ["-u", "-L", e.socket.clone(), "-f", conf(e.home), "new-session", "-A", "-s", id.clone(), "-c", dir.clone(), "/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE"]
+    // Set it on each attach, since an existing server does not read the config again.
+    let args: Vec<str> = [
+        "-u", "-L", e.socket.clone(), "-f", conf(e.home),
+        "set-option", "-gwq", "allow-passthrough", "on", ";",
+        "new-session", "-A", "-s", id.clone(), "-c", dir.clone(), "/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE"
+    ]
     for p in program { args.push(p.clone()) }
     let made = try ui.terminal.LocalSession.spawn_with_env(e.tmux, args, dir, size, [], .None, ["TMUX", "TMUX_PANE"])
     match move made {

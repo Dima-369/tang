@@ -1,0 +1,51 @@
+/// Open or close the Android screen, on the same worker as other programs.
+namespace tang.app
+
+const SCRCPY: str = r#"PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+export PATH
+
+if pkill -x -u "$(id -u)" scrcpy; then
+    printf '%s\n' 'Android screen closed'
+    exit 0
+fi
+scrcpy=$(command -v scrcpy) && adb=$(command -v adb) || {
+    printf '%s\n' 'Install scrcpy and adb to show the phone.' >&2
+    exit 1
+}
+devices=$("$adb" devices) || exit 1
+if ! printf '%s\n' "$devices" | awk 'NF == 2 && $2 == "device" { seen = 1 } END { exit !seen }'; then
+    printf '%s\n' 'Connect an Android phone with USB debugging enabled.' >&2
+    exit 1
+fi
+
+report=$(mktemp) || exit 1
+trap 'rm -f "$report"' EXIT
+ADB="$adb" nohup "$scrcpy" </dev/null >"$report" 2>&1 &
+mirror=$!
+sleep 0.25
+if ! kill -0 "$mirror" 2>/dev/null; then
+    cat "$report" >&2
+    exit 1
+fi
+
+nohup osascript -l JavaScript -e '
+ObjC.import("AppKit");
+ObjC.import("CoreGraphics");
+function run(args) {
+    var pid = Number(args[0]);
+    for (var attempt = 0; attempt < 50; attempt++) {
+        var windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)));
+        if (windows.some(function (w) { return w.kCGWindowOwnerPID === pid && w.kCGWindowLayer === 0; })) {
+            $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid).activateWithOptions(2);
+            return;
+        }
+        $.NSThread.sleepForTimeInterval(0.2);
+    }
+}
+' "$mirror" </dev/null >/dev/null 2>&1 &
+printf '%s\n' 'Android screen opened'
+"#
+
+fn App.toggle_phone(mut s: App) {
+    s.start_flow(Plan { what: "Android screen", dir: s.home.clone(), steps: [["/bin/sh", "-c", SCRCPY.clone()]], title: "", after: .Report })
+}

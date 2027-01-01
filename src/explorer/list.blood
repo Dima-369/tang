@@ -160,21 +160,29 @@ fn Files.move_by(mut f: Files, by: i64) {
 
 /// A list of files with what its preview shows: `inner` is the directory in it, when one is selected.
 /// It does not know where it is seen, see `src/window/explorers.blood`.
-pub struct Explorer { pub id: str = "", pub files: Files, pub inner: Files = Files.new("", ""), pub glance: Option<tang.editor.glance.Glance> = .None, pub pdf: Pdf = Pdf {}, pub video: Video = Video {}, pub zip_key: str = "", pub zip: Option<tang.zip.Summary> = .None }
+pub struct Explorer { pub id: str = "", pub files: Files, pub inner: Files = Files.new("", ""), pub glance: Option<tang.editor.glance.Glance> = .None, pub pdf: Pdf = Pdf {}, pub video: Video = Video {}, pub binary_key: str = "", pub binary: tang.binary.Info = tang.binary.Info {} }
 
-pub fn Explorer.zip_height(p: Explorer) -> f32 {
-    if p.zip_key.is_empty() || tang.zip.key(p.files) != .Some(p.zip_key.clone()) { return 0.0 }
-    if p.zip is .Some(z) { return 96.0 + LINE * z.largest.len().to_f32() }
-    76.0
+fn Explorer.binary_height(p: Explorer, area: ui.Rect) -> f32 {
+    if p.binary_key.is_empty() || tang.binary.key(p.files) != .Some(p.binary_key.clone()) { return 0.0 }
+    if p.binary.zip is .Some(z) { return 96.0 + LINE * z.largest.len().to_f32() }
+    if tang.binary.is_zip(p.files.name()) { return 76.0 }
+    let count: u64 = 1 + (if p.binary.kind.is_empty() { 0 } else { 1 }) + (if p.binary.mime.is_empty() { 0 } else { 1 })
+    let cols = tang.binary.columns(text_box(area).w)
+    let header = if p.binary.header.is_empty() { 0.0 } else { 28.0 + LINE * ((p.binary.header.len() + cols - 1) / cols).to_f32() }
+    20.0 + count.to_f32() * 24.0 + header
 }
 
 /// The height of all what the preview in `area` can scroll.
 pub fn Explorer.preview_h(p: Explorer, area: ui.Rect) -> f32 {
     if p.pdf.is_on() { let view = p.pdf.view(area); return p.pdf.whole(view) + area.h - view.h }
     if p.video.is_on() { return p.video.tall }
-    let zip = p.zip_height()
-    if zip > 0.0 { return zip }
+    let binary = p.binary_height(area)
+    if binary > 0.0 { return binary }
     if p.files.kind() == .Directory { p.inner.whole() + 16.0 } else if p.glance is .Some(g) { g.height() } else { 0.0 }
+}
+
+pub fn Explorer.preview_row(p: Explorer) -> f32 {
+    if p.glance is .Some(g) { g.vim.row() } else { LINE }
 }
 
 /// The part of the preview for a picture, below its name.
@@ -218,14 +226,14 @@ pub fn list_bar(f: Files, list: ui.Rect) -> Option<tang.app.Bar> {
 pub fn text_bar(p: Explorer, area: ui.Rect) -> Option<tang.app.Bar> {
     if p.pdf.is_on() { let view = p.pdf.view(area); return tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, view.y, 6.0, view.h - 6.0), p.pdf.whole(view) - 6.0, p.files.line * LINE) }
     if p.video.is_on() { return tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, area.y + 6.0, 6.0, area.h - 12.0), p.video.tall - 12.0, p.files.line * LINE) }
-    if p.files.kind() != .Directory && p.zip_height() == 0.0 { return .None }
+    if p.files.kind() != .Directory && p.binary_height(area) == 0.0 { return .None }
     let text = text_box(area)
     tang.app.bar(ui.Rect.new(area.x + area.w - 10.0, text.y, 6.0, text.h), p.preview_h(area) - 16.0, p.files.line * LINE)
 }
 
 /// The list glides to the selected entry, and nothing leaves its range.
-fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, dt: f32) -> bool {
-    let last = std.f32.max((preview_h - preview.h) / LINE, 0.0)
+fn Files.settle(mut f: Files, list: ui.Rect, most_preview: f32, dt: f32) -> bool {
+    let last = std.f32.max(most_preview, 0.0)
     f.line = std.f32.max(std.f32.min(f.line, last), 0.0)
     f.columns = std.num.max((list.w / (THUMB + 14.0)).to_u64(), 1)
     let most = std.f32.max(f.whole() - list.h, 0.0)
@@ -257,11 +265,14 @@ fn Files.settle(mut f: Files, list: ui.Rect, preview: ui.Rect, preview_h: f32, d
 /// The list on the left and the preview on the right of `all`.
 pub fn Files.areas(f: Files, all: ui.Rect) -> (ui.Rect, ui.Rect) {
     let top: f32 = all.y + (if f.is_searching || !f.search.text.is_empty() { 66.0f32 } else { 36.0f32 })
-    let part: f32 = if f.is_wide { 0.25 } else { 0.5 }
-    let w = all.w * part
     let h = all.y + all.h - top - PAD
+    if f.is_wide {
+        return (ui.Rect.new(all.x + PAD, top, 0.0, h), ui.Rect.new(all.x + PAD, top, std.f32.max(all.w - PAD * 2.0, 1.0), h))
+    }
+    let w = all.w * 0.5
+    let preview_top = if f.in_preview && f.kind() == .Text { top } else { all.y + PAD }
     (
         ui.Rect.new(all.x + PAD, top, w - PAD * 1.5, h),
-        ui.Rect.new(all.x + w + PAD * 0.5, top, all.w - w - PAD * 1.5, h),
+        ui.Rect.new(all.x + w + PAD * 0.5, preview_top, all.w - w - PAD * 1.5, all.y + all.h - preview_top - PAD),
     )
 }

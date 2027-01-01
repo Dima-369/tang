@@ -42,8 +42,6 @@ pub struct State {
     /// The steps of the turning icon.
     pub icons: Vec<ui.ImageId> = []
     pub now: u64 = 0
-    /// Someone waits for it, so errors are said.
-    is_asked: bool = false
     /// When Reddit has answered, by the address, and when it was said that it refuses.
     reddit: Vec<(str, i64)> = []
     refused: i64 = 0
@@ -97,9 +95,8 @@ priv fn State.selected(s: State) -> Option<Entry> { if s.rows.is_empty() { .None
 priv fn is_reddit(url: str) -> bool { let h = tang.browser.address.host(url); h == "reddit.com" || h.ends_with(".reddit.com") }
 
 /// All feeds, each is one job.
-pub fn State.load(mut s: State, is_asked: bool) {
+pub fn State.load(mut s: State) {
     s.run += 1
-    s.is_asked = is_asked
     s.kept.loaded = s.wall
     s.is_changed = true
     s.left = 0
@@ -122,7 +119,7 @@ pub fn State.look(mut s: State) {
     let known = [k.url.clone() for k in s.kept.known]
     let old = s.wall - s.kept.loaded
     // The clock may have been wrong. A new line in the settings does not wait.
-    if old >= BETWEEN || old < 0 { s.load(false) } else if old > 60 { for c in s.channels { if !known.contains(c.url) { s.load(false); return } } }
+    if old >= BETWEEN || old < 0 { s.load() } else if old > 60 { for c in s.channels { if !known.contains(c.url) { s.load(); return } } }
 }
 
 pub fn State.set_channels(mut s: State, channels: Vec<Channel>) { if s.channels != channels { s.channels = channels.clone() } }
@@ -141,6 +138,8 @@ pub fn State.hear(mut s: State, move done: Done) -> Vec<tang.frame.Ask> {
         .Failed { run, channel, status, why } => {
             s.one_less(run, channel.url)
             s.is_new = true
+            // A lost connection or a gateway outage will be retried with the next update.
+            if status == 0 || status == 502 || status == 503 || status == 504 { return [] }
             if is_reddit(channel.url) {
                 s.reddit = [r.clone() for r in s.reddit if r.0 != channel.url]
                 s.reddit.push((channel.url.clone(), s.wall))
@@ -150,8 +149,7 @@ pub fn State.hear(mut s: State, move done: Done) -> Vec<tang.frame.Ask> {
                     return [tang.frame.fail("Reddit limits its feeds right now\nThe feed is loaded again with a later update")]
                 }
             }
-            // Without an answer the computer is just offline.
-            if s.is_asked || status != 0 { return [tang.frame.fail("Could not load the feed ${channel.name}\n$why")] }
+            return [tang.frame.fail("Could not load feed\n${channel.name} · $why")]
         }
     }
     []
@@ -314,7 +312,7 @@ priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame
         .Top => s.go(-1_000_000, area)
         .Bottom => s.go(1_000_000, area)
         .Filter => s.filter()
-        .Reload => if s.channels.is_empty() { return [tang.frame.fail("There are no feeds in the settings")] } else { s.load(true) }
+        .Reload => if s.channels.is_empty() { return [tang.frame.fail("There are no feeds in the settings")] } else { s.load() }
         .All => {
             let out: Vec<str> = ["${s.kept.entries[i].title}\n${if s.kept.entries[i].image.is_empty() { "[NO IMAGE URL]" } else { s.kept.entries[i].image }}\n${s.kept.entries[i].link}" for i in s.rows]
             return [.Copy { text: std.text.join(out, "\n\n") }, tang.frame.copied(std.text.join(out, "\n\n"), "${out.len()} entries")]

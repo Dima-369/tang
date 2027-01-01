@@ -10,6 +10,8 @@ pub struct Face {
     pub slot: u8
     /// How many spaces a tab is wide at most.
     pub tab: f32 = 4.0
+    /// Glyph advances are kept at the reference size.
+    pub scale: f32 = 1.0
     priv ascii: Vec<f32>
     priv others: std.Map<u32, f32> = std.Map.new<u32, f32>()
     /// For two ASCII characters, NaN when it was not measured. Empty for a font without pairs.
@@ -42,12 +44,12 @@ pub fn Face.set_pair(mut f: Face, before: u32, code: u32, by: f32) {
 /// How far `code` moves to the right behind `before`, which is 0 at the start of a row. Mostly it is negative or 0.
 pub fn Face.kern(f: Face, before: u32, code: u32) -> f32 {
     if f.pairs.is_empty() || before == 0 { return 0.0 }
-    if before < 128 && code < 128 { let k = f.pairs[(before * 128 + code).to_u64()]; return if k == k { k } else { 0.0 } }
-    f.other_pairs.get(pair_key(before, code)) ?? 0.0
+    if before < 128 && code < 128 { let k = f.pairs[(before * 128 + code).to_u64()]; return if k == k { k * f.scale } else { 0.0 } }
+    (f.other_pairs.get(pair_key(before, code)) ?? 0.0) * f.scale
 }
 
 pub fn Face.knows(f: Face, code: u32) -> bool { code < 128 || f.others.contains(code) }
-pub fn Face.space(f: Face) -> f32 { f.ascii[32] }
+pub fn Face.space(f: Face) -> f32 { f.ascii[32] * f.scale }
 
 /// What is one character on the screen: also an emoji of several or a letter with its accents.
 @derive(Copy, Eq, Show)
@@ -76,11 +78,11 @@ priv fn code_at(d: [u8], i: u64) -> u32 {
 /// How wide it is at `x` of its row.
 pub fn Face.width(f: Face, g: Glyph, x: f32) -> f32 {
     if g.code == '\t' {
-        let tab = f.ascii[32] * f.tab
+        let tab = f.space() * f.tab
         return tab - (x - std.f32.floor(x / tab) * tab)
     }
-    if g.code < 128 { return f.ascii[g.code.to_u64()] }
-    f.others.get(g.code) ?? f.ascii[110]
+    if g.code < 128 { return f.ascii[g.code.to_u64()] * f.scale }
+    (f.others.get(g.code) ?? f.ascii[110]) * f.scale
 }
 
 /// Where the character at `byte` begins. `d` has it too, because it can move to the one before it.
