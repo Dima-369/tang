@@ -5,6 +5,7 @@
 #import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #include "mac.h"
 #include <copyfile.h>
+#include <CommonCrypto/CommonDigest.h>
 #include <errno.h>
 #include <pwd.h>
 #include <sandbox.h>
@@ -197,10 +198,15 @@ int32_t fx_lock_in(const uint8_t *home, uint64_t len) {
     }
 }
 
+static NSURL *trash_url(NSURL *url) {
+    NSURL *result = nil;
+    return url && [NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:&result error:nil] ? result : nil;
+}
+
 int32_t fx_trash(const uint8_t *path, uint64_t len) {
     @autoreleasepool {
         NSURL *url = url_of(path, len);
-        return url && [NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:nil error:nil];
+        return trash_url(url) != nil;
     }
 }
 
@@ -232,6 +238,19 @@ static dispatch_queue_t transfers(void) {
 enum { BATCHES = 64 };
 typedef struct { _Atomic uint64_t left, failed; _Atomic uint64_t size, done, now; _Atomic int stop, has_directory; } Batch;
 static Batch batches[BATCHES];
+static NSMutableArray<NSDictionary *> *steps[BATCHES];
+static NSMutableArray<NSString *> *skipped[BATCHES];
+static NSString *test_trash[BATCHES];
+static NSData *reports[BATCHES];
+
+void fx_transfer_begin(uint64_t number, const uint8_t *trash, uint64_t len) {
+    uint64_t i = number % BATCHES;
+    batches[i] = (Batch){0};
+    steps[i] = [NSMutableArray array];
+    skipped[i] = [NSMutableArray array];
+    test_trash[i] = len ? [[NSString alloc] initWithBytes:trash length:len encoding:NSUTF8StringEncoding] : nil;
+}
+
 
 // Asked while the bytes of a file are copied.
 static int may_go_on(int what, int stage, copyfile_state_t state, const char *from, const char *to, void *batch) {
@@ -253,46 +272,152 @@ static BOOL is_same_file(NSString *a, NSString *b) {
     struct stat x, y;
     return lstat(a.fileSystemRepresentation, &x) == 0 && lstat(b.fileSystemRepresentation, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
-static BOOL to_trash(NSString *path) {
-    return [NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:path] resultingItemURL:nil error:nil];
+static int64_t stamp(struct stat st) {
+    return (int64_t)st.st_mtimespec.tv_sec * 1000000000 + st.st_mtimespec.tv_nsec;
+}
+
+static NSDictionary *identity(NSString *path) {
+    struct stat st;
+    if (lstat(path.fileSystemRepresentation, &st) != 0) return nil;
+    return @{@"device": @((uint64_t)st.st_dev), @"inode": @(st.st_ino), @"size": @(st.st_size), @"mtime": @(stamp(st))};
+}
+
+static BOOL tree_part(NSString *dir, CC_SHA256_CTX *ctx) {
+    NSArray<NSString *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
+    if (!files) return NO;
+    for (NSString *name in [files sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *path = [dir stringByAppendingPathComponent:name];
+        struct stat st;
+        if (lstat(path.fileSystemRepresentation, &st) != 0) return NO;
+        NSData *key = [name dataUsingEncoding:NSUTF8StringEncoding];
+        uint64_t fields[] = {key.length, (uint64_t)st.st_dev, st.st_ino, (uint64_t)st.st_size, (uint64_t)stamp(st), st.st_mode};
+        CC_SHA256_Update(ctx, fields, sizeof(fields));
+        CC_SHA256_Update(ctx, key.bytes, (CC_LONG)key.length);
+        if (S_ISDIR(st.st_mode) && !tree_part(path, ctx)) return NO;
+    }
+    const uint64_t end = UINT64_MAX;
+    CC_SHA256_Update(ctx, &end, sizeof(end));
+    return YES;
+}
+
+static NSString *tree_stamp(NSString *path) {
+    CC_SHA256_CTX ctx;
+    CC_SHA256_Init(&ctx);
+    if (!tree_part(path, &ctx)) return nil;
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(digest, &ctx);
+    return [[NSData dataWithBytes:digest length:sizeof(digest)] base64EncodedStringWithOptions:0];
+}
+
+static void note_step(Batch *batch, NSString *kind, NSString *from, NSString *to) {
+    NSDictionary *id = identity(to);
+    if (!id) return;
+    NSMutableDictionary *record = [id mutableCopy];
+    record[@"kind"] = kind;
+    record[@"from"] = from;
+    record[@"to"] = to;
+    record[@"tree"] = [kind isEqual:@"copy"] && is_directory(to) ? tree_stamp(to) ?: @"unreadable" : @"";
+    record[@"mode"] = @0;
+    [steps[batch - batches] addObject:record];
+}
+
+static BOOL to_trash(NSString *path, Batch *batch) {
+    NSString *test = test_trash[batch - batches];
+    NSURL *to;
+    if (test) {
+        if (![NSFileManager.defaultManager createDirectoryAtPath:test withIntermediateDirectories:YES attributes:nil error:nil]) return NO;
+        NSString *name = [NSString stringWithFormat:@"%@-%@", NSUUID.UUID.UUIDString, path.lastPathComponent];
+        to = [NSURL fileURLWithPath:[test stringByAppendingPathComponent:name]];
+        if (renamex_np(path.fileSystemRepresentation, to.fileSystemRepresentation, RENAME_EXCL)) return NO;
+    } else {
+        to = trash_url([NSURL fileURLWithPath:path]);
+        if (!to) return NO;
+    }
+    note_step(batch, @"trash", path, to.path);
+    return YES;
+}
+
+static BOOL is_parent(NSString *dir) {
+    struct stat st;
+    return !stat(dir.fileSystemRepresentation, &st) && S_ISDIR(st.st_mode);
+}
+
+static BOOL make_parents(NSString *dir, Batch *batch) {
+    if (is_parent(dir)) return YES;
+    if (is_there(dir)) return NO;
+    NSString *parent = dir.stringByDeletingLastPathComponent;
+    if ([parent isEqualToString:dir] || !make_parents(parent, batch)) return NO;
+    if (mkdir(dir.fileSystemRepresentation, 0777)) return NO;
+    note_step(batch, @"mkdir", dir, dir);
+    return YES;
+}
+
+static BOOL copy_to(NSString *from, NSString *to, Batch *batch) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *temp = [to.stringByDeletingLastPathComponent stringByAppendingPathComponent:
+                      [NSString stringWithFormat:@".tang-copy-%@", NSUUID.UUID.UUIDString]];
+    copyfile_state_t state = copyfile_state_alloc();
+    if (!state) return NO;
+    copyfile_state_set(state, COPYFILE_STATE_STATUS_CB, (const void *)may_go_on);
+    copyfile_state_set(state, COPYFILE_STATE_STATUS_CTX, batch);
+    int failed = copyfile(from.fileSystemRepresentation, temp.fileSystemRepresentation, state,
+                          COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW | COPYFILE_CLONE | COPYFILE_EXCL);
+    copyfile_state_free(state);
+    if (!failed && !batch->stop && !renamex_np(temp.fileSystemRepresentation, to.fileSystemRepresentation, RENAME_EXCL)) return YES;
+    if (is_there(temp)) [files removeItemAtPath:temp error:nil];
+    return NO;
 }
 
 static BOOL transfer_one(NSString *from, NSString *to, BOOL is_move, Batch *batch) {
     NSFileManager *files = NSFileManager.defaultManager;
     if (batch->stop || !is_there(from)) return NO;
     // Only another case of the name.
-    if (is_same_file(from, to)) return is_move && ![from isEqualToString:to] && rename(from.fileSystemRepresentation, to.fileSystemRepresentation) == 0;
+    if (is_same_file(from, to)) {
+        if (!is_move || [from isEqualToString:to] || [from caseInsensitiveCompare:to] != NSOrderedSame) return NO;
+        NSString *between = [from.stringByDeletingLastPathComponent stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        if (renamex_np(from.fileSystemRepresentation, between.fileSystemRepresentation, RENAME_EXCL)) return NO;
+        note_step(batch, @"move", from, between);
+        if (renamex_np(between.fileSystemRepresentation, to.fileSystemRepresentation, RENAME_EXCL)) return NO;
+        note_step(batch, @"move", between, to);
+        return YES;
+    }
     if (is_directory(from) && [to hasPrefix:[from stringByAppendingString:@"/"]]) return NO;
-    [files createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    if (!make_parents(to.stringByDeletingLastPathComponent, batch)) return NO;
     if (is_there(to)) {
         if (is_directory(from) && is_directory(to)) {
+            NSArray<NSString *> *names = [files contentsOfDirectoryAtPath:from error:nil];
+            if (!names) return NO;
             BOOL all = YES;
-            for (NSString *name in [files contentsOfDirectoryAtPath:from error:nil])
+            for (NSString *name in names)
                 all = transfer_one([from stringByAppendingPathComponent:name], [to stringByAppendingPathComponent:name], is_move, batch) && all;
-            // Empty now. rmdir never takes away what could not be moved.
-            if (is_move && all) rmdir(from.fileSystemRepresentation);
-            return all;
+            if (!is_move || !all) return all;
+            struct stat st;
+            if (lstat(from.fileSystemRepresentation, &st) || !S_ISDIR(st.st_mode) || rmdir(from.fileSystemRepresentation)) return NO;
+            [steps[batch - batches] addObject:@{@"kind": @"rmdir", @"from": from, @"to": from, @"mode": @(st.st_mode & 07777), @"device": @0, @"inode": @0, @"size": @0, @"mtime": @0, @"tree": @""}];
+            return YES;
         }
-        if (!to_trash(to)) return NO;
+        if (!to_trash(to, batch)) return NO;
     }
-    if (is_move && rename(from.fileSystemRepresentation, to.fileSystemRepresentation) == 0) return YES;
+    if (is_move && renamex_np(from.fileSystemRepresentation, to.fileSystemRepresentation, RENAME_EXCL) == 0) {
+        note_step(batch, @"move", from, to);
+        return YES;
+    }
     if (is_move && errno != EXDEV) return NO;
-    // On APFS a clone, which takes no time and no space.
-    copyfile_state_t state = copyfile_state_alloc();
-    copyfile_state_set(state, COPYFILE_STATE_STATUS_CB, (const void *)may_go_on);
-    copyfile_state_set(state, COPYFILE_STATE_STATUS_CTX, batch);
-    int failed = copyfile(from.fileSystemRepresentation, to.fileSystemRepresentation, state, COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW | COPYFILE_CLONE);
-    BOOL was_stopped = failed && errno == ECANCELED;
-    copyfile_state_free(state);
-    // Nothing was at `to` before, so the half of a copy there is ours.
-    if (was_stopped) [files removeItemAtPath:to error:nil];
-    if (failed) return NO;
-    return !is_move || [files removeItemAtPath:from error:nil];
+    NSDictionary *before = is_move ? identity(from) : nil;
+    BOOL check_tree = is_move && is_directory(from);
+    NSString *contents = check_tree ? tree_stamp(from) : nil;
+    if (!copy_to(from, to, batch)) return NO;
+    BOOL intact = is_move && before && [before isEqual:identity(from)] && (!check_tree || [contents isEqual:tree_stamp(from)]);
+    if (intact && [files removeItemAtPath:from error:nil]) {
+        note_step(batch, @"move", from, to);
+        return YES;
+    }
+    note_step(batch, @"copy", from, to);
+    return !is_move;
 }
 
 void fx_transfer(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len, int32_t is_move, uint64_t number) {
     Batch *batch = &batches[number % BATCHES];
-    if (!batch->left) { batch->failed = 0; batch->stop = 0; batch->size = 0; batch->done = 0; batch->now = 0; batch->has_directory = 0; }
     NSString *a = [[NSString alloc] initWithBytes:from length:from_len encoding:NSUTF8StringEncoding];
     NSString *b = [[NSString alloc] initWithBytes:to length:to_len encoding:NSUTF8StringEncoding];
     struct stat st;
@@ -310,6 +435,119 @@ void fx_transfer(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint
         batch->done += size;
         batch->left--;
     });
+}
+
+static BOOL matches_step(NSDictionary *step, NSString *path) {
+    NSDictionary *id = identity(path);
+    if (!id) return NO;
+    for (NSString *key in id) if (![id[key] isEqual:step[key]]) return NO;
+    return ![step[@"tree"] length] || [tree_stamp(path) isEqual:step[@"tree"]];
+}
+
+static BOOL reverse_step(NSDictionary *step, Batch *batch) {
+    NSString *from = step[@"to"], *to = step[@"from"];
+    if (![from hasPrefix:@"/"] || ![to hasPrefix:@"/"]) return NO;
+    NSString *kind = step[@"kind"];
+    if ([kind isEqual:@"rmdir"]) {
+        if (mkdir(to.fileSystemRepresentation, [step[@"mode"] unsignedShortValue] & 0777)) return NO;
+        note_step(batch, @"mkdir", to, to);
+        return YES;
+    }
+    if ([kind isEqual:@"mkdir"]) {
+        NSDictionary *id = identity(from);
+        struct stat st;
+        if (![id[@"device"] isEqual:step[@"device"]] || ![id[@"inode"] isEqual:step[@"inode"]] ||
+            lstat(from.fileSystemRepresentation, &st) || !S_ISDIR(st.st_mode) || rmdir(from.fileSystemRepresentation)) return NO;
+        NSMutableDictionary *removed = [step mutableCopy];
+        removed[@"kind"] = @"rmdir";
+        removed[@"mode"] = @(st.st_mode & 07777);
+        [steps[batch - batches] addObject:removed];
+        return YES;
+    }
+    if (![kind isEqual:@"copy"] && ![kind isEqual:@"move"] && ![kind isEqual:@"trash"]) return NO;
+    if (!matches_step(step, from)) return NO;
+    if ([step[@"kind"] isEqual:@"copy"]) return to_trash(from, batch);
+    if (is_there(to) || !is_parent(to.stringByDeletingLastPathComponent)) return NO;
+    if (renamex_np(from.fileSystemRepresentation, to.fileSystemRepresentation, RENAME_EXCL)) {
+        if (errno != EXDEV) return NO;
+        // A file on another volume cannot be renamed. Copy only to a new path.
+        BOOL check_tree = is_directory(from);
+        NSString *contents = check_tree ? tree_stamp(from) : nil;
+        if (!copy_to(from, to, batch)) return NO;
+        if (!matches_step(step, from) || (check_tree && ![contents isEqual:tree_stamp(from)]) ||
+            ![NSFileManager.defaultManager removeItemAtPath:from error:nil]) {
+            note_step(batch, @"copy", from, to);
+            return NO;
+        }
+    }
+    note_step(batch, @"move", from, to);
+    return YES;
+}
+
+void fx_transfer_ops(uint64_t number, const uint8_t *json, uint64_t len) {
+    Batch *batch = &batches[number % BATCHES];
+    NSData *data = [NSData dataWithBytes:json length:len];
+    batch->left++;
+    dispatch_async(transfers(), ^{
+        @autoreleasepool {
+            NSArray *ops = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSMutableDictionary<NSString *, NSString *> *temporary = [NSMutableDictionary dictionary];
+            for (NSDictionary *op in ops) {
+                NSString *kind = op[@"kind"], *from = op[@"from"], *to = op[@"to"];
+                BOOL ok = NO;
+                if (!batch->stop) {
+                    if ([kind isEqual:@"trash"]) ok = to_trash(from, batch);
+                    if ([kind isEqual:@"rename"] && !renamex_np(from.fileSystemRepresentation, to.fileSystemRepresentation, RENAME_EXCL)) {
+                        note_step(batch, @"move", from, to);
+                        if ([op[@"scratch"] boolValue]) temporary[to] = from;
+                        [temporary removeObjectForKey:from];
+                        ok = YES;
+                    }
+                    if ([kind isEqual:@"undo"]) ok = reverse_step(op[@"step"], batch);
+                }
+                if (!ok) {
+                    batch->failed++;
+                    [skipped[number % BATCHES] addObject:temporary[from] ?: from ?: @""];
+                }
+            }
+            for (NSString *path in temporary) {
+                NSString *original = temporary[path];
+                if (!renamex_np(path.fileSystemRepresentation, original.fileSystemRepresentation, RENAME_EXCL)) {
+                    NSIndexSet *undone = [steps[number % BATCHES] indexesOfObjectsPassingTest:^BOOL(NSDictionary *step, NSUInteger idx, BOOL *stop) {
+                        (void)idx; (void)stop;
+                        return [step[@"from"] isEqual:original] && [step[@"to"] isEqual:path];
+                    }];
+                    [steps[number % BATCHES] removeObjectsAtIndexes:undone];
+                }
+            }
+        }
+        batch->left--;
+    });
+}
+
+void fx_transfer_seal(uint64_t number) {
+    uint64_t i = number % BATCHES;
+    batches[i].left++;
+    dispatch_async(transfers(), ^{
+        @autoreleasepool {
+            reports[i] = [NSJSONSerialization dataWithJSONObject:@{@"steps": steps[i], @"skipped": skipped[i]} options:0 error:nil];
+            steps[i] = nil;
+            skipped[i] = nil;
+            test_trash[i] = nil;
+        }
+        batches[i].left--;
+    });
+}
+
+uint64_t fx_transfer_report(uint64_t number, uint8_t *out, uint64_t cap) {
+    uint64_t i = number % BATCHES;
+    if (batches[i].left) return 0;
+    NSData *data = reports[i];
+    if (out && cap >= data.length) {
+        [data getBytes:out length:data.length];
+        reports[i] = nil;
+    }
+    return data.length;
 }
 
 uint64_t fx_transfer_left(uint64_t number, uint64_t *failed) {

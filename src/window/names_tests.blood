@@ -53,19 +53,10 @@ test "in the names no line can go, and escape asks when something is changed" {
     assert s.top.dialog is .Nothing && s.apps.editor.pages.is_empty()
 }
 
-test "on the disk two names are swapped, and nothing is written over another file" {
-    provide { std.sys.Host } {
-        std.test.with_temp_dir("tang-names-") { dir =>
-            for n in ["a", "b", "c", "d"] { std.sys.Fs.write("$dir/$n", std.bytes.of_str(n))? }
-            assert tang.rename_steps(dir, tang.names.steps([("a", "b"), ("b", "a"), ("c", "C")], "1")).is_empty()
-            assert std.sys.Fs.read("$dir/a")? == std.bytes.of_str("b") && std.sys.Fs.read("$dir/b")? == std.bytes.of_str("a")
-            // d is there and not one of them. a gets its name back, although b could move.
-            assert tang.rename_steps(dir, tang.names.steps([("a", "d")], "2")) == ["a"]
-            assert std.sys.Fs.read("$dir/d")? == std.bytes.of_str("d") && std.sys.Fs.read("$dir/a")? == std.bytes.of_str("b")
-            let names = std.sys.Fs.list(dir)?
-            assert names.len() == 4
-        }?
-    }
+test "swapping names and changing their case uses temporary names" {
+    assert tang.names.steps([("a", "b"), ("b", "a"), ("c", "C")], "1") ==
+        [("a", ".tang-1-0"), ("b", ".tang-1-1"), ("c", ".tang-1-2"),
+        (".tang-1-0", "b"), (".tang-1-1", "a"), (".tang-1-2", "C")]
 }
 
 test "the menu has only what the file can do" {

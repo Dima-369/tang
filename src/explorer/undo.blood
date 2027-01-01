@@ -1,0 +1,170 @@
+namespace tang
+
+@derive(std.Json)
+struct FileOp { kind: str, from: str, to: str = "", step: Option<tang.undo.Step> = .None, scratch: bool = false }
+
+@derive(std.Json)
+struct FileReport { steps: Vec<tang.undo.Step> = [], skipped: Vec<str> = [] }
+
+@derive(Copy, Eq)
+enum FileWork { Transfer, Trash, Rename, Undo, Redo }
+
+fn undo_path(home: str) -> str { "${tang.store.dir(home)}/undo" }
+
+fn load_undo(home: str, is_test: bool) -> Moving needs { std.sys.Fs } {
+    let file = undo_path(home)
+    let bytes = std.sys.Fs.read(file) catch { _ => [] }
+    let history = std.json.decode<tang.undo.History>(std.text.from_utf8_lossy(bytes)) catch { _ => tang.undo.History {} }
+    Moving { history, file, test_trash: if is_test { "$home/.Trash" } else { "" } }
+}
+
+fn Moving.begin(mut m: Moving) -> bool needs { tang.mac.Mac } {
+    let next = m.made + 1
+    for b in m.batches { if b.id % 64 == next % 64 { return false } }
+    m.made = next
+    tang.mac.Mac.transfer_begin(next, m.test_trash[0..m.test_trash.len()])
+    true
+}
+
+fn queue_files(mut s: tang.app.App, mut m: Moving, work: FileWork, title: str, ops: Vec<FileOp>) needs { tang.mac.Mac } {
+    if ops.is_empty() { return }
+    if !m.begin() { s.say("Wait until the copy is done"); return }
+    let text = std.json.encode(ops)
+    tang.mac.Mac.transfer_ops(m.made, text[0..text.len()])
+    tang.mac.Mac.transfer_seal(m.made)
+    m.batches.push(Batch { id: m.made, text: title.clone(), title: title.clone(), work })
+}
+
+fn undo_files(mut s: tang.app.App, mut m: Moving, redo: bool) needs { tang.mac.Mac } {
+    if m.is_on() { s.say("Wait until the copy is done"); return }
+    let deeds = if redo { m.history.redo } else { m.history.undo }
+    if deeds.is_empty() { s.say(if redo { "Nothing to redo" } else { "Nothing to undo" }); return }
+    let deed = deeds[deeds.len() - 1]
+    let ops: Vec<FileOp> = []
+    for i in 0..deed.steps.len() {
+        let step = deed.steps[deed.steps.len() - i - 1]
+        ops.push(FileOp { kind: "undo", from: step.to.clone(), step: .Some(step.clone()) })
+    }
+    queue_files(mut s, mut m, if redo { .Redo } else { .Undo }, deed.title, ops)
+}
+
+fn rename_files(mut s: tang.app.App, mut m: Moving, dir: str, renames: Vec<(str, str)>, trashes: Vec<str>, salt: str) needs { tang.mac.Mac } {
+    let ops: Vec<FileOp> = [FileOp { kind: "trash", from: tang.files.join(dir, n) } for n in trashes]
+    for (from, to) in tang.names.steps(renames, salt) {
+        ops.push(FileOp { kind: "rename", from: tang.files.join(dir, from), to: tang.files.join(dir, to), scratch: to.starts_with(".tang-$salt-") })
+    }
+    queue_files(mut s, mut m, .Rename, "Rename", ops)
+}
+
+fn report_of(id: u64) -> FileReport needs { tang.mac.Mac } {
+    let empty: Vec<u8> = []
+    let n = { let out = empty.slice_mut(0, 0); tang.mac.Mac.transfer_report(id, mut out) }
+    if n == 0 { return FileReport {} }
+    let bytes: Vec<u8> = Vec.filled(n, 0u8)
+    let got = { let out = bytes.slice_mut(0, n); tang.mac.Mac.transfer_report(id, mut out) }
+    if got != n { return FileReport {} }
+    std.json.decode<FileReport>(std.text.from_utf8_lossy(bytes.view_of())) catch { _ => FileReport {} }
+}
+
+fn keep_file_report(mut s: tang.app.App, mut m: Moving, b: Batch, got: FileReport, mut writer: UndoWriter) {
+    match b.work {
+        .Undo => {
+            let _ = m.history.undo.try_remove(m.history.undo.len().saturating_sub(1))
+            tang.undo.add(mut m.history.redo, b.text, got.steps)
+        }
+        .Redo => {
+            let _ = m.history.redo.try_remove(m.history.redo.len().saturating_sub(1))
+            tang.undo.add(mut m.history.undo, b.text, got.steps)
+        }
+        _ => if !got.steps.is_empty() {
+            m.history.redo.clear()
+            tang.undo.add(mut m.history.undo, b.title, got.steps)
+        }
+    }
+    if !got.steps.is_empty() || b.work == .Undo || b.work == .Redo {
+        writer.save(mut s, m.history)
+    }
+    let selected = ""
+    for step in got.steps {
+        if step.kind == "trash" {
+            s.apps.files.marked = [p.clone() for p in s.apps.files.marked if p != step.from && !p.starts_with("${step.from}/")]
+        } else if step.kind != "rmdir" {
+            s.apps.files.has_changed(step.to)
+            if step.kind == "move" {
+                s.apps.files.recent = [tang.store.moved(p, step.from, step.to) for p in s.apps.files.recent]
+                s.apps.files.marked = [tang.store.moved(p, step.from, step.to) for p in s.apps.files.marked]
+                selected = if selected.is_empty() { step.to.clone() } else { tang.store.moved(selected, step.from, step.to) }
+            }
+        }
+    }
+    if !selected.is_empty() && s.has_files(s.active) && b.work != .Transfer {
+        let k = s.shown(s.active)
+        let dir = tang.files.parent(selected) ?? "/"
+        if b.work == .Undo || b.work == .Redo { s.apps.files.all[k].files.dir = dir.clone() }
+        if s.apps.files.all[k].files.dir == dir { s.apps.files.all[k].files.want = tang.files.last(selected) }
+    }
+    if !got.steps.is_empty() { s.is_dirty = true }
+}
+
+fn file_result(b: Batch, got: FileReport, failed: u64) -> str {
+    let n = got.steps.len()
+    let count = "$n item${if n == 1 { "" } else { "s" }}"
+    let text = match b.work {
+        .Trash => "Trashed $count"
+        .Rename => "Changed $count"
+        .Undo => "Moved $count back"
+        .Redo => "Redid $count"
+        .Transfer => b.text.clone()
+    }
+    if failed == 0 { return text }
+    let names = std.text.join([tang.files.last(p) for p in got.skipped], ", ")
+    if names.is_empty() { "$text\nSkipped $failed" } else { "$text\nSkipped $names" }
+}
+
+linear struct UndoWriter {
+    lane: tang.worker.Lane<tang.undo.History>,
+    done: std.sync.Channel<bool>,
+    pending: u64 = 0
+}
+
+fn UndoWriter.start(file: str) -> UndoWriter needs { std.sys.Threads, tang.store.Writer } {
+    let lane = tang.worker.Lane.new<tang.undo.History>()
+    let done = std.sync.Channel.unbounded<bool>()
+    lane.add(std.sys.Thread.spawn(lane.ends(done, file.clone()), { move e =>
+        save_undo(e.jobs, e.done, e.with)
+        e.close()
+    }))
+    UndoWriter { lane: move lane, done: move done }
+}
+
+fn save_undo(jobs: std.sync.Receiver<tang.undo.History>, done: std.sync.Sink<bool>, file: str) needs { tang.store.Writer } {
+    loop {
+        let history = jobs.recv() catch { _ => return }
+        let saved = tang.store.save_on_thread(file, std.json.encode(history))
+        if done.send(saved) is .Err(_) { return }
+    }
+}
+
+fn UndoWriter.save(mut w: UndoWriter, mut s: tang.app.App, history: tang.undo.History) {
+    if !w.lane.is_running() { s.say("Could not save file undo history", true); return }
+    w.pending += 1
+    w.lane.ask(history.clone())
+}
+
+fn UndoWriter.hear(mut w: UndoWriter, mut s: tang.app.App) -> bool {
+    let changed = false
+    loop {
+        let .Ok(saved) = w.done.try_recv() else { return changed }
+        w.pending = w.pending.saturating_sub(1)
+        if !saved { s.say("Could not save file undo history", true); changed = true }
+    }
+}
+
+fn UndoWriter.rest(w: UndoWriter) -> u64 { if w.pending > 0 { tang.app.SOON } else { tang.app.LONG } }
+
+fn UndoWriter.stop(move w: UndoWriter) {
+    let UndoWriter { lane, done, .. } = move w
+    lane.stop()
+    std.sync.Channel.close(done)
+    std.sync.Channel.release(move done)
+}

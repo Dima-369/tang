@@ -7,14 +7,19 @@ enum InFiles {
     Jump, Menu, CopyText, Size, Hash, New, ArrowUp, ArrowDown, Back, Wide, Enter, Escape, Page, Fit, Missing
     /// For the help only: as long as they are held in a picture.
     Held
+    Undo, Redo
 }
 
-const FILES: [tang.keys.Key<InFiles>; 40] = [
+const FILES: [tang.keys.Key<InFiles>; 44] = [
     tang.keys.Key { on: ".", text: "Toggle dotfile display", does: .Hidden },
     tang.keys.Key { on: "b", text: "Focus search", does: .Search },
     tang.keys.Key { on: "c", text: "Select above", does: .Up },
     tang.keys.Key { on: "d", text: "Trash marked or selected", does: .Trash },
-    tang.keys.Key { on: "f", text: "Open with default macOS app", does: .Open },
+    tang.keys.Key { on: "l", text: "Open with default macOS app", does: .Open },
+    tang.keys.Key { on: "f", text: "Undo file action", does: .Undo },
+    tang.keys.Key { on: "F", text: "Redo file action", does: .Redo },
+    tang.keys.Key { on: "⌘ z", text: "Undo file action", does: .Undo },
+    tang.keys.Key { on: "⌘ ⇧ z", text: "Redo file action", does: .Redo },
     tang.keys.Key { on: "g", text: "Show PDF page selection dialog at current page", does: .Page },
     tang.keys.Key { on: "⌃ r", text: "Reset the zoom and the place of a PDF or a picture", does: .Fit },
     tang.keys.Key { on: "h", text: "Move selection left / Go directory back", does: .Left },
@@ -193,6 +198,7 @@ fn State.in_files(mut s: State, k: u64, does: InFiles) {
             }
         }
         .Trash => s.ask_trash(k)
+        .Undo | .Redo => if !s.all[k].files.in_preview && !s.all[k].files.is_wide { s.asks.push(.UndoFiles { redo: does == .Redo }) }
         .MoveOver => s.asks.push(.Transfer { is_copy: false, to_other: true })
         .MoveHere => s.asks.push(.Transfer { is_copy: false, to_other: false })
         .CopyOver => s.asks.push(.Transfer { is_copy: true, to_other: true })

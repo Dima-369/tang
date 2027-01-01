@@ -28,3 +28,12 @@ pub fn remember(mut all: Vec<str>, path: str) -> bool {
 pub fn moved(path: str, from: str, to: str) -> str {
     if path == from { to.clone() } else if path.starts_with("$from/") { "$to${path[from.len()..path.len()]}" } else { path.clone() }
 }
+
+pub shareable extern service Writer {
+    fn write(path: [u8], text: [u8]) -> i32 = "fx_write_private"
+}
+
+/// The same atomic save on a worker.
+pub fn save_on_thread(path: str, text: str) -> bool needs { Writer } {
+    Writer.write(path[0..path.len()], text[0..text.len()]) == 1
+}

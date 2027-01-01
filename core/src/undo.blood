@@ -1,0 +1,29 @@
+namespace tang.undo
+
+@derive(std.Json, Eq)
+pub struct Step {
+    pub kind: str
+    pub from: str
+    pub to: str
+    pub device: u64
+    pub inode: u64
+    pub size: u64
+    pub mtime: i64
+    pub tree: str
+    pub mode: u64
+}
+
+@derive(std.Json)
+pub struct Deed { pub title: str, pub steps: Vec<Step> }
+
+@derive(std.Json)
+pub struct History {
+    pub undo: Vec<Deed> = []
+    pub redo: Vec<Deed> = []
+}
+
+pub fn add(mut all: Vec<Deed>, title: str, steps: Vec<Step>) {
+    if steps.is_empty() { return }
+    all.push(Deed { title: title.clone(), steps: steps.clone() })
+    if all.len() > 100 { let _ = all.try_remove(0) }
+}

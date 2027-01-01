@@ -131,14 +131,16 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .SwitchLook => d.mode.choose(!d.app.look.is_light)
                 .Place { is_half } => tang.mac.Mac.place_window(if is_half { 1 } else { 0 })
                 .Trash { paths } => {
-                    let failed = trash_all(mut d.app, paths)
+                    queue_files(mut d.app, mut moving, .Trash, "Trash", [FileOp { kind: "trash", from: p.clone() } for p in paths])
                     let i = d.app.active
                     d.app.apps.files.all[d.app.shown(i)].files.in_preview = false
-                    list_all(mut d.app)
-                    if failed > 0 { d.app.say("Failed to trash $failed", true) } else { d.app.say("Trashed ${paths.len()}") }
                 }
+                .UndoFiles { redo } => undo_files(mut d.app, mut moving, redo)
                 .Create { path, text } => create(mut d.app, path, text)
-                .Rename { from, to } => rename(mut d.app, from, to)
+                .Rename { from, to } => {
+                    let dir = tang.files.parent(from) ?? "/"
+                    rename_files(mut d.app, mut moving, dir, [(tang.files.last(from), tang.files.last(to))], [], "${std.sys.Clock.now()}")
+                }
                 .Open { path } => if tang.mac.Mac.open(path[0..path.len()]) == 0 { d.app.say("No app opens this", true) }
                 .Reveal { path } => { let _ = tang.mac.Mac.reveal(path[0..path.len()]) }
                 .Drag { paths } => if tang.mac.Mac.drag_close() == 0 {
@@ -183,7 +185,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .FocusPhone { pid } => tang.mac.Mac.focus_phone(pid)
                 .Alert { text, dialog } => tang.mac.Mac.alert(text[0..text.len()], dialog[0..dialog.len()])
                 .ListAll => list_all(mut d.app)
-                .Names { dir, renames, trashes } => rename_all(mut d.app, dir, renames, trashes)
+                .Names { dir, renames, trashes } => rename_files(mut d.app, mut moving, dir, renames, trashes, "${std.sys.Clock.now()}")
                 .Trimmed { from, temp, to, title, key } => trimmed(mut d.app, from, temp, to, title, key)
                 .Forget { paths } => for p in paths { let _ = try std.sys.Fs.remove(p) }
                 .AddSite { line } => add_site(mut d.app, line)
@@ -298,7 +300,8 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let busy = Busy {}
     let looked_at_trim: u64 = 0
     let services = tang.services.Services.start(mut d.app, sh, home, start.is_test)
-    let moving = Moving {}
+    let moving = load_undo(home, start.is_test)
+    let undo_writer = UndoWriter.start(moving.file)
     let tray = tang.tray.Tray {}
     let live = tang.settings.Live {}
     d.app.apps.chess.offset = d.offset
@@ -358,7 +361,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         while services.finder.take() is .Some(done) { d.app.found(move done); changed = true }
         while services.tools.take() is .Some(done) { d.app.flow_done(done); changed = true }
         look_at_trim(mut d.app, mut looked_at_trim)
-        changed = finish(mut d.app, mut moving) || changed
+        changed = finish(mut d.app, mut moving, mut undo_writer) || changed
         if tang.mac.Mac.asked_to_end() != 0 { break }
         if d.app.is_building {
             changed = true
@@ -408,7 +411,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, tang.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
         let wait = if lively > 0 || w.wants_frame() { tang.app.FRAME } else { d.app.rest() }
-        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.binary.rest(), services.telegram.rest(), services.show.rest(), services.sizes.rest(), moving.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
+        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.binary.rest(), services.telegram.rest(), services.show.rest(), services.sizes.rest(), moving.rest(), undo_writer.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
         rested = wait > tang.app.SOON
         if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {
@@ -427,6 +430,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     say_rounds(mut rounds)
     shell.stop()
     makers.stop()
+    undo_writer.stop()
     services.stop(mut d.app, code)
     code
 }
@@ -448,7 +452,7 @@ priv fn follow_sun(mut d: tang.paint.Desk, mut sh: ui.Window, settings: tang.set
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, tang.binary.Native, tang.telegram.Native, tang.show.Native, tang.explorer.sizes.Native } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.store.Writer, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, tang.binary.Native, tang.telegram.Native, tang.show.Native, tang.explorer.sizes.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()
