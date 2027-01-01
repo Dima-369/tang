@@ -41,7 +41,7 @@ pub fn App.box_of(s: App, l: Layer) -> Option<Box> {
         .Restart => .Some(message("Restart the app?", "The code is compiled first, with an error the app stays open. The agents run on.", [], "Build and restart"))
         .Kill { name, is_thread, .. } => .Some(message(if is_thread { "Kill thread?" } else { "Kill process?" }, start_of(name), [], "Kill"))
         .Failed { lines } => .Some(message("Not restarted, the code does not compile", "", lines, ""))
-        .Copy { choices } => .Some(Box { title: "Copy", rows: [(c.key.clone(), if c.value.is_empty() { c.label.clone() } else { "${c.label}:  ${start_of(c.value)}" }) for c in choices] })
+        .Copy { title, choices } => .Some(Box { title: title.clone(), rows: [(c.key.clone(), if c.value.is_empty() { c.label.clone() } else { "${c.label}:  ${start_of(c.value)}" }) for c in choices] })
         .Git { dir, status } => .Some(Box { title: "git: ${s.short(dir)}", lines: status.clone(), rows: git_rows() })
         .Menu => { let f = s.apps.files.all[s.shown(s.active)].files; .Some(Box { title: if f.path().is_empty() { s.short(f.dir) } else { s.short(f.path()) }, rows: f.menu_rows() }) }
         .OpenWith { .. } => .Some(Box { title: "Open in image editor", rows: [(k.clone(), n.clone()) for (k, n) in EDITORS] })
@@ -97,7 +97,7 @@ fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .Ov
 fn Layer.has_field(l: Layer) -> bool {
     match l.dialog {
         .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Clips | .Help | .Keys(_) => true
-        .Nothing | .Form | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy(_) | .Git { .. } | .Menu | .Sound | .Spotify | .Sites | .Crop { .. } | .CropRatio | .Trim { .. } | .MiniHelp { .. } => false
+        .Nothing | .Form | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy { .. } | .Git { .. } | .Menu | .Sound | .Spotify | .Sites | .Crop { .. } | .CropRatio | .Trim { .. } | .MiniHelp { .. } => false
     }
 }
 
@@ -114,7 +114,7 @@ pub fn App.dialog_keys(s: App) -> Option<Dialog> {
     let (title, rows): (str, Vec<(str, str)>) = match l.dialog {
         .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .Kill { .. } => ("Confirmation Dialog", message_keys(true))
         .Failed { .. } => ("Message Dialog", message_keys(false))
-        .Copy { choices } => ("Copy Dialog", [(c.key.clone(), c.label.clone()) for c in choices])
+        .Copy { choices, .. } => ("Copy Dialog", [(c.key.clone(), c.label.clone()) for c in choices])
         .Git { .. } => ("Git operations", git_rows())
         .Menu => ("File Explorer Transient", s.apps.files.all[s.shown(s.active)].files.menu_rows())
         .OpenWith { .. } => ("Open in image editor", [(k.clone(), n.clone()) for (k, n) in EDITORS])

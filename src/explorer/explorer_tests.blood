@@ -116,3 +116,22 @@ test "the split preview starts above the list and its search" {
     let (list, edit) = f.areas(ALL)
     assert edit.y == list.y
 }
+
+test "j with marked files copies their names, home and full paths as lists" {
+    let s = state()
+    s.marked = ["/home/d/one.txt", "/home/d/two.txt"]
+    give(mut s, 0, .Text { text: "j" })
+    assert s.asks.len() == 1
+    assert s.asks[0] == tang.frame.Ask.Dialog { dialog: tang.app.Dialog.Copy { title: "Copy 2 marked files", choices: [
+        tang.app.Choice { key: "b", label: "Names", value: "one.txt\ntwo.txt" },
+        tang.app.Choice { key: "j", label: "Home", value: "~/d/one.txt\n~/d/two.txt" },
+        tang.app.Choice { key: "f", label: "Full", value: "/home/d/one.txt\n/home/d/two.txt" },
+    ] } }
+    // Without marks it still copies the selected file.
+    s.marked.clear()
+    s.asks.clear()
+    give(mut s, 0, .Text { text: "j" })
+    let .Dialog { dialog } = s.asks[0] else { assert false; return }
+    let .Copy { title, choices, .. } = dialog else { assert false; return }
+    assert title == "Copy" && choices[0].label == "Base"
+}

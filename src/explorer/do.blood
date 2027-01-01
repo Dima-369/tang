@@ -20,6 +20,22 @@ fn State.ask_trash(mut s: State, k: u64) {
 fn State.ask_copy(mut s: State, k: u64) {
     let f = s.all[k].files
     let path = f.path()
+    // Like in Kotlin Explorer: the marked files as lists, else the selected file.
+    if !s.marked.is_empty() {
+        let names: Vec<str> = []
+        let homes: Vec<str> = []
+        for p in s.marked {
+            names.push(tang.files.last(p))
+            homes.push(short(s.home, p))
+        }
+        let choices: Vec<tang.app.Choice> = [
+            tang.app.Choice { key: "b", label: "Names", value: std.text.join(names, "\n") },
+            tang.app.Choice { key: "j", label: "Home", value: std.text.join(homes, "\n") },
+            tang.app.Choice { key: "f", label: "Full", value: std.text.join(s.marked, "\n") },
+        ]
+        s.asks.push(.Dialog { dialog: .Copy { title: "Copy ${s.marked.len()} marked files", choices } })
+        return
+    }
     if path.is_empty() {
         s.say("No entry selected", true)
         return
