@@ -1,45 +1,123 @@
 namespace tang.telegram
 
+const NOW: i64 = 20_815 * DAY + 50_000
+
 pub fn example(mut s: State) {
+    s.today = 20_815
     s.hear(.Ready)
-    s.hear(.Chats { chats: [Chat { id: "42", name: "Erika Ü", unread_count: 2 }, Chat { id: "314", name: "Forum", is_forum: true }] })
-    s.take()
-    s.hear(.History { place: Place { id: "42" }, messages: [Message { id: 18, text: .Some("Ein Text mit 日本 und 📦."), date: "2026-12-30T11:02:00Z", sender_name: .Some("Erika Ü") }] })
+    s.hear(.Chats { chats: [
+        Chat { id: "42", name: "Erika Ü", unread_count: 2, last_message: .Some(Last { id: 19, text: "Ein Text mit 日本 und 📦, der für eine Zeile viel zu lang ist und weiter geht", at: NOW }) }
+        Chat { id: "314", name: "Forum", is_forum: true, contact_type: "group", last_topic_title: .Some("Allgemein ü"), muted: true }
+        Chat { id: "5", name: "News", contact_type: "channel", pinned: true }
+        Chat { id: "6", name: "Old", archived: true }
+    ] })
+    s.hear(.History { place: Place { id: "42" }, messages: [
+        Message { id: 21, out: true, media_label: .Some("Photo"), at: NOW }
+        Message { id: 20, out: true, text: .Some("Gut ü"), reply_to_msg_id: .Some(18), reactions: [Reaction { emoji: "👍", count: 2, mine: true }], at: NOW - 60 }
+        Message { id: 19, media_label: .Some("plan ü.pdf"), media_size: .Some(3_000_000), from_id: .Some("42"), at: NOW - 30_000 }
+        Message { id: 18, text: .Some("Ein Text mit 日本 und 📦.\nhttps://a.example/ü"), from_id: .Some("42"), sender_name: .Some("Erika Ü"), web_preview: .Some(Web { site_name: .Some("A"), title: .Some("Ein Titel ü") }), at: NOW - 30_060 }
+        Message { id: 17, text: .Some("Erika joined"), service: true, at: NOW - 200_000 }
+    ] })
 }
 
-test "Telegram handles chat, forum and message responses from the sender" {
+priv fn key(k: ui.KeyIn) -> ui.InputEvent { ui.InputEvent { kind: .Key { key: k, repeat: false }, x: 0.0, y: 0.0, rect: AREA, mods: ui.Mods {}, time_ns: 0 } }
+priv fn typed(text: str) -> ui.InputEvent { ui.InputEvent { kind: .Text { text: text.clone() }, ..key(.Enter) } }
+const AREA: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }
+priv fn press(mut s: State, ev: ui.InputEvent) -> Vec<tang.frame.Ask> {
+    let faces = tang.editor.State.new("").faces
+    let asks = s.input(ev, AREA, faces)
+    let _ = s.tick(AREA, faces, 0.01)
+    asks
+}
+priv fn written(s: State) -> str { s.composer.text.text(0, s.composer.text.len()) }
+priv fn selected(s: State) -> u64 { if s.here() is .Some(m) { m.id } else { 0 } }
+
+test "the right side follows the chosen chat and only the right side marks it as read" {
     let s = State {}
-    s.hear(.Ready)
-    let data = "[{\"id\":\"42\",\"name\":\"Erika Ü\",\"unread_count\":2,\"last_message\":null},{\"id\":\"21\",\"name\":\"Quiet\",\"unread_count\":40,\"muted\":true},{\"id\":\"314\",\"name\":\"Forum\",\"is_forum\":true}]"
-    s.hear(answer(.Chats, data, true))
-    assert s.unread == 2 && s.list.shown.len() == 3
-    s.list.search("Forum")
-    s.take()
-    assert s.forum == "314" && s.at is .None
-    assert s.next() == .Some(.Topics { chat: "314" })
-    s.hear(answer(.Topics { chat: "314" }, "[{\"id\":\"7\",\"name\":\"General\"}]", true))
-    s.take()
-    let place = Place { id: "314", topic: "7" }
-    assert s.next() == .Some(.History { place: place.clone() })
-    s.hear(.History { place: Place { id: "42" }, messages: [] })
-    assert s.history is .None
-    s.hear(answer(.History { place: place.clone() }, "[{\"id\":88,\"text\":null,\"media_label\":\"Photo\"}]", true))
-    assert s.history is .Some(_)
-    s.composer.set_text(std.bytes.of_str("--literal text").view_of())
-    s.reply = 88
-    s.send()
-    let .Some(send) = s.next() else { assert false; return }
-    assert args_of(send) == ["--message=--literal text", "--reply-to-message", "88", "--user-ids", "314", "--topic-id", "7"]
-    s.hear(answer(send, "", false))
-    assert s.composer.text.text(0, s.composer.text.len()) == "--literal text" && !s.sending
-    s.composer.set_text(std.bytes.of_str("Retry").view_of())
-    s.send()
-    assert s.next() == .Some(.Send { place: place.clone(), text: "Retry", reply: 88, edit: 0 })
-    s.hear(.Sent { place })
-    assert s.composer.text.len() == 0 && !s.sending
+    example(mut s)
+    assert s.unread == 2 && s.list.rows.len() == 3 && !s.in_chat && s.at == .Some(Place { id: "42" })
+    s.works = []
+    let _ = press(mut s, typed("t"))
+    assert s.forum == "314" && s.sees_topics() && s.works.is_empty()
+    let _ = press(mut s, typed("c"))
+    // At once what the last time had.
+    assert s.at == .Some(Place { id: "42" }) && s.messages.len() == 5 && s.works.is_empty()
+    let _ = press(mut s, key(.Enter))
+    assert s.in_chat && s.composing && s.works == [Work.Mark { place: Place { id: "42" } }]
 }
 
-test "Telegram pushes refresh the active chat and unread counts" {
+test "a forum shows its topics on the right, Escape goes back step by step" {
+    let s = State {}
+    example(mut s)
+    let _ = press(mut s, typed("t"))
+    s.hear(answer(.Topics { chat: "314" }, "[{\"id\":\"7\",\"name\":\"General\"},{\"id\":\"8\",\"name\":\"Other\",\"last_message\":null}]", true))
+    let _ = press(mut s, key(.Enter))
+    assert s.in_chat && s.sees_topics()
+    let _ = press(mut s, typed("t"))
+    let _ = press(mut s, key(.Enter))
+    let place = Place { id: "314", topic: "8" }
+    assert s.at == .Some(place) && s.composing
+    let _ = press(mut s, typed("--literal text"))
+    let _ = press(mut s, key(.Enter))
+    let .Some(send) = s.next() else { assert false; return }
+    assert args_of(send) == ["--message=--literal text", "--user-ids", "314", "--topic-id", "8"]
+    let _ = press(mut s, key(.Escape))
+    assert s.in_chat && s.sees_topics()
+    let _ = press(mut s, key(.Escape))
+    assert !s.in_chat && s.forum == "314"
+}
+
+test "the messages and what is written are one text for the cursor" {
+    let s = State {}
+    example(mut s)
+    let _ = press(mut s, key(.Enter))
+    let _ = press(mut s, typed("Entwurf"))
+    let _ = press(mut s, key(.Up))
+    // The picture first, the cursor jumps over names, days and quotes.
+    assert !s.composing && selected(s) == 21
+    let seen: Vec<u64> = []
+    for _ in 0..12 {
+        if s.history is .Some(v) { assert s.page.stop(v.cursor, false) == .Some(v.cursor) }
+        if !seen.contains(selected(s)) { seen.push(selected(s)) }
+        let _ = press(mut s, typed("c"))
+    }
+    assert seen == [21, 20, 19, 18, 17]
+    for _ in 0..12 { let _ = press(mut s, typed("t")) }
+    assert s.composing && written(s) == "Entwurf" && s.composer.mode == .Normal
+    let _ = press(mut s, typed("u"))
+    let _ = press(mut s, typed("!"))
+    assert written(s).len() == 8
+    let _ = press(mut s, key(.Escape))
+    assert !s.in_chat && s.draft_of(Place { id: "42" }) == "" && written(s).len() == 8
+    let _ = press(mut s, typed("t"))
+    assert s.draft_of(Place { id: "42" }).len() == 8 && written(s) == ""
+}
+
+test "a reply and a message which could not be sent" {
+    let s = State {}
+    example(mut s)
+    s.works = []
+    let _ = press(mut s, key(.Tab))
+    let _ = press(mut s, typed("C"))
+    let _ = press(mut s, typed("C"))
+    assert selected(s) == 19
+    let _ = press(mut s, typed("r"))
+    assert s.composing && s.reply == 19
+    let _ = press(mut s, typed("Ja"))
+    let _ = press(mut s, key(.Enter))
+    // It is there at once, and the next one can be written.
+    assert written(s) == "" && s.reply == 0 && s.page.seen.len() == 6 && s.page.waiting == 1
+    s.works = []
+    let .Some(send) = s.next() else { assert false; return }
+    assert send == .Send { place: Place { id: "42" }, text: "Ja", reply: 19, edit: 0 }
+    let _ = press(mut s, typed("Zwei"))
+    s.hear(answer(send, "", false))
+    assert written(s) == "Ja\nZwei" && s.reply == 19 && s.page.seen.len() == 5 && !s.error.is_empty()
+    let _ = press(mut s, key(.Escape))
+    assert s.reply == 0 && s.in_chat
+}
+
+test "a push refreshes the open chat and the unread counts" {
     let s = State {}
     example(mut s)
     s.gets_history = false
@@ -51,28 +129,34 @@ test "Telegram pushes refresh the active chat and unread counts" {
     assert s.gets_history && s.waiting
 }
 
-test "the cursor moves within the transcript and c and t jump between messages" {
+test "the cursor stays at its message when a new one comes" {
     let s = State {}
     example(mut s)
-    s.show_messages([
-        Message { id: 19, text: .Some("Zeile eins\nZeile zwei\nZeile drei"), sender_name: .Some("Erika Ü") },
-        Message { id: 18, text: .Some("Ältere Nachricht"), sender_name: .Some("Erika Ü") },
-    ])
-    let area = ui.Rect.new(0.0, 0.0, 900.0, 580.0)
-    let faces = tang.editor.State.new("").faces
-    let event = ui.InputEvent { kind: .Text { text: "n" }, x: 0.0, y: 0.0, rect: area, mods: ui.Mods {}, time_ns: 0 }
-    let _ = s.input(ui.InputEvent { kind: .Key { key: .End, repeat: false }, ..event }, area, faces)
-    let _ = s.tick(area, faces, 0.0)
-    let _ = s.input(event, area, faces)
-    assert s.composing
-    let _ = s.input(ui.InputEvent { kind: .Text { text: "Entwurf" }, ..event }, area, faces)
-    let _ = s.input(ui.InputEvent { kind: .Key { key: .Escape, repeat: false }, ..event }, area, faces)
-    assert !s.composing && s.in_chat && s.composer.text.len() == 7
-    let _ = s.input(ui.InputEvent { kind: .Key { key: .Down, repeat: false }, ..event }, area, faces)
-    assert s.offset > 0 && s.selected() is .Some(Message { id: 19, .. })
-    let _ = s.input(ui.InputEvent { kind: .Text { text: "c" }, ..event }, area, faces)
-    let _ = s.tick(area, faces, 0.0)
-    assert s.offset == 0 && s.selected() is .Some(Message { id: 18, .. })
-    let _ = s.input(ui.InputEvent { kind: .Text { text: "r" }, ..event }, area, faces)
-    assert s.composing && s.reply == 18 && s.composer.text.len() == 7
+    let _ = press(mut s, key(.Tab))
+    for _ in 0..3 { let _ = press(mut s, typed("C")) }
+    assert selected(s) == 18
+    let all: Vec<Message> = [Message { id: 30, text: .Some("Neu"), at: NOW + 9 }]
+    all.append_move(s.messages.clone())
+    s.hear(.History { place: Place { id: "42" }, messages: all })
+    assert selected(s) == 18 && s.page.seen.len() == 6
+}
+
+test "links, filters and places in UTF-16" {
+    let m = Message { text: .Some("📦 siehe https://a.example/x. und hier"), entities: [Entity { kind: "text_url", offset: 34, length: 4, url: .Some("https://b.example") }, Entity { kind: "text_url", offset: 0, length: 1, url: .Some("file:///etc/passwd") }] }
+    assert links_of(m) == ["https://a.example/x", "https://b.example"]
+    assert byte_of("📦ü!", 2) == 4 && byte_of("📦ü!", 3) == 6 && byte_of("a", 9) == 1
+    let s = State {}
+    example(mut s)
+    let _ = press(mut s, typed("a"))
+    assert s.list.rows.len() == 1 && s.list.rows[0].text == "Old"
+    let _ = press(mut s, typed("a"))
+    let _ = press(mut s, typed("l"))
+    assert s.list.rows.len() == 1 && s.list.rows[0].text == "Erika Ü"
+    s.go_to("314")
+    assert s.list.rows.len() == 3 && s.forum == "314" && s.in_chat
+}
+
+test "a picture is cut round" {
+    let r = rounded(image.Image { w: 6, h: 4, pixels: Vec.filled(96, 200u8) })
+    assert r.w == 4 && r.h == 4 && r.pixels.len() == 64 && r.pixels[0] < 120 && r.pixels[(1 * 4 + 1) * 4] == 200
 }

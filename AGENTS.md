@@ -84,6 +84,8 @@ its tests are beside it.
   (`over_all`, `above`, the notifications) is above it. `App.is_covered` says when the mouse is not for the page. Never log in, send or buy anything there for a test.
 - An email in the mail app is a page too (`browser/letter.blood`, `mail/page.blood`): no scripts of its own, no cookies, no files, links go out. Keep it so, everybody can send one. Pages are not in the pictures of `--headless-daemon`.
 - Telegram (Space T C) uses one sender daemon from `[telegram].directory`. It owns the existing Telethon session. `python3 tools/test-telegram.py --shots /tmp/telegram-shots` exercises the app with a fake daemon and a separate home. Tests never start the real daemon.
+  It has two cards and only two places for the keys: `in_chat` or not. On the right the messages (`history`, `page.blood`) and what is written (`composer`) are two texts of the text input, the cursor goes from one into the other.
+  What is no text there (names, days, quotes, pictures) are empty lines, a `Block`, which are painted over and jumped over. Going through the chats marks nothing as read, only the right side does (`reads`).
 - Space F is a second `tang.browser.State` (`is_sites`), `Pages` serves both.
 - A site of Space F with a `login` has cookies of its own (`store_of` in `native/web.m`). The store follows from the name, so another way to make it would log everybody out. Tabs opened from such a page keep its login.
 - The size of the window is `w.vp()`. `w.draft.vp()` is that of the last drawing and stays wrong after the start.

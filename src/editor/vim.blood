@@ -427,6 +427,9 @@ pub fn Vim.show(mut v: Vim, faces: Faces, to: u64) {
     v.slide = 0.0
 }
 
+/// After `cursor` was set from outside: the text glides there.
+pub fn Vim.follow_cursor(mut v: Vim, faces: Faces) { v.follow(faces) }
+
 /// True when it was going to type, which a fixed text does not.
 pub fn Vim.reads_only(mut v: Vim) -> bool {
     let types = v.mode == .Insert
@@ -455,7 +458,8 @@ pub fn Vim.selection(v: Vim) -> Option<(u64, u64)> {
 
 pub fn Vim.selected_text(v: Vim) -> str { if v.selection() is .Some((a, z)) { v.text.text(a, z) } else { "" } }
 
-priv fn Vim.w(v: Vim) -> f32 { if v.wraps { std.f32.max(v.area.w, 40.0) } else { tang.editor.rows.NO_EDGE } }
+/// The width for the rows.
+pub fn Vim.w(v: Vim) -> f32 { if v.wraps { std.f32.max(v.area.w, 40.0) } else { tang.editor.rows.NO_EDGE } }
 
 priv fn Vim.move_rows(mut v: Vim, faces: Faces, down: bool, count: u64) {
     let face = v.face(faces)

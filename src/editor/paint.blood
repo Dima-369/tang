@@ -94,7 +94,7 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, face: tang.
 }
 
 /// The selection, what is found, the cursor and the letters. The lines begin at `left`.
-priv fn draw_lines(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, rows: Vec<tang.editor.rows.Row>, found: Vec<(tang.editor.vim.Hit, u32)>, left: f32, top: f32, w: f32, has_keys: bool, look: tang.look.Look = DARK, heading: bool = false) {
+priv fn draw_lines(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, rows: Vec<tang.editor.rows.Row>, found: Vec<(tang.editor.vim.Hit, u32)>, left: f32, top: f32, w: f32, has_keys: bool, look: tang.look.Look = DARK, has_cursor: bool = true) {
     let row_h = vim.row()
     let selected = vim.selection()
     let here: Option<(f32, f32)> = .None
@@ -118,8 +118,8 @@ priv fn draw_lines(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces
             let end = vim.face(faces).x_of(d, std.num.min(h.to, r.to) - r.from)
             tang.paint.fill(mut v, DARK, ui.Rect.new(left + x, y, end - x, row_h), back)
         }
-        let dress = if heading { Vec.filled(d.len(), Dress { ink: 0xB9C5D4, is_bold: true, is_link: false }) } else { looks(vim, r.from, d) }
-        if is_own && !vim.is_glance {
+        let dress = looks(vim, r.from, d)
+        if is_own && has_cursor && !vim.is_glance {
             let i = vim.cursor - r.from
             let x = vim.face(faces).x_of(d, i)
             if vim.mode == .Insert { here = .Some((left + x, y)) } else {
@@ -127,18 +127,20 @@ priv fn draw_lines(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces
                 let w = std.f32.max(vim.face(faces).width(g, x), 4.0)
                 if has_keys {
                     block = .Some((k, ui.Rect.new(left + x, y, w, row_h)))
-                } else { tang.paint.frame(mut v, DARK, ui.Rect.new(left + x, y, w, row_h), NUMBER, 1.0) }
+                } else { tang.paint.frame(mut v, look, ui.Rect.new(left + x, y, w, row_h), NUMBER, 1.0) }
             }
         }
         draw_row(mut v, look, vim.face(faces), d, dress, left, y, w)
         for issue in vim.issues { draw_issue(mut v, vim, faces, r, d, issue, left, y, w) }
     }
-    if here is .Some((x, y)) { tang.paint.fill(mut v, DARK, ui.Rect.new(x - 1.0, y, 2.0, row_h), if has_keys { 0xFFFFFF } else { NUMBER }) }
-    if block is .Some((k, at)) { draw_block(mut v, vim, faces, rows[k], at, left, w) }
+    if here is .Some((x, y)) { tang.paint.fill(mut v, look, ui.Rect.new(x - 1.0, y, 2.0, row_h), if has_keys { 0xFFFFFF } else { NUMBER }) }
+    if block is .Some((k, at)) { draw_block(mut v, look, vim, faces, rows[k], at, left, w) }
 }
 
-pub fn draw_chat_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, row: tang.editor.rows.Row, at: ui.Rect, has_keys: bool, heading: bool) {
-    draw_lines(mut v, vim, faces, [row], [], at.x, at.y, at.x + at.w, has_keys, look, heading)
+/// Some rows for an app which paints around the text itself, in the colors of its mode and with a cursor only when it has
+/// the keys. That is a child, so the row with the cursor has to be painted last.
+pub fn draw_chat_rows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, rows: Vec<tang.editor.rows.Row>, at: ui.Rect, has_keys: bool) {
+    draw_lines(mut v, vim, faces, rows, [], at.x, at.y, at.x + at.w, has_keys, look, has_keys)
 }
 
 /// A red wave below what is wrong, and behind the line what it is.
@@ -158,14 +160,14 @@ priv fn draw_issue(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces
 
 /// The cursor with its letter: the same row once more in another color, of which only this place is seen. An emoji keeps its
 /// colors anyway.
-priv fn draw_block(mut v: ui.View<tang.app.Msg>, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, r: tang.editor.rows.Row, at: ui.Rect, left: f32, w: f32) {
+priv fn draw_block(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, vim: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, r: tang.editor.rows.Row, at: ui.Rect, left: f32, w: f32) {
     // On whole pixels, else the group is moved there and the letter with it.
     let (x, y) = (std.f32.floor(at.x * 2.0) / 2.0, std.f32.floor(at.y * 2.0) / 2.0)
     let box = ui.Rect.new(x, y, std.f32.ceil((at.x + at.w) * 2.0) / 2.0 - x, at.h)
     tang.paint.cut(mut v, "cursor", box) { mut v =>
-        let on = tang.paint.boxed(mut v, DARK, ui.Rect.new(0.0, 0.0, box.w, box.h), CURSOR)
+        let on = tang.paint.boxed(mut v, look, ui.Rect.new(0.0, 0.0, box.w, box.h), CURSOR)
         let d = vim.text.slice(r.from, r.to)
-        draw_row(mut v, on, vim.face(faces), d, looks(vim, r.from, d), left - x, at.y - y, std.f32.min(w - x, box.w + 40.0), 0.0 - x, .Some(tang.apca.BLACK))
+        draw_row(mut v, on, vim.face(faces), d, looks(vim, r.from, d), left - x, at.y - y, std.f32.min(w - x, box.w + 40.0), 0.0 - x, .Some(tang.apca.on(look.of(CURSOR))))
     }
 }
 

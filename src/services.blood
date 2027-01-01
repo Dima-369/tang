@@ -73,8 +73,9 @@ pub fn Services.serve(mut all: Services, mut s: tang.app.App, settings: tang.set
     changed = all.show.serve(mut s) || changed
     let sees_telegram = !areas_of(s, .Telegram).is_empty()
     if sees_telegram { s.apps.telegram.is_open = true }
+    s.apps.telegram.today = s.today
     let wants_telegram = s.apps.telegram.is_open || settings.has_menu_bar
-    changed = all.telegram.serve(mut s.apps.telegram, s.home, settings.telegram, wants_telegram, mut sh) || changed
+    changed = all.telegram.serve(mut s.apps.telegram, s.home, settings.telegram, wants_telegram, s.look.is_light, mut sh) || changed
     let media = std.mem.take(mut s.apps.telegram.open_media)
     if !media.is_empty() && sees_telegram { s.do_ask(.Open { path: move media }) }
     if !areas_of(s, .Residence).is_empty() {

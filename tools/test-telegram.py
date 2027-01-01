@@ -4,6 +4,7 @@
     python3 tools/test-telegram.py [--mode dark] [--shots /tmp/telegram-shots]
 """
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -15,25 +16,43 @@ import tempfile
 import zlib
 
 
-def fake_photo(path):
+def fake_photo(path, top=(48, 134, 189), low=(35, 174, 122), w=120, h=120):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    size = 120
-    rows = b"".join(b"\0" + bytes((48, 134, 189) if y < 70 else (35, 174, 122)) * size for y in range(size))
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+    rows = b"".join(b"\0" + bytes(top if y < h * 0.6 else low) * w for y in range(h))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def ago(**past):
+    return (datetime.now(timezone.utc) - timedelta(**past)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def fake_daemon():
-    requests = Path(__file__).with_name("requests.jsonl")
+    here = Path(__file__).parent
+    requests = here / "requests.jsonl"
+    erika, team = here / "erika.png", here / "team.png"
+    fake_photo(erika, (240, 170, 120), (90, 70, 140))
+    fake_photo(team, (30, 90, 80), (230, 200, 90))
+    of_erika = {"sender_name": "Erika Ü", "from_id": "42", "sender_profile_pic": str(erika), "out": False}
     messages = [{
-        "id": 18, "sender_name": "Erika Ü", "out": False,
-        "date": "2026-12-30T18:02:11Z",
+        **of_erika, "id": 18, "date": ago(minutes=12), "reply_to_msg_id": 16, "reactions": [{"emoji": "👍", "count": 2, "mine": True}, {"emoji": "🎉", "count": 1}],
         "text": "Die Fähre fährt um 9 Uhr. 📦\nDer Anleger ist auf der linken Seite.\nWir treffen uns dort am Eingang.",
+        "entities": [{"type": "bold", "offset": 19, "length": 5}],
     }, {
-        "id": 17, "out": True, "date": "2026-12-30T17:42:12Z",
-        "text": None, "media_label": "Photo",
+        "id": 17, "out": True, "date": ago(minutes=40), "text": "Von gestern Abend", "media_label": "Photo",
+    }, {
+        "id": 16, "out": True, "date": ago(minutes=41), "text": "Wann fährt die Fähre morgen eigentlich ab, und müssen wir vorher noch Tickets kaufen oder geht das auch direkt an Bord? Ich habe auf der Seite nichts dazu gefunden.",
+        "edit_date": ago(minutes=39),
+    }, {
+        **of_erika, "id": 15, "date": ago(days=1, minutes=3), "text": "https://example.com/faehre", "web_preview": {"url": "https://example.com/faehre", "site_name": "Example", "title": "Fahrplan der Fähre im Winter"},
+    }, {
+        **of_erika, "id": 14, "date": ago(days=1, minutes=4), "media_label": "Fahrplan.pdf", "media_size": 2_400_000,
+    }, {
+        **of_erika, "id": 13, "date": ago(days=1, minutes=5), "media_label": "Voice message", "media_duration": 74,
+    }, {
+        "id": 12, "service": True, "date": ago(days=9), "text": "Erika joined Telegram",
     }]
     unread = 3
     print('{"ready":true}', flush=True)
@@ -48,29 +67,39 @@ def fake_daemon():
         send = next((arg for arg in args if arg.startswith("--message=")), None)
         if "--list-contacts" in args:
             data = [
-                {"id": "42", "name": "Erika Ü", "unread_count": unread},
-                {"id": "314", "name": "Projektforum", "is_forum": True},
-                {"id": "5", "name": "Gespeicherte Nachrichten"},
+                {"id": "42", "name": "Erika Ü", "contact_type": "user", "unread_count": unread, "profile_pic": str(erika), "read_outbox_max_id": 17,
+                 "last_message": {key: messages[0].get(key) for key in ("id", "text", "date", "out", "sender_name")}},
+                {"id": "314", "name": "Projektforum", "contact_type": "group", "is_forum": True, "unread_count": 12, "muted": True, "last_topic_title": "Allgemein",
+                 "last_message": {"id": 4, "text": "Willkommen im Forum", "date": ago(hours=30), "sender_name": "Max"}},
+                {"id": "6", "name": "Team Nord", "contact_type": "group", "profile_pic": str(team), "pinned": True,
+                 "last_message": {"id": 5, "text": "Die Unterlagen für die Besprechung am Montag liegen jetzt im gemeinsamen Ordner.", "date": ago(days=3), "sender_name": "Jana", "media_label": "Plan.pdf"}},
+                {"id": "5", "name": "Gespeicherte Nachrichten", "contact_type": "user", "read_outbox_max_id": 0, "last_message": {"id": 9, "text": "Einkaufsliste", "date": ago(days=40), "out": True}},
+                {"id": "7", "name": "Wetter Nachrichten mit einem sehr langen Namen", "contact_type": "channel", "last_message": {"id": 9, "text": "Morgen Regen", "date": ago(days=400)}},
             ]
         elif "--list-topics" in args and chat == "314":
-            data = [{"id": "7", "name": "Allgemein", "unread_count": 1}]
+            data = [{"id": "7", "name": "Allgemein", "unread_count": 1, "last_message": {"id": 4, "text": "Willkommen im Forum", "date": ago(hours=30), "sender_name": "Max"}},
+                    {"id": "8", "name": "Termine", "last_message": {"id": 3, "text": "Montag um 10", "date": ago(days=2), "sender_name": "Jana"}}]
         elif "--get-chat-history" in args and chat == "42":
             data = messages
         elif "--get-chat-history" in args and chat == "314" and "--topic-id" in args:
-            data = [{"id": 1, "text": "Willkommen im Forum", "media_label": None}]
+            data = [{"id": 1, "text": "Willkommen im Forum", "sender_name": "Max", "from_id": "9", "date": ago(hours=30), "media_label": None}]
+        elif "--get-chat-history" in args:
+            data = []
         elif "--download-message-media" in args and chat == "42":
             assert "--thumbnails" in args and "17" in args, args
             folder = Path(args[args.index("--media-download-path") + 1])
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / "photo-17.png"
-            fake_photo(path)
+            fake_photo(path, w=320, h=200)
             data = [{"id": 17, "path": str(path)}]
         elif "--forward-messages" in args:
             data = {"id": 20}
         elif send and chat == "42":
             number = messages[0]["id"] + 1
-            messages.insert(0, {"id": number, "out": True, "text": send.removeprefix("--message=")})
+            messages.insert(0, {"id": number, "out": True, "date": ago(seconds=1), "text": send.removeprefix("--message=")})
             data = {"id": number}
+        elif "--download-missing-profile-pictures" in args:
+            data = {"downloaded": 0, "tried": 0}
         elif "--mark-read" in args:
             if chat == "42":
                 unread = 0
@@ -100,13 +129,13 @@ def run(app, work, mode, shots):
 
     keys = [
         "wait", "spc t c ms:1700", shot("chats"),
-        "ret ms:850", shot("composer"), "Bis spc morgen esc arrow:right", shot("cursor"),
-        "c t m n ret ms:900", shot("sent"),
-        "esc c r ms:300", shot("reply"), "Danke ret ms:800",
-        "esc f ms:500", shot("forward"), "Projekt ret ms:700",
-        "esc / Projekt ret ms:700", shot("topics"),
-        "ret ms:700 esc", shot("topic"),
-        "size:560,640 ms:500", shot("compact"),
+        "t ms:600", shot("forum"), "c ms:300",
+        "ret ms:700", shot("composer"), "Bis spc morgen", shot("typed"), "ret ms:900", shot("sent"),
+        "arrow:up C ms:400", shot("messages"), "C C C ms:500", shot("older"), "T T r ms:300", shot("reply"), "Danke ret ms:800",
+        "arrow:up f ms:500", shot("forward"), "Projekt ret ms:700",
+        "esc b ms:400", shot("search"), "Projekt ret ms:700", shot("topics"),
+        "ret ms:700", shot("topic"),
+        "size:560,640 ms:500", shot("compact"), "esc esc ms:400", shot("compact-chats"),
     ]
     script = work / "keys.txt"
     script.write_text(" ".join(keys))

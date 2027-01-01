@@ -1,374 +1,533 @@
+/// The two cards: the chats with their pictures, and the messages as bubbles with what is written below them.
 namespace tang.telegram
 
-priv struct Boxes { side: ui.Rect, search: ui.Rect, rows: ui.Rect, chat: ui.Rect, body: ui.Rect, compose: ui.Rect }
+const SMALL: ui.Font = ui.Font { size_pt: 12.0 }
+const CARD: u32 = tang.paint.BG
+const SKY: u32 = 0x00A6F4
+const MUTED: u32 = 0x6A7282
+/// Behind the message with the cursor.
+fn here_color(look: tang.look.Look) -> u32 { if look.is_light { 0xC4DAFB } else { 0x1F2E4D } }
 
-priv fn boxes(s: State, a: ui.Rect) -> Boxes {
-    let narrow = a.w < 680.0
-    let side_w = if narrow { if s.in_chat { 0.0f32 } else { a.w } } else { std.f32.min(320.0, a.w * 0.34) }
-    let side = ui.Rect.new(a.x, a.y, side_w, a.h)
-    let search = ui.Rect.new(a.x + 12.0, a.y + 9.0, std.f32.max(side_w - 24.0, 0.0), 46.0)
-    let rows = ui.Rect.new(a.x + 6.0, a.y + 62.0, std.f32.max(side_w - 16.0, 0.0), std.f32.max(a.h - 68.0, 0.0))
-    let gap = if side_w > 0.0 && side_w < a.w { 8.0f32 } else { 0.0f32 }
-    let chat = ui.Rect.new(a.x + side_w + gap, a.y, std.f32.max(a.w - side_w - gap, 0.0), a.h)
-    let tall = std.f32.min(24.0 + s.composer.text.lines().to_f32() * s.composer.row(), std.f32.min(146.0, chat.h * 0.32))
-    let extra: f32 = if !s.error.is_empty() || s.reply > 0 || s.edit > 0 || s.sending { 27.0 } else { 0.0 }
-    let compose = ui.Rect.new(chat.x + 8.0, chat.y + chat.h - tall - 8.0, std.f32.max(chat.w - 16.0, 0.0), tall)
-    let body = ui.Rect.new(chat.x + 8.0, chat.y + 38.0, compose.w, std.f32.max(compose.y - chat.y - 44.0 - extra, 0.0))
-    Boxes { side, search, rows, chat, body, compose }
+/// Pictures are above all else of their group, so they are drawn at its end.
+struct Shot { key: str, at: ui.Rect, image: ui.ImageId }
+
+/// At most `n` bytes of it, without half a letter.
+priv fn start(text: str, n: u64) -> str { text[0..std.text.floor_char_boundary(text, std.num.min(n, text.len()))].clone() }
+
+/// As much of a text as there is room, with dots when it is cut.
+fn fit(mut v: ui.View<tang.app.Msg>, text: str, font: ui.Font, w: f32) -> str {
+    if text.len() <= 4_000 && v.measure_text(text, font) <= w { return text.clone() }
+    let (low, high) = (0u64, std.num.min(text.len(), 1_000))
+    while low < high {
+        let mid = (low + high + 1) / 2
+        if v.measure_text("${start(text, mid)}…", font) <= w { low = mid } else { high = mid - 1 }
+    }
+    "${start(text, low).trim_end()}…"
 }
 
-priv fn draft_caption(s: State) -> str {
-    if s.sending { return "Sending…" }
-    if !s.error.is_empty() { return s.error.clone() }
-    if s.edit > 0 { return "Editing message" }
-    if s.reply == 0 { return "" }
-    for r in s.messages {
-        if r.message.id != s.reply { continue }
-        let m = r.message
-        let who = if m.out { "You" } else { m.sender_name ?? s.title.clone() }
-        let text = m.text ?? m.media_label ?? ""
-        let first = text.split("\n")[0].clone()
-        return "↪  $who  ·  $first"
+/// A text in two lines at most.
+priv fn write_two(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, x: f32, y: f32, w: f32, font: ui.Font, lead: u64) {
+    let first = fit(mut v, text, font, w)
+    let rest = ""
+    if first != text {
+        // Behind the last whole word.
+        let end = first.len() - "…".len()
+        let at = std.text.rfind(text[0..end], " ") catch { _ => end }
+        if at < lead { at = end }
+        first = text[0..at].clone()
+        rest = text[at..text.len()].trim().clone()
     }
-    "↪  Reply"
+    write_lead(mut v, look, first, x, y, w, font, lead)
+    if !rest.is_empty() { tang.paint.write(mut v, look, fit(mut v, rest, font, w), ui.Rect.new(x, y + 17.0, w + 4.0, 18.0), tang.paint.DIM, font) }
+}
+/// The first `lead` bytes are who wrote it, stronger than the rest.
+priv fn write_lead(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, x: f32, y: f32, w: f32, font: ui.Font, lead: u64) {
+    let cut = std.text.floor_char_boundary(text, std.num.min(lead, text.len()))
+    // A space at the end is not measured.
+    let wide = if cut > 0 { v.measure_text(text[0..cut].trim(), font) + 4.0 } else { 0.0 }
+    if cut > 0 { tang.paint.write(mut v, look, text[0..cut], ui.Rect.new(x, y, w + 4.0, 18.0), tang.paint.INK, font) }
+    if cut < text.len() { tang.paint.write(mut v, look, text[cut..text.len()], ui.Rect.new(x + wide, y, w - wide + 4.0, 18.0), tang.paint.DIM, font) }
 }
 
-priv fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, faces: tang.editor.vim.Faces, p: tang.frame.Place) {
-    let b = boxes(s, p.area)
-    if b.side.w > 32.0 {
-        tang.paint.fill(mut v, look, b.side, tang.paint.DEEP, 8.0)
-        let label = if s.forum.is_empty() { "Search chats" } else { "Search topics" }
-        tang.paint.draw_field(mut v, look, b.search, label, s.line, "", p.has_keys && s.searching, true)
-        tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(b.rows.x + b.rows.w + 2.0, b.rows.y, 6.0, b.rows.h), s.list.height(), s.list.scroll))
-        if s.list.shown.is_empty() && b.rows.h > 20.0 {
-            let text = if !s.error.is_empty() { s.error.clone() } else if s.waiting || !s.ready { "Connecting to Telegram…" } else if !s.line.text.is_empty() { "No matches" } else { "No chats" }
-            tang.paint.write(mut v, look, text, ui.Rect.new(b.rows.x + 7.0, b.rows.y + 5.0, b.rows.w - 14.0, 40.0), tang.paint.DIM)
+fn initials(name: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for word in name.split(" ") {
+        if n == 2 { break }
+        for c in word.chars() {
+            let one = ""
+            std.text.push_scalar(mut one, c)
+            let is_letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c >= 0xC0 && c < 0x2000) || (c >= 0x3040 && c < 0xFB00)
+            if is_letter { out.push(std.text.upper(one)); n += 1 }
+            break
         }
     }
-    let conversation = b.chat.w > 32.0 && s.at is .Some(_)
-    if conversation {
-        tang.paint.fill(mut v, look, b.chat, tang.paint.DEEP, 8.0)
-        tang.paint.write(mut v, look, s.title, ui.Rect.new(b.chat.x + 14.0, b.chat.y + 10.0, b.chat.w - 28.0, 20.0), tang.paint.WHITE, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD })
-        let line = draft_caption(s)
-        if !line.is_empty() && b.body.h > 20.0 {
-            let y = b.compose.y - 26.0
-            let at = ui.Rect.new(b.compose.x, y, b.compose.w, 24.0)
-            let on = tang.paint.ground(mut v, look, at, .Selected, 5.0)
-            tang.paint.write(mut v, on, line, ui.Rect.new(at.x + 9.0, y + 3.0, at.w - 18.0, 18.0), tang.paint.INK)
-        }
-        if s.history is .None && b.body.h > 20.0 {
-            tang.paint.write(mut v, look, "Loading messages…", b.body, tang.paint.DIM)
-        }
-    }
-    if b.rows.w > 0.0 && b.rows.h > 0.0 {
-        tang.paint.cut(mut v, "telegram-chats", b.rows) { mut v => tang.paint.draw_rows(mut v, look, s.list, ui.Size { w: b.rows.w, h: b.rows.h }) }
-    }
-    if conversation && b.body.h > 15.0 {
-        if s.history is .Some(h) { draw_thread(mut v, look, s, h, faces, b.body, p.has_keys && s.in_chat && !s.composing) }
-    }
-    if conversation && b.compose.h >= 20.0 {
-        if s.composer.text.len() == 0 && !s.composing {
-            tang.paint.cut(mut v, "telegram-write", b.compose) { mut v =>
-                let at = ui.Rect.new(0.0, 0.0, b.compose.w, b.compose.h)
-                tang.paint.fill(mut v, look, at, tang.paint.BG, 7.0)
-                tang.paint.write(mut v, look, "Write message", ui.Rect.new(9.0, (at.h - 20.0) / 2.0, at.w - 18.0, 20.0), tang.paint.DIM)
-            }
-        } else {
-            tang.editor.paint.draw_vim(mut v, "telegram-composer", s.composer, faces, b.compose, p.has_keys && s.composing)
-        }
+    out
+}
+
+/// The picture of someone, until it is there or without one the first letters on the color of the name.
+priv fn draw_face(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, mut shots: Vec<Shot>, key: str, path: str, name: str, at: ui.Rect) {
+    let own = tang.mail.view.color_of(if name.is_empty() { " " } else { name })
+    let on = tang.paint.boxed_exact(mut v, look, at, own, at.w / 2.0)
+    let image = s.faces.get_cloned_str(path) ?? ui.ImageId.none()
+    if !image.is_none() { shots.push(Shot { key: key.clone(), at, image }); return }
+    let size = std.f32.floor(at.w * 0.38)
+    tang.paint.write(mut v, on, initials(name), ui.Rect.new(at.x, at.y + (at.h - size * 1.3) / 2.0, at.w, size * 1.3), tang.apca.on(own), ui.Font { size_pt: size, face: ui.FACE_SEMIBOLD, align: .Center })
+}
+
+priv fn put(s: State, mut shots: Vec<Shot>, key: str, icon: str, at: ui.Rect) {
+    if s.icons.get_cloned_str(icon) is .Some(image) { shots.push(Shot { key: key.clone(), at, image }) }
+}
+priv fn show(mut v: ui.View<tang.app.Msg>, shots: Vec<Shot>, w: f32, h: f32) {
+    let clip = ui.Rect.new(0.0, 0.0, w, h)
+    for p in shots { tang.paint.picture(mut v, p.key, clip, p.at, p.image) }
+}
+
+/// The kind of a chat: its sign, what it is called and the color.
+fn kind_of(c: Chat, is_topic: bool) -> Option<(str, str, u32)> {
+    if is_topic { .Some(("hash", "Topic", 0x62748E)) } else if c.is_forum { .Some(("messages-square", "Forum", 0xFE9A00)) } else {
+        match c.contact_type { "channel" => .Some(("megaphone", "Channel", 0x00A6F4)), "group" => .Some(("users", "Group", 0x8E51FF)), _ => .None }
     }
 }
 
+priv fn draw_count(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, n: u64, is_muted: bool, right: f32, y: f32) -> f32 {
+    let text = if n > 999 { "999+" } else { "$n" }
+    let font = ui.Font { size_pt: 11.5, face: ui.FACE_BOLD, align: .Center }
+    let w = std.f32.max(v.measure_text(text, font) + 12.0, 20.0)
+    let on = tang.paint.boxed_exact(mut v, look, ui.Rect.new(right - w, y, w, 18.0), if is_muted { MUTED } else { 0x0084D1 }, 9.0)
+    tang.paint.write(mut v, on, text, ui.Rect.new(right - w, y + 1.5, w, 15.0), tang.look.ON, font)
+    w
+}
+
+/// The chosen chat stays clear when its card is covered, so it is drawn by itself above that.
 @derive(Copy, Eq)
-priv enum Act { Search, Before, Next, UpMany, DownMany, Take, Back, Write, Refresh, Reply, Forward, Copy, Link, Edit, Delete, Home, End }
+priv enum Rows { All, Others, Chosen }
 
-const KEYS: [tang.keys.Key<Act>; 22] = [
-    tang.keys.Key { on: "/", text: "Search chats or topics", does: .Search },
-    tang.keys.Key { on: "c", text: "Previous chat or message", does: .Before },
-    tang.keys.Key { on: "t", text: "Next chat or message", does: .Next },
-    tang.keys.Key { on: "↑", text: "Move the cursor up", does: .Before },
-    tang.keys.Key { on: "↓", text: "Move the cursor down", does: .Next },
-    tang.keys.Key { on: "v", text: "Go 3 chats or 6 messages up", does: .UpMany },
-    tang.keys.Key { on: "m", text: "Go 3 chats or 6 messages down", does: .DownMany },
-    tang.keys.Key { on: "↵", text: "Open chat or write", does: .Take },
-    tang.keys.Key { on: "⎋", text: "Messages, topics or chats", does: .Back },
-    tang.keys.Key { on: "⇥", text: "Switch between the list and conversation", does: .Back },
-    tang.keys.Key { on: "⌫", text: "Back to chats", does: .Back },
-    tang.keys.Key { on: "n", text: "Write a message", does: .Write },
-    tang.keys.Key { on: "r", text: "Reply to the selected message", does: .Reply },
-    tang.keys.Key { on: "f", text: "Forward the selected message", does: .Forward },
-    tang.keys.Key { on: "j", text: "Copy the selected message", does: .Copy },
-    tang.keys.Key { on: "o", text: "Open the attachment or links in the selected message", does: .Link },
-    tang.keys.Key { on: "g", text: "Edit the selected message you sent", does: .Edit },
-    tang.keys.Key { on: "d", text: "Delete the selected message after confirming", does: .Delete },
-    tang.keys.Key { on: "⌘ r", text: "Refresh chats and messages", does: .Refresh },
-    tang.keys.Key { on: "↖", text: "First message", does: .Home },
-    tang.keys.Key { on: "↘", text: "Last message", does: .End },
-    tang.keys.Key { on: "F3", text: "Leave typing for message navigation", does: .Back },
-]
-
-priv fn State.move_selection(mut s: State, by: i64) {
-    if s.in_chat {
-        s.message = std.num.min(std.num.max(s.message.to_i64() + by, 0).to_u64(), s.messages.len().saturating_sub(1))
-        s.offset = 0
-        s.aim = true
-    } else { s.list.move_by(by) }
+priv fn draw_chats(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, l: tang.pick.List, all: Vec<Chat>, size: ui.Size, has_keys: bool, is_topics: bool, which: Rows = .All) {
+    let shots: Vec<Shot> = []
+    let (first, last) = l.in_sight(size.h)
+    for k in first..last {
+        if which != .All && (k == l.at) != (which == .Chosen) { continue }
+        let id = l.rows[l.shown[k]].value
+        let .Some(c) = chat_of(all, id) else { continue }
+        let y = k.to_f32() * l.row_h - l.scroll
+        let ground: tang.look.Ground = if k == l.at { if has_keys { .Selected } else { .Unfocused } } else { .Window }
+        let on = tang.paint.ground(mut v, look, ui.Rect.new(0.0, y, size.w, l.row_h - 2.0), ground, 7.0)
+        let at = ui.Rect.new(8.0, y + 8.0, 48.0, 48.0)
+        draw_face(mut v, on, s, mut shots, "face$k", if is_topics { "" } else { c.profile_pic ?? "" }, c.name, at)
+        if kind_of(c, is_topics) is .Some((sign, _, _)) { put(s, mut shots, "kind$k", "badge $sign ${ground_name(ground)}", ui.Rect.new(at.x + 30.0, at.y + 30.0, 21.0, 21.0)) }
+        let x = at.x + at.w + 11.0
+        let right = size.w - 10.0
+        // The time with its marks, then the name has what is left.
+        let edge = right
+        if c.last_message is .Some(m) && m.at > 0 {
+            let day = day_of(m.at)
+            let when = tang.mail.box.date_chat(day, (m.at - day * DAY) / 60, s.today)
+            let w = v.measure_text(when, SMALL) + 1.0
+            tang.paint.write(mut v, on, when, ui.Rect.new(right - w, y + 9.0, w + 4.0, 16.0), tang.paint.DIM, SMALL)
+            edge -= w + 4.0
+            if m.out && !m.service { edge -= 15.0; put(s, mut shots, "sent$k", if m.id <= c.read_outbox_max_id { "check-check 51A2FF" } else { "check 51A2FF" }, ui.Rect.new(edge, y + 10.0, 14.0, 14.0)) }
+        }
+        if c.muted { edge -= 16.0; put(s, mut shots, "muted$k", "bell-off 99A1AF", ui.Rect.new(edge, y + 10.5, 13.0, 13.0)) }
+        let name = ui.Font { size_pt: 14.5, face: if c.unread_count > 0 { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD } }
+        tang.paint.write(mut v, on, fit(mut v, c.name, name, edge - x - 6.0), ui.Rect.new(x, y + 7.0, edge - x, 19.0), tang.paint.WHITE, name)
+        let end = right
+        if c.unread_count > 0 { end -= draw_count(mut v, on, c.unread_count, c.muted, right, y + 34.0) + 6.0 } else if c.pinned { end -= 19.0; put(s, mut shots, "pin$k", "pin 99A1AF", ui.Rect.new(right - 13.0, y + 36.0, 13.0, 13.0)) }
+        let place = if is_topics { Place { id: s.forum.clone(), topic: c.id.clone() } } else { Place { id: c.id.clone() } }
+        let draft = s.draft_of(place)
+        let font = ui.Font { size_pt: 13.0 }
+        if !draft.is_empty() {
+            let w = v.measure_text("Draft: ", font)
+            tang.paint.write(mut v, on, "Draft:", ui.Rect.new(x, y + 27.0, w + 4.0, 18.0), 0xFF6467, font)
+            tang.paint.write(mut v, on, fit(mut v, draft, font, end - x - w), ui.Rect.new(x + w, y + 27.0, end - x - w + 4.0, 18.0), tang.paint.DIM, font)
+            continue
+        }
+        let .Some(m) = c.last_message else { continue }
+        let who = if m.service { "" } else if m.out { "You: " } else if is_topics || c.contact_type == "group" { if m.sender_name is .Some(n) { "$n: " } else { "" } } else { "" }
+        let what = one_line(m.text)
+        let media = if m.media_label is .Some(label) { if what.is_empty() { label.clone() } else { "$label, " } } else { "" }
+        let line = "$who$media$what"
+        let lead = who.len() + media.len()
+        if c.last_topic_title is .Some(topic) {
+            let chip = "# ${fit(mut v, topic, SMALL, end - x - 30.0)}"
+            let w = v.measure_text(chip, SMALL) + 12.0
+            let chip_on = tang.paint.boxed(mut v, on, ui.Rect.new(x, y + 26.0, w, 17.0), 0x364153, 4.0)
+            tang.paint.write(mut v, chip_on, chip, ui.Rect.new(x + 6.0, y + 27.0, w, 15.0), tang.paint.INK, SMALL)
+            write_lead(mut v, on, fit(mut v, line, font, end - x), x, y + 44.0, end - x, font, lead)
+        } else { write_two(mut v, on, line, x, y + 26.0, end - x, font, lead) }
+    }
+    show(mut v, shots, size.w, size.h)
 }
 
-priv fn State.message_act(mut s: State, does: Act) -> Vec<tang.frame.Ask> {
-    let .Some(place) = s.at else { return [] }
-    let .Some(m) = s.selected() else { return [] }
-    let text = m.text ?? ""
-    let target = Target { place: place.clone(), id: m.id }
-    match does {
-        .Reply => if m.id > 0 && !s.sending && s.edit == 0 { s.reply = m.id; s.start_composing() }
-        .Forward => {
-            if m.id == 0 { return [] }
-            let names = [c.name.clone() for c in s.chats]
-            let places = [Place { id: c.id.clone() } for c in s.chats]
-            let tag = std.json.encode(Forward { source: target.clone(), places })
-            return [.Form { form: tang.form.Form { title: "Forward message to", rows: [tang.form.Row { id: "to", title: "Chat", kind: .Pick, choices: names }], is_list: true, program: .Telegram, tag: "forward:$tag" } }]
+priv fn ground_name(g: tang.look.Ground) -> str { match g { .Selected => "chosen", .Unfocused => "pale", _ => "plain" } }
+
+/// The pictures which `draw` needs, with what they are made of.
+fn signs(is_light: bool) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("play", tang.icons.play_sign())]
+    for key in ["bell-off 99A1AF", "check 51A2FF", "check-check 51A2FF", "clock 99A1AF", "pin 99A1AF", "user 99A1AF", "hash 99A1AF", "users 99A1AF", "megaphone 99A1AF", "messages-square 99A1AF", "paperclip 51A2FF", "play 51A2FF", "reply 51A2FF"] { out.push((key.clone(), tang.icons.svg(key, is_light))) }
+    let look = tang.look.Look { is_light }
+    for (sign, color) in [("hash", "62748E"), ("messages-square", "FE9A00"), ("megaphone", "00A6F4"), ("users", "8E51FF")] {
+        for g in [tang.look.Ground.Window, .Selected, .Unfocused] { out.push(("badge $sign ${ground_name(g)}", tang.icons.badge(sign, color, tang.icons.hex(tang.look.grounds(g, look.is_light)[0])))) }
+    }
+    out
+}
+
+priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, b: Boxes, has_keys: bool) {
+    tang.paint.fill(mut v, look, b.side, CARD, 6.0)
+    let title = if s.archived { "Archived Chats" } else { "Chats" }
+    let font = ui.Font { size_pt: 18.0, face: ui.FACE_BOLD }
+    let (x, y) = (b.side.x + 14.0, b.side.y + 8.0)
+    tang.paint.write(mut v, look, title, ui.Rect.new(x, y, b.side.w - 28.0, 24.0), tang.paint.WHITE, font)
+    let at = x + v.measure_text(title, font) + 10.0
+    let n: u64 = 0
+    for c in s.chats { if c.unread_count > 0 && !c.archived && !c.muted { n += 1 } }
+    if n > 0 && !s.archived { at += draw_count(mut v, look, n, false, at + 20.0, y + 4.0) }
+    let right = b.side.x + b.side.w - 14.0
+    if s.only_unread {
+        let on = tang.paint.ground(mut v, look, ui.Rect.new(right - 54.0, y + 3.0, 54.0, 19.0), .Marked, 4.0)
+        tang.paint.write(mut v, on, "Unread", ui.Rect.new(right - 54.0, y + 4.5, 54.0, 16.0), tang.paint.WHITE, ui.Font { size_pt: 12.0, align: .Center })
+    } else if !s.ready && s.error.is_empty() && right - at > 100.0 {
+        tang.paint.write(mut v, look, "Connecting…", ui.Rect.new(right - 100.0, y + 5.0, 100.0, 16.0), tang.paint.DIM, ui.Font { size_pt: 12.0, align: .Right })
+    }
+    if s.list.shown.is_empty() {
+        let text = if !s.error.is_empty() { s.error.clone() } else if s.chats.is_empty() { if s.ready && !s.waiting && !s.gets_chats { "No chats" } else { "Connecting to Telegram…" } } else if s.only_unread { "No unread chats, press l to show all" } else if s.archived { "No archived chats, press a to go back" } else { "No chats" }
+        tang.paint.write(mut v, look, text, ui.Rect.new(b.side.x + 20.0, b.rows.y + 24.0, b.side.w - 40.0, 80.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+    }
+    tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(b.rows.x + b.rows.w + 2.0, b.rows.y, 6.0, b.rows.h), s.list.height(), s.list.scroll))
+    if b.rows.h > 1.0 { tang.paint.cut(mut v, "telegram-chats", b.rows) { mut v => draw_chats(mut v, look, s, s.list, s.chats, ui.Size { w: b.rows.w, h: b.rows.h }, has_keys, false, if s.in_chat && b.chat.w > 1.0 { .Others } else { .All }) } }
+}
+
+/// The name, the picture and the kind of what is shown.
+priv fn draw_head(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, w: f32) {
+    let shots: Vec<Shot> = []
+    let in_topic = if s.at is .Some(p) { !p.topic.is_empty() } else { false }
+    let chat = if s.at is .None { chat_of(s.chats, s.forum) } else { s.shown_chat() }
+    draw_face(mut v, look, s, mut shots, "face", if in_topic { "" } else if chat is .Some(c) { c.profile_pic ?? "" } else { "" }, s.title, ui.Rect.new(16.0, 10.0, 40.0, 40.0))
+    let font = ui.Font { size_pt: 17.0, face: ui.FACE_BOLD }
+    tang.paint.write(mut v, look, fit(mut v, s.title, font, w - 84.0), ui.Rect.new(68.0, 9.0, w - 80.0, 22.0), tang.paint.WHITE, font)
+    let x: f32 = 68.0
+    let chips: Vec<(str, str)> = []
+    if chat is .Some(c) {
+        if kind_of(c, in_topic) is .Some((sign, text, _)) { chips.push((sign.clone(), text.clone())) } else { chips.push(("user", "Private chat")) }
+        if s.at is .None && !s.topics.is_empty() { chips.push(("hash", "${s.topics.len()} topics")) }
+        if c.muted { chips.push(("bell-off", "Muted")) }
+    }
+    for (sign, text) in chips {
+        let wide = v.measure_text(text, SMALL) + 30.0
+        if x + wide > w { break }
+        let on = tang.paint.boxed(mut v, look, ui.Rect.new(x, 32.0, wide, 18.0), 0x364153, 5.0)
+        put(s, mut shots, "chip $text", "$sign 99A1AF", ui.Rect.new(x + 7.0, 35.0, 12.0, 12.0))
+        tang.paint.write(mut v, on, text, ui.Rect.new(x + 23.0, 33.5, wide, 15.0), tang.paint.INK, SMALL)
+        x += wide + 6.0
+    }
+    tang.paint.fill(mut v, look, ui.Rect.new(0.0, HEAD_H - 1.0, w, 1.0), 0x3A3F49)
+    show(mut v, shots, w, HEAD_H)
+}
+
+/// These are the real colors of both modes, the light ones of `look` would be too dark.
+priv fn bubble_color(look: tang.look.Look, m: Message) -> u32 {
+    if m.out { if look.is_light { 0xDEEAFD } else { 0x2B3A52 } } else if look.is_light { 0xEFF0F3 } else { 0x35373D }
+}
+/// A name in its own color, which can be read on any ground.
+priv fn name_ink(look: tang.look.Look, on: u32, name: str) -> u32 {
+    let own = tang.mail.view.color_of(name)
+    tang.apca.readable(own, [on], 60.0)
+}
+
+priv fn write_name(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, on: u32, name: str, at: ui.Rect, font: ui.Font) {
+    tang.paint.write_exact(mut v, fit(mut v, name, font, at.w), at, name_ink(look, on, name), 1.0, font)
+}
+
+/// The answered message, or the page of a link: a bar with two lines.
+priv fn draw_quote(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, on: tang.look.Look, back: u32, title: str, text: str, at: ui.Rect) {
+    let bar = name_ink(look, back, title)
+    tang.paint.fill_exact(mut v, ui.Rect.new(at.x, at.y + 1.0, 3.0, at.h - 4.0), bar, 1.5)
+    write_name(mut v, look, back, title, ui.Rect.new(at.x + 10.0, at.y + 1.0, at.w - 12.0, 16.0), ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD })
+    let font = ui.Font { size_pt: 13.0 }
+    tang.paint.write(mut v, on, fit(mut v, text, font, at.w - 12.0), ui.Rect.new(at.x + 10.0, at.y + at.h / 2.0 - 1.0, at.w - 8.0, 18.0), tang.paint.INK, font)
+}
+
+priv fn draw_messages(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, h: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, body: ui.Rect, has_keys: bool) {
+    let shots: Vec<Shot> = []
+    let (rows, top) = h.seen(faces)
+    let row = h.row()
+    let y0 = tang.editor.vim.PAD + top + shift_of(h, rows)
+    let box = text_box(s, h, faces, body)
+    let x = box.x - body.x + tang.editor.vim.PAD
+    let most = box.w - tang.editor.vim.PAD * 2.0
+    let face = h.face(faces)
+    let read = if s.shown_chat() is .Some(c) { c.read_outbox_max_id } else { 0 }
+    // The row with the cursor and the look of its bubble, it comes last.
+    let own: Option<(u64, tang.look.Look)> = .None
+    let here = if has_keys { s.page.message_at(h.cursor) } else { Option<u64>.None }
+    let first = s.page.message_at(rows[0].from) ?? 0
+    let r: u64 = 0
+    let next = first
+    while next < s.page.seen.len() && s.page.seen[next].from <= rows[rows.len() - 1].to {
+        let i = next
+        let m = s.page.seen[i]
+        next += 1
+        while r < rows.len() && rows[r].from < m.from { r += 1 }
+        let begin = r
+        let wide = 0.0f32
+        while r < rows.len() && rows[r].from <= m.to {
+            r += 1
         }
-        .Delete => {
-            if m.id == 0 { return [] }
-            let tag = std.json.encode(target)
-            return [.Form { form: tang.form.Form { title: "Delete this message for everyone?", rows: [tang.form.Row { id: "yes", title: "Delete", kind: .Button, value: "red" }], program: .Telegram, tag: "delete:$tag" } }]
-        }
-        .Edit => if m.out && m.id > 0 && !s.sending {
-            if s.composer.text.len() > 0 { return [tang.frame.fail("Send or clear the draft before editing a message")] }
-            s.composer = composer()
-            s.composer.set_text(std.bytes.of_str(text).view_of())
-            s.edit = m.id
-            s.reply = 0
-            s.start_composing()
-        }
-        .Copy => if !text.is_empty() { return [.CopySecret { text: text.clone() }, tang.frame.copied_secret()] }
-        .Link => {
-            if m.has_file() { s.download = .Some(target.clone()); return [] }
-            let buffer = tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text).view_of())
-            let asks: Vec<tang.frame.Ask> = []
-            let at: u64 = 0
-            while at < text.len() {
-                let a = std.text.find_from(text, "http://", at) catch { _ => text.len() }
-                let b = std.text.find_from(text, "https://", at) catch { _ => text.len() }
-                at = std.num.min(a, b)
-                if at == text.len() { break }
-                if tang.editor.words.link_at(buffer, at) is .Some((from, to)) { asks.push(.Open { path: buffer.text(from, to) }); at = to } else { at += 4 }
+        if begin == r { continue }
+        // Also of those which are not seen, so that the bubble keeps its width.
+        let lines = lines_of(h, faces, m.from, m.to)
+        for l in lines { let d = h.text.slice(l.from, l.to); wide = std.f32.max(wide, face.x_of(d, d.len())) }
+        // What is above the screen is counted too, so that its picture and bubble are cut and do not jump.
+        let above = rows_between(lines, rows[begin].from)
+        let y = y0 + begin.to_f32() * row - above.to_f32() * row
+        let tall = (r - begin + above).to_f32() * row
+        let chat_w = body.w
+        let msg = m.message
+        let mine = [b for b in s.page.blocks if b.at >= m.from && b.at <= m.to]
+        let is_mine = here == .Some(i)
+        if is_mine { tang.paint.fill_exact(mut v, ui.Rect.new(6.0, y - 8.0, chat_w - 18.0, tall + 16.0), here_color(look), 7.0) }
+        if msg.service {
+            for n in begin..r {
+                let p = rows[n]
+                if has_keys && is_own(h, p) { own = .Some((n, if is_mine { look.on(.Box { color: here_color(look) }) } else { look })); continue }
+                tang.editor.paint.draw_chat_rows(mut v, look, h, faces, [p], ui.Rect.new(x, y0 + n.to_f32() * row, most, row), false)
             }
-            return asks
+            continue
         }
-        _ => {}
-    }
-    []
-}
-
-priv fn State.act(mut s: State, does: Act) -> Vec<tang.frame.Ask> {
-    match does {
-        .Search => { s.in_chat = false; s.searching = true }
-        .Before => s.move_selection(-1)
-        .Next => s.move_selection(1)
-        .UpMany => s.move_selection(if s.in_chat { -6 } else { -3 })
-        .DownMany => s.move_selection(if s.in_chat { 6 } else { 3 })
-        .Home => if s.in_chat { s.move_selection(-s.message.to_i64()) } else { s.list.move_by(-s.list.at.to_i64()) }
-        .End => if s.in_chat { s.move_selection(s.messages.len().to_i64()) } else { s.list.move_by(s.list.shown.len().to_i64()) }
-        .Take => { if !s.in_chat { s.take() }; if s.in_chat { s.start_composing() } }
-        .Back => if s.searching {
-            s.searching = false
-            s.line = tang.app.Line {}
-            s.list.search("")
-        } else if s.in_chat {
-            s.in_chat = false
-        } else if !s.forum.is_empty() {
-            s.forum = ""
-            s.line = tang.app.Line {}
-            s.list_chats()
-        } else if s.at is .Some(_) { s.in_chat = true }
-        .Write => s.start_composing()
-        .Reply | .Forward | .Copy | .Link | .Edit | .Delete => return s.message_act(does)
-        .Refresh => {
-            s.connect = !s.ready && !s.waiting
-            s.error = ""
-            s.gets_chats = true
-            s.gets_topics = true
-            s.gets_history = true
-        }
-    }
-    []
-}
-
-priv fn State.leave_composer(mut s: State) {
-    s.composing = false
-    s.composer.mode = .Normal
-}
-
-priv fn State.write_input(mut s: State, ev: ui.InputEvent, b: Boxes, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
-    if ev.kind is .Key { key, .. } && key is .F { n: 3 } { s.leave_composer(); return [] }
-    if s.sending {
-        if ev.kind is .Key { key: .Escape, .. } { s.leave_composer() }
-        return []
-    }
-    if ev.kind is .Key { key: .Escape, .. } && s.composer.mode == .Insert && !s.composer.search.is_open && !s.composer.replace.is_open && s.composer.menu is .None {
-        s.leave_composer()
-        return []
-    }
-    s.composer.set_area(faces, b.compose)
-    s.composer.input(faces, ev)
-    let asks: Vec<tang.frame.Ask> = []
-    let wants: Vec<tang.editor.vim.Want> = []
-    for want in std.mem.take(mut s.composer.wants) {
-        match want {
-            .Escape => s.leave_composer()
-            .Enter => s.send()
-            .Help => asks.push(.TextHelp)
-            .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
-            .Link { url } => asks.push(.Open { path: url.clone() })
-            .Window { key } => asks.push(.Window { key: key.clone() })
-            _ => wants.push(want.clone())
-        }
-    }
-    s.composer.wants = wants
-    asks
-}
-
-/// The transcript shares Vim movement and selection. Its buffer belongs to the conversation.
-priv fn State.read_input(mut s: State, ev: ui.InputEvent, box: ui.Rect, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
-    let .Some(v) = s.history.take() else { return [] }
-    v.set_area(faces, history_area(box))
-    let _ = s.aim_message(mut v, faces)
-    let input = ev.clone()
-    if ev.kind is .Down { .. } || ev.kind is .Move {
-        let (x, y) = history_point(s, v, faces, box, ev.x, ev.y)
-        input.x = x
-        input.y = y
-    }
-    if v.mode == .Normal && !v.is_busy() {
-        match ev.kind {
-            .Key { key: .Up, .. } => input.kind = .Text { text: "c" }
-            .Key { key: .Down, .. } => input.kind = .Text { text: "t" }
-            .Key { key: .Left, .. } => input.kind = .Text { text: "h" }
-            .Key { key: .Right, .. } => input.kind = .Text { text: "n" }
-            _ => {}
-        }
-    }
-    let before = v.cursor
-    v.input(faces, input)
-    let _ = v.reads_only()
-    let asks: Vec<tang.frame.Ask> = []
-    for want in std.mem.take(mut v.wants) {
-        match want {
-            .Copy { text, .. } => { asks.push(.CopySecret { text: text.clone() }); asks.push(tang.frame.copied_secret()) }
-            .Help => asks.push(.TextHelp)
-            .Link { url } => asks.push(.Open { path: url.clone() })
-            .Escape => s.in_chat = false
-            _ => {}
-        }
-    }
-    s.aim = false
-    for k in 0..s.messages.len() { if s.messages[k].from > v.cursor { break }; s.message = k }
-    if s.message < s.messages.len() {
-        let m = s.messages[s.message]
-        if m.media_from > 0 && v.cursor >= m.media_from {
-            if v.cursor > before && s.message + 1 < s.messages.len() {
-                s.message += 1
-                v.show(faces, s.messages[s.message].from)
-            } else { v.show(faces, m.media_from - 1) }
-        }
-        s.offset = v.cursor.saturating_sub(s.messages[s.message].from)
-    }
-    s.history = .Some(v)
-    asks
-}
-
-fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
-    let b = boxes(s, area)
-    if s.composing && !(ev.kind is .Down { .. }) && !(ev.kind is .Wheel { .. }) { return s.write_input(ev, b, faces) }
-    if !s.searching && s.in_chat {
-        if s.history is .Some(v) {
-            match ev.kind {
-                .Text { .. } | .Key { .. } if v.is_busy() => return s.read_input(ev, b.body, faces)
-                .Key { key: .Up | .Down | .Left | .Right, .. } => return s.read_input(ev, b.body, faces)
-                .Move | .Up { .. } | .Cancel => return s.read_input(ev, b.body, faces)
+        let name = msg.who(s.title)
+        let name_font = ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }
+        for b in mine {
+            match b.part {
+                .Head => wide = std.f32.max(wide, std.f32.min(v.measure_text(name, name_font), most))
+                .Media => wide = std.f32.max(wide, std.f32.min(media_size(msg, s.thumbs).0 * row / tang.editor.vim.ROW, most))
+                .Quote => wide = std.f32.max(wide, std.f32.min(quote_w(mut v, s, msg), most))
+                .Site => wide = std.f32.max(wide, std.f32.min(site_w(mut v, msg), most))
+                .Reactions => wide = std.f32.max(wide, std.f32.min(54.0 * msg.reactions.len().to_f32(), most))
                 _ => {}
             }
         }
-    }
-    match ev.kind {
-        .Text { text } if s.searching => { s.line.type_in(text.replace("\n", " ")); s.list.search(s.line.text) }
-        .Text { text } => {
-            if tang.keys.find(KEYS, text) is .Some(does) { return s.act(does) }
-            if s.in_chat { return s.read_input(ev, b.body, faces) }
+        let is_sticker = std.text.lower(msg.media_label ?? "") == "sticker" && mine.len() <= 2 && one_line(msg.text ?? "").is_empty()
+        let back = if is_sticker { if is_mine { here_color(look) } else { look.of(CARD) } } else { bubble_color(look, msg) }
+        let on = look.on(.Box { color: back })
+        if !is_sticker { tang.paint.fill_exact(mut v, ui.Rect.new(x - IN_BUBBLE, y - 5.0, wide + IN_BUBBLE * 2.0, tall + 10.0), back, 11.0) }
+        for n in begin..r {
+            let p = rows[n]
+            if s.page.block_at(p.from) is .Some(_) { continue }
+            if has_keys && is_own(h, p) { own = .Some((n, on)) } else { tang.editor.paint.draw_chat_rows(mut v, on, h, faces, [p], ui.Rect.new(x, y0 + n.to_f32() * row, most + 8.0, row), false) }
+            if std.bytes.starts_with(h.text.slice(p.from, p.to).view_of(), std.bytes.of_str(ICON_ROOM).view_of()) { put(s, mut shots, "file$i", if msg.is_audio() { "play 51A2FF" } else { "paperclip 51A2FF" }, ui.Rect.new(x, y0 + n.to_f32() * row + 2.0, 16.0, 16.0)) }
         }
-        .Key { key, .. } => {
-            if s.searching && key is .Backspace { s.line.key(key, ev.mods); s.list.search(s.line.text); return [] }
-            if tang.app.find_key(KEYS, key, ev.mods) is .Some(does) { return s.act(does) }
-            if s.searching { s.line.key(key, ev.mods); s.list.search(s.line.text) } else if s.in_chat { return s.read_input(ev, b.body, faces) }
-        }
-        .Down { button: .Left, .. } => {
-            if tang.app.inside(b.search, ev.x, ev.y) { s.leave_composer(); s.in_chat = false; s.searching = true }
-            if tang.app.inside(b.rows, ev.x, ev.y) && s.list.click(ev.y - b.rows.y) { s.leave_composer(); s.take() }
-            if tang.app.inside(b.body, ev.x, ev.y) && s.at is .Some(_) {
-                s.leave_composer()
-                s.in_chat = true
-                s.searching = false
-                return s.read_input(ev, b.body, faces)
+        for b in mine {
+            // Its first row below the top of the message. What comes before it has as many rows as on the screen.
+            let by = y + rows_between(lines, b.at).to_f32() * row
+            let at = ui.Rect.new(x, by, wide, b.rows.to_f32() * row)
+            match b.part {
+                .Head => {
+                    write_name(mut v, look, back, name, ui.Rect.new(x, by + 0.5, wide + 2.0, 19.0), name_font)
+                    draw_face(mut v, look, s, mut shots, "face$i", msg.sender_profile_pic ?? "", name, ui.Rect.new(14.0, y - 4.0, 38.0, 38.0))
+                }
+                .Quote => if s.quoted(msg) is .Some((who, text)) { draw_quote(mut v, look, on, back, who, text, at) }
+                .Site => if msg.web_preview is .Some(w) { let (a, z) = site_of(w); draw_quote(mut v, look, on, back, a, z, at) }
+                .Reactions => {
+                    let rx = x
+                    for e in msg.reactions {
+                        let text = if e.count > 1 { "${e.emoji} ${e.count}" } else { e.emoji.clone() }
+                        let w = v.measure_text(text, ui.Font { size_pt: 13.0 }) + 16.0
+                        if rx + w > x + wide + 1.0 { break }
+                        let pill = tang.paint.boxed(mut v, look, ui.Rect.new(rx, by + 1.0, w, 19.0), if e.mine { 0x1C398E } else { 0x364153 }, 9.5)
+                        tang.paint.write(mut v, pill, text, ui.Rect.new(rx + 8.0, by + 2.0, w, 17.0), tang.paint.WHITE, ui.Font { size_pt: 13.0 })
+                        rx += w + 5.0
+                    }
+                }
+                .Media => {
+                    let (mw, mh) = media_size(msg, s.thumbs)
+                    let scale = std.f32.min(most / mw, row / tang.editor.vim.ROW)
+                    let pic = ui.Rect.new(x, std.f32.floor(by + (at.h - mh * scale) / 2.0), mw * scale, mh * scale)
+                    let is_chosen = has_keys && h.cursor == b.at
+                    if is_chosen { tang.paint.fill(mut v, look, ui.Rect.new(pic.x - 3.0, pic.y - 3.0, pic.w + 6.0, pic.h + 6.0), tang.paint.MARK, 9.0) }
+                    let found = false
+                    for t in s.thumbs { if t.id == msg.id { shots.push(Shot { key: "media$i", at: pic, image: t.image }); found = true; break } }
+                    if !found {
+                        let hole = tang.paint.boxed(mut v, look, pic, 0x26282D, 7.0)
+                        tang.paint.write(mut v, hole, if !s.asked_media.contains(msg.id) || s.waiting { "Loading…" } else { msg.media_label ?? "" }, ui.Rect.new(pic.x, pic.y + pic.h / 2.0 - 9.0, pic.w, 18.0), tang.paint.DIM, ui.Font { size_pt: 13.0, align: .Center })
+                    } else if std.text.starts_with(std.text.lower(msg.media_label ?? ""), "video") { put(s, mut shots, "play$i", "play", ui.Rect.new(pic.x + pic.w / 2.0 - 22.0, pic.y + pic.h / 2.0 - 22.0, 44.0, 44.0)) }
+                }
+                _ => {}
             }
-            if tang.app.inside(b.compose, ev.x, ev.y) && s.at is .Some(_) { s.start_composing(); return s.write_input(ev, b, faces) }
         }
-        .Wheel { dy, .. } => {
-            if tang.app.inside(b.rows, ev.x, ev.y) { s.list.wheel(dy) }
-            if tang.app.inside(b.body, ev.x, ev.y) { return s.read_input(ev, b.body, faces) }
-            if s.composing && tang.app.inside(b.compose, ev.x, ev.y) { return s.write_input(ev, b, faces) }
+        // When it was sent and whether it was read.
+        if msg.id > 0 || msg.out {
+            let when = if msg.id == 0 { "" } else { "${if msg.edit_date is .Some(_) { "edited  " } else { "" }}${clock_of(msg.at)}" }
+            let w = v.measure_text(when, SMALL)
+            let right = chat_w - 20.0
+            tang.paint.write(mut v, if is_mine { look.on(.Box { color: here_color(look) }) } else { look }, when, ui.Rect.new(right - w, y + 1.0, w + 4.0, 16.0), tang.paint.DIM, SMALL)
+            if msg.out { put(s, mut shots, "sent$i", if msg.id == 0 { "clock 99A1AF" } else if msg.id <= read { "check-check 51A2FF" } else { "check 51A2FF" }, ui.Rect.new(right - w - 18.0, y + 2.0, 14.0, 14.0)) }
         }
-        _ => {}
     }
-    []
+    // The days between them.
+    for n in 0..rows.len() {
+        let .Some(b) = s.page.block_at(rows[n].from) else { continue }
+        let .Day { day } = b.part else { continue }
+        if rows[n].from != b.at + b.rows - 2 { continue }
+        let text = tang.mail.box.day_name(day, s.today)
+        let font = ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD }
+        let w = v.measure_text(text, font) + 24.0
+        let on = tang.paint.boxed(mut v, look, ui.Rect.new((body.w - w) / 2.0, y0 + n.to_f32() * row + 2.0, w, 21.0), 0x364153, 10.5)
+        tang.paint.write(mut v, on, text, ui.Rect.new((body.w - w) / 2.0 + 12.0, y0 + n.to_f32() * row + 4.0, w, 17.0), tang.paint.WHITE, font)
+    }
+    if h.bar(faces) is .Some(b) {
+        let bx = body.w - 9.0
+        tang.paint.draw_bar(mut v, look, .Some(tang.app.Bar { track: ui.Rect.new(bx, b.track.y - body.y, 6.0, b.track.h), thumb: ui.Rect.new(bx, b.thumb.y - body.y, 6.0, b.thumb.h), most: b.most }))
+    }
+    if own is .Some((n, on)) { tang.editor.paint.draw_chat_rows(mut v, on, h, faces, [rows[n]], ui.Rect.new(x, y0 + n.to_f32() * row, most + 8.0, row), true) }
+    show(mut v, shots, body.w, body.h)
 }
 
-priv fn State.aim_message(mut s: State, mut v: tang.editor.vim.Vim, faces: tang.editor.vim.Faces) -> bool {
-    if !s.aim || s.message >= s.messages.len() { return false }
-    let from = s.messages[s.message].from
-    let end = if s.message + 1 < s.messages.len() { s.messages[s.message + 1].from.saturating_sub(1) } else { v.text.len() }
-    v.show(faces, std.num.min(from + s.offset, end))
-    s.aim = false
-    true
+priv fn is_own(h: tang.editor.vim.Vim, r: tang.editor.rows.Row) -> bool { h.cursor >= r.from && (h.cursor < r.to || (r.ends_line && h.cursor == r.to)) }
+
+priv fn lines_of(h: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, from: u64, to: u64) -> Vec<tang.editor.rows.Row> {
+    let out: Vec<tang.editor.rows.Row> = []
+    let at = from
+    while at <= to {
+        let r = tang.editor.rows.near(h.text, h.face(faces), h.w(), at, 0, 0).rows[0]
+        out.push(r)
+        if r.to >= to { break }
+        at = if r.ends_line { r.to + 1 } else { r.to }
+    }
+    out
 }
 
-fn State.tick(mut s: State, a: ui.Rect, faces: tang.editor.vim.Faces, dt: f32) -> bool {
-    let b = boxes(s, a)
-    let moved = false
-    if b.body.w > 32.0 && b.body.h > 15.0 {
-        if s.history is .Some(_) {
-            let .Some(v) = s.history.take() else { return false }
-            v.set_area(faces, history_area(b.body))
-            moved = s.aim_message(mut v, faces)
-            moved = v.tick(faces, dt) || moved
-            let (rows, _) = v.seen(faces)
-            s.visible_media = if rows.is_empty() { [] } else { [m.message.id for m in s.messages if m.media_from > 0 && rows[0].from <= m.end && rows[rows.len() - 1].to >= m.media_from] }
-            s.history = .Some(v)
-        }
-        s.composer.set_area(faces, b.compose)
-        moved = s.composer.tick(faces, dt) || moved
-    }
-    let glide = b.rows.w > 0.0 && s.list.settle(b.rows.h, dt)
-    glide || moved
+/// So many of them are above a place of the text.
+priv fn rows_between(lines: Vec<tang.editor.rows.Row>, to: u64) -> u64 {
+    let n: u64 = 0
+    for r in lines { if r.from >= to { break }; n += 1 }
+    n
 }
+
+priv fn State.quoted(s: State, m: Message) -> Option<(str, str)> {
+    let id = m.reply_to_msg_id?
+    for o in s.messages { if o.id == id { return .Some((o.who(s.title), o.short())) } }
+    .None
+}
+priv fn quote_w(mut v: ui.View<tang.app.Msg>, s: State, m: Message) -> f32 {
+    let .Some((who, text)) = s.quoted(m) else { return 0.0 }
+    two_w(mut v, who, text)
+}
+priv fn two_w(mut v: ui.View<tang.app.Msg>, a: str, b: str) -> f32 {
+    std.f32.min(std.f32.max(v.measure_text(start(a, 100), ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD }), v.measure_text(start(b, 200), ui.Font { size_pt: 13.0 })) + 16.0, 420.0)
+}
+priv fn site_of(w: Web) -> (str, str) {
+    let title = one_line(w.title ?? w.description ?? "")
+    (one_line(w.site_name ?? w.url ?? "Link"), if title.is_empty() { (w.url ?? "").clone() } else { title })
+}
+priv fn site_w(mut v: ui.View<tang.app.Msg>, m: Message) -> f32 { if m.web_preview is .Some(w) { let (a, b) = site_of(w); two_w(mut v, a, b) } else { 0.0 } }
+
+/// What is written, without a box of its own: it is the end of the messages.
+priv fn draw_composer(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, faces: tang.editor.vim.Faces, b: Boxes, has_keys: bool) {
+    if has_panel(s.composer) { tang.editor.paint.draw_vim(mut v, "telegram-composer", s.composer, faces, b.compose, has_keys); return }
+    tang.paint.cut(mut v, "telegram-write", b.compose) { mut v =>
+        let (rows, top) = s.composer.seen(faces)
+        let pad = tang.editor.vim.PAD
+        if s.composer.text.len() == 0 {
+            tang.paint.write(mut v, look, "Write message…", ui.Rect.new(pad + 3.0, pad, b.compose.w - 20.0, s.composer.row()), tang.paint.DIM, ui.Font { size_pt: tang.editor.vim.SIZE * s.composer.row() / tang.editor.vim.ROW })
+        }
+        tang.editor.paint.draw_chat_rows(mut v, look, s.composer, faces, rows, ui.Rect.new(pad, pad + top, b.compose.w - pad * 2.0, s.composer.row()), has_keys)
+    }
+}
+
+/// Which message is answered or edited, or why something did not work.
+priv fn draw_caption(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, w: f32, h: f32) {
+    let x = INDENT + IN_BUBBLE
+    if s.reply == 0 && s.edit == 0 {
+        tang.paint.write(mut v, look, s.error, ui.Rect.new(x, 3.0, w - x - 12.0, 18.0), 0xFF6467, ui.Font { size_pt: 13.0 })
+        return
+    }
+    let id = if s.edit > 0 { s.edit } else { s.reply }
+    let (who, text) = ("", "")
+    for m in s.messages { if m.id == id { who = m.who(s.title); text = m.short() } }
+    draw_quote(mut v, look, look, look.of(CARD), if s.edit > 0 { "Edit your message" } else { "Reply to $who" }, text, ui.Rect.new(x, 4.0, w - x - 20.0, h - 4.0))
+}
+
+priv fn draw_chat(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, faces: tang.editor.vim.Faces, b: Boxes, has_keys: bool) {
+    tang.paint.fill(mut v, look, b.chat, CARD, 6.0)
+    if s.at is .None && s.forum.is_empty() {
+        let text = if s.error.is_empty() { "" } else { s.error.clone() }
+        tang.paint.write(mut v, look, text, ui.Rect.new(b.chat.x + 20.0, b.chat.y + b.chat.h / 2.0 - 20.0, b.chat.w - 40.0, 60.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+        return
+    }
+    if s.sees_topics() {
+        if s.topics.is_empty() { tang.paint.write(mut v, look, if s.gets_topics || s.waiting || !s.ready { "Loading the topics…" } else { "No topics" }, ui.Rect.new(b.body.x + 12.0, b.body.y + 16.0, b.body.w - 24.0, 20.0), tang.paint.DIM) }
+        tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(b.body.x + b.body.w + 2.0, b.body.y, 6.0, b.body.h), s.topic_list.height(), s.topic_list.scroll))
+        tang.paint.cut(mut v, "telegram-topics", ui.Rect.new(b.body.x, b.body.y + 4.0, b.body.w, std.f32.max(b.body.h - 4.0, 1.0))) { mut v => draw_chats(mut v, look, s, s.topic_list, s.topics, ui.Size { w: b.body.w, h: b.body.h - 4.0 }, has_keys, true) }
+        return
+    }
+    if !has_panel(s.composer) && b.compose.h > 0.0 { tang.paint.fill(mut v, look, ui.Rect.new(b.chat.x + INDENT, b.compose.y - 1.0, b.chat.w - INDENT - 14.0, 1.0), 0x3A3F49) }
+    let covers = s.composing && has_panel(s.composer)
+    if !covers {
+        if s.page.seen.is_empty() {
+            let text = if s.gets_history || s.waiting || !s.ready { "Loading messages…" } else { "No messages yet" }
+            tang.paint.write(mut v, look, text, ui.Rect.new(b.body.x + 20.0, b.body.y + b.body.h / 2.0 - 10.0, b.body.w - 40.0, 20.0), tang.paint.DIM, ui.Font { size_pt: 14.0, align: .Center })
+        } else if s.history is .Some(h) {
+            let keys = has_keys && !s.composing
+            if has_panel(h) { tang.editor.paint.draw_vim(mut v, "telegram-history", h, faces, b.body, keys) } else { tang.paint.cut(mut v, "telegram-messages", b.body) { mut v => draw_messages(mut v, look, s, h, faces, b.body, keys) } }
+        }
+        let room = b.compose.y - b.body.y - b.body.h - 1.0
+        if room > 10.0 { tang.paint.cut(mut v, "telegram-caption", ui.Rect.new(b.chat.x, b.body.y + b.body.h, b.chat.w, room)) { mut v => draw_caption(mut v, look, s, b.chat.w, room) } }
+    }
+    if b.compose.h > 12.0 { draw_composer(mut v, look, s, faces, b, has_keys && s.composing) }
+}
+
+/// How much the card without the keys is covered.
+const VEIL: f32 = 0.34
+
+priv fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, faces: tang.editor.vim.Faces, p: tang.frame.Place) {
+    let b = boxes(s, p.area)
+    let behind = tang.paint.behind(look)
+    tang.paint.fill_exact(mut v, p.area, behind)
+    // Each has paints and children of its own.
+    let whole = ui.Rect.new(0.0, 0.0, p.area.x + p.area.w, p.area.y + p.area.h)
+    if b.side.w > 1.0 { tang.paint.cut(mut v, "telegram-side", whole) { mut v => draw_list(mut v, look, s, b, p.has_keys && !s.in_chat) } }
+    if b.chat.w > 1.0 {
+        tang.paint.cut(mut v, "telegram-chat", whole) { mut v =>
+            draw_chat(mut v, look, s, faces, b, p.has_keys && s.in_chat)
+            if !s.title.is_empty() { tang.paint.cut(mut v, "telegram-head", ui.Rect.new(b.chat.x, b.chat.y, b.chat.w, std.f32.min(HEAD_H, b.chat.h))) { mut v => draw_head(mut v, look, s, b.chat.w) } }
+        }
+    }
+    // Above all of it, so a group of its own.
+    tang.paint.cut(mut v, "telegram-cards", whole) { mut v =>
+        let has_both = b.side.w > 1.0 && b.chat.w > 1.0
+        if has_both {
+            let veil = if s.in_chat { b.side } else { b.chat }
+            let _ = v.paint_rect(ui.PaintRect { at: veil, fill: ui.Color.from_rgb(behind, VEIL) })
+        }
+        for card in [b.side, b.chat] {
+            if card.w <= 1.0 { continue }
+            let edge = 3.0f32
+            let around = ui.Rect.new(card.x - edge, card.y - edge, card.w + edge * 2.0, card.h + edge * 2.0)
+            let is_on = has_both && p.has_keys && (card == b.chat) == s.in_chat
+            for (color, is_drawn) in [(behind, true), (tang.paint.MARK, is_on)] {
+                if is_drawn { let _ = v.paint_rect(ui.PaintRect { at: around, fill: ui.Color.clear(), radius: 9.0, border_w: edge, border_color: ui.Color.from_rgb(color, 1.0) }) }
+            }
+        }
+        if has_both && s.in_chat && b.rows.h > 1.0 { tang.paint.cut(mut v, "telegram-chosen", b.rows) { mut v => draw_chats(mut v, look, s, s.list, s.chats, ui.Size { w: b.rows.w, h: b.rows.h }, false, false, .Chosen) } }
+    }
+}
+
+priv fn writes(s: State) -> bool { s.in_chat && s.composing && s.at is .Some(_) }
 
 pub fn app() -> tang.frame.Entry {
     tang.frame.Entry {
         name: "telegram", title: "Telegram", on: "␣ t c", about: "Switch to Telegram App"
-        keys: { => [tang.keys.group("Telegram", KEYS)] }
+        keys: { => [tang.keys.group("Telegram, the chats", CHATS), tang.keys.group("Telegram, the messages", MESSAGES)] }
         draw: { mut v, look, a, at => draw(mut v, look, a.telegram, a.editor.faces, at) }
         input: { mut a, ev, area => a.telegram.input(ev, area, a.editor.faces) }
         tick: { mut a, beat, area => a.telegram.tick(area, a.editor.faces, beat.dt) }
         rest: { a =>
-            if a.telegram.composing && !a.telegram.composer.is_still() { return tang.app.FRAME }
+            if writes(a.telegram) && !a.telegram.composer.is_still() { return tang.app.FRAME }
             if a.telegram.history is .Some(v) { if !v.is_still() { return tang.app.FRAME } }
             tang.app.LONG
         }
-        takes_text: .Some({ a => a.telegram.searching || a.telegram.composing })
-        takes_key: .Some({ a, ev => a.telegram.composing && ev.kind is .Key { key: .F { n: 3 }, .. } })
-        field: .Some({ a => if a.telegram.searching { .Some(a.telegram.line.clone()) } else { .None } })
-        put_field: .Some({ mut a, line, is_new => a.telegram.line = line.clone(); if is_new { a.telegram.list.search(line.text) } })
+        takes_text: .Some({ a => writes(a.telegram) || (a.telegram.in_chat && a.telegram.history is .Some(v) && v.is_busy()) })
+        takes_key: .Some({ a, ev => writes(a.telegram) && ev.kind is .Key { key: .F { n: 3 }, .. } })
         formed: .Some({ mut a, f => a.telegram.formed(f) })
     }
 }

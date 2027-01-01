@@ -539,12 +539,14 @@ pub fn draw(d: Desk, mut v: ui.View<tang.app.Msg>) {
 }
 
 /// The color between the cards.
-priv fn behind(look: tang.look.Look) -> u32 { if look.is_light { 0xD1D5DC } else { tang.agents.BEHIND } }
+fn behind(look: tang.look.Look) -> u32 { if look.is_light { 0xD1D5DC } else { tang.agents.BEHIND } }
 
 /// The pane with the keys has a frame, the others are paler.
 priv fn frame_panes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
     // Only one card is orange, the one with the keys.
     let is_side = s.program() == .Agents && s.apps.agents.has_side_above()
+    // Telegram frames the card with the keys itself.
+    let has_inner = s.program() == .Telegram && s.apps.telegram.card() is .Some(_)
     for i in 0..s.panes.len() {
         let at = s.pane_rect(i)
         if i != s.active {
@@ -555,7 +557,7 @@ priv fn frame_panes(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.
         let around = ui.Rect.new(at.x - edge, at.y - edge, at.w + edge * 2.0, at.h + edge * 2.0)
         // The first one is not seen, it only makes the corners of the card round.
         let _ = v.paint_rect(ui.PaintRect { at: around, fill: ui.Color.clear(), radius: 9.0, border_w: edge, border_color: ui.Color.from_rgb(behind(look), 1.0) })
-        if i == s.active { let _ = v.paint_rect(ui.PaintRect { at: around, fill: ui.Color.clear(), radius: 9.0, border_w: edge, border_color: ui.Color.from_rgb(if is_side { 0x6A7282 } else if s.is_orange() { tang.agents.ORANGE } else { MARK }, 1.0) }) }
+        if i == s.active { let _ = v.paint_rect(ui.PaintRect { at: around, fill: ui.Color.clear(), radius: 9.0, border_w: edge, border_color: ui.Color.from_rgb(if is_side || has_inner { 0x6A7282 } else if s.is_orange() { tang.agents.ORANGE } else { MARK }, 1.0) }) }
     }
     if is_side {
         let (at, edge) = (s.apps.agents.places().side, tang.agents.FRAME)

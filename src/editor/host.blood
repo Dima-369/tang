@@ -210,7 +210,9 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
     let wants_small = false
     for p in app.panes { wants_small = wants_small || tang.frame.entry(p.program).needs_small }
     if wants_small && !h.has_small { h.has_small = true; s.small = small_face(mut sh); changed = true }
-    if app.program() == .Telegram || !(s.docs.is_empty() && s.pages.is_empty() && s.aside.is_empty()) { h.need_fonts(mut s, mut sh) }
+    let has_telegram = false
+    for p in app.panes { has_telegram = has_telegram || p.program == .Telegram }
+    if has_telegram || !(s.docs.is_empty() && s.pages.is_empty() && s.aside.is_empty()) { h.need_fonts(mut s, mut sh) }
     let waits = false
     let jobs = std.mem.take(mut s.jobs)
     for job in move jobs {
@@ -252,14 +254,12 @@ priv fn Host.serve_texts(mut h: Host, mut app: tang.app.App, mut sh: ui.Window) 
     if s.wants_clipboard() { s.fill_notes(sh.clipboard_read() ?? ""); changed = true }
     for i in 0..s.docs.len() { if !s.docs[i].is_loading { changed = h.care(mut s.docs[i].vim, mut s.faces, sh) || changed; changed = name_place(mut s.docs[i].vim) || changed } }
     for i in 0..s.aside.len() { changed = h.care(mut s.aside[i].vim, mut s.faces, sh) || changed }
-    if app.program() == .Telegram {
-        if app.apps.telegram.composing { changed = h.care(mut app.apps.telegram.composer, mut s.faces, sh) || changed }
-        if app.apps.telegram.history is .Some(_) {
-            if app.apps.telegram.history.take() is .Some(v) {
-                let text = v.clone()
-                changed = h.care(mut text, mut s.faces, sh) || changed
-                app.apps.telegram.history = .Some(text)
-            }
+    if has_telegram {
+        changed = h.care(mut app.apps.telegram.composer, mut s.faces, sh) || changed
+        if app.apps.telegram.history.take() is .Some(text) {
+            let v = text
+            changed = h.care(mut v, mut s.faces, sh) || changed
+            app.apps.telegram.history = .Some(v)
         }
     }
     for id in asked..h.asked { s.asks.push(.Began { key: "translate ${id + 1}", name: "Translate a text with DeepL" }) }

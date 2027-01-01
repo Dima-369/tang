@@ -6,6 +6,7 @@ pub shareable extern service Native {
     fn wake() = "fx_telegram_wake"
     fn drain() -> i32 = "fx_telegram_drain"
     fn close() = "fx_telegram_close"
+    fn save(path: [u8], data: [u8]) -> i32 = "fx_write_private"
 }
 
 const READ_NS: u64 = 100_000_000
@@ -31,10 +32,10 @@ priv struct Command { id: u64, args: Vec<str> }
 @derive(Copy, std.Json)
 priv struct Cancel { cancel: u64 }
 
-enum Job { Start { dir: str, run: u64 }, Ask { work: Work }, Stop }
+enum Job { Start { dir: str, run: u64, kept: str }, Ask { work: Work }, Faces { paths: Vec<str> }, Stop }
 struct Notice { run: u64, answer: Answer }
 
-pub linear struct Runner { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Notice>, wake: Option<ui.FdWake>, dir: str = "", started: bool = false, run: u64 = 0, picture_chat: Option<Place> = .None }
+pub linear struct Runner { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Notice>, wake: Option<ui.FdWake>, dir: str = "", started: bool = false, run: u64 = 0, picture_chat: Option<Place> = .None, asked_faces: std.Set<str> = std.Set.new<str>(), is_light: Option<bool> = .None }
 
 pub fn Runner.start(sh: ui.Window) -> Runner needs { std.sys.Threads, std.sys.Process, std.sys.Fs, std.sys.Clock, tang.mac.Pictures, Native, ui.WindowHost } {
     let done = std.sync.Channel.unbounded<Notice>()
@@ -56,7 +57,7 @@ pub fn Runner.stop(move r: Runner) needs { Native, ui.WindowHost } {
 
 pub fn Runner.rest(r: Runner) -> u64 { if r.started && r.wake is .None { 100 } else { tang.app.LONG } }
 
-pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bool, mut sh: ui.Window) -> bool needs { Native, ui.WindowHost } {
+pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bool, is_light: bool, mut sh: ui.Window) -> bool needs { tang.mac.Pictures, Native, ui.WindowHost } {
     if Native.drain() != 0 { if r.wake is .Some(w) { let _ = w.rearm() } }
     let changed = false
     let dir = if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
@@ -66,6 +67,7 @@ pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bo
         r.picture_chat = s.at.clone()
         changed = true
     }
+    if s.is_open && r.is_light != .Some(is_light) { r.is_light = .Some(is_light); s.draw_signs(is_light, mut sh); changed = true }
     if !wants || dir != r.dir {
         if r.started { r.lane.ask(.Stop); r.started = false; s.hear(.Stopped { error: "" }); s.connect = true; changed = true }
         r.dir = dir.clone()
@@ -82,6 +84,10 @@ pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bo
                 if !id.is_none() { s.thumbs.push(Thumb { id: p.id, image: id, w: m.w, h: m.h }) }
             }
         }
+        if n.answer is .Pictures { .. } { s.lay_out() }
+        if n.answer is .Faces { faces } {
+            for f in faces { s.faces.insert(f.path.clone(), if f.image is .Some(m) { sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64()) } else { ui.ImageId.none() }) }
+        }
         s.hear(n.answer)
         changed = true
     }
@@ -92,11 +98,87 @@ pub fn Runner.serve(mut r: Runner, mut s: State, home: str, path: str, wants: bo
         r.started = true
         r.run += 1
         s.waiting = true
-        r.lane.ask(.Start { dir, run: r.run })
+        r.asked_faces = std.Set.new<str>()
+        r.lane.ask(.Start { dir, run: r.run, kept: "$home/.cache/tang/telegram-chats.json" })
         changed = true
     }
+    if r.started { r.ask_faces(mut s, mut sh) }
     if r.started && !s.waiting { if s.next("$home/.cache/tang/telegram-thumbnails") is .Some(work) { s.waiting = true; r.lane.ask(.Ask { work: work.clone() }); changed = true } }
     changed
+}
+
+/// At most so many pictures of people are kept.
+const MOST_FACES: u64 = 240
+
+/// For who is on the screen and a bit around.
+priv fn Runner.ask_faces(mut r: Runner, mut s: State, mut sh: ui.Window) needs { ui.WindowHost } {
+    if !s.is_open { return }
+    let paths: Vec<str> = []
+    let (first, last) = s.list.in_sight(1_200.0)
+    for k in first..last { if chat_of(s.chats, s.list.rows[s.list.shown[k]].value) is .Some(c) { if c.profile_pic is .Some(p) { paths.push(p.clone()) } } }
+    if s.shown_chat() is .Some(c) { if c.profile_pic is .Some(p) { paths.push(p.clone()) } }
+    for m in s.messages { if m.sender_profile_pic is .Some(p) { if !paths.contains(p) { paths.push(p.clone()) } } }
+    if s.faces.len() > MOST_FACES {
+        for path in s.faces.keys() {
+            if paths.contains(path) { continue }
+            if s.faces.remove(path) is .Some(id) { if !id.is_none() { sh.release_image(id) } }
+            let _ = r.asked_faces.remove(path)
+        }
+    }
+    let new = [p.clone() for p in paths if !r.asked_faces.contains(p)]
+    if new.is_empty() { return }
+    for p in new { r.asked_faces.insert(p.clone()) }
+    r.lane.ask(.Faces { paths: move new })
+}
+
+priv fn State.draw_signs(mut s: State, is_light: bool, mut sh: ui.Window) needs { ui.WindowHost, tang.mac.Pictures } {
+    for key in s.icons.keys() { if s.icons.remove(key) is .Some(id) { if !id.is_none() { sh.release_image(id) } } }
+    for (key, text) in signs(is_light) {
+        let made = tang.mac.svg(text, if key == "play" { 96 } else { 44 })
+        if made is .Some(m) { s.icons.insert(key.clone(), sh.upload_image(m.pixels.view_of(), m.w.to_u64(), m.h.to_u64())) }
+    }
+}
+
+/// The middle of a picture, cut round. With a `radius` all of it and only its corners.
+pub fn rounded(m: image.Image, radius: Option<f32> = .None) -> image.Image {
+    let edge = std.num.min(m.w, m.h)
+    let (w, h) = if radius is .None { (edge, edge) } else { (m.w, m.h) }
+    let (left, top) = ((m.w - w) / 2, (m.h - h) / 2)
+    let by = std.f32.min(radius ?? edge.to_f32() / 2.0, edge.to_f32() / 2.0)
+    let out: Vec<u8> = Vec.with_capacity((w * h * 4).to_u64())
+    for y in 0..h { for x in 0..w {
+        // How far it is into a corner, the edge is soft.
+        let dx = std.f32.max(std.f32.max(by - x.to_f32() - 0.5, x.to_f32() + 0.5 - (w.to_f32() - by)), 0.0)
+        let dy = std.f32.max(std.f32.max(by - y.to_f32() - 0.5, y.to_f32() + 0.5 - (h.to_f32() - by)), 0.0)
+        let a = std.f32.clamp(by - std.f32.sqrt(dx * dx + dy * dy) + 0.5, 0.0, 1.0)
+        let i = (((y + top) * m.w + x + left) * 4).to_u64()
+        for k in i..i + 4 { out.push(if a >= 1.0 { m.pixels[k] } else { (m.pixels[k].to_f32() * a).to_u8() }) }
+    } }
+    image.Image { w, h, pixels: move out }
+}
+
+priv fn faces_of(paths: Vec<str>) -> Answer needs { tang.mac.Pictures } {
+    let faces: Vec<Face> = []
+    for path in paths { faces.push(Face { path: path.clone(), image: if tang.mac.picture_of(path, 112) is .Some(p) { .Some(rounded(p.image)) } else { .None } }) }
+    .Faces { faces: move faces }
+}
+
+/// Seconds since 1970 on the clock of this computer, 0 without a date.
+priv fn local(date: str) -> i64 needs { std.sys.Clock } {
+    if date.is_empty() { return 0 }
+    let at = std.time.parse_rfc3339(date) catch { _ => return 0 }
+    let t = std.time.local(at) catch { _ => std.time.utc(at) }
+    std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 + t.time.second.to_i64()
+}
+
+/// The times are in UTC.
+priv fn with_times(move a: Answer) -> Answer needs { std.sys.Clock } {
+    match move a {
+        .Chats { chats } => { let all = chats; for i in 0..all.len() { if all[i].last_message is .Some(m) { all[i].last_message = .Some(Last { at: local(m.date), ..m.clone() }) } }; .Chats { chats: move all } }
+        .Topics { chat, topics } => { let all = topics; for i in 0..all.len() { if all[i].last_message is .Some(m) { all[i].last_message = .Some(Last { at: local(m.date), ..m.clone() }) } }; .Topics { chat, topics: move all } }
+        .History { place, messages } => { let all = messages; for i in 0..all.len() { all[i].at = local(all[i].date) }; .History { place, messages: move all } }
+        other => other
+    }
 }
 
 priv fn command(dir: str) -> std.sys.Command {
@@ -115,15 +197,20 @@ priv fn deliver(done: std.sync.Sink<Notice>, run: u64, move a: Answer) -> bool n
 priv fn worker(jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, tang.mac.Pictures, Native } {
     loop {
         let job = jobs.recv() catch { _ => return }
-        let .Start { dir, run } = job else { continue }
+        let .Start { dir, run, kept } = job else { continue }
         if !(std.sys.Fs.exists("$dir/venv/bin/python") catch { _ => false }) || !(std.sys.Fs.exists("$dir/config.json") catch { _ => false }) {
             let _ = deliver(done, run, .Stopped { error: "Telegram sender not found. Check its directory in Settings." })
             continue
         }
+        // There is none before the first time.
+        let old: Option<str> = try std.sys.Fs.read_text(kept)
+        if old is .Some(old) {
+            if with_times(answer(.Chats, old, true)) is .Chats { chats } { let _ = deliver(done, run, .Kept { chats: chats.clone() }) }
+        }
         let c = std.sys.spawn_io(command(dir), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }) catch {
             _ => { let _ = deliver(done, run, .Stopped { error: "Could not start the Telegram sender" }); continue }
         }
-        let error = listen(mut c, jobs, done, run)
+        let error = listen(mut c, jobs, done, run, kept)
         c.close_stdin()
         let ended = c.wait_within(400_000_000) catch { _ => .None }
         if ended is .Some(_) { let _ = c.wait() catch { _ => std.sys.Exit.Unknown } } else { c.abort() }
@@ -161,12 +248,12 @@ priv fn decode(move a: Answer) -> Answer needs { tang.mac.Pictures } {
     let pictures: Vec<Decoded> = []
     for f in files {
         if !is_media_path(folder, f.path) { continue }
-        if tang.mac.picture_of(f.path, 480) is .Some(p) { pictures.push(Decoded { id: f.id, image: p.image.clone() }) }
+        if tang.mac.picture_of(f.path, 480) is .Some(p) { pictures.push(Decoded { id: f.id, image: rounded(p.image, .Some(14.0)) }) }
     }
     .Pictures { place: place.clone(), pictures: move pictures }
 }
 
-priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64) -> str needs { std.sys.Clock, tang.mac.Pictures, Native } {
+priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.sync.Sink<Notice>, run: u64, kept: str) -> str needs { std.sys.Fs, std.sys.Clock, tang.mac.Pictures, Native } {
     let buf = std.bytes.Bytes.new()
     let chunk = std.bytes.Bytes.new()
     let said = std.bytes.Bytes.new()
@@ -181,6 +268,7 @@ priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.s
             match job {
                 .Stop => return ""
                 .Start { .. } => {}
+                .Faces { paths } => if !deliver(done, run, faces_of(paths)) { return "" }
                 .Ask { work } => {
                     id += 1
                     let line = "${std.json.encode(Command { id, args: args_of(work) })}\n"
@@ -214,7 +302,9 @@ priv fn listen(mut c: std.sys.IoChild, jobs: std.sync.Receiver<Job>, done: std.s
                 if !deliver(done, run, .Update { kind: w.update.clone(), chat: w.chat_id ?? "" }) { return "" }
             } else if pending is .Some(p) && p.id == w.id {
                 if w.done {
-                    if !deliver(done, run, decode(answer(p.work, p.text, w.exit == 0))) { return "" }
+                    // Only for this user, there are parts of messages in it.
+                    if p.work == .Chats && w.exit == 0 { let _ = Native.save(kept[0..kept.len()], p.text[0..p.text.len()]) }
+                    if !deliver(done, run, decode(with_times(answer(p.work, p.text, w.exit == 0)))) { return "" }
                     pending = .None
                 } else if w.out is .Some(text) { pending = .Some(Pending { text: text.clone(), ..p.clone() }) }
             }

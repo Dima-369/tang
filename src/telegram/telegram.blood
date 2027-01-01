@@ -1,27 +1,63 @@
-/// The chat list and the selected conversation. The worker owns the connection.
+/// The chats, the messages of the shown one and what is written there. The worker in `run.blood` owns the connection.
 namespace tang.telegram
 
-@derive(std.Json)
+@derive(Eq, std.Json)
+pub struct Last {
+    id: u64 = 0
+    text: str = ""
+    date: str = ""
+    out: bool = false
+    sender_name: Option<str> = .None
+    media_label: Option<str> = .None
+    service: bool = false
+    /// Seconds since 1970 on the clock of this computer, from the worker. The same in `Message`.
+    at: i64 = 0
+}
+
+@derive(Eq, std.Json)
 pub struct Chat {
     pub id: str
     pub name: str
     pub unread_count: u64 = 0
     pub muted: bool = false
     pub archived: bool = false
+    pub pinned: bool = false
     pub is_forum: bool = false
+    contact_type: str = "user"
+    profile_pic: Option<str> = .None
+    last_message: Option<Last> = .None
+    /// Own messages up to this one were read.
+    read_outbox_max_id: u64 = 0
+    last_topic_title: Option<str> = .None
 }
 
-@derive(std.Json)
+@derive(Eq, std.Json) struct Reaction { emoji: str, count: u64 = 1, mine: bool = false }
+/// Counted in UTF-16.
+@derive(Eq, std.Json) struct Entity { kind: str, offset: u64, length: u64, url: Option<str> = .None }
+@derive(Eq, std.Json) struct Web { url: Option<str> = .None, site_name: Option<str> = .None, title: Option<str> = .None, description: Option<str> = .None }
+
+@derive(Eq, std.Json)
 pub struct Message {
     id: u64 = 0
     text: Option<str> = .None
     date: str = ""
     out: bool = false
+    from_id: Option<str> = .None
     sender_name: Option<str> = .None
+    sender_profile_pic: Option<str> = .None
+    reply_to_msg_id: Option<u64> = .None
     media_label: Option<str> = .None
     media_title: Option<str> = .None
     media_size: Option<u64> = .None
     media_duration: Option<u64> = .None
+    web_preview: Option<Web> = .None
+    reactions: Vec<Reaction> = []
+    entities: Vec<Entity> = []
+    edit_date: Option<str> = .None
+    forward_from: Option<str> = .None
+    forward_date: Option<str> = .None
+    service: bool = false
+    at: i64 = 0
 }
 
 @derive(Eq, std.Json)
@@ -30,6 +66,8 @@ pub struct Place { id: str, topic: str = "" }
 @derive(Eq)
 enum Work {
     Chats
+    /// Some of the pictures of chats which are not on the disk yet.
+    Portraits
     Topics { chat: str }
     History { place: Place }
     Send { place: Place, text: str, reply: u64, edit: u64 }
@@ -50,6 +88,10 @@ enum Answer {
     Changed { place: Place }
     Failed { work: Work, error: str }
     Update { kind: str, chat: str }
+    /// The chats of the last time, until Telegram has answered.
+    Kept { chats: Vec<Chat> }
+    Faces { faces: Vec<Face> }
+    Portraits { some: bool, more: bool }
     Previews { place: Place, folder: str, files: Vec<Downloaded> }
     Pictures { place: Place, pictures: Vec<Decoded> }
     Download { place: Place, folder: str, file: Option<Downloaded> }
@@ -58,6 +100,8 @@ enum Answer {
 @derive(std.Json)
 struct Downloaded { id: u64, path: str }
 struct Decoded { id: u64, image: image.Image }
+/// A round picture of a person or a group, none when it can not be read.
+struct Face { path: str, image: Option<image.Image> }
 @derive(Copy)
 struct Thumb { id: u64, image: ui.ImageId, w: u32, h: u32 }
 
@@ -65,6 +109,7 @@ fn args_of(work: Work) -> Vec<str> {
     let args: Vec<str> = []
     let place = match work {
         .Chats => return ["--list-contacts"]
+        .Portraits => return ["--download-missing-profile-pictures", "$PORTRAITS"]
         .Topics { chat } => return ["--list-topics", "--user-ids", chat.clone()]
         .History { place } => { args = ["--get-chat-history", "--history-limit", "80"]; place.clone() }
         .Send { place, text, reply, edit } => {
@@ -90,15 +135,20 @@ fn args_of(work: Work) -> Vec<str> {
     args
 }
 
+/// So many at once, so that other requests come between.
+const PORTRAITS: u64 = 20
+@derive(std.Json) struct Portraits { downloaded: u64 = 0, tried: u64 = 0 }
+
 fn answer(work: Work, text: str, good: bool) -> Answer {
     if !good { return .Failed { work: work.clone(), error: "Telegram request failed" } }
     let bad = Answer.Failed { work: work.clone(), error: "Telegram sent an unreadable response" }
     match work {
         .Chats => .Chats { chats: std.json.decode<Vec<Chat>>(text) catch { _ => return bad } }
         .Topics { chat } => .Topics { chat: chat.clone(), topics: std.json.decode<Vec<Chat>>(text) catch { _ => return bad } }
-        .History { place } => .History { place: place.clone(), messages: std.json.decode<Vec<Message>>(text) catch { _ => return bad } }
+        .History { place } => .History { place: place.clone(), messages: std.json.decode<Vec<Message>>(text.replace("\"type\":", "\"kind\":")) catch { _ => return bad } }
         .Send { place, .. } => .Sent { place: place.clone() }
         .Mark { .. } => .Marked
+        .Portraits => { let n = std.json.decode<Portraits>(text) catch { _ => return bad }; .Portraits { some: n.downloaded > 0, more: n.downloaded > 0 && n.tried >= PORTRAITS } }
         .Forward { to, .. } => .Changed { place: to.clone() }
         .Delete { place, .. } => .Changed { place: place.clone() }
         .Media { place, folder, ids, thumbnail } => {
@@ -113,8 +163,6 @@ fn answer(work: Work, text: str, good: bool) -> Answer {
 }
 
 struct Draft { place: Place, vim: tang.editor.vim.Vim, reply: u64, edit: u64 }
-const MEDIA_ROWS: u64 = 8
-struct Seen { message: Message, from: u64, to: u64, end: u64, attachment: u64 = 0, media_from: u64 = 0 }
 
 fn Message.has_picture(m: Message) -> bool {
     let label = std.text.lower(m.media_label ?? "")
@@ -126,261 +174,414 @@ fn Message.has_picture(m: Message) -> bool {
 fn Message.has_file(m: Message) -> bool {
     match m.media_label ?? "" { "" | "Poll" | "Location" | "Contact" => false, _ => true }
 }
-@derive(std.Json)
+fn Message.who(m: Message, title: str) -> str {
+    let name = m.sender_name ?? ""
+    if !name.trim().is_empty() { name.clone() } else if m.out { "You" } else { title.clone() }
+}
+/// Its text in one line.
+fn Message.short(m: Message) -> str {
+    let text = one_line(m.text ?? "")
+    if text.is_empty() { (m.media_label ?? "").clone() } else { text }
+}
+pub fn one_line(text: str) -> str { std.text.join([w.clone() for w in text.replace("\n", " ").split(" ") if !w.trim().is_empty()], " ") }
+
+@derive(Eq, std.Json)
 struct Target { place: Place, id: u64 }
 @derive(std.Json)
 struct Forward { source: Target, places: Vec<Place> }
+
+/// What the last time had, to show it at once.
+struct Known { place: Place, messages: Vec<Message> }
+const MOST_KNOWN: u64 = 30
 
 pub struct State {
     pub is_open: bool = false
     pub connect: bool = true
     pub waiting: bool = false
     ready: bool = false
+    /// The day on the clock of this computer, and where the app was drawn last.
+    pub today: i64 = 0
+    area: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub icons: std.Map<str, ui.ImageId> = std.Map.new<str, ui.ImageId>()
+    /// By path. None of the system while it is not read or can not be.
+    faces: std.Map<str, ui.ImageId> = std.Map.new<str, ui.ImageId>()
+
+    // On the left.
     chats: Vec<Chat> = []
-    topics: Vec<Chat> = []
+    list: tang.pick.List = tang.pick.List { row_h: CHAT_H }
+    only_unread: bool = false
+    archived: bool = false
+    pub unread: u64 = 0
+
+    // On the right: the topics of a forum, or the messages with what is written below them.
+    /// The right side has the keys.
+    in_chat: bool = false
     forum: str = ""
-    list: tang.pick.List = tang.pick.List {}
-    line: tang.app.Line = tang.app.Line {}
-    searching: bool = false
+    topics: Vec<Chat> = []
+    topic_list: tang.pick.List = tang.pick.List { row_h: CHAT_H }
     at: Option<Place> = .None
     title: str = ""
-    in_chat: bool = false
     pub history: Option<tang.editor.vim.Vim> = .None
-    messages: Vec<Seen> = []
+    /// The newest first, as they came.
+    messages: Vec<Message> = []
+    page: Page = Page {}
+    known: Vec<Known> = []
+    /// The cursor is below the messages.
+    pub composing: bool = true
+    pub composer: tang.editor.vim.Vim = composer()
+    drafts: Vec<Draft> = []
+    /// How high it is, and that the cursor of the messages was moved from outside.
+    composer_rows: u64 = 1
+    follows: bool = false
+    reply: u64 = 0
+    edit: u64 = 0
+
     thumbs: Vec<Thumb> = []
     visible_media: Vec<u64> = []
     asked_media: Vec<u64> = []
     download: Option<Target> = .None
     pub open_media: str = ""
-    message: u64 = 0
-    offset: u64 = 0
-    follows_send: bool = false
-    aim: bool = false
-    pub composing: bool = false
-    pub composer: tang.editor.vim.Vim = composer()
-    drafts: Vec<Draft> = []
-    reply: u64 = 0
-    edit: u64 = 0
+
     gets_chats: bool = true
     gets_topics: bool = false
     gets_history: bool = false
-    outgoing: Option<Work> = .None
+    gets_portraits: bool = true
+    /// Written and not yet answered, the first one is on its way.
+    outbox: Vec<Work> = []
     sending: bool = false
+    /// To mark as read, forward or delete.
+    works: Vec<Work> = []
     error: str = ""
-    pub unread: u64 = 0
 }
 
 fn State.next(mut s: State, folder: str = "") -> Option<Work> {
     if !s.ready { return .None }
-    if s.outgoing is .Some(_) { return std.mem.replace(mut s.outgoing, .None) }
-    if std.mem.replace(mut s.gets_topics, false) && !s.forum.is_empty() { return .Some(.Topics { chat: s.forum.clone() }) }
+    if !s.outbox.is_empty() { s.sending = true; return .Some(s.outbox[0].clone()) }
+    if !s.works.is_empty() { let w = s.works[0].clone(); s.works = s.works[1..s.works.len()].to_vec(); return .Some(w) }
     if std.mem.replace(mut s.gets_history, false) { if s.at is .Some(place) { return .Some(.History { place: place.clone() }) } }
+    if std.mem.replace(mut s.gets_topics, false) && !s.forum.is_empty() { return .Some(.Topics { chat: s.forum.clone() }) }
     if std.mem.replace(mut s.gets_chats, false) { return .Some(.Chats) }
-    if !folder.is_empty() {
-        if std.mem.take(mut s.download) is .Some(target) {
-            return .Some(.Media { place: target.place.clone(), ids: [target.id], folder: "$folder/files", thumbnail: false })
-        }
-        if s.at is .Some(place) {
-            let ids: Vec<u64> = []
-            for id in s.visible_media {
-                if s.asked_media.contains(id) { continue }
-                ids.push(id)
-                if ids.len() == 4 { break }
-            }
-            if !ids.is_empty() {
-                s.asked_media.append_move(ids.clone())
-                return .Some(.Media { place: place.clone(), ids, folder: "$folder/previews", thumbnail: true })
-            }
-        }
+    if folder.is_empty() { return .None }
+    if std.mem.take(mut s.download) is .Some(target) {
+        return .Some(.Media { place: target.place.clone(), ids: [target.id], folder: "$folder/files", thumbnail: false })
     }
-    .None
+    let .Some(place) = s.at else { return s.portraits() }
+    let ids: Vec<u64> = []
+    for id in s.visible_media {
+        if s.asked_media.contains(id) { continue }
+        ids.push(id)
+        if ids.len() == 4 { break }
+    }
+    if ids.is_empty() { return s.portraits() }
+    s.asked_media.append_move(ids.clone())
+    .Some(.Media { place: place.clone(), ids, folder: "$folder/previews", thumbnail: true })
 }
+
+/// Only when there is nothing else to ask for.
+priv fn State.portraits(mut s: State) -> Option<Work> { if std.mem.replace(mut s.gets_portraits, false) { .Some(.Portraits) } else { .None } }
+
+// The chats.
+
+priv fn row_of(c: Chat) -> tang.pick.Row { tang.pick.Row { text: c.name.clone(), value: c.id.clone() } }
 
 fn State.list_chats(mut s: State) {
     let was = if s.list.row() is .Some(r) { r.value.clone() } else { "" }
-    let all = if s.forum.is_empty() { s.chats } else { s.topics }
-    s.list.rows = [tang.pick.Row { text: c.name.clone(), detail: if c.unread_count > 0 { "${c.unread_count}" } else { "" }, value: c.id.clone() } for c in all]
-    s.list.search(s.line.text)
-    for i in 0..s.list.shown.len() { if s.list.rows[s.list.shown[i]].value == was { s.list.at = i; break } }
+    // The chosen one stays also when it was just read.
+    s.list.rows = [row_of(c) for c in s.chats if c.archived == s.archived && (!s.only_unread || c.unread_count > 0 || c.id == was)]
+    s.list.search("")
+    s.list.at = 0
+    for i in 0..s.list.rows.len() { if s.list.rows[i].value == was { s.list.at = i } }
+    s.follow_list()
 }
 
-fn State.hear(mut s: State, a: Answer) {
-    if a is .Update { kind, chat } {
-        if kind == "new_message" || kind == "read" || kind == "deleted" || kind == "edited" || kind == "reconnected" {
-            s.gets_chats = true
-            if !s.forum.is_empty() && (chat == s.forum || chat.is_empty()) { s.gets_topics = true }
-            if s.at is .Some(p) { if chat == p.id || chat.is_empty() { s.gets_history = true } }
-        }
+fn State.list_topics(mut s: State) {
+    let was = if s.topic_list.row() is .Some(r) { r.value.clone() } else { "" }
+    s.topic_list.rows = [row_of(c) for c in s.topics]
+    s.topic_list.search("")
+    s.topic_list.at = 0
+    for i in 0..s.topics.len() { if s.topics[i].id == was { s.topic_list.at = i } }
+}
+
+fn chat_of(all: Vec<Chat>, id: str) -> Option<Chat> {
+    for c in all { if c.id == id { return .Some(c.clone()) } }
+    .None
+}
+fn State.chosen(s: State) -> Option<Chat> { let row = s.list.row()?; chat_of(s.chats, row.value) }
+/// The chat or topic of the messages on the right.
+fn State.shown_chat(s: State) -> Option<Chat> {
+    let p = s.at.clone()?
+    if p.topic.is_empty() { chat_of(s.chats, p.id) } else { chat_of(s.topics, p.topic) }
+}
+fn State.sees_topics(s: State) -> bool { !s.forum.is_empty() && s.at is .None }
+/// In a channel only its owner writes.
+fn State.can_write(s: State) -> bool { if s.shown_chat() is .Some(c) { c.contact_type != "channel" } else { s.at is .Some(_) } }
+
+/// The right side shows the chosen chat, or the topics of a forum.
+fn State.follow_list(mut s: State) {
+    let .Some(c) = s.chosen() else { return }
+    if c.is_forum {
+        if s.forum == c.id { return }
+        s.leave_place()
+        s.forum = c.id.clone()
+        s.topics = []
+        s.topic_list = tang.pick.List { row_h: CHAT_H }
+        s.gets_topics = true
+        s.title = c.name.clone()
         return
+    }
+    s.forum = ""
+    s.show_place(Place { id: c.id.clone() }, c.name)
+}
+
+/// The messages of the chosen topic.
+fn State.open_topic(mut s: State) {
+    let .Some(row) = s.topic_list.row() else { return }
+    s.show_place(Place { id: s.forum.clone(), topic: row.value.clone() }, row.text)
+}
+
+fn State.leave_place(mut s: State) {
+    s.keep_draft()
+    s.at = .None
+    s.history = .None
+    s.messages = []
+    s.page = Page {}
+    s.visible_media = []
+    s.asked_media = []
+    s.download = .None
+    s.composing = true
+    s.error = ""
+}
+
+fn State.show_place(mut s: State, place: Place, title: str) {
+    if s.at == .Some(place.clone()) { return }
+    s.leave_place()
+    s.at = .Some(place.clone())
+    s.title = title.clone()
+    for i in 0..s.drafts.len() {
+        if s.drafts[i].place != place { continue }
+        let d = s.drafts.remove(i) catch { _ => break }
+        s.composer = d.vim.clone()
+        s.reply = d.reply
+        s.edit = d.edit
+        break
+    }
+    for k in s.known { if k.place == place { s.show_messages(k.messages); break } }
+    s.gets_history = true
+}
+
+/// Read, because someone is at it now.
+fn State.reads(mut s: State) {
+    let .Some(place) = s.at else { return }
+    let .Some(c) = s.shown_chat() else { return }
+    if c.unread_count == 0 || !s.ready { return }
+    for w in s.works { if w is .Mark { place: p } { if p == place { return } } }
+    s.works.push(.Mark { place: place.clone() })
+    // At once, the server is asked again afterwards.
+    if place.topic.is_empty() { for i in 0..s.chats.len() { if s.chats[i].id == c.id { s.chats[i].unread_count = 0 } } }
+    else { for i in 0..s.topics.len() { if s.topics[i].id == c.id { s.topics[i].unread_count = 0 } } }
+}
+
+// What comes from the worker.
+
+fn State.hear(mut s: State, a: Answer) {
+    match a {
+        .Update { kind, chat } => {
+            if kind == "new_message" || kind == "read" || kind == "deleted" || kind == "edited" || kind == "reconnected" {
+                s.gets_chats = true
+                if !s.forum.is_empty() && (chat == s.forum || chat.is_empty()) { s.gets_topics = true }
+                if s.at is .Some(p) { if chat == p.id || chat.is_empty() { s.gets_history = true } }
+            }
+            return
+        }
+        .Kept { chats } => { if s.chats.is_empty() { s.chats = chats.clone(); s.list_chats() }; return }
+        .Faces { .. } => return
+        _ => {}
     }
     s.waiting = false
     match a {
         .Ready => { s.ready = true; s.error = ""; s.gets_chats = true; s.gets_topics = true; s.gets_history = true }
-        .Stopped { error } => { s.ready = false; s.error = error.clone(); s.sending = false; s.outgoing = .None; s.unread = 0 }
+        .Stopped { error } => { s.ready = false; s.error = error.clone(); s.give_back(); s.works = []; s.unread = 0 }
         .Chats { chats } => {
             s.chats = chats.clone()
             s.unread = 0
             for c in s.chats { if !c.muted && !c.archived { s.unread = s.unread.saturating_add(c.unread_count) } }
-            if s.forum.is_empty() { s.list_chats() }
+            s.list_chats()
         }
-        .Topics { chat, topics } => if s.forum == chat { s.topics = topics.clone(); s.list_chats() }
-        .History { place, messages } => if s.at == .Some(place.clone()) { s.show_messages(messages); s.error = "" }
+        .Topics { chat, topics } => if s.forum == chat { s.topics = topics.clone(); s.list_topics() }
+        .History { place, messages } => {
+            s.known = [k.clone() for k in s.known if k.place != place]
+            if s.known.len() >= MOST_KNOWN { let _ = s.known.remove(0) catch { _ => Known { place: place.clone(), messages: [] } } }
+            s.known.push(Known { place: place.clone(), messages: messages.clone() })
+            if s.at == .Some(place.clone()) { s.show_messages(messages); s.error = "" }
+        }
         .Sent { place } => {
             s.sending = false
+            if !s.outbox.is_empty() { s.outbox = s.outbox[1..s.outbox.len()].to_vec() }
             s.gets_chats = true
-            if s.at == .Some(place.clone()) {
-                s.composer = composer()
-                s.reply = 0
-                s.edit = 0
-                s.gets_history = true
-                s.follows_send = true
-            } else { s.drafts = [d.clone() for d in s.drafts if d.place != place] }
+            if s.at == .Some(place.clone()) { s.gets_history = true }
         }
-        .Marked => { s.gets_chats = true; s.gets_topics = true }
+        .Portraits { some, more } => { s.gets_chats = s.gets_chats || some; s.gets_portraits = more }
+        .Marked => { s.gets_chats = true; if !s.forum.is_empty() { s.gets_topics = true } }
         .Changed { place } => {
             s.gets_chats = true
             if s.at == .Some(place.clone()) { s.gets_history = true }
         }
-        .Failed { work, error } => { if work is .Media { thumbnail: true, .. } { return }; if work is .Send { .. } { s.sending = false }; s.error = error.clone() }
+        .Failed { work, error } => {
+            if work is .Media { thumbnail: true, .. } || work == .Portraits { return }
+            if work is .Send { .. } { s.give_back() }
+            s.error = error.clone()
+        }
         .Download { place, folder, file } => if s.at == .Some(place.clone()) {
             if file is .Some(f) { if is_media_path(folder, f.path) { s.open_media = f.path.clone(); return } }
             s.error = "Could not download the attachment"
         }
-        .Update { .. } | .Previews { .. } | .Pictures { .. } => {}
+        .Update { .. } | .Previews { .. } | .Pictures { .. } | .Kept { .. } | .Faces { .. } => {}
     }
 }
 
-fn State.take(mut s: State) {
-    let .Some(row) = s.list.row() else { return }
-    if s.forum.is_empty() {
-        for c in s.chats {
-            if c.id != row.value || !c.is_forum { continue }
-            s.forum = c.id.clone()
-            s.topics = []
-            s.list = tang.pick.List {}
-            s.line = tang.app.Line {}
-            s.searching = false
-            s.in_chat = false
-            s.gets_topics = true
-            return
+/// What could not be sent is written again, before what was typed since.
+priv fn State.give_back(mut s: State) {
+    s.sending = false
+    let lost = std.mem.take(mut s.outbox)
+    for i in 0..lost.len() {
+        let .Send { place, text, reply, edit } = lost[lost.len() - 1 - i] else { continue }
+        if s.at == .Some(place.clone()) {
+            let old = s.composer.text.text(0, s.composer.text.len())
+            let all = if old.is_empty() { text.clone() } else { "$text\n$old" }
+            s.composer.set_text(std.bytes.of_str(all).view_of())
+            s.composer.cursor = all.len()
+            if reply > 0 { s.reply = reply }
+            if edit > 0 { s.edit = edit }
+        } else {
+            let v = composer()
+            v.set_text(std.bytes.of_str(text).view_of())
+            s.drafts.push(Draft { place: place.clone(), vim: v, reply, edit })
         }
     }
-    let at = if s.forum.is_empty() { Place { id: row.value.clone() } } else { Place { id: s.forum.clone(), topic: row.value.clone() } }
-    if s.at != .Some(at.clone()) {
-        s.change_draft(at)
-        s.at = .Some(at.clone())
-        if !s.sending && s.outgoing is .None {
-            let all = if s.forum.is_empty() { s.chats } else { s.topics }
-            for c in all { if c.id == row.value && c.unread_count > 0 { s.outgoing = .Some(.Mark { place: at.clone() }); break } }
-        }
-        s.title = row.text.clone()
-        s.gets_history = true
-        s.history = .None
-        s.messages = []
-        s.visible_media = []
-        s.asked_media = []
-        s.download = .None
-        s.message = 0
-        s.offset = 0
-        s.follows_send = false
-    }
-    s.in_chat = true
-    s.searching = false
+    s.lay_out()
 }
+
+// What is written.
 
 fn composer() -> tang.editor.vim.Vim {
     let v = tang.editor.vim.Vim.typing("")
     v.is_secret = true
     v.types_enter = false
+    v.trail = .No
     v
 }
 
-fn State.change_draft(mut s: State, to: Place) {
+priv fn State.keep_draft(mut s: State) {
     if s.at is .Some(place) && (s.composer.text.len() > 0 || s.reply > 0 || s.edit > 0) {
         s.drafts.push(Draft { place: place.clone(), vim: s.composer.clone(), reply: s.reply, edit: s.edit })
     }
-    let draft = Draft { place: to.clone(), vim: composer(), reply: 0, edit: 0 }
-    for i in 0..s.drafts.len() {
-        if s.drafts[i].place == to { draft = s.drafts.remove(i) catch { _ => draft.clone() }; break }
-    }
-    s.composer = draft.vim.clone()
-    s.reply = draft.reply
-    s.edit = draft.edit
+    s.composer = composer()
+    s.reply = 0
+    s.edit = 0
+}
+fn State.draft_of(s: State, place: Place) -> str {
+    for d in s.drafts { if d.place == place { return one_line(d.vim.text.text(0, d.vim.text.len())) } }
+    ""
 }
 
 fn State.send(mut s: State) {
     let .Some(place) = s.at else { return }
-    if !s.ready || s.sending || s.outgoing is .Some(_) { return }
+    if !s.ready { return }
     let text = s.composer.text.text(0, s.composer.text.len())
     if text.trim().is_empty() { return }
-    s.sending = true
-    s.outgoing = .Some(.Send { place: place.clone(), text, reply: s.reply, edit: s.edit })
+    s.outbox.push(.Send { place: place.clone(), text, reply: s.reply, edit: s.edit })
+    s.composer = composer()
+    s.reply = 0
+    s.edit = 0
+    s.error = ""
+    s.composing = true
+    s.lay_out()
 }
 
+// The messages.
+
 fn State.show_messages(mut s: State, messages: Vec<Message>) {
-    let was = if !std.mem.replace(mut s.follows_send, false) && s.message < s.messages.len() { s.messages[s.message].message.id } else { 0 }
-    let text = ""
-    s.messages = []
-    for k in 0..messages.len() {
-        let m = messages[messages.len() - 1 - k]
-        let who = if m.out { "You" } else { m.sender_name ?? s.title.clone() }
-        let date = if m.date.len() >= 16 { "${tang.cut.part(m.date, 0, 10)} ${tang.cut.part(m.date, 11, 16)}" } else { m.date.clone() }
-        let body = m.text ?? ""
-        let header = "$who   $date".trim_end().clone()
-        let from = text.len()
-        text.push(header)
-        let to = text.len()
-        if !body.trim().is_empty() { text.push("\n"); text.push(body.trim_end()) }
-        let media_from: u64 = 0
-        let attachment: u64 = 0
-        if m.media_label is .Some(label) {
-            text.push("\n")
-            attachment = text.len()
-            text.push(m.media_title ?? label.clone())
-            if m.media_size is .Some(size) { text.push(" · ${tang.files.human(size)}") }
-            if m.media_duration is .Some(d) { if d > 0 { text.push(" · ${d / 60}:${if d % 60 < 10 { "0" } else { "" }}${d % 60}") } }
-            if m.has_picture() {
-                media_from = text.len() + 1
-                for _ in 0..MEDIA_ROWS { text.push("\n") }
-            }
-        }
-        s.messages.push(Seen { message: m.clone(), from, to, end: text.len(), attachment, media_from })
-        text.push("\n\n")
+    if s.messages == messages && s.history is .Some(_) && s.outbox.is_empty() && s.page.waiting == 0 { return }
+    s.messages = messages.clone()
+    s.lay_out()
+}
+
+/// Makes the text of the messages anew. The cursor and what is on the screen stay at their messages.
+fn State.lay_out(mut s: State) {
+    let .Some(place) = s.at else { return }
+    let old = s.history.take()
+    let was = s.page.place_of(if old is .Some(v) { v.cursor } else { 0 })
+    let top = s.page.place_of(if old is .Some(v) { v.top } else { 0 })
+    let all = s.messages.clone()
+    let sent: Vec<Message> = []
+    for w in s.outbox {
+        let .Send { place: to, text, reply, edit } = w else { continue }
+        if to != place { continue }
+        if edit > 0 { for i in 0..all.len() { if all[i].id == edit { all[i].text = .Some(text.clone()) } }; continue }
+        sent.push(Message { text: .Some(text.clone()), out: true, reply_to_msg_id: if reply > 0 { .Some(reply) } else { .None }, at: if s.messages.is_empty() { 0 } else { s.messages[0].at } })
     }
-    s.message = s.messages.len().saturating_sub(1)
-    let kept = false
-    if was > 0 { for k in 0..s.messages.len() { if s.messages[k].message.id == was { s.message = k; kept = true; break } } }
-    if !kept { s.offset = 0 }
-    let data = std.bytes.of_str(text)
-    let v = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(data.view_of()))
+    sent.reverse()
+    let waiting = sent.len()
+    sent.append_move(move all)
+    s.page = Page.of(sent, s.thumbs, s.title)
+    s.page.waiting = waiting
+    let v = tang.editor.vim.Vim.of(tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(s.page.text).view_of()))
     v.is_secret = true
     v.is_fixed = true
     v.trail = .No
+    v.spans = s.page.spans.clone()
+    let stays = !s.composing && s.in_chat
+    v.cursor = (if stays { s.page.find(was) } else { Option<u64>.None }) ?? s.page.last_stop()
+    v.top = v.cursor
+    s.follows = true
+    if old is .Some(o) {
+        v.area = o.area
+        v.box = o.box
+        v.scale = o.scale
+        if o.is_free && s.page.find(top) is .Some(at) { v.top = at; v.hidden = o.hidden; v.is_free = true; s.follows = false }
+    }
     s.history = .Some(v)
-    s.aim = true
 }
 
-fn State.selected(s: State) -> Option<Message> {
-    if !s.in_chat || s.message >= s.messages.len() { .None } else { .Some(s.messages[s.message].message.clone()) }
-}
-
-fn State.start_composing(mut s: State) {
-    if s.at is .None || s.sending { return }
-    s.in_chat = true
-    s.searching = false
-    s.composing = true
-    s.composer.mode = .Insert
+fn State.here(s: State) -> Option<Message> {
+    let .Some(v) = s.history else { return .None }
+    if s.composing || !s.in_chat { return .None }
+    let k = s.page.message_at(v.cursor)?
+    .Some(s.page.seen[k].message.clone())
 }
 
 fn State.formed(mut s: State, f: tang.form.Form) -> (Vec<tang.frame.Ask>, str) {
-    if !s.ready || s.outgoing is .Some(_) { return ([], "Telegram is busy") }
+    if f.tag.starts_with("find:") {
+        let list = f.tag[5..f.tag.len()].clone()
+        let ids = list.split(",")
+        if f.picked >= ids.len() { return ([], "Choose a chat") }
+        s.go_to(ids[f.picked])
+        return ([], "")
+    }
+    if !s.ready { return ([], "Telegram is not connected") }
     if f.tag.starts_with("forward:") {
         let w = std.json.decode<Forward>(f.tag[8..f.tag.len()]) catch { _ => return ([], "No message to forward") }
         if f.picked >= w.places.len() { return ([], "Choose a chat") }
-        s.outgoing = .Some(.Forward { from: w.source.place.clone(), id: w.source.id, to: w.places[f.picked].clone() })
+        s.works.push(.Forward { from: w.source.place.clone(), id: w.source.id, to: w.places[f.picked].clone() })
     } else if f.tag.starts_with("delete:") {
         let w = std.json.decode<Target>(f.tag[7..f.tag.len()]) catch { _ => return ([], "No message to delete") }
-        s.outgoing = .Some(.Delete { place: w.place.clone(), id: w.id })
+        s.works.push(.Delete { place: w.place.clone(), id: w.id })
     }
     ([], "")
+}
+
+/// A chat or topic which was searched, ready to write.
+fn State.go_to(mut s: State, id: str) {
+    if s.sees_topics() && chat_of(s.topics, id) is .Some(_) {
+        for i in 0..s.topic_list.rows.len() { if s.topic_list.rows[i].value == id { s.topic_list.at = i } }
+        s.open_topic()
+    } else {
+        let .Some(c) = chat_of(s.chats, id) else { return }
+        s.archived = c.archived
+        s.only_unread = false
+        s.list_chats()
+        for i in 0..s.list.rows.len() { if s.list.rows[i].value == id { s.list.at = i } }
+        s.follow_list()
+    }
+    s.go_right()
 }

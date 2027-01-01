@@ -1,0 +1,195 @@
+/// The messages of a chat as one text for the text input. What is no text, like a picture or the name of the sender, has
+/// empty lines in it: they are painted over, and the cursor jumps over them.
+namespace tang.telegram
+
+@derive(Copy, Eq)
+enum Part {
+    Gap
+    Day { day: i64 }
+    /// The name of the sender.
+    Head
+    /// The message which is answered.
+    Quote
+    /// What a link leads to.
+    Site
+    Reactions
+    /// A picture. The cursor stops at its first line.
+    Media
+}
+@derive(Copy) struct Block { part: Part, at: u64, rows: u64, k: u64 }
+/// `from` is its first line and `to` the end of the last one.
+struct Seen { message: Message, from: u64, to: u64, is_first: bool }
+/// Where the cursor was, which is found again in a new text.
+struct Kept { id: u64, by: u64 }
+
+struct Page {
+    text: str = ""
+    /// The oldest first.
+    seen: Vec<Seen> = []
+    blocks: Vec<Block> = []
+    spans: Vec<tang.editor.vim.Span> = []
+    /// So many at the end are not sent yet.
+    waiting: u64 = 0
+}
+
+const DAY: i64 = 86_400
+/// Within this time a sender says more, without the name again.
+const GROUP_SECONDS: i64 = 300
+/// Styles of the text input, see `native/syntax_colors.h`.
+const DIM_TEXT: u8 = 11
+const LINK_TEXT: u8 = 13
+const BOLD_TEXT: u8 = 32
+const CODE_TEXT: u8 = 7
+/// The picture before the name of a file hangs over these.
+const ICON_ROOM: str = "      "
+
+const MEDIA_W: f32 = 320.0
+const MEDIA_H: f32 = 240.0
+const STICKER: f32 = 160.0
+
+fn day_of(at: i64) -> i64 { if at >= 0 { at / DAY } else { (at - DAY + 1) / DAY } }
+fn clock_of(at: i64) -> str { tang.mail.box.clock((at - day_of(at) * DAY) / 60) }
+
+fn length_of(seconds: u64) -> str { "${seconds / 60}:${if seconds % 60 < 10 { "0" } else { "" }}${seconds % 60}" }
+
+/// The place in bytes of one in UTF-16.
+pub fn byte_of(text: str, units: u64) -> u64 {
+    let (at, n) = (0u64, 0u64)
+    for c in text.chars() {
+        if n >= units { return at }
+        n += if c >= 0x10000 { 2 } else { 1 }
+        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+    }
+    at
+}
+
+fn Message.is_audio(m: Message) -> bool {
+    let label = std.text.lower(m.media_label ?? "")
+    label.starts_with("voice") || label.starts_with("audio") || m.media_title is .Some(_)
+}
+
+/// How large a picture is shown.
+fn media_size(m: Message, thumbs: Vec<Thumb>) -> (f32, f32) {
+    let (most_w, most_h) = if std.text.lower(m.media_label ?? "") == "sticker" { (STICKER, STICKER) } else { (MEDIA_W, MEDIA_H) }
+    for t in thumbs {
+        if t.id != m.id || t.w == 0 || t.h == 0 { continue }
+        let by = std.f32.min(most_w / t.w.to_f32(), most_h / t.h.to_f32())
+        return (t.w.to_f32() * by, t.h.to_f32() * by)
+    }
+    (std.f32.min(most_w, 240.0), 152.0)
+}
+
+priv fn Page.hollow(mut p: Page, part: Part, rows: u64, k: u64) {
+    p.blocks.push(Block { part, at: p.text.len(), rows, k })
+    for _ in 0..rows { p.text.push("\n") }
+}
+priv fn Page.line(mut p: Page, text: str, style: u8) {
+    let from = p.text.len()
+    p.text.push(text)
+    if style > 0 { p.spans.push(tang.editor.vim.Span { from, to: p.text.len(), style }) }
+    p.text.push("\n")
+}
+
+priv fn Message.sender(m: Message) -> str { if m.out { "me" } else { (m.from_id ?? m.sender_name ?? "").clone() } }
+
+/// Of `messages` the newest is the first.
+fn Page.of(messages: Vec<Message>, thumbs: Vec<Thumb>, title: str) -> Page {
+    let p = Page {}
+    let talks = std.Set.new<i64>()
+    for m in messages { if !m.service { talks.insert(day_of(m.at)) } }
+    let n = messages.len()
+    for i in 0..n {
+        let m = messages[n - 1 - i]
+        let day = day_of(m.at)
+        let is_new_day = i == 0 || day_of(messages[n - i].at) != day
+        let is_first = if i == 0 { true } else {
+            let old = messages[n - i]
+            is_new_day || m.service || old.service || old.sender() != m.sender() || m.at - old.at >= GROUP_SECONDS
+        }
+        // A day on which people only joined says its date in each line.
+        if is_new_day && talks.contains(day) {
+            p.hollow(.Day { day }, if i == 0 { 2 } else { 3 }, i)
+        } else if i > 0 && !(m.service && messages[n - i].service) { p.hollow(.Gap, 1, i) }
+        let from = p.text.len()
+        if m.service {
+            let when = if talks.contains(day) { clock_of(m.at) } else { tang.mail.box.day_name(day) }
+            p.line("$when   ${m.short()}", DIM_TEXT)
+        } else { p.message(m, messages, thumbs, title, is_first, i) }
+        p.seen.push(Seen { message: m.clone(), from, to: p.text.len() - 1, is_first: is_first && !m.service })
+    }
+    if !p.text.is_empty() { p.text = p.text[0..p.text.len() - 1].clone() }
+    p
+}
+
+priv fn Page.message(mut p: Page, m: Message, all: Vec<Message>, thumbs: Vec<Thumb>, title: str, is_first: bool, k: u64) {
+    if is_first { p.hollow(.Head, 1, k) }
+    if m.forward_from is .Some(from) { p.line("Forwarded from $from", DIM_TEXT) } else if m.forward_date is .Some(_) { p.line("Forwarded", DIM_TEXT) }
+    if m.reply_to_msg_id is .Some(id) { for o in all { if o.id == id { p.hollow(.Quote, 2, k); break } } }
+    if m.has_picture() {
+        let (_, h) = media_size(m, thumbs)
+        p.hollow(.Media, (std.f32.ceil((h + 5.0) / tang.editor.vim.ROW)).to_u64(), k)
+    } else if m.media_label is .Some(label) {
+        let name = one_line(m.media_title ?? label)
+        let size = if m.media_size is .Some(b) { " · ${tang.files.human(b)}" } else { "" }
+        let long = if m.media_duration is .Some(d) && d > 0 { " · ${length_of(d)}" } else { "" }
+        p.line("${if m.has_file() { ICON_ROOM } else { "" }}$name$long$size", LINK_TEXT)
+    }
+    let body = (m.text ?? "").trim_end().clone()
+    if !body.trim().is_empty() {
+        let from = p.text.len()
+        for e in m.entities {
+            let style = match e.kind { "bold" => BOLD_TEXT, "code" | "pre" => CODE_TEXT, "text_url" => LINK_TEXT, _ => continue }
+            let (a, z) = (byte_of(body, e.offset), byte_of(body, e.offset + e.length))
+            if z > a { p.spans.push(tang.editor.vim.Span { from: from + a, to: from + z, style }) }
+        }
+        p.line(body, 0)
+    }
+    if m.web_preview is .Some(_) { p.hollow(.Site, 2, k) }
+    if !m.reactions.is_empty() { p.hollow(.Reactions, 1, k) }
+    let has_any = !(m.media_label is .None) || !(m.web_preview is .None) || !body.trim().is_empty()
+    if !has_any { p.line("This message is only in Telegram", DIM_TEXT) }
+}
+
+fn Page.block_at(p: Page, at: u64) -> Option<Block> {
+    for b in p.blocks { if at >= b.at && at < b.at + b.rows { return .Some(b) } }
+    .None
+}
+
+fn Page.message_at(p: Page, at: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for k in 0..p.seen.len() { if p.seen[k].from > at { break }; found = .Some(k) }
+    found
+}
+
+/// The next place where the cursor can be. None at an end of the text.
+fn Page.stop(p: Page, at: u64, goes_down: bool) -> Option<u64> {
+    let to = at
+    loop {
+        let .Some(b) = p.block_at(to) else { return .Some(to) }
+        if b.part == .Media && to == b.at { return .Some(to) }
+        if b.part == .Media && !goes_down { return .Some(b.at) }
+        if goes_down {
+            to = b.at + b.rows
+            if to > p.text.len() { return .None }
+        } else if b.at == 0 { return .None } else { to = b.at - 1 }
+    }
+}
+/// The same, or at an end the other way.
+fn Page.near(p: Page, at: u64, goes_down: bool) -> u64 { p.stop(at, goes_down) ?? p.stop(at, !goes_down) ?? 0 }
+fn Page.last_stop(p: Page) -> u64 { p.near(p.text.len(), false) }
+
+/// The first place in a message.
+fn Page.stop_of(p: Page, k: u64) -> u64 { p.near(p.seen[k].from, true) }
+
+fn Page.place_of(p: Page, at: u64) -> Kept {
+    if p.message_at(at) is .Some(k) { Kept { id: p.seen[k].message.id, by: at - p.seen[k].from } } else { Kept { id: 0, by: 0 } }
+}
+fn Page.find(p: Page, kept: Kept) -> Option<u64> {
+    if kept.id == 0 { return .None }
+    for x in p.seen { if x.message.id == kept.id {
+        let to = std.num.min(x.from + kept.by, x.to)
+        while to > x.from && !std.text.is_char_boundary(p.text, to) { to -= 1 }
+        return .Some(to)
+    } }
+    .None
+}

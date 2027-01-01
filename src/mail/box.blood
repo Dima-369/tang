@@ -262,6 +262,21 @@ pub fn date_short(day: i64, minute: i64, today: i64) -> str {
     let text = if day == today { clock(minute) } else if day == today - 1 { "Gestern" } else { "${d.day.to_u64()}. ${SHORT_MONTHS[d.month.to_u64() - 1]}" }
     "$text$year"
 }
+const WEEKDAYS: [str; 7] = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."]
+/// For the chats: "14:05", "Mo." in the last week, "12. Juli" and "12.07.25".
+pub fn date_chat(day: i64, minute: i64, today: i64) -> str {
+    if day >= today { return clock(minute) }
+    if day > today - 7 { return WEEKDAYS[tang.days.weekday(day)].clone() }
+    let d = civil(day)
+    if civil(today).year == d.year { date_short(day, minute, today) } else { "${tang.paint.two(d.day.to_u64())}.${tang.paint.two(d.month.to_u64())}.${tang.paint.two((d.year % 100).to_u64())}" }
+}
+/// Above the messages of a day: "Heute", "Gestern", "12. Juli" and "12. Juli 2024".
+pub fn day_name(day: i64, today: i64 = -1) -> str {
+    if day == today { return "Heute" }
+    if day == today - 1 { return "Gestern" }
+    let d = civil(day)
+    "${d.day.to_u64()}. ${MONTHS[d.month.to_u64() - 1]}${if today >= 0 && civil(today).year == d.year { "" } else { " ${d.year}" }}"
+}
 /// "18. März 2025 um 10:28"
 pub fn date_long(day: i64, minute: i64) -> str {
     let d = civil(day)

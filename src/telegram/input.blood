@@ -1,0 +1,461 @@
+/// The keys and the mouse. There are two sides, the chats and the messages with what is written below them. On the right
+/// the cursor goes from the one into the other as in a single text.
+namespace tang.telegram
+
+const CHAT_H: f32 = 66.0
+/// Below this width only one side is seen.
+const NARROW: f32 = 640.0
+/// Between the cards and around them, as wide as their frame needs.
+const ROOM: f32 = 4.0
+const GAP: f32 = 8.0
+const HEAD_H: f32 = 60.0
+const LIST_HEAD: f32 = 40.0
+/// Where the bubbles begin, behind the pictures of the senders, and the room in them.
+const INDENT: f32 = 58.0
+const IN_BUBBLE: f32 = 11.0
+/// The time and the marks on the right.
+const TIMES: f32 = 104.0
+
+struct Boxes {
+    side: ui.Rect, rows: ui.Rect, chat: ui.Rect
+    /// The topics of a forum, or the messages.
+    body: ui.Rect
+    compose: ui.Rect
+}
+
+priv fn empty() -> ui.Rect { ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+
+fn boxes(s: State, a: ui.Rect) -> Boxes {
+    let whole = ui.Rect.new(a.x + ROOM, a.y + ROOM, std.f32.max(a.w - ROOM * 2.0, 1.0), std.f32.max(a.h - ROOM * 2.0, 1.0))
+    let is_narrow = a.w < NARROW
+    let side_w = if is_narrow { if s.in_chat { 0.0f32 } else { whole.w } } else { std.f32.floor(std.f32.min(380.0, a.w * 0.36)) }
+    let side = ui.Rect.new(whole.x, whole.y, side_w, whole.h)
+    let rows = ui.Rect.new(side.x + 6.0, side.y + LIST_HEAD, std.f32.max(side_w - 16.0, 0.0), std.f32.max(side.h - LIST_HEAD - 2.0, 0.0))
+    if is_narrow && !s.in_chat { return Boxes { side, rows, chat: empty(), body: empty(), compose: empty() } }
+    let gap = if side_w > 0.0 { GAP } else { 0.0 }
+    let chat = ui.Rect.new(whole.x + side_w + gap, whole.y, std.f32.max(whole.w - side_w - gap, 1.0), whole.h)
+    let h = std.f32.max(chat.h - HEAD_H, 1.0)
+    if s.at is .None { return Boxes { side, rows, chat, body: ui.Rect.new(chat.x + 6.0, chat.y + HEAD_H, std.f32.max(chat.w - 16.0, 1.0), h), compose: empty() } }
+    // All of it for the panels of the text input.
+    if s.composing && has_panel(s.composer) { let all = ui.Rect.new(chat.x, chat.y + HEAD_H, chat.w, h); return Boxes { side, rows, chat, body: all, compose: all } }
+    let x = chat.x + INDENT + IN_BUBBLE - tang.editor.vim.PAD
+    let w = std.f32.max(chat.x + chat.w - x - 12.0, 1.0)
+    let tall = if s.can_write() { std.f32.min(tang.editor.vim.PAD * 2.0 + s.composer_rows.to_f32() * s.composer.row(), h * 0.5) } else { 0.0 }
+    let compose = ui.Rect.new(x, chat.y + chat.h - tall - 2.0, w, tall)
+    let caption = if s.reply > 0 || s.edit > 0 { 44.0f32 } else if !s.error.is_empty() { 24.0 } else { 0.0 }
+    Boxes { side, rows, chat, body: ui.Rect.new(chat.x, chat.y + HEAD_H, chat.w, std.f32.max(compose.y - chat.y - HEAD_H - caption - 6.0, 1.0)), compose }
+}
+
+fn has_panel(v: tang.editor.vim.Vim) -> bool { v.search.is_open || v.replace.is_open || !(v.menu is .None) || !(v.context is .None) || !(v.jump is .Off) }
+
+/// The place of the messages for the text input. Few of them are at the bottom.
+fn text_box(s: State, v: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, body: ui.Rect) -> ui.Rect {
+    if has_panel(v) { return body }
+    let x = body.x + INDENT + IN_BUBBLE - tang.editor.vim.PAD
+    ui.Rect.new(x, body.y, std.f32.min(std.f32.max(body.x + body.w - TIMES - IN_BUBBLE - x, 60.0), 760.0), body.h)
+}
+fn shift_of(v: tang.editor.vim.Vim, rows: Vec<tang.editor.rows.Row>) -> f32 {
+    if has_panel(v) || rows.is_empty() || rows[0].from != 0 || rows[rows.len() - 1].to != v.text.len() { return 0.0 }
+    std.f32.max(std.f32.floor(v.area.h - rows.len().to_f32() * v.row()), 0.0)
+}
+
+/// The card with the keys when both are seen.
+pub fn State.card(s: State) -> Option<ui.Rect> {
+    if s.area.w < NARROW { return .None }
+    let b = boxes(s, s.area)
+    .Some(if s.in_chat { b.chat } else { b.side })
+}
+
+@derive(Copy, Eq)
+priv enum Act {
+    Before, Next, UpMany, DownMany, First, Last, Take, Other, Back, Write, Find, Unread, OnlyUnread, Archive, Refresh
+    LastMessage, NextMessage, Reply, Forward, Copy, Open, Edit, Delete
+}
+
+const CHATS: [tang.keys.Key<Act>; 18] = [
+    tang.keys.Key { on: "c", text: "Go one chat up", does: .Before, also: "↑" },
+    tang.keys.Key { on: "t", text: "Go one chat down", does: .Next, also: "↓" },
+    tang.keys.Key { on: "v", text: "Go 3 chats up", does: .UpMany },
+    tang.keys.Key { on: "m", text: "Go 3 chats down", does: .DownMany },
+    tang.keys.Key { on: "↖", text: "First chat", does: .First },
+    tang.keys.Key { on: "↘", text: "Last chat", does: .Last },
+    tang.keys.Key { on: "↵", text: "Open the chat to write, a forum its topics", does: .Take },
+    tang.keys.Key { on: "⎋", text: "To the other side, from a topic to the topics", does: .Other },
+    tang.keys.Key { on: "⇥", text: "To the other side", does: .Other },
+    tang.keys.Key { on: "⌫", text: "From the topics of a forum to the chats", does: .Back },
+    tang.keys.Key { on: "n", text: "Write a message", does: .Write },
+    tang.keys.Key { on: "b", text: "Search chats, in a forum its topics", does: .Find },
+    tang.keys.Key { on: "u", text: "Go to next chat with unread messages", does: .Unread },
+    tang.keys.Key { on: "l", text: "Show only unread chats", does: .OnlyUnread },
+    tang.keys.Key { on: "a", text: "Show archived or main chats", does: .Archive },
+    tang.keys.Key { on: "j", text: "Copy the name of the chat", does: .Copy },
+    tang.keys.Key { on: "⌘ r", text: "Refresh chats and messages", does: .Refresh },
+    tang.keys.Key { on: "⇧ ⇥", text: "To the other side", does: .Other },
+]
+
+/// What is not here does the text input, like moving, selecting and searching.
+const MESSAGES: [tang.keys.Key<Act>; 13] = [
+    tang.keys.Key { on: "C", text: "Previous message", does: .LastMessage },
+    tang.keys.Key { on: "T", text: "Next message", does: .NextMessage },
+    tang.keys.Key { on: "↵", text: "Open the picture or file, else write", does: .Take },
+    tang.keys.Key { on: "⎋", text: "Back to the chats", does: .Other },
+    tang.keys.Key { on: "⇥", text: "Back to the chats", does: .Other },
+    tang.keys.Key { on: "u", text: "Write a message", does: .Write },
+    tang.keys.Key { on: "r", text: "Reply to the message", does: .Reply },
+    tang.keys.Key { on: "f", text: "Forward the message to another chat", does: .Forward },
+    tang.keys.Key { on: "j", text: "Copy the message, or what is selected", does: .Copy },
+    tang.keys.Key { on: "o", text: "Open the picture, the file or the links", does: .Open },
+    tang.keys.Key { on: "g", text: "Edit your message", does: .Edit },
+    tang.keys.Key { on: "d", text: "Delete the message after asking", does: .Delete },
+    tang.keys.Key { on: "⌘ r", text: "Refresh chats and messages", does: .Refresh },
+]
+
+// Between the sides.
+
+/// To what is written, below the messages.
+fn State.go_right(mut s: State) {
+    s.in_chat = true
+    if s.at is .None { return }
+    s.composing = true
+    s.composer.mode = .Insert
+    if s.history.take() is .Some(h) { let v = h; v.cursor = s.page.last_stop(); v.top = v.cursor; v.is_free = false; s.history = .Some(v); s.follows = true }
+    s.reads()
+    if !s.can_write() { s.go_up() }
+}
+
+fn State.go_left(mut s: State) {
+    if s.composer.mode != .Insert { s.composer.mode = .Insert }
+    s.composing = true
+    // From a topic to all of them.
+    if !s.forum.is_empty() && !(s.at is .None) {
+        let title = if chat_of(s.chats, s.forum) is .Some(c) { c.name.clone() } else { "" }
+        s.leave_place()
+        s.title = title
+        return
+    }
+    s.in_chat = false
+}
+
+/// From what is written to the last message. The mode is normal there.
+priv fn State.go_up(mut s: State) {
+    if s.page.seen.is_empty() { return }
+    s.composing = false
+    if s.history.take() is .Some(h) { let v = h; v.cursor = s.page.last_stop(); v.is_free = false; s.history = .Some(v); s.follows = true }
+}
+
+priv fn State.go_down(mut s: State, types: bool) {
+    if !s.can_write() { return }
+    s.composing = true
+    s.composer.mode = if types { .Insert } else { .Normal }
+    if s.history.take() is .Some(h) { let v = h; v.cursor = s.page.last_stop(); v.is_free = false; s.history = .Some(v); s.follows = true }
+}
+
+// What the keys do.
+
+priv fn State.act(mut s: State, does: Act) -> Vec<tang.frame.Ask> {
+    let in_topics = s.in_chat && s.sees_topics()
+    match does {
+        .Before => s.move_list(-1)
+        .Next => s.move_list(1)
+        .UpMany => s.move_list(-3)
+        .DownMany => s.move_list(3)
+        .First => s.move_list(-100_000)
+        .Last => s.move_list(100_000)
+        .Take => if in_topics { s.open_topic(); s.go_right() } else { s.go_right() }
+        .Other => if s.in_chat { s.go_left() } else if s.at is .Some(_) { s.in_chat = true; s.go_up(); s.reads() } else { s.in_chat = true }
+        .Back => s.in_chat = false
+        .Write => if in_topics { s.open_topic(); s.go_right() } else if s.sees_topics() { return [tang.frame.fail("Open a topic first, Enter shows the topics")] } else if !s.can_write() { return [tang.frame.fail("You can not write in a channel")] } else { s.go_right() }
+        .Find => {
+            let all: Vec<Chat> = if in_topics { s.topics.clone() } else {
+                let first = [c.clone() for c in s.chats if !c.archived]
+                first.append_move([c.clone() for c in s.chats if c.archived])
+                first
+            }
+            let ids = std.text.join([c.id.clone() for c in all], ",")
+            let names = [if c.archived { "${c.name} (archived)" } else { c.name.clone() } for c in all]
+            return [.Form { form: tang.form.Form { title: if in_topics { "Search topics of ${s.title}" } else { "Search chats" }, rows: [tang.form.Row { id: "chat", title: "Chat", kind: .Pick, choices: names }], is_list: true, takes: "open", program: .Telegram, tag: "find:$ids" } }]
+        }
+        .Unread => {
+            let n = s.list.rows.len()
+            for i in 1..n + 1 {
+                let k = (s.list.at + i) % n
+                if k == s.list.at { break }
+                if chat_of(s.chats, s.list.rows[k].value) is .Some(c) { if c.unread_count > 0 { s.in_chat = false; s.list.at = k; s.follow_list(); return [] } }
+            }
+            return [tang.frame.say("No other unread chats")]
+        }
+        .OnlyUnread => { s.only_unread = !s.only_unread; s.list_chats() }
+        .Archive => { s.archived = !s.archived; s.list.at = 0; s.list_chats() }
+        .Refresh => {
+            s.connect = !s.ready && !s.waiting
+            s.error = ""
+            s.gets_chats = true
+            s.gets_topics = true
+            s.gets_history = true
+        }
+        .Copy if !s.in_chat || in_topics => {
+            let row = if in_topics { s.topic_list.row() } else { s.list.row() }
+            if row is .Some(r) { return [.Copy { text: r.text.clone() }, tang.frame.copied(r.text)] }
+        }
+        _ => return s.message_act(does)
+    }
+    []
+}
+
+priv fn State.move_list(mut s: State, by: i64) {
+    if s.in_chat { s.topic_list.move_by(by) } else { s.list.move_by(by); s.follow_list() }
+}
+
+priv fn State.message_act(mut s: State, does: Act) -> Vec<tang.frame.Ask> {
+    let .Some(place) = s.at else { return [] }
+    let .Some(m) = s.here() else { return [] }
+    let text = m.text ?? ""
+    let target = Target { place: place.clone(), id: m.id }
+    // A message which is not sent yet has no number.
+    if m.id == 0 && !(does is .Copy | .LastMessage | .NextMessage) { return [tang.frame.fail("The message is still being sent")] }
+    match does {
+        .LastMessage | .NextMessage => {
+            let .Some(h) = s.history.take() else { return [] }
+            let v = h
+            let k = s.page.message_at(v.cursor) ?? 0
+            let is_last = k + 1 >= s.page.seen.len()
+            let to = if does == .NextMessage { std.num.min(k + 1, s.page.seen.len() - 1) } else if v.cursor > s.page.stop_of(k) { k } else { k.saturating_sub(1) }
+            v.cursor = s.page.stop_of(to)
+            v.is_free = false
+            s.history = .Some(v)
+            s.follows = true
+            if does == .NextMessage && is_last { s.go_down(false) }
+        }
+        .Reply => if !s.can_write() { return [tang.frame.fail("You can not write in a channel")] } else {
+            if s.edit > 0 { return [tang.frame.fail("Send or leave the edited message first")] }
+            s.reply = m.id
+            s.go_down(true)
+        }
+        .Forward => {
+            let places = [Place { id: c.id.clone() } for c in s.chats]
+            let names = [c.name.clone() for c in s.chats]
+            let tag = std.json.encode(Forward { source: target, places })
+            return [.Form { form: tang.form.Form { title: "Forward message to", rows: [tang.form.Row { id: "to", title: "Chat", kind: .Pick, choices: names }], is_list: true, takes: "forward", program: .Telegram, tag: "forward:$tag" } }]
+        }
+        .Delete => return [.Form { form: tang.form.Form { title: "Delete this message for everyone?", rows: [tang.form.Row { id: "yes", title: "Delete", kind: .Button, value: "red" }], program: .Telegram, tag: "delete:${std.json.encode(target)}" } }]
+        .Edit => {
+            if !m.out { return [tang.frame.fail("Only your own messages can be edited")] }
+            if s.composer.text.len() > 0 { return [tang.frame.fail("Send or clear the draft before editing a message")] }
+            s.composer.set_text(std.bytes.of_str(text).view_of())
+            s.composer.cursor = s.composer.text.len()
+            s.edit = m.id
+            s.reply = 0
+            s.go_down(true)
+        }
+        .Copy => if !text.is_empty() { return [.CopySecret { text: text.clone() }, tang.frame.copied_secret()] }
+        .Take if m.has_file() => s.download = .Some(target)
+        .Take => s.go_down(true)
+        .Open => {
+            if m.has_file() { s.download = .Some(target); return [] }
+            let asks = [tang.frame.Ask.Open { path: url.clone() } for url in links_of(m)]
+            return if asks.is_empty() { [tang.frame.fail("No link in this message")] } else { asks }
+        }
+        _ => {}
+    }
+    []
+}
+
+fn links_of(m: Message) -> Vec<str> {
+    let text = m.text ?? ""
+    let buffer = tang.editor.buffer.Buffer.from_bytes(std.bytes.of_str(text).view_of())
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let a = std.text.find_from(text, "http://", at) catch { _ => text.len() }
+        let b = std.text.find_from(text, "https://", at) catch { _ => text.len() }
+        at = std.num.min(a, b)
+        if at == text.len() { break }
+        if tang.editor.words.link_at(buffer, at) is .Some((from, to)) { out.push(buffer.text(from, to)); at = to } else { at += 4 }
+    }
+    // Only a page of the web, a sender could write anything there.
+    for e in m.entities { if e.url is .Some(url) { if (url.starts_with("https://") || url.starts_with("http://")) && !out.contains(url) { out.push(url.clone()) } } }
+    out
+}
+
+// The input.
+
+/// ↑ and ↓ move the cursor also in the normal mode, in which they would move lines.
+priv fn as_letter(v: tang.editor.vim.Vim, kind: ui.InputKind) -> ui.InputKind {
+    if v.mode == .Insert || has_panel(v) { return kind.clone() }
+    match kind {
+        .Key { key: .Up, .. } => .Text { text: "c" }
+        .Key { key: .Down, .. } => .Text { text: "t" }
+        .Key { key: .Left, .. } => .Text { text: "h" }
+        .Key { key: .Right, .. } => .Text { text: "n" }
+        _ => kind.clone()
+    }
+}
+priv fn goes_up(kind: ui.InputKind) -> bool { kind is .Key { key: .Up, .. } || kind is .Text { text: "c" } || kind is .Text { text: "v" } }
+priv fn goes_down(kind: ui.InputKind) -> bool { kind is .Text { text: "t" } || kind is .Text { text: "m" } }
+
+priv fn State.write_input(mut s: State, ev: ui.InputEvent, b: Boxes, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
+    let types = s.composer.mode == .Insert && !has_panel(s.composer)
+    if types && ev.kind is .Key { key, .. } {
+        if key is .Escape {
+            if s.edit > 0 { s.composer = composer() }
+            if s.edit > 0 || s.reply > 0 { s.edit = 0; s.reply = 0 } else { s.go_left() }
+            return []
+        }
+        if key is .Backspace && s.composer.text.len() == 0 { s.go_up(); return [] }
+        if key is .Enter && (ev.mods.shift || ev.mods.cmd) { s.composer.input(faces, ui.InputEvent { kind: .Text { text: "\n" }, mods: ui.Mods {}, ..ev.clone() }); return [] }
+    }
+    let input = ev.clone()
+    input.kind = as_letter(s.composer, ev.kind)
+    let (cursor, rev) = (s.composer.cursor, s.composer.rev)
+    let was_still = s.composer.mode == .Insert || !s.composer.is_busy()
+    s.composer.set_area(faces, b.compose)
+    s.composer.input(faces, input)
+    if was_still && !has_panel(s.composer) && s.composer.cursor == cursor && s.composer.rev == rev && goes_up(input.kind) && !(types && input.kind is .Text { .. }) { s.go_up(); return [] }
+    let asks: Vec<tang.frame.Ask> = []
+    let wants: Vec<tang.editor.vim.Want> = []
+    for want in std.mem.take(mut s.composer.wants) {
+        match want {
+            .Escape => s.go_left()
+            .Enter => s.send()
+            .Help => asks.push(.TextHelp)
+            .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
+            .Link { url } => asks.push(.Open { path: url.clone() })
+            .Window { key } => asks.push(.Window { key: key.clone() })
+            .Leader { first, key } => asks.push(.Leader { first: first.clone(), key: key.clone() })
+            // The window does these for every text.
+            _ => wants.push(want.clone())
+        }
+    }
+    s.composer.wants = wants
+    asks
+}
+
+priv fn State.read_input(mut s: State, ev: ui.InputEvent, body: ui.Rect, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
+    let .Some(h) = s.history.take() else { return [] }
+    let v = h
+    v.set_area(faces, text_box(s, v, faces, body))
+    let input = ev.clone()
+    input.kind = as_letter(v, ev.kind)
+    let (rows, _) = v.seen(faces)
+    input.y = ev.y - shift_of(v, rows)
+    let (before, was_busy) = (v.cursor, v.is_busy())
+    v.input(faces, input)
+    let _ = v.reads_only()
+    let asks: Vec<tang.frame.Ask> = []
+    let leaves = false
+    for want in std.mem.take(mut v.wants) {
+        match want {
+            .Copy { text, .. } => { asks.push(.CopySecret { text: text.clone() }); asks.push(tang.frame.copied_secret()) }
+            .Help => asks.push(.TextHelp)
+            .Link { url } => asks.push(.Open { path: url.clone() })
+            .Say { text, is_error } => asks.push(.Say { text: text.clone(), is_error })
+            .Escape => leaves = true
+            _ => {}
+        }
+    }
+    let down = goes_down(input.kind) && !was_busy
+    let is_end = down && v.cursor == before
+    if v.cursor != before || ev.kind is .Down { .. } {
+        let goes = v.cursor > before
+        if s.page.stop(v.cursor, goes) is .Some(to) { if to != v.cursor { v.cursor = to; if !v.is_free { v.follow_cursor(faces) } } } else if goes && down { is_end = true; v.cursor = before } else { v.cursor = s.page.near(v.cursor, !goes) }
+    }
+    s.history = .Some(v)
+    if leaves { s.go_left() } else if is_end { s.go_down(false) }
+    asks
+}
+
+priv fn State.wheel(mut s: State, ev: ui.InputEvent, dy: f32, b: Boxes, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
+    if tang.app.inside(b.rows, ev.x, ev.y) { s.list.wheel(dy) }
+    if b.compose.h > 0.0 && tang.app.inside(b.compose, ev.x, ev.y) { s.composer.set_area(faces, b.compose); s.composer.input(faces, ev); return [] }
+    if !tang.app.inside(b.body, ev.x, ev.y) { return [] }
+    if s.sees_topics() { s.topic_list.wheel(dy); return [] }
+    s.read_input(ev, b.body, faces)
+}
+
+priv fn State.down(mut s: State, ev: ui.InputEvent, b: Boxes, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
+    let (x, y) = (ev.x, ev.y)
+    if tang.app.inside(b.side, x, y) {
+        s.in_chat = false
+        s.composing = true
+        if tang.app.inside(b.rows, x, y) && s.list.click(y - b.rows.y) { s.follow_list() }
+        return []
+    }
+    if !tang.app.inside(b.chat, x, y) { return [] }
+    if s.sees_topics() {
+        s.in_chat = true
+        if tang.app.inside(b.body, x, y) && s.topic_list.click(y - b.body.y) { s.open_topic(); s.go_right() }
+        return []
+    }
+    if s.at is .None { return [] }
+    s.in_chat = true
+    s.reads()
+    if tang.app.inside(b.body, x, y) && !s.page.seen.is_empty() && !(s.composing && has_panel(s.composer)) { s.composing = false; return s.read_input(ev, b.body, faces) }
+    if !s.composing { s.go_down(true) }
+    if b.compose.h > 0.0 && tang.app.inside(b.compose, x, y) { return s.write_input(ev, b, faces) }
+    []
+}
+
+fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect, faces: tang.editor.vim.Faces) -> Vec<tang.frame.Ask> {
+    let b = boxes(s, area)
+    match ev.kind {
+        .Down { button: .Left, .. } => return s.down(ev, b, faces)
+        .Wheel { dy, .. } => return s.wheel(ev, dy, b, faces)
+        .Move | .Up { .. } | .Cancel | .Blur => {
+            if !s.in_chat || s.at is .None { return [] }
+            return if s.composing { s.write_input(ev, b, faces) } else { s.read_input(ev, b.body, faces) }
+        }
+        _ => {}
+    }
+    if s.in_chat && !s.sees_topics() && !(s.at is .None) {
+        s.reads()
+        if s.composing { return s.write_input(ev, b, faces) }
+        let is_busy = if s.history is .Some(v) { v.is_busy() } else { false }
+        if !is_busy { if act_of(MESSAGES, ev) is .Some(does) { return s.act(does) } }
+        return s.read_input(ev, b.body, faces)
+    }
+    if act_of(CHATS, ev) is .Some(does) { return s.act(does) }
+    []
+}
+
+priv fn act_of(all: [tang.keys.Key<Act>], ev: ui.InputEvent) -> Option<Act> {
+    match ev.kind {
+        .Text { text } => tang.keys.find(all, text)
+        .Key { key, .. } => tang.app.find_key(all, key, ev.mods)
+        _ => .None
+    }
+}
+
+fn State.tick(mut s: State, a: ui.Rect, faces: tang.editor.vim.Faces, dt: f32) -> bool {
+    s.area = a
+    let moved = false
+    let n = if s.composer.text.len() == 0 { 1u64 } else { rows_of(s.composer, faces, boxes(s, a).compose.w) }
+    if n != s.composer_rows { s.composer_rows = n; moved = true }
+    let b = boxes(s, a)
+    if s.history.take() is .Some(h) {
+        let v = h
+        if b.body.w > 32.0 && b.body.h > 15.0 {
+            v.set_area(faces, text_box(s, v, faces, b.body))
+            if std.mem.replace(mut s.follows, false) { v.follow_cursor(faces); moved = true }
+            moved = v.tick(faces, dt) || moved
+            let (rows, _) = v.seen(faces)
+            s.visible_media = []
+            if !rows.is_empty() {
+                let (from, to) = (rows[0].from, rows[rows.len() - 1].to)
+                for x in s.page.blocks { if x.part == .Media && x.at <= to && x.at + x.rows > from { if s.page.message_at(x.at) is .Some(k) { s.visible_media.push(s.page.seen[k].message.id) } } }
+            }
+        }
+        s.history = .Some(v)
+    }
+    if b.compose.h > 15.0 {
+        s.composer.set_area(faces, b.compose)
+        moved = s.composer.tick(faces, dt) || moved
+    }
+    let glides = b.rows.w > 0.0 && s.list.settle(b.rows.h, dt)
+    let other = s.sees_topics() && b.body.h > 0.0 && s.topic_list.settle(b.body.h, dt)
+    glides || other || moved
+}
+
+/// At most so many as are ever seen.
+priv fn rows_of(v: tang.editor.vim.Vim, faces: tang.editor.vim.Faces, w: f32) -> u64 {
+    tang.editor.rows.near(v.text, v.face(faces), std.f32.max(w - tang.editor.vim.PAD * 2.0, 1.0), 0, 0, 60).rows.len()
+}
