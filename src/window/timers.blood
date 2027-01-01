@@ -154,7 +154,14 @@ priv fn App.ring_timer(mut s: App, t: Timer) {
     let relative = t.text(s.local(), false)
     let prefix = if t.name.is_empty() { "${relative} timer" } else { "${relative} '${t.name}' timer" }
     s.say("${prefix}\n\nStarted at ${time}")
-    s.wishes.push(.Alert { text: "${prefix}. Started at ${time}", dialog: "${prefix}\n\nStarted at ${time}" })
+    if s.is_away {
+        // Behind another app only the notification and the dialog of macOS are seen.
+        s.wishes.push(.Alert { text: "${prefix}. Started at ${time}", dialog: "${prefix}\n\nStarted at ${time}" })
+    } else {
+        // In front tang shows its own dialog, with the sound of the alert.
+        s.wishes.push(.Alert { text: "", dialog: "" })
+        s.do_ask(.Form { form: tang.form.Form { title: prefix.clone(), sub: "Started at $time", rows: [tang.form.Row { id: "dismiss", title: "Dismiss", kind: .Button }], program: s.program(), tag: "timer done" } })
+    }
 }
 
 /// What the modeline shows for each timer, the oldest first: "name: 5m" or only the rest.

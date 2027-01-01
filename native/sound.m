@@ -268,10 +268,11 @@ static void alert_script(NSString *script, NSArray<NSString *> *args) {
     if ([task launchAndReturnError:nil]) [task waitUntilExit];
 }
 
+// The sound always plays. An empty text is no notification, an empty dialog is no dialog: tang in front shows its own.
 void fx_alert(const uint8_t *text, uint64_t text_len, const uint8_t *dialog, uint64_t dialog_len) {
     @autoreleasepool {
-        NSString *note = [[NSString alloc] initWithBytes:text length:text_len encoding:NSUTF8StringEncoding] ?: @"";
-        NSString *box = [[NSString alloc] initWithBytes:dialog length:dialog_len encoding:NSUTF8StringEncoding] ?: @"";
+        NSString *note = text_len > 0 ? [[NSString alloc] initWithBytes:text length:text_len encoding:NSUTF8StringEncoding] : nil;
+        NSString *box = dialog_len > 0 ? [[NSString alloc] initWithBytes:dialog length:dialog_len encoding:NSUTF8StringEncoding] : nil;
         NSString *title = @"tang";
         dispatch_async(alert_queue(), ^{
             @autoreleasepool {
@@ -279,12 +280,18 @@ void fx_alert(const uint8_t *text, uint64_t text_len, const uint8_t *dialog, uin
                 bell = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:@"/System/Library/Sounds/Glass.aiff"] error:nil];
                 [bell play];
             }
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                @autoreleasepool { alert_script(@"on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run", @[ note, title ]); }
-            });
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                @autoreleasepool { alert_script(@"on run argv\ndisplay dialog (item 1 of argv) buttons {\"Dismiss\"} default button 1 with title (item 2 of argv)\nend run", @[ box, title ]); }
-            });
+            if (note) {
+                NSString *said = note;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    @autoreleasepool { alert_script(@"on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run", @[ said, title ]); }
+                });
+            }
+            if (box) {
+                NSString *shown = box;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    @autoreleasepool { alert_script(@"on run argv\ndisplay dialog (item 1 of argv) buttons {\"Dismiss\"} default button 1 with title (item 2 of argv)\nend run", @[ shown, title ]); }
+                });
+            }
         });
     }
 }

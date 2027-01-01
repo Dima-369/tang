@@ -104,7 +104,7 @@ test "many timers are listed and the picked one is stopped" {
     assert s.top.dialog is .Nothing && s.timers.len() == 1 && s.timers[0].duration == 900 && s.timers[0].name == ""
 }
 
-test "a timer rings when its time is over, says so and asks for the sound" {
+test "a timer rings when its time is over and shows its own dialog in front" {
     let s = start()
     let nine = 9 * 3_600 + 5 * 60
     s.wall = nine
@@ -118,8 +118,16 @@ test "a timer rings when its time is over, says so and asks for the sound" {
     let _ = s.timers_tick()
     assert s.timers.len() == 1 && s.timers[0].name == "Tee"
     assert s.notes[0].text == "30s timer\n\nStarted at 09:05" && !s.notes[0].is_error
-    assert s.wishes == [tang.app.Wish.Alert { text: "30s timer. Started at 09:05", dialog: "30s timer\n\nStarted at 09:05" }]
+    // In front tang's own dialog, only the sound is asked from the system.
+    assert s.wishes == [tang.app.Wish.Alert { text: "", dialog: "" }]
+    let .Some(f) = s.top.form else { assert false; return }
+    assert s.top.dialog is .Form && f.title == "30s timer" && f.sub == "Started at 09:05" && f.tag == "timer done"
+    assert f.rows.len() == 1 && f.rows[0].kind == .Button && f.rows[0].title == "Dismiss"
+    key(mut s, .Enter)
+    assert s.top.dialog is .Nothing
     s.wishes.clear()
+    // Behind another app only the notification and the dialog of macOS are seen.
+    s.is_away = true
     s.wall = nine + 61
     let _ = s.timers_tick()
     assert s.timers.is_empty() && s.notes[0].text == "1m 'Tee' timer\n\nStarted at 09:05"

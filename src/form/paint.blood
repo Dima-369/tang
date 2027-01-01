@@ -12,8 +12,12 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32,
         tang.paint.write(mut v, look, f.title, ui.Rect.new(x, p.box.y + 14.0, p.box.w - 28.0, 21.0), tang.paint.WHITE, tang.paint.TITLE)
         let y = p.box.y + 40.0
         if !f.sub.is_empty() { for l in std.text.lines(f.sub) { tang.paint.write(mut v, look, l, ui.Rect.new(x, y, p.box.w - 28.0, 19.0), tang.paint.INK, tang.paint.NAME); y += 19.0 } }
-        if f.problem.is_empty() { tang.paint.draw_foot(mut v, look, p.box, [("⌘ ↵", "confirm")]) } else {
+        // A single button is a question or a note, Enter and Escape are known.
+        let is_only_button = f.rows.len() == 1 && f.rows[0].kind == .Button
+        if !f.problem.is_empty() {
             tang.paint.write(mut v, look, f.problem, ui.Rect.new(x, p.box.y + p.box.h - 30.0, p.box.w - 28.0, 20.0), 0xFF6467, tang.paint.NAME)
+        } else if !is_only_button {
+            tang.paint.draw_foot(mut v, look, p.box, [("⌘ ↵", "confirm")])
         }
         tang.paint.cut(mut v, "form rows", p.list) { mut v =>
             for i in 0..f.rows.len() {
