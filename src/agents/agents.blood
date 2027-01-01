@@ -143,6 +143,9 @@ pub struct State {
     pub pick: str = ""
     pub focus: Focus = .Sidebar
     pub hints: bool = false
+    /// `l` in the changes, and where its hints are. `at` is the line.
+    pub jump: tang.editor.vim.Jump = .Off
+    pub jump_places: Vec<tang.editor.vim.Target> = []
     pub side_scroll: f32 = 0.0
     side_wheel: tang.wheel.Wheel = tang.wheel.Wheel {}
     pub dialog: Dialog = .Nothing
@@ -547,6 +550,7 @@ priv fn below(at: ui.Rect, by: f32) -> ui.Rect { ui.Rect.new(at.x, at.y + by, at
 
 fn State.go(mut s: State, to: Focus) {
     if s.focus == .Tabs && to != .Tabs { s.left_changes = s.now }
+    s.end_jump()
     s.focus = to
     if to == .Sidebar { return }
     if s.thread_at(s.pick) is .Some(i) {

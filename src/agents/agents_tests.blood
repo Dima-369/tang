@@ -1052,3 +1052,36 @@ test "the head of a file stays at the top until the next one pushes it away, a c
     let _ = s.input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: page.x + 30.0, y: page.y + 20.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area())
     assert s.desks[d].tabs[0].at == next && s.desks[d].spots.len() == next + 1
 }
+
+priv fn press(mut s: tang.agents.State, kind: ui.InputKind) -> Vec<tang.frame.Ask> { s.input_with(ui.InputEvent { kind: kind.clone(), x: 0.0, y: 0.0, rect: area(), mods: ui.Mods {}, time_ns: 0 }, area(), tang.editor.face.Face.fixed(0, 7.0)) }
+
+test "l jumps to a letter in the changes, side by side the hints are on both sides" {
+    let s = start()
+    let _ = s.take(.Looked { dir: "/a", look: tang.agents.work.Look { root: "/a", branch: "main", files: tang.agents.diff.parse("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n same q\n-old zebra\n+new zebra\n+only w\n last ü\n") } })
+    text(mut s, "i")
+    let .Some(d) = s.desk() else { assert false; return }
+    s.switch_split()
+    assert s.desks[d].splits
+    let _ = s.tick(20_000_000_000, 0.016, area(), tang.editor.face.Face.fixed(0, 7.0))
+    // Only one place: at once, l and the letter can come together.
+    let _ = press(mut s, .Text { text: "lw" })
+    // "new" and "only w" are at the right.
+    assert s.jump == .Hint { typed: "" } && s.jump_places.len() == 2 && s.takes_text()
+    let _ = press(mut s, .Key { key: .Escape, repeat: false })
+    assert s.jump is .Off && s.focus == .Tabs
+    // The word is at both sides, the new one has the first key.
+    let _ = press(mut s, .Text { text: "lz" })
+    assert s.jump_places.len() == 2 && s.jump_places[0].x > s.jump_places[1].x && s.jump_places[0].at == s.jump_places[1].at
+    let to = s.jump_places[1].at
+    let _ = press(mut s, .Text { text: "d" })
+    assert s.jump is .Off && s.desks[d].tabs[0].at == to && s.desks[d].pair_text(to) == "old zebra"
+    // A letter of several bytes is a place of both sides too.
+    let _ = press(mut s, .Text { text: "lÜ" })
+    assert s.jump_places.len() == 2
+    let _ = press(mut s, .Text { text: "b" })
+    assert s.jump == .Hint { typed: "" }
+    let _ = press(mut s, .Text { text: "c" })
+    assert at(s) == "last ü"
+    let asks = press(mut s, .Text { text: "l%" })
+    assert s.jump is .Off && asks == [tang.frame.fail("No occurrences of '%' found")]
+}

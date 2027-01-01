@@ -11,7 +11,7 @@ fn State.field(s: State) -> Option<tang.app.Line> { if s.dialog is .Nothing || s
 fn State.put_field(mut s: State, line: tang.app.Line, is_new: bool) { s.line = line.clone(); if is_new && s.dialog is .Pick { .. } { s.filter() } }
 fn State.question(s: State, area: ui.Rect) -> Option<(str, ui.Rect)> { if s.dialog is .Confirm { title, text, .. } { .Some(("$title\n\n$text", tang.pick_view.confirmation(area, title, [text.clone()]).box)) } else { .None } }
 
-pub fn State.takes_text(s: State) -> bool { !(s.dialog is .Nothing) || s.hints || s.typed_term() is .Some(_) }
+pub fn State.takes_text(s: State) -> bool { !(s.dialog is .Nothing) || s.hints || !(s.jump is .Off) || s.typed_term() is .Some(_) }
 
 priv fn letter(key: ui.KeyIn) -> str {
     let name = ""
@@ -101,9 +101,9 @@ const TERM: [tang.keys.Key<InTerm>; 7] = [
     tang.keys.Key { on: "⌘ w", text: "Close the thread or tab", does: .TermClose },
 ]
 
-@derive(Copy, Eq) enum InTabs { Down, Up, Down6, Up6, Right, Left, LineStart, NextChange, LastChange, HalfDown, PageDown, PageUp, Enter, FoldFile, Select, CopyLines, Find, NewTerminal, CloseTab, Terminal, Leave }
+@derive(Copy, Eq) enum InTabs { Down, Up, Down6, Up6, Right, Left, LineStart, NextChange, LastChange, HalfDown, PageDown, PageUp, Enter, FoldFile, Select, CopyLines, Jump, Find, NewTerminal, CloseTab, Terminal, Leave }
 
-const TABS: [tang.keys.Key<InTabs>; 21] = [
+const TABS: [tang.keys.Key<InTabs>; 22] = [
     tang.keys.Key { on: "t", text: "Next line", does: .Down, also: "↓" },
     tang.keys.Key { on: "c", text: "Previous line", does: .Up, also: "↑" },
     tang.keys.Key { on: "m", text: "6 lines down", does: .Down6 },
@@ -120,6 +120,7 @@ const TABS: [tang.keys.Key<InTabs>; 21] = [
     tang.keys.Key { on: "z", text: "Fold or unfold the file", does: .FoldFile },
     tang.keys.Key { on: "y", text: "Select lines", does: .Select },
     tang.keys.Key { on: "j", text: "Copy the lines", does: .CopyLines, also: "⌘ c" },
+    tang.keys.Key { on: "l", text: "Jump to a letter in the uncommitted changes, on both sides", does: .Jump },
     tang.keys.Key { on: "b", text: "Search", does: .Find },
     tang.keys.Key { on: "+", text: "New terminal tab", does: .NewTerminal },
     tang.keys.Key { on: "⌘ w", text: "Close the tab", does: .CloseTab },
@@ -630,6 +631,7 @@ fn State.in_tabs(mut s: State, does: InTabs) {
         .FoldFile => s.toggle_fold()
         .Select => { let at = s.desks[d].tabs[k].at; s.desks[d].tabs[k].from = if s.desks[d].tabs[k].from is .Some(_) { Option<u64>.None } else { .Some(at) } }
         .CopyLines => s.copy_lines()
+        .Jump => if s.sees_changes() && !s.desks[d].spots.is_empty() { s.jump = .Letter }
         .Find => { s.line = tang.app.Line.of(s.query); s.dialog = .Find }
         .NewTerminal => s.new_terminal_tab()
         .CloseTab => s.close_tab()
@@ -1112,7 +1114,7 @@ pub fn app() -> tang.frame.Entry {
         name: "agents", title: "Agents App", on: "␣ a", about: "Switch to Agents App, terminals of projects with their uncommitted changes"
         keys: { => keys() }
         draw: { mut v, look, a, at => draw(mut v, look, a.agents, a.editor.small, at.area, at.has_keys, at.id, at.images) }
-        input: { mut a, ev, area => a.agents.input(ev, area) }
+        input: { mut a, ev, area => a.agents.input_with(ev, area, a.editor.small) }
         tick: { mut a, beat, area => a.agents.tick(beat.now, beat.dt, area, a.editor.small) }
         rest: { a => a.agents.rest() }
         takes_text: .Some({ a => a.agents.takes_text() })

@@ -35,11 +35,7 @@ fn Vim.find_targets(mut v: Vim, faces: Faces, ch: str) {
             k += g.len
         }
     }
-    let k = HINTS.len()
-    let targets = packed(all, v.area.w, 1, k + 1)
-    if targets.len() > k {
-        targets = packed(all, v.area.w, 2, k * k)
-    }
+    let targets = with_room([(move all, 0.0, v.area.w)])
     if targets.is_empty() { v.end_jump(); v.say("No occurrences of '$ch' found", true) } else if targets.len() == 1 {
         let to = targets[0].at
         v.end_jump()
@@ -50,18 +46,30 @@ fn Vim.find_targets(mut v: Vim, faces: Faces, ch: str) {
     }
 }
 
+/// The places which get a hint. Each part of the screen has its places, where it begins and how wide it is.
+pub fn with_room(parts: Vec<(Vec<Target>, f32, f32)>) -> Vec<Target> {
+    let k = HINTS.len()
+    let out: Vec<Target> = []
+    for (letters, limit) in [(1u64, k + 1), (2u64, k * k)] {
+        out.clear()
+        for (all, left, room) in parts { for t in packed(all, room, letters, limit - out.len()) { out.push(Target { x: left + t.x, ..t }) } }
+        if out.len() <= k { break }
+    }
+    out
+}
+
 priv fn packed(all: Vec<Target>, room: f32, letters: u64, limit: u64) -> Vec<Target> {
     let out: Vec<Target> = []
     let wide = hint_width(letters)
     let edge = std.f32.max(room - wide + HINT_PAD, 0.0)
     for t in all {
+        if out.len() == limit { break }
         let x = std.f32.min(t.x, edge)
         if !out.is_empty() {
             let last = out[out.len() - 1]
             if last.y == t.y && x - last.x < wide + 1.0 { continue }
         }
         out.push(Target { x, ..t })
-        if out.len() == limit { break }
     }
     out
 }
