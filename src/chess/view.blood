@@ -4,6 +4,9 @@ namespace tang.chess
 
 const LIGHT: u32 = 0xF0D9B5
 const DARK: u32 = 0xB58863
+/// In the dark mode the board is a bit darker, so that it does not shine on the window.
+const NIGHT_LIGHT: u32 = 0xD3BF9F
+const NIGHT_DARK: u32 = 0x9F7857
 const BETTER_TEXT: u32 = 0x51A2FF
 const NEXT_TEXT: u32 = 0x05DF72
 const BAR_BLACK: u32 = 0x403D39
@@ -65,11 +68,17 @@ priv fn wash(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, co
 
 /// On the board, between its two colors.
 const WOOD: u32 = 0xD3B18C
+const NIGHT_WOOD: u32 = 0xB99C7B
+
+fn light_square(look: tang.look.Look) -> u32 { if look.is_light { LIGHT } else { NIGHT_LIGHT } }
+fn dark_square(look: tang.look.Look) -> u32 { if look.is_light { DARK } else { NIGHT_DARK } }
+fn wood(look: tang.look.Look) -> u32 { if look.is_light { WOOD } else { NIGHT_WOOD } }
 
 fn tint(mut v: ui.View<tang.app.Msg>, at: ui.Rect, color: u32, alpha: f32, radius: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(color, alpha), radius }) }
 
-priv fn ring(mut v: ui.View<tang.app.Msg>, middle_x: f32, middle_y: f32, radius: f32, w: f32, color: u32, alpha: f32) {
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(middle_x - radius, middle_y - radius, radius * 2.0, radius * 2.0), fill: ui.Color.clear(), radius, border_w: w, border_color: ui.Color.from_rgb(color, alpha_over(color, alpha, WOOD)) })
+priv fn ring(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, middle_x: f32, middle_y: f32, radius: f32, w: f32, color: u32, alpha: f32) {
+    let ground = wood(look)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(middle_x - radius, middle_y - radius, radius * 2.0, radius * 2.0), fill: ui.Color.clear(), radius, border_w: w, border_color: ui.Color.from_rgb(color, alpha_over(color, alpha, ground)) })
 }
 
 priv fn image(mut v: ui.View<tang.app.Msg>, key: str, at: ui.Rect, id: ui.ImageId) {
@@ -141,13 +150,14 @@ priv fn san(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, art: Art, mut pi
 priv fn draw_squares(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, board: ui.Rect) {
     let side = board.w / 8.0
     let n = s.shown.len()
-    tint(mut v, board, DARK, 1.0)
+    let (light, dark, ground) = (light_square(look), dark_square(look), wood(look))
+    tint(mut v, board, dark, 1.0)
     for q in 0..64u8 {
         let at = s.square_box(board, q)
-        if (tang.chess.rules.file(q) + tang.chess.rules.rank(q)) % 2 == 1 { tint(mut v, at, LIGHT, 1.0) }
-        if n > 0 { let m = s.shown.moves[n - 1]; if q == m.from || q == m.to { tint(mut v, at, 0x9BC700, alpha_over(0x9BC700, 0.41, WOOD)) } }
-        if !s.in_analysis && s.selected == .Some(q) { tint(mut v, at, 0x14551E, alpha_over(0x14551E, 0.5, WOOD)) }
-        if !s.in_analysis && s.hint == .Piece { if s.best() is .Some(m) { if m.from == q { tint(mut v, at, HINT, alpha_over(HINT, 0.25, WOOD)) } } }
+        if (tang.chess.rules.file(q) + tang.chess.rules.rank(q)) % 2 == 1 { tint(mut v, at, light, 1.0) }
+        if n > 0 { let m = s.shown.moves[n - 1]; if q == m.from || q == m.to { tint(mut v, at, 0x9BC700, alpha_over(0x9BC700, 0.41, ground)) } }
+        if !s.in_analysis && s.selected == .Some(q) { tint(mut v, at, 0x14551E, alpha_over(0x14551E, 0.5, ground)) }
+        if !s.in_analysis && s.hint == .Piece { if s.best() is .Some(m) { if m.from == q { tint(mut v, at, HINT, alpha_over(HINT, 0.25, ground)) } } }
     }
     let pad = side * 0.04
     let font = ui.Font { size_pt: side * 0.17, face: ui.FACE_SEMIBOLD }
@@ -156,10 +166,10 @@ priv fn draw_squares(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: Stat
         let f = tang.chess.rules.at(i, below)
         let at = s.square_box(board, f)
         let h = side * 0.23
-        tang.paint.write(mut v, look.on(.Box { color: if (i + below) % 2 == 0 { DARK } else { LIGHT } }), tang.chess.rules.name(f)[0..1], ui.Rect.new(at.x + pad, at.y + side - h - pad / 2.0, side * 0.3, h), if (i + below) % 2 == 0 { LIGHT } else { DARK }, font)
+        tang.paint.write(mut v, look.on(.Box { color: if (i + below) % 2 == 0 { dark } else { light } }), tang.chess.rules.name(f)[0..1], ui.Rect.new(at.x + pad, at.y + side - h - pad / 2.0, side * 0.3, h), if (i + below) % 2 == 0 { light } else { dark }, font)
         let r = tang.chess.rules.at(7 - below, i)
         let to = s.square_box(board, r)
-        tang.paint.write(mut v, look.on(.Box { color: if (i + 7 - below) % 2 == 0 { DARK } else { LIGHT } }), tang.chess.rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { LIGHT } else { DARK }, ui.Font { align: .Right, ..font })
+        tang.paint.write(mut v, look.on(.Box { color: if (i + 7 - below) % 2 == 0 { dark } else { light } }), tang.chess.rules.name(r)[1..2], ui.Rect.new(to.x + side * 0.7 - pad, to.y + pad / 2.0, side * 0.3, h), if (i + 7 - below) % 2 == 0 { light } else { dark }, ui.Font { align: .Right, ..font })
     }
 }
 
@@ -187,9 +197,9 @@ priv fn draw_marks(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State,
     for q in s.targets {
         let at = s.square_box(board, q)
         let (x, y) = (at.x + side / 2.0, at.y + side / 2.0)
-        if s.game.board().piece(q) == tang.chess.rules.NOTHING { tint(mut v, ui.Rect.new(x - side * 0.16, y - side * 0.16, side * 0.32, side * 0.32), 0x14551E, alpha_over(0x14551E, 0.5, WOOD), side * 0.16) } else { ring(mut v, x, y, side * 0.5, side * 0.08, 0x14551E, 0.5) }
+        if s.game.board().piece(q) == tang.chess.rules.NOTHING { tint(mut v, ui.Rect.new(x - side * 0.16, y - side * 0.16, side * 0.32, side * 0.32), 0x14551E, alpha_over(0x14551E, 0.5, wood(look)), side * 0.16) } else { ring(mut v, look, x, y, side * 0.5, side * 0.08, 0x14551E, 0.5) }
     }
-    if s.hint == .Piece { if s.best() is .Some(m) { let at = s.square_box(board, m.from); ring(mut v, at.x + side / 2.0, at.y + side / 2.0, side * 0.5, side * 0.08, HINT, 0.8) } }
+    if s.hint == .Piece { if s.best() is .Some(m) { let at = s.square_box(board, m.from); ring(mut v, look, at.x + side / 2.0, at.y + side / 2.0, side * 0.5, side * 0.08, HINT, 0.8) } }
     let at = s.square_box(board, s.cursor)
     let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), border_w: side * 0.06, border_color: ui.Color.from_rgb(if has_keys { 0x3B82F6 } else { tang.paint.RIM }, 1.0) })
 }
@@ -200,7 +210,7 @@ priv fn draw_arrow(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State,
     for d in s.art.arrows {
         if !d.key.starts_with(key) { continue }
         let at = ui.Rect.new(board.x + d.at.x * side, board.y + d.at.y * side, d.at.w * side, d.at.h * side)
-        let faint = v.style(ui.Style { opacity: alpha_over(a.color, a.alpha, WOOD) })
+        let faint = v.style(ui.Style { opacity: alpha_over(a.color, a.alpha, wood(look)) })
         v.stack(id, ui.Box { h: .Fill, style: faint }) { mut v => image(mut v, "a", at, d.id) }
         return
     }
@@ -216,7 +226,7 @@ priv fn draw_arrows(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State
     layer(mut v, "circles") { mut v => for d in s.drawn() {
         if d.from != d.to { continue }
         let at = s.square_box(board, d.from)
-        ring(mut v, at.x + side / 2.0, at.y + side / 2.0, side * 0.46, side * 0.07, ink_color(d.ink), 0.8)
+        ring(mut v, look, at.x + side / 2.0, at.y + side / 2.0, side * 0.46, side * 0.07, ink_color(d.ink), 0.8)
     } }
     for i in 0..all.len() { if all[i].is_drawn { draw_arrow(mut v, look, s, board, all[i], "a$i") } }
 }
@@ -475,14 +485,14 @@ priv fn draw_picks(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State,
         let p = s.saved[all[k]]
         let look = tang.paint.ground(mut v, look, ui.Rect.new(0.0, y, list.w, PICK_H), if k == s.list.at { .Selected } else { .Window }, 6.0)
         let small = ui.Rect.new(8.0, y + 6.0, THUMB, THUMB)
-        tint(mut v, small, DARK, 1.0)
+        tint(mut v, small, dark_square(look), 1.0)
         let side = THUMB / 8.0
         let b = p.board
         for q in 0..64u8 {
             let (f, r) = (tang.chess.rules.file(q), tang.chess.rules.rank(q))
             let (column, row) = if p.is_white { (f, 7 - r) } else { (7 - f, r) }
             let at = ui.Rect.new(small.x + column.to_f32() * side, small.y + row.to_f32() * side, side, side)
-            if (f + r) % 2 == 1 { tint(mut v, at, LIGHT, 1.0) }
+            if (f + r) % 2 == 1 { tint(mut v, at, light_square(look), 1.0) }
             if b.piece(q) != tang.chess.rules.NOTHING { pics.push(Pic { at, id: piece_of(s.art.big, b.piece(q)) }) }
         }
         tang.paint.write_found(mut v, look, p.note, s.list.query, ui.Rect.new(96.0, y + 20.0, list.w - 104.0, 20.0), tang.paint.WHITE, tang.paint.NAME)
