@@ -31,8 +31,10 @@ pub enum Dialog {
     /// Cmd E: the emoji which goes into the field `of`.
     Emoji { of: Line }
     Transfer { sources: Vec<str>, is_copy: bool }
-    /// These `names` are there already.
+    /// The incoming and existing files.
     Overwrite { sources: Vec<str>, target: str, is_copy: bool, rows: Vec<tang.conflict.Row> }
+    Twins { groups: Vec<tang.twins.Group>, unreadable: u64 }
+    TrashTwins { count: u64 }
     Restart
     /// What is changed in this repository, and what to do with it.
     Git { dir: str, status: Vec<str> }
@@ -117,6 +119,7 @@ pub struct Layer {
     pub side_selected: bool = false
     /// What a picker shows, with the search in `line`.
     pub picker: tang.pick.List = tang.pick.List {}
+    pub twins_marks: Vec<str> = []
     spare: tang.pick.List = tang.pick.List {}
     pub title: str = ""
     /// Why the names can not be like this.
@@ -180,7 +183,7 @@ pub struct Side { pub box: ui.Rect, pub field: ui.Rect, pub list: ui.Rect, pub p
 
 /// The dialogs with a path in the field and its directory below.
 fn Layer.has_path(l: Layer) -> bool { l.dialog is .Transfer { .. } || l.dialog is .Jump }
-pub fn Layer.has_side(l: Layer) -> bool { l.has_path() || l.dialog is .Pick { .. } || l.dialog is .Names { .. } }
+pub fn Layer.has_side(l: Layer) -> bool { l.has_path() || l.dialog is .Pick { .. } || l.dialog is .Names { .. } || l.dialog is .Twins { .. } }
 
 pub fn Layer.has_help(l: Layer) -> bool { l.dialog is .Help || l.dialog is .Keys(_) }
 
@@ -197,7 +200,7 @@ pub fn App.side_areas(s: App, l: Layer) -> Side {
     let x = box.x + 12.0
     let right = x + half + 12.0
     if l.dialog is .Names { .. } { return Side { box, field: ui.Rect.new(x, box.y + 9.0, half, 48.0), list: tang.editor.names_box(s.w, s.h), preview: ui.Rect.new(right, box.y + 12.0, half, end - box.y - 12.0) } }
-    if l.dialog is .Pick { .. } {
+    if l.dialog is .Pick { .. } || l.dialog is .Twins { .. } {
         let top = box.y + 76.0
         return Side { box, field: ui.Rect.new(x, box.y + 12.0, half, 48.0), list: ui.Rect.new(x, top, half, end - top), preview: ui.Rect.new(right, box.y + 12.0, half, end - box.y - 12.0) }
     }

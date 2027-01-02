@@ -504,6 +504,35 @@ static BOOL reverse_step(NSDictionary *step, Batch *batch) {
     return YES;
 }
 
+static BOOL same_twin(NSDictionary *file) {
+    NSString *path = file[@"path"];
+    struct stat st;
+    if (![path hasPrefix:@"/"] || lstat(path.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode)) return NO;
+#ifdef SF_DATALESS
+    if (st.st_flags & SF_DATALESS) return NO;
+#endif
+    return [file[@"device"] isEqual:@((uint64_t)st.st_dev)] && [file[@"inode"] isEqual:@(st.st_ino)] &&
+           [file[@"size"] isEqual:@(st.st_size)] && [file[@"time"] isEqual:@(stamp(st))];
+}
+
+static BOOL trash_twins(NSArray<NSDictionary *> *group, NSArray<NSString *> *marked, Batch *batch) {
+    if (!marked.count || marked.count >= group.count) return NO;
+    NSDictionary *kept = nil;
+    NSMutableArray<NSDictionary *> *chosen = [NSMutableArray array];
+    NSMutableSet<NSNumber *> *inodes = [NSMutableSet set];
+    for (NSDictionary *file in group) {
+        if (batch->stop || !same_twin(file) || [inodes containsObject:file[@"inode"]]) return NO;
+        [inodes addObject:file[@"inode"]];
+        if ([marked containsObject:file[@"path"]]) [chosen addObject:file];
+        else if (!kept) kept = file;
+    }
+    if (!kept || chosen.count != marked.count) return NO;
+    for (NSDictionary *file in chosen) {
+        if (batch->stop || !same_twin(kept) || !same_twin(file) || !to_trash(file[@"path"], batch)) return NO;
+    }
+    return YES;
+}
+
 void fx_transfer_ops(uint64_t number, const uint8_t *json, uint64_t len) {
     Batch *batch = &batches[number % BATCHES];
     NSData *data = [NSData dataWithBytes:json length:len];
@@ -517,6 +546,7 @@ void fx_transfer_ops(uint64_t number, const uint8_t *json, uint64_t len) {
                 BOOL ok = NO;
                 if (!batch->stop) {
                     if ([kind isEqual:@"trash"]) ok = to_trash(from, batch);
+                    if ([kind isEqual:@"twins"]) ok = trash_twins(op[@"group"], op[@"marked"], batch);
                     if ([kind isEqual:@"rename"] && !renamex_np(from.fileSystemRepresentation, to.fileSystemRepresentation, RENAME_EXCL)) {
                         note_step(batch, @"move", from, to);
                         if ([op[@"scratch"] boolValue]) temporary[to] = from;

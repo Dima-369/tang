@@ -121,7 +121,7 @@ priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs
     why.is_empty()
 }
 
-priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, mut planner: TransferPlanner, finder: tang.finder.Finder, tools: tang.tools.Runner) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, tang.editor.disk.Native, tang.keepass.Native, pty.PtySys, std.os.Libc } {
+priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, mut planner: TransferPlanner, mut twins: tang.explorer.twins.Scanner, finder: tang.finder.Finder, tools: tang.tools.Runner) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, tang.editor.disk.Native, tang.keepass.Native, tang.explorer.twins.Native, pty.PtySys, std.os.Libc } {
     if d.app.wishes.is_empty() { return true }
     while d.app.wishes.len() > 0 {
         let now: Vec<tang.app.Wish> = std.mem.replace(mut d.app.wishes, [])
@@ -136,6 +136,9 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                     d.app.apps.files.all[d.app.shown(i)].files.in_preview = false
                 }
                 .UndoFiles { redo } => undo_files(mut d.app, mut moving, redo)
+                .ScanTwins { path } => twins.start(mut d.app, path)
+                .StopTwins => twins.stop(mut d.app)
+                .TrashTwins { groups, marked } => trash_twins(mut d.app, mut moving, groups, marked)
                 .Create { path, text } => create(mut d.app, path, text)
                 .Rename { from, to } => {
                     let dir = tang.files.parent(from) ?? "/"
@@ -347,7 +350,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if start.times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
         was_moving = moves
         before = now
-        if !fulfil(mut d, mut shell, sh, mut moving, mut planner, services.finder, services.tools) { break }
+        if !fulfil(mut d, mut shell, sh, mut moving, mut planner, mut services.twins, services.finder, services.tools) { break }
         // Before the tick, so that the list goes to its place with the right heights.
         let changed = fit_all(mut d.app, sh) || resized
         // A test has no window.
@@ -364,6 +367,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         look_at_trim(mut d.app, mut looked_at_trim)
         changed = finish(mut d.app, mut moving, mut undo_writer) || changed
         changed = planner.serve(mut d.app, mut moving) || changed
+        changed = services.twins.serve(mut d.app) || changed
         if tang.mac.Mac.asked_to_end() != 0 { break }
         if d.app.is_building {
             changed = true
@@ -413,7 +417,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, tang.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
         let wait = if lively > 0 || w.wants_frame() { tang.app.FRAME } else { d.app.rest() }
-        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.binary.rest(), services.telegram.rest(), services.show.rest(), services.sizes.rest(), moving.rest(), undo_writer.rest(), planner.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
+        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.binary.rest(), services.telegram.rest(), services.show.rest(), services.sizes.rest(), moving.rest(), undo_writer.rest(), planner.rest(), services.twins.rest(d.app), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
         rested = wait > tang.app.SOON
         if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {
@@ -432,6 +436,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     say_rounds(mut rounds)
     shell.stop()
     makers.stop()
+    tang.explorer.twins.Native.stop()
     planner.stop()
     undo_writer.stop()
     services.stop(mut d.app, code)
@@ -455,7 +460,7 @@ priv fn follow_sun(mut d: tang.paint.Desk, mut sh: ui.Window, settings: tang.set
 priv fn seconds(t: std.time.DateTime) -> i64 { std.time.days_from_civil(t.date) * 86_400 + t.time.hour.to_i64() * 3_600 + t.time.minute.to_i64() * 60 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.store.Writer, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, tang.binary.Native, tang.telegram.Native, tang.show.Native, tang.explorer.sizes.Native } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, tang.mac.Mac, tang.store.Writer, tang.mac.Pictures, tang.browser.Web, tang.pdfs.Native, tang.chess.native.Chess, tang.agents.work.Native, tang.mail.net.Post, tang.net.Net, tang.editor.disk.Native, tang.editor.host.Syntax, tang.folders.Native, tang.spotify.run.Native, tang.spotify.run.Covers, tang.clips.run.Native, tang.clips.run.Disk, tang.keepass.Native, tang.tray.Native, tang.binary.Native, tang.telegram.Native, tang.show.Native, tang.explorer.sizes.Native, tang.explorer.twins.Native } {
         let home = std.sys.Env.var("HOME") ?? "/"
         let args = std.os.args()
         let path = home.clone()

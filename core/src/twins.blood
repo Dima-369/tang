@@ -1,0 +1,74 @@
+namespace tang.twins
+
+@derive(Eq, std.Json)
+pub struct File {
+    pub group: u64
+    pub path: str
+    pub device: u64
+    pub inode: u64
+    pub size: u64
+    pub time: i64
+}
+
+@derive(Eq)
+pub struct Group { pub files: Vec<File>, pub wasted: u64 }
+
+pub fn read(line: str) -> Option<File> {
+    let cols = line.split("\t")
+    if cols.len() < 7 || cols[0] != "P" { return .None }
+    let group = std.text.parse_u64(cols[1]) catch { _ => return .None }
+    let device = std.text.parse_u64(cols[2]) catch { _ => return .None }
+    let inode = std.text.parse_u64(cols[3]) catch { _ => return .None }
+    let size = std.text.parse_u64(cols[4]) catch { _ => return .None }
+    let time = std.text.parse_i64(cols[5]) catch { _ => return .None }
+    let path = std.text.join([cols[i].clone() for i in 6..cols.len()], "\t")
+    if group == 0 || size == 0 || !path.starts_with("/") { return .None }
+    .Some(File { group, device, inode, size, time, path })
+}
+
+pub fn grouped(files: Vec<File>) -> Vec<Group> {
+    let all = files.clone()
+    all.sort_by({ (a: File, b: File) -> std.Ordering => if a.group != b.group { a.group.cmp(b.group) } else if a.time != b.time { a.time.cmp(b.time) } else { a.path.cmp(b.path) } })
+    let i: u64 = 0
+    let groups: Vec<Group> = []
+    while i < all.len() {
+        let start = i
+        let key = all[i].group
+        while i < all.len() && all[i].group == key { i += 1 }
+        if i - start < 2 { continue }
+        let files = all[start..i].to_vec()
+        groups.push(Group { files, wasted: all[start].size * (i - start - 1) })
+    }
+    groups.sort_by({ (a: Group, b: Group) -> std.Ordering => if a.wasted == b.wasted { a.files[0].path.cmp(b.files[0].path) } else { b.wasted.cmp(a.wasted) } })
+    groups
+}
+
+pub fn except_oldest(groups: Vec<Group>) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in groups { for i in 1..g.files.len() { out.push(g.files[i].path.clone()) } }
+    out
+}
+
+/// False when a group would have no remaining copy.
+pub fn keeps_one(groups: Vec<Group>, marked: Vec<str>) -> bool {
+    for g in groups {
+        let kept = false
+        for file in g.files { if !marked.contains(file.path) { kept = true; break } }
+        if !kept { return false }
+    }
+    true
+}
+
+test "duplicate groups sort by waste and preserve the oldest file" {
+    let files: Vec<File> = [
+        File { group: 1, path: "/small", device: 1, inode: 1, size: 2, time: 1 },
+        File { group: 1, path: "/small new", device: 1, inode: 2, size: 2, time: 2 },
+        File { group: 2, path: "/Fähre", device: 1, inode: 3, size: 5, time: 5 },
+        File { group: 2, path: "/Fähre old", device: 1, inode: 4, size: 5, time: 2 }
+    ]
+    let groups = grouped(files)
+    assert groups.len() == 2 && groups[0].wasted == 5 && groups[0].files[0].path == "/Fähre old"
+    assert except_oldest(groups) == ["/Fähre", "/small new"]
+    assert !keeps_one(groups, ["/Fähre", "/Fähre old"])
+    assert keeps_one(groups, except_oldest(groups))
+}

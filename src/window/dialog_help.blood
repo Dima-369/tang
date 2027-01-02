@@ -36,6 +36,7 @@ pub fn App.message_box(s: App) -> Option<Box> { s.box_of(s.top) }
 
 pub fn App.box_of(s: App, l: Layer) -> Option<Box> {
     match l.dialog {
+        .TrashTwins { count } => .Some(message("Trash marked copies?", "$count marked item${if count == 1 { "" } else { "s" }}", [], "Trash"))
         .Trash { paths } => .Some(if paths.len() == 1 { message("Trash?", s.short(paths[0]), [], "Trash") } else { message("Trash?", "${paths.len()} marked paths", [tang.files.last(p) for p in paths], "Trash") })
         .Overwrite { rows, .. } => .Some(message("Names already exist", "", [r.name.clone() for r in rows], ""))
         .Restart => .Some(message("Restart the app?", "The code is compiled first, with an error the app stays open. The agents run on.", [], "Build and restart"))
@@ -90,14 +91,14 @@ fn Box.text(b: Box) -> str {
 }
 
 /// It only says or asks something, so letters are free for `j`.
-fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .Overwrite { .. } || l.dialog is .Restart || l.dialog is .Changes { .. } || l.dialog is .Kill { .. } || l.dialog is .Failed { .. } }
+fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .TrashTwins { .. } || l.dialog is .Overwrite { .. } || l.dialog is .Restart || l.dialog is .Changes { .. } || l.dialog is .Kill { .. } || l.dialog is .Failed { .. } }
 
 /// What is typed goes into a field, so `?` and `j` are letters there. Each dialog is named
 /// here, so that a new one can not be forgotten.
 fn Layer.has_field(l: Layer) -> bool {
     match l.dialog {
         .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Clips | .Emoji { .. } | .Help | .Keys(_) => true
-        .Nothing | .Form | .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy { .. } | .Git { .. } | .Menu | .Sound | .Spotify | .Sites | .Crop { .. } | .CropRatio | .Trim { .. } | .MiniHelp { .. } => false
+        .Nothing | .Form | .Trash(_) | .Twins { .. } | .TrashTwins { .. } | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy { .. } | .Git { .. } | .Menu | .Sound | .Spotify | .Sites | .Crop { .. } | .CropRatio | .Trim { .. } | .MiniHelp { .. } => false
     }
 }
 
@@ -113,7 +114,8 @@ pub fn App.dialog_keys(s: App) -> Option<Dialog> {
     let l = s.top
     let (title, rows): (str, Vec<(str, str)>) = match l.dialog {
         .Overwrite { .. } => ("Names already exist", [("↵", "Overwrite"), ("b", "Keep both"), ("s", "Skip existing"), ("↑ ↓", "Scroll the list"), ("j", "Copy names"), ("⎋", "Cancel")])
-        .Trash(_) | .Restart | .Changes { .. } | .Kill { .. } => ("Confirmation Dialog", message_keys(true))
+        .Twins { .. } => ("Duplicate files", twins_keys())
+        .Trash(_) | .TrashTwins { .. } | .Restart | .Changes { .. } | .Kill { .. } => ("Confirmation Dialog", message_keys(true))
         .Failed { .. } => ("Message Dialog", message_keys(false))
         .Copy { choices, .. } => ("Copy Dialog", [(c.key.clone(), c.label.clone()) for c in choices])
         .Git { .. } => ("Git operations", git_rows())

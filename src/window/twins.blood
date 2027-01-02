@@ -1,0 +1,71 @@
+namespace tang.app
+
+pub fn App.open_twins(mut s: App, path: str, groups: Vec<tang.twins.Group>, unreadable: u64) {
+    let title = s.short(path)
+    s.open(.Twins { groups: groups.clone(), unreadable })
+    s.top.title = title
+    s.twins_rows()
+}
+
+fn App.twins_rows(mut s: App) {
+    let .Twins { groups, .. } = s.top.dialog else { return }
+    let value = if s.top.picker.row() is .Some(r) { r.value.clone() } else { "" }
+    let rows: Vec<tang.pick.Row> = []
+    for g in groups {
+        rows.push(tang.pick.Row { text: "${g.files.len()} copies · ${tang.files.human(g.wasted)} extra", is_head: true })
+        for i in 0..g.files.len() {
+            let path = g.files[i].path.clone()
+            rows.push(tang.pick.Row { text: s.short(path), label: if s.top.twins_marks.contains(path) { "✓" } else { "" }, detail: if i == 0 { "oldest" } else { "" }, value: path })
+        }
+    }
+    let view = s.top.picker.scroll
+    s.top.picker = tang.pick.List { rows, has_paths: true, label_w: 21.0 }
+    s.top.picker.search("")
+    for i in 0..s.top.picker.shown.len() {
+        let k = s.top.picker.shown[i]
+        if s.top.picker.rows[k].value == value && !value.is_empty() { s.top.picker.at = i; break }
+    }
+    s.top.picker.scroll = view
+    s.picked_row()
+}
+
+fn twins_keys() -> Vec<(str, str)> {
+    [("y", "Mark or unmark this file"), ("x", "Mark all except the oldest in each group"), ("d", "Trash marked files"), ("↑ ↓", "Choose a file"), ("↵", "Show the file"), ("⎋", "Close")]
+}
+
+fn App.twins_letter(mut s: App, ch: str) {
+    let .Twins { groups, .. } = s.top.dialog else { return }
+    if ch == "x" {
+        s.top.twins_marks = tang.twins.except_oldest(groups)
+        s.twins_rows()
+    } else if ch == "y" {
+        let .Some(row) = s.top.picker.row() else { return }
+        let path = row.value.clone()
+        let found = false
+        for i in 0..s.top.twins_marks.len() {
+            if s.top.twins_marks[i] == path { let _ = s.top.twins_marks.try_remove(i); found = true; break }
+        }
+        if !found { s.top.twins_marks.push(path) }
+        s.twins_rows()
+    } else if ch == "d" {
+        if s.top.twins_marks.is_empty() { s.say("No duplicate files marked"); return }
+        if !tang.twins.keeps_one(groups, s.top.twins_marks) { s.say("Keep one file in each group", true); return }
+        s.open(.TrashTwins { count: s.top.twins_marks.len() })
+    }
+}
+
+fn App.twins_take(mut s: App) {
+    let .Some(row) = s.top.picker.row() else { return }
+    let path = row.value.clone()
+    if path.is_empty() { return }
+    s.close()
+    s.wishes.push(.Show { path })
+}
+
+fn App.twins_trash(mut s: App) {
+    let .Twins { groups, .. } = s.top.dialog else { return }
+    if !tang.twins.keeps_one(groups, s.top.twins_marks) { return }
+    let wish = Wish.TrashTwins { groups: groups.clone(), marked: s.top.twins_marks.clone() }
+    s.close()
+    s.wishes.push(move wish)
+}

@@ -1,0 +1,64 @@
+namespace tang.explorer.twins
+
+pub extern service Native {
+    fn start(path: [u8]) = "fx_twins_start"
+    fn stop() = "fx_twins_stop"
+    fn progress() -> u64 = "fx_twins_progress"
+    fn take(mut out: [u8]) -> u64 = "fx_twins_take"
+}
+
+const TASK: str = "twins"
+const ROOM: u64 = 65_536
+
+pub struct Scanner {
+    room: Vec<u8> = []
+    files: Vec<tang.twins.File> = []
+}
+
+pub fn Scanner.start(mut x: Scanner, mut s: tang.app.App, path: str) needs { Native } {
+    if !s.twins_path.is_empty() { s.say("A duplicate scan is already running"); return }
+    x.files.clear()
+    if x.room.is_empty() { x.room = Vec.filled(ROOM, 0u8) }
+    s.twins_path = path.clone()
+    Native.start(path[0..path.len()])
+    s.works(TASK, "Comparing files", s.short(path))
+}
+
+pub fn Scanner.stop(mut x: Scanner, mut s: tang.app.App) needs { Native } {
+    Native.stop()
+    x.files.clear()
+    s.twins_path = ""
+    s.finish(TASK, "Stopped comparing files")
+}
+
+pub fn Scanner.serve(mut x: Scanner, mut s: tang.app.App) -> bool needs { Native } {
+    if s.twins_path.is_empty() { return false }
+    let percent = Native.progress()
+    s.works(TASK, "Comparing files", s.short(s.twins_path), if percent == 0 { .None } else { .Some(percent - 1) })
+    let n = { let out = x.room.slice_mut(0, ROOM); Native.take(mut out) }
+    if n == 0 { return false }
+    let text = std.text.from_utf8_lossy(x.room.view_of()[0..n])
+    for line in text.split("\0") {
+        if line.starts_with("D\t") {
+            let done = line.split("\t")
+            let unreadable = if done.len() > 1 { std.text.parse_u64(done[1]) catch { _ => 0 } } else { 0 }
+            let failed = done.len() > 2 && done[2] == "1"
+            let groups = tang.twins.grouped(x.files)
+            x.files.clear()
+            let path = s.twins_path.clone()
+            s.twins_path = ""
+            let note = if unreadable == 0 { "" } else { "\nCould not read $unreadable item${if unreadable == 1 { "" } else { "s" }}" }
+            if failed { s.finish(TASK, "Could not finish comparing files$note", true) }
+            else if groups.is_empty() { s.finish(TASK, "No duplicate files found$note") }
+            else {
+                s.has_done(TASK)
+                s.open_twins(path, groups, unreadable)
+            }
+            return true
+        }
+        if tang.twins.read(line) is .Some(f) { x.files.push(f) }
+    }
+    true
+}
+
+pub fn Scanner.rest(_x: Scanner, s: tang.app.App) -> u64 { if s.twins_path.is_empty() { tang.app.LONG } else { 50 } }

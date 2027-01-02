@@ -38,6 +38,17 @@ fn draw_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: Desk, l: tan
             write(mut v, look, l.problem, ui.Rect.new(at.list.x, at.box.y + at.box.h - 30.0, at.list.w, 18.0), 0xFF6467)
             draw_preview(mut v, look, d, l.side, at.preview, false)
             draw_inside(mut v, look, d, l.side, "side", at.preview)
+        } else if l.dialog is .Twins { groups, unreadable } {
+            let title = if groups.len() == 1 { "1 group of duplicate files" } else { "${groups.len()} groups of duplicate files" }
+            write(mut v, look, title, ui.Rect.new(at.field.x, at.field.y, at.box.w - 30.0, 22.0), WHITE, TITLE)
+            let detail = if unreadable == 0 { l.title.clone() } else { "${l.title} · Could not read $unreadable" }
+            write(mut v, look, detail, ui.Rect.new(at.field.x, at.field.y + 25.0, at.box.w - 30.0, 20.0), DIM)
+            draw_foot(mut v, look, at.box, [("y", "mark"), ("x", "keep oldest"), ("d", "trash marked")])
+            draw_bar(mut v, look, tang.app.picker_bar(l, at.list))
+            let shows = l.side.files.entry() is .Some(_)
+            if shows { draw_preview(mut v, look, d, l.side, at.preview, false) }
+            cut(mut v, "twins", at.list) { mut v => draw_rows(mut v, look, l.picker, ui.Size { w: at.list.w - 8.0, h: at.list.h }) }
+            if shows { draw_inside(mut v, look, d, l.side, "twins-preview", at.preview) }
         } else {
             draw_field(mut v, look, at.field, l.title, l.line, l.pick_count(), has_keys, true)
             draw_foot(mut v, look, at.box, l.pick_keys())

@@ -14,6 +14,9 @@ pub enum Wish {
     List { id: str }
     Trash { paths: Vec<str> }
     UndoFiles { redo: bool }
+    ScanTwins { path: str }
+    StopTwins
+    TrashTwins { groups: Vec<tang.twins.Group>, marked: Vec<str> }
     Rename { from: str, to: str }
     Open { path: str }
     Reveal { path: str }
@@ -126,6 +129,7 @@ pub struct App {
     pub sound: tang.sound.Player = tang.sound.Player {}
     pub spotify: tang.spotify.State = tang.spotify.State {}
     pub home: str
+    pub twins_path: str = ""
     /// A file was saved in the editor since the last round.
     pub has_saved: bool = false
     pub w: f32 = 1400.0
@@ -237,6 +241,7 @@ pub fn App.do_ask(mut s: App, ask: tang.frame.Ask) {
         .Book => s.open_book()
         .Pages => s.open_pages()
         .UndoFiles { redo } => s.wishes.push(.UndoFiles { redo })
+        .ScanTwins { path } => s.wishes.push(.ScanTwins { path: path.clone() })
         .Named { text } => s.name_all(text)
         .Flow { plan } => s.start_flow(plan)
         .Began { key, name } => s.apps.processes.begin(key, name, [], "", true)
@@ -400,7 +405,7 @@ fn App.key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
 
 /// Who gets the keys: a dialog, the leader key or the program of a pane.
 fn App.front(s: App) -> (u64, bool, Program, u64) {
-    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy { .. } => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26, .Sites => 27, .Crop { .. } => 28, .CropRatio => 29, .Trim { .. } => 30, .Clips => 31, .Form => 32, .Emoji { .. } => 33 }
+    let dialog: u64 = match s.top.dialog { .Nothing => 0, .Trash(_) => 1, .Copy { .. } => 9, .Rename { .. } => 2, .Menu => 3, .Sound => 4, .Help => 5, .Keys(_) => 10, .Transfer { .. } => 6, .Overwrite { .. } => 7, .Pick { .. } => 8, .Restart => 11, .Failed { .. } => 12, .Jump => 13, .Filter { .. } => 14, .Spotify => 15, .MiniHelp { .. } => 16, .Play => 17, .Kill { .. } => 18, .Git { .. } => 19, .Names { .. } => 20, .Changes { .. } => 21, .MarkKind => 22, .OpenWith { .. } => 23, .Pages { .. } => 24, .PageNumber { .. } => 25, .Create { .. } => 26, .Sites => 27, .Crop { .. } => 28, .CropRatio => 29, .Trim { .. } => 30, .Clips => 31, .Form => 32, .Emoji { .. } => 33, .Twins { .. } => 34, .TrashTwins { .. } => 35 }
     // The edited text of a pane and each vim dialog are places of their own.
     (dialog + (if s.edits() { 40 } else { 0 }) + s.apps.editor.pages.len() * 80 + s.below.len() * 8_000, s.leader is .Off, s.program(), s.active)
 }
@@ -476,7 +481,12 @@ fn App.route(mut s: App, ev: ui.InputEvent) {
             s.apps.agents.to_tabs()
         }
     }
-    if s.inline_field_key(ev) || s.field_key(ev) || s.edit_input(ev) || s.form_input(ev) || s.close_tray_pane(ev) { return }
+    if s.inline_field_key(ev) || s.field_key(ev) || s.edit_input(ev) || s.form_input(ev) { return }
+    if !s.twins_path.is_empty() && s.top.dialog is .Nothing && s.leader is .Off && ev.kind is .Key { key: .Escape, repeat: false } && !ev.mods.cmd {
+        s.wishes.push(.StopTwins)
+        return
+    }
+    if s.close_tray_pane(ev) { return }
     let in_terminal = s.program() == .Terminal && s.types_in_terminal && s.top.dialog is .Nothing && s.leader is .Off
     if in_terminal {
         match ev.kind {

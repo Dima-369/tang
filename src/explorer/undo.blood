@@ -1,13 +1,13 @@
 namespace tang
 
 @derive(std.Json)
-struct FileOp { kind: str, from: str, to: str = "", step: Option<tang.undo.Step> = .None, scratch: bool = false }
+struct FileOp { kind: str, from: str, to: str = "", step: Option<tang.undo.Step> = .None, scratch: bool = false, group: Vec<tang.twins.File> = [], marked: Vec<str> = [] }
 
 @derive(std.Json)
 struct FileReport { steps: Vec<tang.undo.Step> = [], skipped: Vec<str> = [] }
 
 @derive(Copy, Eq)
-enum FileWork { Transfer, Trash, Rename, Undo, Redo }
+enum FileWork { Transfer, Trash, TrashTwins, Rename, Undo, Redo }
 
 fn undo_path(home: str) -> str { "${tang.store.dir(home)}/undo" }
 
@@ -110,7 +110,7 @@ fn file_result(b: Batch, got: FileReport, failed: u64) -> str {
     let n = got.steps.len()
     let count = "$n item${if n == 1 { "" } else { "s" }}"
     let text = match b.work {
-        .Trash => "Trashed $count"
+        .Trash | .TrashTwins => "Trashed $count"
         .Rename => "Changed $count"
         .Undo => "Moved $count back"
         .Redo => "Redid $count"
@@ -167,4 +167,15 @@ fn UndoWriter.stop(move w: UndoWriter) {
     lane.stop()
     std.sync.Channel.close(done)
     std.sync.Channel.release(move done)
+}
+
+
+fn trash_twins(mut s: tang.app.App, mut m: Moving, groups: Vec<tang.twins.Group>, marked: Vec<str>) needs { tang.mac.Mac } {
+    if !tang.twins.keeps_one(groups, marked) { s.say("Keep one file in each group", true); return }
+    let ops: Vec<FileOp> = []
+    for g in groups {
+        let picked: Vec<str> = [f.path.clone() for f in g.files if marked.contains(f.path)]
+        if !picked.is_empty() { ops.push(FileOp { kind: "twins", from: g.files[0].path.clone(), group: g.files.clone(), marked: picked }) }
+    }
+    queue_files(mut s, mut m, .TrashTwins, "Trash marked copies", ops)
 }

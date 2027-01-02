@@ -114,7 +114,7 @@ fn Layer.settle(mut l: Layer, at: Side, dt: f32) -> bool {
     let most = (l.side.preview_h(at.preview) - at.preview.h) / l.side.preview_row()
     let moved = l.side.files.settle(at.list, most, dt)
     l.side.inner.scroll = l.side.files.line * tang.explorer.LINE
-    if l.has_path() { moved } else { l.picker.settle(at.list.h, dt) }
+    if l.has_path() { moved } else { l.picker.settle(at.list.h, dt) || moved }
 }
 
 pub fn picker_bar(l: Layer, list: ui.Rect) -> Option<tang.app.Bar> { tang.app.bar(ui.Rect.new(list.x + list.w + 2.0, list.y, 6.0, list.h), l.picker.height(), l.picker.scroll) }
@@ -122,6 +122,12 @@ pub fn picker_bar(l: Layer, list: ui.Rect) -> Option<tang.app.Bar> { tang.app.ba
 fn App.side_down(mut s: App, x: f32, y: f32, clicks: u32) {
     let at = s.side_areas(s.top)
     if !inside(at.list, x, y) { return }
+    if s.top.dialog is .Twins { .. } {
+        if !s.top.picker.click(y - at.list.y) { return }
+        s.picked_row()
+        if clicks == 2 { s.twins_take() }
+        return
+    }
     if s.top.dialog is .Pick { .. } {
         if !s.top.picker.click(y - at.list.y) { return }
         s.picked_row()
@@ -144,7 +150,7 @@ fn App.side_down(mut s: App, x: f32, y: f32, clicks: u32) {
 
 fn App.side_wheel(mut s: App, x: f32, y: f32, dy: f32) {
     let at = s.side_areas(s.top)
-    if inside(at.preview, x, y) { s.top.side.files.line += dy / s.top.side.preview_row() } else if s.top.dialog is .Pick { .. } {
+    if inside(at.preview, x, y) { s.top.side.files.line += dy / s.top.side.preview_row() } else if s.top.dialog is .Pick { .. } || s.top.dialog is .Twins { .. } {
         s.top.picker.wheel(dy)
     } else {
         s.top.side.files.is_free = true
@@ -262,6 +268,7 @@ fn App.dialog_letter(mut s: App, ch: str) {
     if s.dialog_extra(ch) { return }
     let copied: Option<(str, str)> = .None
     match s.top.dialog {
+        .Twins { .. } => { s.twins_letter(ch); return }
         .Overwrite { .. } => {
             if ch == "b" { s.conflict_action(.KeepBoth) }
             if ch == "s" { s.conflict_action(.Skip) }
@@ -314,6 +321,16 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     if s.top.dialog is .Transfer { .. } { s.transfer_key(key, mods); return }
     if s.top.dialog is .Jump { s.jump_key(key, mods); return }
     if s.top.dialog is .Pick { .. } { s.picker_key(key, mods); return }
+    if s.top.dialog is .Twins { .. } {
+        match key {
+            .Up => { s.top.picker.move_by(-1); s.picked_row() }
+            .Down => { s.top.picker.move_by(1); s.picked_row() }
+            .Enter => s.twins_take()
+            .Escape => s.close()
+            _ => {}
+        }
+        return
+    }
     if s.top.dialog is .Filter { .. } { s.filter_key(key, mods); return }
     if s.top.has_help() { s.help_key(key, mods); return }
     if s.top.dialog is .Play { s.play_key(key, mods); return }
@@ -346,6 +363,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         let was = s.uncover()
         match was.dialog {
             .Trash { paths } => s.wishes.push(.Trash { paths })
+            .TrashTwins { .. } => s.twins_trash()
             .Restart => s.wishes.push(.Restart)
             .Changes { dir, renames, trashes } => {
                 s.apps.editor.drop_page()
