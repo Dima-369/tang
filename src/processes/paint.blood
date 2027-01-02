@@ -3,7 +3,7 @@ namespace tang.processes
 
 const DOTS: u64 = 8
 
-pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, _has_keys: bool, id: str) {
+pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: ui.Rect, has_keys: bool, id: str) {
     let at = places(area)
     if s.rows.is_empty() {
         tang.paint.write(mut v, look, "Nothing was started yet", ui.Rect.new(area.x, at.list.y + 40.0, area.w, 20.0), tang.paint.DIM, ui.Font { size_pt: 15.0, align: .Center })
@@ -12,7 +12,7 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
     let rows = s.places()
     tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.list.x - 9.0, at.list.y, 6.0, at.list.h), rows.tall, s.list.y))
     tang.paint.draw_bar(mut v, look, tang.app.bar(ui.Rect.new(at.output.x + at.output.w - 9.0, at.output.y + 4.0, 6.0, at.output.h - 8.0), s.output_h(), s.side.y))
-    if s.in_output { tang.paint.frame(mut v, look, at.output, tang.paint.BLUE, 2.0) }
+    if s.in_output { tang.paint.frame(mut v, look, at.output, if has_keys { tang.paint.BLUE } else { tang.paint.RIM }, 2.0) }
     tang.paint.cut(mut v, "${id}list", at.list) { mut v =>
         for (i, y) in rows.seen(s.list.y, at.list.h) { draw_row(mut v, look, s, s.rows[i], ui.Rect.new(0.0, y, at.list.w, rows.h(i))) }
     }

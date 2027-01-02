@@ -23,8 +23,12 @@ pub fn App.pane_rect(s: App, i: u64) -> ui.Rect {
     }
 }
 
-/// The agents and a terminal in which is typed get the keys before tang, so their frame is orange.
-pub fn App.is_orange(s: App) -> bool { s.program() == .Agents || (s.program() == .Terminal && s.types_in_terminal) }
+/// The terminal and a shell in which is typed get the keys before tang, so their frame is orange.
+/// In the agents only the terminal in a narrow pane, the sidebar and the tabs take tang's keys.
+pub fn App.is_orange(s: App) -> bool {
+    if s.program() == .Terminal { return s.types_in_terminal }
+    s.program() == .Agents && s.apps.agents.focus == .Terminal && s.apps.agents.is_compact()
+}
 
 /// The settings have two halves in one pane, this bar is below the one with the keys.
 pub fn App.half_mark(s: App) -> Option<ui.Rect> {
