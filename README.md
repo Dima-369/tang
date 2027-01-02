@@ -29,19 +29,19 @@ collector. One plain state decides what each key does. The test felt so quick th
 ## Screenshots
 
 These are real pictures, taken by the program itself and not drawn by hand. A script starts tang without a window, in an
-empty home directory with invented files and events, presses the keys and saves what is on the screen. To make them again:
+empty home directory with invented files, presses the keys and saves what is on the screen. To make them again:
 
 ```sh
-brew install imagemagick
+brew install imagemagick stockfish
 tools/build.sh
 tools/readme-pictures.py
 ```
 
-It needs less than a minute. With a name it makes only that one, like `tools/readme-pictures.py agents`.
+It needs about a minute. With a name it makes only that one, like `tools/readme-pictures.py agents`.
 
-### Code, calendar and photos side by side
+### An agent at work, chess while you wait
 
-<img src="docs/panes.webp" alt="Three panes: code in the text editor, the calendar, and photos in the file explorer">
+<img src="docs/panes.webp" alt="The threads of three projects with an agent at work, and the analysis of a chess game beside them">
 
 ### Agents in terminals with their changes, beside everything else
 

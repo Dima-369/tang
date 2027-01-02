@@ -1,7 +1,7 @@
 #!/bin/sh
 # An agent for the picture of the README: it says who it is like Claude Code does and prints an invented talk.
 printf '{"status":"busy","sessionId":"picture","cwd":"%s","name":""}' "$PWD" > "$HOME/.claude/sessions/$$.json"
-printf '\033]2;✳ Ferries wait for the tide\007'
+printf '\033[H\033[2J\033]2;✳ Ferries wait for the tide\007'
 printf '\n\033[48;5;237m❯ The ferry to North Isle must not leave when the water is too low.   \033[0m\n\n'
 printf '\033[38;5;114m●\033[0m I look at how the tides are read first.\n\n'
 printf '\033[38;5;114m●\033[0m \033[1mRead\033[0m(src/tides.blood)\n  ⎿  Read 64 lines\n\n'
