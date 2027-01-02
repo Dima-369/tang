@@ -3,12 +3,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Blood stops a build when another one begins in the same folder. So the second one waits, and mostly has nothing to do then.
-if [ "${TANG_BUILDS:-}" != "$PWD" ]; then TANG_BUILDS="$PWD" exec lockf -k .build.lock tools/build.sh "$@"; fi
+if [ "${TANG_BUILDS:-}" != "$PWD" ]; then
+    export TANG_BUILDS="$PWD"
+    # macOS waits with lockf, Linux with flock.
+    if command -v lockf >/dev/null; then exec lockf -k .build.lock "$0" "$@"; fi
+    exec flock .build.lock "$0" "$@"
+fi
 blood="${BLOOD:-$HOME/.blood/bin/blood}"
 # Blood links again even when nothing changed, which takes seconds. So the state of the sources is kept in tang.stamp.
 stamp() {
     git ls-files -co --exclude-standard -z -- ':!*.md' ':!*_tests.blood' | xargs -0 shasum 2>/dev/null || true
-    stat -L -f '%m %z %N' "$blood"
+    # macOS counts the flags of stat in another way than Linux.
+    if [ "$(uname)" = Linux ]; then stat -L -c '%Y %s %N' "$blood"
+    else stat -L -f '%m %z %N' "$blood"; fi
 }
 now="$(stamp | shasum)"
 if [ -x tang ] && [ "$(cat tang.stamp 2>/dev/null)" = "$now" ]; then
