@@ -62,3 +62,19 @@ test "Mail opens beside the current work and reuses its pane" {
     click(mut s, .Mail)
     assert s.panes.len() == 2 && s.active == 1
 }
+
+test "Escape closes the menu bar mail pane only at the top level" {
+    let s = tang.app.App.new("/home", "/work", "")
+    s.open_pane()
+    s.active = 0
+    click(mut s, .Mail)
+    s.apps.mail.is_searching = true
+    let escape = ui.InputEvent { kind: .Key { key: .Escape, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 1000.0, 600.0), mods: ui.Mods {}, time_ns: 0 }
+    s.input(escape)
+    assert s.panes.len() == 3 && !s.apps.mail.is_searching
+    s.input(escape)
+    assert s.panes.len() == 2 && s.active == 0
+    s.switch_to(.Mail)
+    s.input(escape)
+    assert s.panes.len() == 2 && s.program() == .Mail
+}

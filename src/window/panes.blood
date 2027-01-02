@@ -67,9 +67,22 @@ pub fn App.show_app(mut s: App, to: Program) {
 pub fn App.show_mail(mut s: App) {
     for p in s.panes { if p.program == .Mail { s.show_app(.Mail); return } }
     if s.panes.len() >= 4 { s.say("No room for another pane, there are four already", true); return }
+    let previous = s.panes[s.active].own.clone()
     s.add_pane(.Files, tang.explorer.Files.new(s.home, ""))
     s.active = s.panes.len() - 1
     s.show_app(.Mail)
+    s.panes[s.active].tray_return = previous
+}
+
+/// On the mail list, Escape returns to the pane which was active before the menu bar click.
+fn App.close_tray_pane(mut s: App, ev: ui.InputEvent) -> bool {
+    if !(ev.kind is .Key { key: .Escape, repeat: false }) || ev.mods.cmd || ev.mods.opt || ev.mods.ctrl || ev.mods.shift { return false }
+    if s.panes.len() < 2 || s.program() != .Mail || !(s.leader is .Off) || !(s.top.dialog is .Nothing) { return false }
+    let previous = s.panes[s.active].tray_return.clone()
+    if previous.is_empty() || !s.apps.mail.at_list() { return false }
+    s.close_pane()
+    for i in 0..s.panes.len() { if s.panes[i].own == previous { s.active = i; break } }
+    true
 }
 
 pub fn App.switch_to(mut s: App, to: Program) {
@@ -82,6 +95,7 @@ pub fn App.switch_to(mut s: App, to: Program) {
     }
     // Its passwords are only in one pane.
     if tang.frame.entry(to).is_private { for i in 0..s.panes.len() { if s.panes[i].program == to { s.active = i } } }
+    if s.panes[s.active].program != to { s.panes[s.active].tray_return = "" }
     s.panes[s.active].program = to
     let ring: Vec<Program> = [to]
     // Space E never goes back to the passwords.
