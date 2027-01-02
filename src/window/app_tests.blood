@@ -453,3 +453,12 @@ test "the file on the cursor goes into the history after 3 s, and at once when t
     let _ = s.tick(now + 4_100_000_000, 0.016)
     assert s.apps.files.recent == ["/home/pics/b2.jpg", "/home/pics/a.txt"] && s.apps.files.remember_at == 0
 }
+
+test "the agents are never in two panes, their pane gets the keys instead" {
+    let s = start()
+    s.switch_to(.Agents)
+    s.open_pane()
+    assert s.panes.len() == 2 && s.active == 1 && s.program() == .Files
+    s.switch_to(.Agents)
+    assert s.active == 0 && s.program() == .Agents && s.panes[1].program == .Files
+}
