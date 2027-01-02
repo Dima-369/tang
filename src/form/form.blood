@@ -71,6 +71,12 @@ enum Above { Nothing, List, Days, Discard }
     hushed: Option<str> = .None
     first: Vec<str> = []
     is_begun: bool = false
+    pub heading: Wrapped = Wrapped {}
+    pub subtitle: Wrapped = Wrapped {}
+    pub warning: Wrapped = Wrapped {}
+    pub labels: Vec<Wrapped> = []
+    pub values: Vec<Wrapped> = []
+    scroll: Option<i64> = .None
 }
 
 pub fn Form.value(f: Form, id: str) -> str {
@@ -275,6 +281,7 @@ priv fn Form.take_hint(mut f: Form) -> Did {
 }
 
 pub fn Form.key(mut f: Form, key: ui.KeyIn, mods: ui.Mods) -> Did {
+    f.scroll = .None
     if f.above == .Discard {
         if key is .Enter { return .Close }
         if key is .Escape { f.above = .Nothing }
@@ -374,24 +381,82 @@ pub const LOW_H: f32 = 30.0
 const DAY: f32 = 32.0
 const HEAD: f32 = 44.0
 
-pub fn Row.h(r: Row) -> f32 { if r.kind == .Check || r.kind == .Button { LOW_H } else { TEXT_H } }
+pub fn dialog_width(w: f32) -> f32 { std.f32.max(std.f32.min(w - 40.0, 560.0), 64.0) }
+
+pub fn Row.label(r: Row) -> str { if r.is_needed { "${r.title} *" } else { r.title.clone() } }
+
+pub fn Form.shown_value(f: Form, i: u64) -> str {
+    if i == f.at && f.types { return f.line.text.clone() }
+    let r = f.rows[i]
+    if r.kind == .Day && tang.days.from_iso(r.value) is .Some(d) { return tang.days.with_weekday(d) }
+    r.value.clone()
+}
+
+@derive(Eq) pub struct Wrapped {
+    pub text: str = ""
+    pub width: u64 = 0
+    pub spans: Vec<(u64, u64)> = []
+}
+
+pub fn Wrapped.lines(p: Wrapped, text: str) -> Vec<(u64, u64)> {
+    if p.text == text && !p.spans.is_empty() { p.spans.clone() } else { [(0, text.len())] }
+}
+
+fn Form.row_lines(f: Form, i: u64, value: bool) -> Vec<(u64, u64)> {
+    let text = if value { f.shown_value(i) } else { f.rows[i].label() }
+    let cached = if value { f.values } else { f.labels }
+    if i < cached.len() { cached[i].lines(text) } else { [(0, text.len())] }
+}
+
+fn Form.row_height(f: Form, i: u64) -> f32 {
+    let kind = f.rows[i].kind
+    let labels = f.row_lines(i, false).len().saturating_sub(1).to_f32() * 18.0
+    if kind == .Check || kind == .Button { return LOW_H + labels }
+    TEXT_H + labels + f.row_lines(i, true).len().saturating_sub(1).to_f32() * 20.0
+}
+
+fn line_at(lines: Vec<(u64, u64)>, at: u64) -> u64 {
+    let row: u64 = 0
+    for i in 0..lines.len() { if lines[i].0 <= at { row = i } else { break } }
+    row
+}
 
 /// The dialog, the place for the rows in it, and each row, as far as they are scrolled.
-pub struct Places { pub box: ui.Rect, pub list: ui.Rect, pub rows: Vec<ui.Rect> }
+pub struct Places { pub box: ui.Rect, pub list: ui.Rect, pub rows: Vec<ui.Rect>, pub offset: f32, pub end: f32, pub most: f32 }
 
 pub fn Form.places(f: Form, w: f32, h: f32) -> Places {
-    let wide = std.f32.min(w - 40.0, 560.0)
-    let top = HEAD + (if f.sub.is_empty() { 0.0 } else { std.text.lines(f.sub).len().to_f32() * 19.0 + 3.0 })
-    let all: f32 = 0.0
+    let wide = dialog_width(w)
+    let sub = if f.sub.is_empty() { 0.0 } else { f.subtitle.lines(f.sub).len().to_f32() * 19.0 + 3.0 }
+    let all = HEAD + f.heading.lines(f.title).len().saturating_sub(1).to_f32() * 22.0 + sub
     let tops: Vec<f32> = []
-    for r in f.rows { tops.push(all); all += r.h() }
-    let room = std.f32.min(all, h - 60.0 - top - 40.0)
-    let whole = top + room + 40.0
+    let heights: Vec<f32> = []
+    for i in 0..f.rows.len() {
+        let high = f.row_height(i)
+        tops.push(all)
+        heights.push(high)
+        all += high
+    }
+    let end = all
+    if !f.problem.is_empty() { all += 8.0 + f.warning.lines(f.problem).len().to_f32() * 20.0 }
+    let foot: f32 = if f.rows.len() == 1 && f.rows[0].kind == .Button { 12.0 } else { 40.0 }
+    let room = std.f32.min(all, std.f32.max(h - 48.0 - foot, 1.0))
+    let whole = room + foot
     let box = ui.Rect.new((w - wide) / 2.0, (h - whole) / 2.0, wide, whole)
-    let list = ui.Rect.new(box.x + 8.0, box.y + top, wide - 16.0, room)
-    // The row with the keys is in the middle when not all have room.
-    let by = std.f32.max(std.f32.min(tops[f.at] + f.rows[f.at].h() / 2.0 - room / 2.0, all - room), 0.0)
-    Places { box, list, rows: [ui.Rect.new(list.x, list.y + tops[i] - by, list.w, f.rows[i].h()) for i in 0..f.rows.len()] }
+    let list = ui.Rect.new(box.x + 8.0, box.y, wide - 16.0, room)
+    let most = all - room
+    let offset = 0.0f32
+    if f.scroll is .Some(y) { offset = y.to_f32() }
+    else if !f.problem.is_empty() { offset = most }
+    else if !tops.is_empty() && tops[f.at] + heights[f.at] > room {
+        offset = tops[f.at] + std.f32.min(heights[f.at], room) - room
+        if f.types {
+            let caret = line_at(f.row_lines(f.at, true), f.line.at)
+            let label = f.row_lines(f.at, false).len().to_f32() * 18.0 + 3.0
+            offset = std.f32.max(offset, tops[f.at] + label + (caret + 1).to_f32() * 20.0 - room)
+        }
+    }
+    offset = std.f32.min(std.f32.max(offset, 0.0), most)
+    Places { box, list, offset, end, most, rows: [ui.Rect.new(list.x, list.y + tops[i] - offset, list.w, heights[i]) for i in 0..f.rows.len()] }
 }
 
 /// The box of the choices or of the calendar over the rows, below the one it belongs to when there is room.
@@ -433,6 +498,13 @@ pub fn Form.mouse(mut f: Form, ev: ui.InputEvent, w: f32, h: f32) -> Did {
     }
     if f.above == .List {
         return match tang.pick_view.mouse(mut f.list, ev, f.list_place(w, h)) { .Take => f.take_choice(), .Close => { f.above = .Nothing; if f.is_list { .Close } else { .Nothing } }, .Nothing => .Nothing }
+    }
+    if f.above == .Nothing && ev.kind is .Wheel { dy, .. } {
+        let p = f.places(w, h)
+        if tang.app.inside(p.list, ev.x, ev.y) && p.most > 0.0 {
+            f.scroll = .Some(std.f32.round(std.f32.min(std.f32.max(p.offset + dy, 0.0), p.most)).to_i64())
+        }
+        return .Nothing
     }
     let .Down { .. } = ev.kind else { return .Nothing }
     if f.above == .Days {

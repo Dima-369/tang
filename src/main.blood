@@ -62,8 +62,71 @@ priv fn fit(mut f: tang.explorer.Files, list_w: f32, sh: ui.Window) -> bool need
     true
 }
 
+/// The byte ranges are shared by the drawing and the places of the form's rows.
+priv fn wrap_form(mut p: tang.form.Wrapped, sh: ui.Window, text: str, room: f32, font: ui.Font) -> bool needs { ui.WindowHost } {
+    let wide = std.f32.max(room - 4.0, 1.0).to_u64()
+    if p.width == wide && p.text == text { return false }
+    p.text = text.clone()
+    p.width = wide
+    p.spans.clear()
+    let start: u64 = 0
+    for line in text.split("\n") {
+        let at = start
+        let end = start + line.len()
+        while at < end && width(sh, text[at..end], font) > wide.to_f32() {
+            let low = at
+            let high = end
+            while low + 1 < high {
+                let mid = (low + high) / 2
+                let boundary = std.text.floor_char_boundary(text, mid)
+                if width(sh, text[at..boundary], font) <= wide.to_f32() { low = mid } else { high = mid }
+            }
+            let fits = std.text.floor_char_boundary(text, low)
+            let cut = tang.files.break_at(text[at..end], fits - at)
+            let next = at + cut
+            while next < end && !std.text.is_char_boundary(text, next) { next += 1 }
+            p.spans.push((at, next))
+            at = next
+        }
+        p.spans.push((at, end))
+        start = end + 1
+    }
+    true
+}
+
+priv fn fit_form(mut f: tang.form.Form, sh: ui.Window, room: f32) -> bool needs { ui.WindowHost } {
+    if f.is_list { return false }
+    let wide = tang.form.dialog_width(room) - 28.0
+    let any = wrap_form(mut f.heading, sh, f.title, wide, tang.paint.TITLE)
+    any = wrap_form(mut f.subtitle, sh, f.sub, wide, tang.paint.NAME) || any
+    any = wrap_form(mut f.warning, sh, f.problem, wide, tang.paint.NAME) || any
+    if f.labels.len() != f.rows.len() {
+        f.labels = [tang.form.Wrapped {} for _ in f.rows]
+        f.values = [tang.form.Wrapped {} for _ in f.rows]
+    }
+    for i in 0..f.rows.len() {
+        let r = f.rows[i]
+        let label_w = wide - (if r.kind == .Check { 26.0 } else if r.kind == .Button { 24.0 } else { 0.0 })
+        let label_font = if r.kind == .Button { tang.form.BUTTON_FONT } else if r.kind == .Check { tang.paint.NAME } else { tang.form.LABEL_FONT }
+        any = wrap_form(mut f.labels[i], sh, r.label(), label_w, label_font) || any
+        if r.kind != .Text && r.kind != .Day && r.kind != .Pick { continue }
+        let value = f.shown_value(i)
+        any = wrap_form(mut f.values[i], sh, value, wide - (if r.kind == .Pick { 20.0 } else { 0.0 }), tang.paint.NAME) || any
+    }
+    any
+}
+
+priv fn fit_layer(mut l: tang.app.Layer, sh: ui.Window, room: f32) -> bool needs { ui.WindowHost } {
+    let .Some(f) = std.mem.replace(mut l.form, .None) else { return false }
+    let any = fit_form(mut f, sh, room)
+    l.form = .Some(move f)
+    any
+}
+
 priv fn fit_all(mut s: tang.app.App, sh: ui.Window) -> bool needs { ui.WindowHost } {
-    let any = false
+    let w = s.w
+    let any = fit_layer(mut s.top, sh, w)
+    if s.sees_below() { any = fit_layer(mut s.below[s.below.len() - 1], sh, w) || any }
     for i in 0..s.panes.len() {
         let (list, _) = s.areas(i)
         any = fit(mut s.apps.files.all[s.shown(i)].files, list.w, sh) || any

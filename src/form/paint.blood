@@ -1,6 +1,40 @@
 /// Draws the generic dialog with what is open above its rows.
 namespace tang.form
 
+pub const LABEL_FONT: ui.Font = ui.Font { size_pt: 14.0, face: tang.paint.TEXT }
+pub const BUTTON_FONT: ui.Font = ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD, align: .Center }
+
+/// Each range ends at a letter boundary, with room for the caret.
+priv fn draw_lines(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, text: str, ranges: Vec<(u64, u64)>, at: ui.Rect, ink: u32, font: ui.Font) {
+    let y = at.y
+    for (from, to) in ranges {
+        tang.paint.write(mut v, look, text[from..to], ui.Rect.new(at.x, y, at.w, at.h), ink, font)
+        y += at.h
+    }
+}
+
+priv fn draw_value(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, i: u64, place: ui.Rect, ink: u32, types: bool) {
+    let text = f.shown_value(i)
+    let ranges = f.row_lines(i, true)
+    if !types { draw_lines(mut v, look, text, ranges, place, ink, tang.paint.NAME); return }
+    let cursor = line_at(ranges, f.line.at)
+    let y = place.y
+    for k in 0..ranges.len() {
+        let (from, to) = ranges[k]
+        let selected = f.line.is_all
+        let mode: Option<tang.app.FieldMode> = if f.line.vim is .Some(.Visual { from: first, to: last }) {
+            if first < to && last > from { .Some(tang.app.FieldMode.Visual { from: first.saturating_sub(from), to: std.num.min(last, to) - from }) } else { .None }
+        } else if k == cursor { f.line.vim } else { .None }
+        let hints = [(at - from, keys.clone()) for (at, keys) in f.line.hints if at >= from && (at < to || (k + 1 == ranges.len() && at == to))]
+        let part = tang.app.Line { text: text[from..to].clone(), at: std.num.min(f.line.at.saturating_sub(from), to - from), is_all: selected, vim: mode, hints }
+        let active = k == cursor || selected || mode is .Some(.Visual { .. }) || !part.hints.is_empty()
+        // A line with a hint still has only one caret, on the cursor's row.
+        if k != cursor && mode is .None && !selected { part.vim = .Some(.Visual { from: 0, to: 0 }) }
+        tang.paint.write_line(mut v, look, part, ui.Rect.new(place.x, y, place.w, place.h), active, ink, tang.paint.NAME)
+        y += place.h
+    }
+}
+
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32, h: f32) {
     if f.is_list {
         tang.pick_view.draw(mut v, look, f.title, f.line, f.list, f.list_place(w, h), f.list_keys())
@@ -8,18 +42,24 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, w: f32,
     }
     let p = f.places(w, h)
     tang.paint.over_all(mut v, look, p.box) { mut v =>
-        let x = p.box.x + 14.0
-        tang.paint.write(mut v, look, f.title, ui.Rect.new(x, p.box.y + 14.0, p.box.w - 28.0, 21.0), tang.paint.WHITE, tang.paint.TITLE)
-        let y = p.box.y + 40.0
-        if !f.sub.is_empty() { for l in std.text.lines(f.sub) { tang.paint.write(mut v, look, l, ui.Rect.new(x, y, p.box.w - 28.0, 19.0), tang.paint.INK, tang.paint.NAME); y += 19.0 } }
-        // A single button is a question or a note, Enter and Escape are known.
         let is_only_button = f.rows.len() == 1 && f.rows[0].kind == .Button
-        if !f.problem.is_empty() {
-            tang.paint.write(mut v, look, f.problem, ui.Rect.new(x, p.box.y + p.box.h - 30.0, p.box.w - 28.0, 20.0), 0xFF6467, tang.paint.NAME)
-        } else if !is_only_button {
-            tang.paint.draw_foot(mut v, look, p.box, [("⌘ ↵", "confirm")])
+        if !is_only_button { tang.paint.draw_foot(mut v, look, p.box, [("⌘ ↵", "confirm")]) }
+        if p.most > 0.0 {
+            let track = ui.Rect.new(p.box.x + p.box.w - 6.0, p.list.y + 3.0, 4.0, p.list.h - 6.0)
+            tang.paint.draw_bar(mut v, look, tang.app.bar(track, p.list.h + p.most - 6.0, p.offset))
         }
         tang.paint.cut(mut v, "form rows", p.list) { mut v =>
+            let x: f32 = 6.0
+            let wide = p.list.w - 12.0
+            let title = f.heading.lines(f.title)
+            draw_lines(mut v, look, f.title, title, ui.Rect.new(x, 14.0 - p.offset, wide, 22.0), tang.paint.WHITE, tang.paint.TITLE)
+            if !f.sub.is_empty() {
+                let y = 18.0 + title.len().to_f32() * 22.0 - p.offset
+                draw_lines(mut v, look, f.sub, f.subtitle.lines(f.sub), ui.Rect.new(x, y, wide, 19.0), tang.paint.INK, tang.paint.NAME)
+            }
+            if !f.problem.is_empty() {
+                draw_lines(mut v, look, f.problem, f.warning.lines(f.problem), ui.Rect.new(x, p.end + 8.0 - p.offset, wide, 20.0), 0xFF6467, tang.paint.NAME)
+            }
             for i in 0..f.rows.len() {
                 let at = ui.Rect.new(p.rows[i].x - p.list.x, p.rows[i].y - p.list.y, p.rows[i].w, p.rows[i].h)
                 if at.y + at.h > 0.0 && at.y < p.list.h { draw_row(mut v, look, f, i, at) }
@@ -56,7 +96,8 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, i:
     let ink = if r.is_off { tang.paint.WEAK } else { tang.paint.INK }
     let x = at.x + 6.0
     let w = at.w - 12.0
-    let title = if r.is_needed { "${r.title} *" } else { r.title.clone() }
+    let title = r.label()
+    let labels = f.row_lines(i, false)
     match r.kind {
         .Check => {
             let box = ui.Rect.new(x + 1.0, at.y + 7.0, 16.0, 16.0)
@@ -64,24 +105,23 @@ priv fn draw_row(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: Form, i:
             let on = tang.paint.boxed(mut v, look, box, if is_on { tang.paint.BLUE } else { tang.paint.DIM }, 4.0)
             if !is_on { tang.paint.fill(mut v, look, ui.Rect.new(box.x + 1.5, box.y + 1.5, 13.0, 13.0), if is_here { look.ground.color() } else { tang.paint.DEEP }, 3.0) }
             if is_on { tang.paint.write(mut v, on, "✓", ui.Rect.new(box.x, box.y, 16.0, 16.0), tang.look.ON, ui.Font { size_pt: 12.0, face: ui.FACE_BOLD, align: .Center }) }
-            tang.paint.write(mut v, look, title, ui.Rect.new(x + 26.0, at.y + 5.0, w - 26.0, 20.0), ink, tang.paint.NAME)
+            draw_lines(mut v, look, title, labels, ui.Rect.new(x + 26.0, at.y + 5.0, w - 26.0, 18.0), ink, tang.paint.NAME)
         }
         .Button => {
-            let wide = v.measure_text(r.title, tang.paint.NAME) + 24.0
-            let box = ui.Rect.new(x, at.y + 1.0, wide, 28.0)
-            if is_here { tang.paint.fill(mut v, look, ui.Rect.new(box.x - 2.0, box.y - 1.0, box.w + 4.0, 30.0), 0x51A2FF, 7.0) }
+            let wide: f32 = 24.0
+            for (from, to) in labels { wide = std.f32.max(wide, v.measure_text(title[from..to], BUTTON_FONT) + 24.0) }
+            let box = ui.Rect.new(x, at.y + 1.0, std.f32.min(wide, w), at.h - 2.0)
+            if is_here { tang.paint.fill(mut v, look, ui.Rect.new(box.x - 2.0, box.y - 1.0, box.w + 4.0, at.h), 0x51A2FF, 7.0) }
             let on = tang.paint.boxed(mut v, look, box, if r.is_off { tang.paint.RIM } else if r.value == "red" { tang.paint.RED } else { tang.paint.BLUE }, 6.0)
-            tang.paint.write(mut v, on, r.title, ui.Rect.new(box.x, box.y + 4.0, box.w, 20.0), tang.look.ON, ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD, align: .Center })
+            draw_lines(mut v, on, title, labels, ui.Rect.new(box.x, box.y + 4.0, box.w, 18.0), tang.look.ON, BUTTON_FONT)
         }
         _ => {
-            tang.paint.write(mut v, look, title, ui.Rect.new(x, at.y + 3.0, w, 18.0), if types { 0x51A2FF } else if is_here { tang.paint.INK } else { tang.paint.DIM })
-            let place = ui.Rect.new(x, at.y + 21.0, w - 20.0, 20.0)
-            if types { tang.paint.write_line(mut v, look, f.line, place, true, ink, tang.paint.NAME) } else {
-                let text = if r.kind == .Day && tang.days.from_iso(r.value) is .Some(d) { tang.days.with_weekday(d) } else { r.value.clone() }
-                tang.paint.write(mut v, look, text, place, ink, tang.paint.NAME)
-            }
-            if r.kind == .Pick { tang.paint.write(mut v, look, "▾", ui.Rect.new(x + w - 18.0, at.y + 20.0, 16.0, 20.0), tang.paint.DIM, ui.Font { size_pt: 13.0, align: .Center }) }
-            tang.paint.fill(mut v, look, ui.Rect.new(x, at.y + 43.0, w, if types { 2.0 } else { 1.0 }), if types { 0x51A2FF } else { tang.paint.RIM })
+            draw_lines(mut v, look, title, labels, ui.Rect.new(x, at.y + 3.0, w, 18.0), if types { 0x51A2FF } else if is_here { tang.paint.INK } else { tang.paint.DIM }, LABEL_FONT)
+            let top = at.y + 3.0 + labels.len().to_f32() * 18.0
+            let place = ui.Rect.new(x, top, w - (if r.kind == .Pick { 20.0 } else { 0.0 }), 20.0)
+            draw_value(mut v, look, f, i, place, ink, types)
+            if r.kind == .Pick { tang.paint.write(mut v, look, "▾", ui.Rect.new(x + w - 18.0, top, 16.0, 20.0), tang.paint.DIM, ui.Font { size_pt: 13.0, align: .Center }) }
+            tang.paint.fill(mut v, look, ui.Rect.new(x, at.y + at.h - 5.0, w, if types { 2.0 } else { 1.0 }), if types { 0x51A2FF } else { tang.paint.RIM })
         }
     }
 }
