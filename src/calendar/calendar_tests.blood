@@ -145,12 +145,17 @@ test "a change is there at once and goes back when Google refuses it" {
 test "L asks and starts a new login" {
     let s = filled()
     let .Form { form } = press(mut s, "l")[0] else { assert false; return }
-    assert form.title == "Log in to Google Calendar again?" && form.rows[0].title == "Log in"
-    assert s.formed(form).1.is_empty() && s.is_logging && s.wants_login && s.waits() && s.rest() == 200
+    assert form.title == "Log in to Google Calendar" && form.rows[0].is_needed && form.types
+    assert !s.formed(form).1.is_empty() && !s.is_logging
+    form.put("client", "~/desktop-client.json")
+    assert s.formed(form).1.is_empty() && s.is_logging && s.wants_login == .Some("~/desktop-client.json") && s.waits() && s.rest() == 200
     let asks = s.hear(.LoginFailed { why: "no" })
     assert asks.len() == 1 && asks[0] is .Finish { key: "calendar-login", is_error: true, .. } && !s.is_logging && !s.waits()
     let done = s.hear(.LoggedIn)
     assert done.len() == 1 && done[0] is .Finish { key: "calendar-login", is_error: false, .. } && !s.is_logging && s.jobs.len() == 2 && s.is_loading()
+    let .Form { form: again } = press(mut s, "l")[0] else { assert false; return }
+    assert again.at == 1 && !again.rows[0].is_needed && s.formed(again).1.is_empty()
+    assert s.wants_login == .Some("")
 }
 
 test "the end moves with the start" {

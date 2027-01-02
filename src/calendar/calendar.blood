@@ -18,7 +18,7 @@ const WAIT_AFTER_ERROR: i64 = 60
 @derive(Eq)
 pub enum Change { Create { event: Event }, Edit { event: Event }, Delete { id: str }, DeleteFrom { id: str, series: str } }
 pub enum Job { Year { year: i64 }, Change { key: u64, change: Change }, Login { client: str } }
-pub enum Done { Year { year: i64, events: Vec<Event> }, Failed { year: i64, why: str }, Changed { key: u64, event: Option<Event> }, Refused { key: u64, why: str }, LoggedIn, LoginFailed { why: str } }
+pub enum Done { Year { year: i64, events: Vec<Event> }, Failed { year: i64, why: str }, Changed { key: u64, event: Option<Event> }, Refused { key: u64, why: str }, LoginReady { has_client: bool }, LoggedIn, LoginFailed { why: str } }
 
 @derive(std.Json, Eq)
 pub struct Loaded { year: i64, at: i64 }
@@ -39,8 +39,10 @@ pub struct State {
     pub error: str = ""
     /// The browser is open for a new login.
     pub is_logging: bool = false
-    /// The settings say how to log in, `Links.serve` sends it.
-    pub wants_login: bool = false
+    pub has_client: bool = false
+    pub client_path: str = ""
+    /// The path entered for a login. Empty means reuse the saved client.
+    pub wants_login: Option<str> = .None
     failed: i64 = 0
     pub jobs: Vec<Job> = []
     loading: Vec<i64> = []
@@ -96,7 +98,7 @@ fn State.selected(s: State) -> Option<Event> {
 /// When the app is seen: the years around the selected day which are old. Never while a change is on its way, the answer
 /// could be from before it.
 pub fn State.look(mut s: State) {
-    if s.wall == 0 || !s.is_loaded || !s.waiting.is_empty() || s.is_logging || s.wants_login || s.wall - s.failed < WAIT_AFTER_ERROR { return }
+    if s.wall == 0 || !s.is_loaded || !s.waiting.is_empty() || s.is_logging || s.wall - s.failed < WAIT_AFTER_ERROR { return }
     let years: Vec<i64> = [year_of(s.day)]
     for near in [year_of(s.day - 42), year_of(s.day + 42)] { if !years.contains(near) { years.push(near) } }
     for year in years {
@@ -160,15 +162,17 @@ pub fn State.hear(mut s: State, move done: Done) -> Vec<tang.frame.Ask> {
             }
             return [tang.frame.fail("Calendar change failed\n$why")]
         }
+        .LoginReady { has_client } => s.has_client = has_client
         .LoggedIn => {
             s.is_logging = false
-            s.wants_login = false
+            s.wants_login = .None
+            s.has_client = true
             s.reload()
             return [.Finish { key: "calendar-login", text: "Logged in to Google Calendar", is_error: false }]
         }
         .LoginFailed { why } => {
             s.is_logging = false
-            s.wants_login = false
+            s.wants_login = .None
             return [.Finish { key: "calendar-login", text: "The Google login failed\n$why", is_error: true }]
         }
     }
@@ -329,7 +333,14 @@ pub fn State.form_changed(mut s: State, mut f: tang.form.Form) {
 
 /// The text is why it stays open.
 pub fn State.formed(mut s: State, f: tang.form.Form) -> (Vec<tang.frame.Ask>, str) {
-    if f.tag == "login" { s.is_logging = true; s.wants_login = true; return ([], "") }
+    if f.tag == "login" {
+        if s.is_logging { return ([], "A Google login is already in progress") }
+        let path = f.value("client").trim()
+        if path.is_empty() && !s.has_client { return ([], "Enter the path to a Google Desktop app JSON file") }
+        s.is_logging = true
+        s.wants_login = .Some(path.clone())
+        return ([], "")
+    }
     if f.tag == "jump" { if f.day("day") is .Some(d) { s.day = d; s.in_side = false; s.must_center = true; s.is_new = true }; return ([], "") }
     if f.tag == "search" {
         for e in s.found() { if line_of(e) == f.value("event") { s.day = e.from; s.in_side = true; s.must_center = true; s.is_new = true; s.pick(e.id); break } }
@@ -460,7 +471,15 @@ priv fn State.run_key(mut s: State, does: Does, area: ui.Rect) -> Vec<tang.frame
         }
         .Login => {
             if s.is_logging { return [tang.frame.say("Waiting for the Google login in the browser...")] }
-            return [.Form { form: tang.form.Form { title: "Log in to Google Calendar again?", sub: "Opens the login page of Google in the browser. The old login and the saved events stay until it worked.", tag: "login", program: .Calendar, rows: [tang.form.Row { id: "yes", title: "Log in", kind: .Button }] } }]
+            let sub = if s.has_client { "Leave the path empty to reuse the saved Google client." } else { "Enter the path to your Desktop app OAuth JSON from Google Cloud. Google opens in your browser." }
+            return [.Form { form: tang.form.Form {
+                title: "Log in to Google Calendar", sub, tag: "login", program: .Calendar
+                at: if s.has_client { 1 } else { 0 }, types: !s.has_client
+                rows: [
+                    tang.form.Row { id: "client", title: "OAuth JSON file", value: if s.has_client { "" } else { s.client_path.clone() }, is_needed: !s.has_client },
+                    tang.form.Row { id: "yes", title: "Log in", kind: .Button },
+                ]
+            } }]
         }
         .Reload => s.reload()
     }

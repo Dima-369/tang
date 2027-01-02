@@ -124,6 +124,8 @@ priv fn work(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, home: str, 
     let bytes = std.sys.Fs.read(path) catch { _ => [] }
     let saved = login_of(std.text.from_utf8_lossy(bytes))
     let login = if saved is .None { login_of(legacy) } else { saved }
+    let has_client = if login is .Some(saved_login) { !saved_login.client_secret.is_empty() } else { false }
+    if out.send(.LoginReady { has_client }) is .Err(_) { return }
     let t = Talk { login, zone: zone() }
     loop {
         let job: Job = jobs.recv() catch { _ => return }
@@ -148,6 +150,7 @@ pub fn Links.serve(mut l: Links, mut s: State, set: tang.settings.Calendar, home
     let holidays = set.holidays.trim()
     if s.place != holidays { s.place = holidays.clone(); s.is_new = true; changed = true }
     s.account = set.account.clone()
+    s.client_path = set.client.clone()
     let file = "${tang.store.dir(home)}/calendar.json"
     if !s.is_loaded {
         s.is_loaded = true
@@ -162,10 +165,9 @@ pub fn Links.serve(mut l: Links, mut s: State, set: tang.settings.Calendar, home
     }
     while move l.done.try_recv() is .Ok(x) { asks.append_move(s.hear(move x)); changed = true }
     s.look()
-    if s.wants_login {
-        s.wants_login = false
+    if std.mem.replace(mut s.wants_login, .None) is .Some(client) {
         if l.is_test { asks.append_move(s.hear(.LoginFailed { why: "Google login is disabled without a window" })) }
-        else { l.lane.ask(Job.Login { client: set.client.clone() }) }
+        else { l.lane.ask(Job.Login { client: client.clone() }) }
         changed = true
     }
     for job in move std.mem.replace(mut s.jobs, []) { l.lane.ask(move job); changed = true }
@@ -173,4 +175,4 @@ pub fn Links.serve(mut l: Links, mut s: State, set: tang.settings.Calendar, home
     if s.is_changed && s.waiting.is_empty() { s.is_changed = false; let _ = tang.store.save(file, std.json.encode(s.kept)) }
     (changed, asks)
 }
-pub fn State.waits(s: State) -> bool { !s.waiting.is_empty() || s.is_logging || s.wants_login }
+pub fn State.waits(s: State) -> bool { !s.waiting.is_empty() || s.is_logging }
