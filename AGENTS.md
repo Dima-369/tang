@@ -108,6 +108,7 @@ Its I/O is a part of its own beside it (`chess/serve`, `mail/run`, `agents/serve
 
 - A secret text is marked itself: `is_secret` of `open_text` and `open_copy`, `Ask.CopySecret` for a copy. Then it is never in a history, in a search
   which is kept, or sent to DeepL, whichever app it came from.
+- An app which is only in one pane sets `is_single: true` in its `Entry`; whoever switches to it gets its pane. `is_private` only means that Space E never goes back to it.
 - Panes beside each other are cards with a gap (`pane_rect`, `has_cards`). The frame of the active one is blue, orange where the keys go to a program before tang (`is_orange`).
 - No app writes its name at the top. Its area begins at the upper edge, only the editor has a line above it. Agents has a narrow layout (another pane or below 900 points), there the sidebar covers the terminal.
 
