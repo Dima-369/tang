@@ -116,8 +116,15 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
     let w = area.w - 24.0
     let third = w / 3.0
     let heading = if s.beside { tang.mail.layout.SUBTITLE } else { tang.mail.layout.TITLE }
-    let address_w = std.f32.min(s.widths.text(heading, s.email.address), std.f32.max(w - 40.0, 0.0))
-    let from = x + (w - address_w - 30.0) / 2.0
+    let badge_w = if s.beside { 28.0 } else { 0.0 }
+    let address_w = std.f32.min(s.widths.text(heading, s.email.address), std.f32.max(w - 40.0 - badge_w, 0.0))
+    let from = x + (w - address_w - 30.0 - badge_w) / 2.0 + badge_w
+    if s.beside {
+        let badge = ui.Rect.new(from - badge_w, area.y + 12.0, 20.0, 20.0)
+        let color = color_of(s.email.address)
+        let on = tang.paint.boxed(mut v, look, badge, color, 10.0)
+        tang.paint.write(mut v, on, first_letter(s.email.address), badge, tang.apca.on(look.of(color)), ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD, align: .Center })
+    }
     tang.paint.write(mut v, look, s.email.address, ui.Rect.new(from, area.y + 10.0, address_w + 8.0, 24.0), tang.paint.INK, tang.mail.layout.FONTS[heading.to_u64()])
     let y = area.y + 38.0
     let kind = if s.kind < s.kinds.len() { s.kinds[s.kind].name.clone() } else { "" }
@@ -132,7 +139,7 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
     let marks = s.visible_marks()
     let all = s.rows.len()
     let count = if !marks.is_empty() { "${marks.len()} / ${s.shown.len()}" } else if s.shown.len() != all || !s.search.text.is_empty() { "${s.shown.len()} / $all" } else { "$all" }
-    tang.paint.draw_field(mut v, look, ui.Rect.new(x + third, y, third, 46.0), "Suche", s.search, count, has_keys && s.is_searching, true)
+    tang.paint.draw_field(mut v, look, ui.Rect.new(x + third, y, third, 46.0), if s.beside { "" } else { "Suche" }, s.search, count, has_keys && s.is_searching, true)
     let when = updated(s)
     let right = x + w
     if when.is_empty() { tang.paint.write(mut v, look, "Reload for latest emails", ui.Rect.new(right - 190.0, y + 20.0, 190.0, 20.0), tang.paint.AMBER, ui.Font { size_pt: 15.0, align: .Right }) } else { tang.paint.write(mut v, look, when, ui.Rect.new(right - 190.0, y + 20.0, 190.0, 20.0), if s.is_stuck() { 0xFF6467 } else { tang.paint.INK }, ui.Font { size_pt: 15.0, align: .Right }) }
