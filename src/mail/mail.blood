@@ -4,6 +4,7 @@
 /// wait in `jobs` and `errands`, and `src/mail/run.blood` brings the answers. It is drawn in `src/mail/draw.blood`.
 namespace tang.mail
 
+const TOP: f32 = 98.0
 const NO: u64 = 18_446_744_073_709_551_615
 
 pub enum Dialog {
@@ -149,13 +150,10 @@ pub fn State.takes_text(s: State) -> bool { s.is_searching || !(s.dialog is .Not
 
 // The places.
 
-fn State.search_top(s: State) -> f32 { if s.beside { 31.0 } else { 38.0 } }
-
 pub fn State.list_box(s: State, area: ui.Rect) -> ui.Rect {
     // With two panes there is less room, then the preview gets more of it.
     let part: f32 = if area.w < 900.0 { 0.34 } else if s.is_web { 0.425 } else { 0.5 }
-    let top = s.search_top() + (if s.beside { 55.0 } else { 60.0 })
-    ui.Rect.new(area.x + 12.0, area.y + top, (area.w - 24.0) * part - 12.0, std.f32.max(area.h - top - 8.0, 1.0))
+    ui.Rect.new(area.x + 12.0, area.y + TOP, (area.w - 24.0) * part - 12.0, std.f32.max(area.h - TOP - 8.0, 1.0))
 }
 pub fn State.preview_box(s: State, area: ui.Rect) -> ui.Rect {
     if s.is_wide { return ui.Rect.new(area.x + 12.0, area.y + 8.0, std.f32.max(area.w - 24.0, 1.0), std.f32.max(area.h - 16.0, 1.0)) }
@@ -585,17 +583,16 @@ pub fn State.input(mut s: State, ev: ui.InputEvent, area: ui.Rect) -> Vec<tang.f
 fn State.click(mut s: State, x: f32, y: f32, area: ui.Rect) {
     if !(s.dialog is .Nothing) || !(s.hints is .Off) || s.is_wide { return }
     let list = s.list_box(area)
-    let search_y = area.y + s.search_top()
     s.is_searching = false
     if inside(list, x, y) {
         let at = y - list.y + s.scroll
         if s.places.at(at) is .Some(k) { s.in_preview = false; s.go(k); return }
     } else if inside(s.preview_box(area), x, y) {
         if !s.shown.is_empty() { s.in_preview = true }
-    } else if y >= search_y && y < list.y {
+    } else if y >= area.y + 38.0 && y < list.y {
         let third = area.w / 3.0
         if x < area.x + third { s.choose_folder() } else if x < area.x + 2.0 * third { s.is_searching = true }
-    } else if y < search_y { s.sync(true) }
+    } else if y < area.y + 38.0 { s.sync(true) }
 }
 
 fn State.types(s: State) -> bool { s.is_searching || !(s.dialog is .Nothing) || !(s.hints is .Off) }
