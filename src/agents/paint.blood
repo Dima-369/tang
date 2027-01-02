@@ -124,8 +124,9 @@ priv fn draw_cards(mut v: ui.View<tang.app.Msg>, s: State) {
         ui.Rect.new(side.x, side.y, side.w, top), ui.Rect.new(side.x, end, side.w, side.y + side.h - end),
         ui.Rect.new(side.x, y, LEFT, tall), ui.Rect.new(right, y, RIGHT, tall),
     ] { tang.paint.dim_pane(mut v, part, lit) }
-    // The sidebar takes tang's keys, so it is blue. Only the terminal is orange.
-    for (card, ink, alpha) in [(side, tang.paint.MARK, 1.0 - lit), (main, ORANGE, lit)] {
+    // The sidebar takes tang's keys, so it is blue. Only the terminal is orange, a tab is blue too.
+    let main_ink = if s.typed_term() is .Some(_) { ORANGE } else { tang.paint.MARK }
+    for (card, ink, alpha) in [(side, tang.paint.MARK, 1.0 - lit), (main, main_ink, lit)] {
         let around = ui.Rect.new(card.x - FRAME, card.y - FRAME, card.w + FRAME * 2.0, card.h + FRAME * 2.0)
         // The first one is not seen, it only makes the corners of the card round.
         for (color, a) in [(BEHIND, 1.0f32), (ink, alpha)] {
