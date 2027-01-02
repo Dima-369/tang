@@ -57,3 +57,24 @@ pub fn steps(renames: Vec<(str, str)>, salt: str) -> Vec<(str, str)> {
     first.append_move(second)
     first
 }
+
+/// Only the last suffix belongs to the name, except for compressed tar files.
+pub fn unused(name: str, occupied: Vec<str>) -> str {
+    let lower = std.text.lower(name)
+    let used = [std.text.lower(n) for n in occupied]
+    let ext = ""
+    for end in [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"] {
+        if lower.ends_with(end) && name.len() > end.len() { ext = name[name.len() - end.len()..name.len()].clone(); break }
+    }
+    if ext.is_empty() {
+        let last = std.text.rfind(name, ".") catch { _ => 0 }
+        if last > 0 { ext = name[last..name.len()].clone() }
+    }
+    let stem = name[0..name.len() - ext.len()]
+    let n: u64 = 2
+    loop {
+        let candidate = "$stem $n$ext"
+        if !used.contains(std.text.lower(candidate)) { return candidate }
+        n += 1
+    }
+}

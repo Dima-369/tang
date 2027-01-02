@@ -72,6 +72,7 @@ its tests are beside it.
 - Requests to servers go through `tang.net.fetch` (`src/system/net.blood`), on a thread. For tests `TANG_NET=http://127.0.0.1:PORT` sends all of them to a server of this computer.
 - Slow work is behind a `tang.worker.Lane` (`src/system/worker.blood`): a queue with its threads. Never start a thread in another way.
 - File undo and redo (f and F) reverse completed steps on the transfer queue. The history is in `~/.config/tang/undo`. Headless tests use the test home for the trash.
+- The transfer dialog checks the target on a worker before and after a choice. The transfer queue checks an approved target again before replacing it.
 - The sort by size (Z S) counts directories (`native/sizes.c`, `explorer/sizes.blood`, `core/src/sizes.blood`) only after that key or Z Shift S, never because someone goes to a directory. What was counted is kept in `~/.config/tang/sizes`.
 - `folders.blood` gets the changes of the directories from macOS (`native/folders.c`). Do not poll for them.
 - The text input is `editor/vim*.blood`. What it can not do itself is a `Want`, `host.blood` does it. DeepL in tests: `TANG_DEEPL_URL`.

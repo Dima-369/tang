@@ -1,0 +1,30 @@
+namespace tang.conflict
+
+@derive(Copy, Eq)
+pub enum Choice { Ask, Overwrite, KeepBoth, Skip }
+
+@derive(std.Json, Eq)
+pub struct Facts {
+    pub size: u64 = 0
+    pub time: i64 = 0
+    pub inode: u64 = 0
+    pub mode: u16 = 0
+}
+
+pub fn Facts.is_dir(f: Facts) -> bool { f.mode & 0o170000u16 == 0o040000u16 }
+
+@derive(Eq)
+pub struct Row {
+    pub name: str
+    pub from: str = ""
+    pub to: str = ""
+    pub in_batch: bool = false
+    pub incoming: Facts = Facts {}
+    pub existing: Facts = Facts {}
+}
+
+pub fn Row.merges(r: Row) -> bool { r.incoming.is_dir() && r.existing.is_dir() }
+
+pub fn Row.looks_same(r: Row) -> bool {
+    !r.incoming.is_dir() && !r.existing.is_dir() && r.incoming.size == r.existing.size && r.incoming.time == r.existing.time
+}

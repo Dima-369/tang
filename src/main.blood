@@ -121,7 +121,7 @@ priv fn rebuilt(mut s: tang.app.App, is_moving: bool) -> bool needs { std.sys.Fs
     why.is_empty()
 }
 
-priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, finder: tang.finder.Finder, tools: tang.tools.Runner) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, tang.editor.disk.Native, tang.keepass.Native, pty.PtySys, std.os.Libc } {
+priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut moving: Moving, mut planner: TransferPlanner, finder: tang.finder.Finder, tools: tang.tools.Runner) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, ui.WindowHost, tang.mac.Mac, tang.editor.disk.Native, tang.keepass.Native, pty.PtySys, std.os.Libc } {
     if d.app.wishes.is_empty() { return true }
     while d.app.wishes.len() > 0 {
         let now: Vec<tang.app.Wish> = std.mem.replace(mut d.app.wishes, [])
@@ -168,7 +168,7 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                 .SideList { depth, path, only_dirs, is_jump } => list_side(mut d.app, depth, path, only_dirs, is_jump)
                 .SideEntry { depth, path } => show_side(mut d.app, depth, path)
                 .Find { job } => finder.ask(job.clone())
-                .Transfer { sources, target, is_copy, overwrites } => transfer(mut d.app, sources, target, is_copy, overwrites, mut moving)
+                .Transfer { sources, target, is_copy, overwrites, seen } => planner.ask(mut d.app, TransferRequest { sources: sources.clone(), typed: target.clone(), is_copy, choice: overwrites, seen: seen.clone() })
                 .Recent { use } => open_recent(mut d.app, use)
                 .PasteField => d.app.paste_field(sh.clipboard_read() ?? "")
                 .PasteLine => {
@@ -302,6 +302,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     let services = tang.services.Services.start(mut d.app, sh, home, start.is_test)
     let moving = load_undo(home, start.is_test)
     let undo_writer = UndoWriter.start(moving.file)
+    let planner = TransferPlanner.start()
     let tray = tang.tray.Tray {}
     let live = tang.settings.Live {}
     d.app.apps.chess.offset = d.offset
@@ -346,7 +347,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if start.times_frames && moves && was_moving { frames.push((now - before).to_f32() / 1.0e6) }
         was_moving = moves
         before = now
-        if !fulfil(mut d, mut shell, sh, mut moving, services.finder, services.tools) { break }
+        if !fulfil(mut d, mut shell, sh, mut moving, mut planner, services.finder, services.tools) { break }
         // Before the tick, so that the list goes to its place with the right heights.
         let changed = fit_all(mut d.app, sh) || resized
         // A test has no window.
@@ -362,6 +363,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         while services.tools.take() is .Some(done) { d.app.flow_done(done); changed = true }
         look_at_trim(mut d.app, mut looked_at_trim)
         changed = finish(mut d.app, mut moving, mut undo_writer) || changed
+        changed = planner.serve(mut d.app, mut moving) || changed
         if tang.mac.Mac.asked_to_end() != 0 { break }
         if d.app.is_building {
             changed = true
@@ -411,7 +413,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
         if w.focused() != page { w.input_with(mut d, .Focus { id: page }, tang.paint.draw, on) }
         lively = if changed || !(kind is .Idle) { 4 } else { lively.saturating_sub(1) }
         let wait = if lively > 0 || w.wants_frame() { tang.app.FRAME } else { d.app.rest() }
-        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.binary.rest(), services.telegram.rest(), services.show.rest(), services.sizes.rest(), moving.rest(), undo_writer.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
+        for ms in [busy.rest(), services.pdfs.rest(), services.videos.rest(), services.binary.rest(), services.telegram.rest(), services.show.rest(), services.sizes.rest(), moving.rest(), undo_writer.rest(), planner.rest(), if d.app.flows.is_empty() { tang.app.LONG } else { tang.app.SOON }, services.folders.rest(), services.editor.rest(), services.spotify.rest(d.app), script.rest(now)] { wait = std.num.min(wait, ms) }
         rested = wait > tang.app.SOON
         if start.times_frames && !(kind is .Idle) { rounds.push(((now - began).to_f32() / 1.0e9, (std.sys.Clock.now() - now).to_f32() / 1.0e6)) }
         let open = {
@@ -430,6 +432,7 @@ priv fn run(dir: str, want: str, home: str, start: Start, move script: tang.scri
     say_rounds(mut rounds)
     shell.stop()
     makers.stop()
+    planner.stop()
     undo_writer.stop()
     services.stop(mut d.app, code)
     code

@@ -62,12 +62,12 @@ fn App.take_side(mut s: App) {
 fn App.confirm_transfer(mut s: App) {
     let .Transfer { sources, is_copy } = s.top.dialog else { return }
     let (from, copies) = (sources.clone(), is_copy)
-    let target = if s.top.side_selected && s.top.side.files.kind() == .Directory { "${s.top.side.files.path()}/" } else { s.full(s.top.line.text) }
+    let target = s.transfer_target()
     if target.is_empty() || !target.starts_with("/") {
         s.say(if target.is_empty() { "Target path cannot be empty" } else { "The target needs a full path" }, true)
         return
     }
-    s.wishes.push(.Transfer { sources: from, target, is_copy: copies, overwrites: false })
+    s.wishes.push(.Transfer { sources: from, target, is_copy: copies, overwrites: .Ask })
 }
 
 fn App.transfer_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
@@ -135,4 +135,8 @@ fn App.jump_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
             if before != s.top.line.text { s.target_changed() }
         }
     }
+}
+
+pub fn App.transfer_target(s: App) -> str {
+    if s.top.side_selected && s.top.side.files.kind() == .Directory { "${s.top.side.files.path()}/" } else { s.full(s.top.line.text) }
 }

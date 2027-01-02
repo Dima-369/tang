@@ -1,0 +1,165 @@
+namespace tang
+
+struct TransferRequest {
+    sources: Vec<str>
+    typed: str
+    is_copy: bool
+    choice: tang.conflict.Choice
+    seen: Vec<tang.conflict.Row>
+}
+
+struct TransferPlan {
+    request: TransferRequest
+    pairs: Vec<(str, str)> = []
+    rows: Vec<tang.conflict.Row> = []
+    error: str = ""
+    asks: bool = false
+}
+
+fn facts(path: str) -> Option<tang.conflict.Facts> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return .None }
+    .Some(tang.conflict.Facts { size: st.len, time: st.modified.ns, inode: st.inode, mode: st.mode })
+}
+
+fn conflicts(mut rows: Vec<tang.conflict.Row>, from: str, to: str, name: str, moved: bool) -> bool needs { std.sys.Fs } {
+    let .Some(existing) = facts(to) else { return true }
+    let .Some(incoming) = facts(from) else { return false }
+    if moved && std.text.eq_fold(from, to) && incoming == existing { return true }
+    let row = tang.conflict.Row { name: name.clone(), from: from.clone(), to: to.clone(), incoming, existing }
+    let merges = row.merges()
+    rows.push(move row)
+    if !merges { return true }
+    let all = std.sys.Fs.list(from) catch { _ => return false }
+    for e in all {
+        if !conflicts(mut rows, tang.files.join(from, e.name), tang.files.join(to, e.name), "$name/${e.name}", moved) { return false }
+    }
+    true
+}
+
+fn plan_transfer(request: TransferRequest) -> TransferPlan needs { std.sys.Fs } {
+    let plan = TransferPlan { request: request.clone() }
+    let target = request.typed.clone()
+    while target.len() > 1 && target.ends_with("/") { target = target[0..target.len() - 1].clone() }
+    let into = request.sources.len() > 1 || request.typed.ends_with("/") || is_dir(target)
+    if into && is_there(target) && !is_dir(target) { plan.error = "Target path is not a directory"; return plan }
+    let wanted: std.Map<str, str> = std.Map.new<str, str>()
+    for from in request.sources {
+        let to = if into { tang.files.join(target, tang.files.last(from)) } else { target.clone() }
+        if from == to || to.starts_with("$from/") {
+            plan.error = if from == to { "Source and target are the same" } else { "A directory can not go into itself" }
+            return plan
+        }
+        let key = std.text.lower(to)
+        if (try wanted.get(key)) is .Ok(first) {
+            if facts(first) is .Some(existing) && facts(from) is .Some(incoming) {
+                plan.rows.push(tang.conflict.Row { name: tang.files.last(to), from: from.clone(), to: to.clone(), in_batch: true, incoming, existing })
+            }
+        } else { wanted.insert(key, from.clone()) }
+        plan.pairs.push((from.clone(), to))
+    }
+    for (from, to) in plan.pairs {
+        if !conflicts(mut plan.rows, from, to, tang.files.last(to), !request.is_copy) { plan.error = "Could not check all files"; return plan }
+    }
+    for row in plan.rows {
+        if request.choice == .Ask || !request.seen.contains(row) { plan.asks = true; return plan }
+    }
+    if request.choice == .Overwrite && ![r.name.clone() for r in plan.rows if r.in_batch].is_empty() {
+        plan.error = "Two items have the same target name. Choose Keep Both or Skip."
+        return plan
+    }
+    if request.choice == .KeepBoth || request.choice == .Skip {
+        let pairs: Vec<(str, str)> = []
+        let chosen: Vec<str> = []
+        for (from, to) in plan.pairs {
+            let path = to.clone()
+            if ![r.name.clone() for r in plan.rows if r.to == to && r.from == from].is_empty() {
+                if request.choice == .Skip { continue }
+                let parent = tang.files.parent(to) ?? "/"
+                let all = std.sys.Fs.list(parent) catch { _ => { plan.error = "Could not list the target directory"; return plan } }
+                let names: Vec<str> = [e.name.clone() for e in all]
+                for (_, dest) in plan.pairs { names.push(tang.files.last(dest)) }
+                for name in chosen { names.push(tang.files.last(name)) }
+                path = tang.files.join(parent, tang.names.unused(tang.files.last(to), names))
+            }
+            chosen.push(path.clone())
+            pairs.push((from.clone(), path))
+        }
+        plan.pairs = pairs
+    }
+    plan
+}
+
+linear struct TransferPlanner {
+    lane: tang.worker.Lane<TransferRequest>,
+    done: std.sync.Channel<TransferPlan>,
+    pending: bool = false
+}
+
+fn TransferPlanner.start() -> TransferPlanner needs { std.sys.Threads, std.sys.Fs } {
+    let lane = tang.worker.Lane.new<TransferRequest>()
+    let done = std.sync.Channel.unbounded<TransferPlan>()
+    lane.add(std.sys.Thread.spawn(lane.ends(done, 0u8), { move e =>
+        loop {
+            let request = e.jobs.recv() catch { _ => break }
+            if e.done.send(plan_transfer(request)) is .Err(_) { break }
+        }
+        e.close()
+    }))
+    TransferPlanner { lane: move lane, done: move done }
+}
+
+fn TransferPlanner.ask(mut p: TransferPlanner, mut s: tang.app.App, request: TransferRequest) {
+    if p.pending { return }
+    if !p.lane.is_running() { s.say("Could not check the target", true); return }
+    p.pending = true
+    p.lane.ask(request.clone())
+}
+
+fn TransferPlanner.serve(mut p: TransferPlanner, mut s: tang.app.App, mut moving: Moving) -> bool needs { tang.mac.Mac } {
+    let .Ok(plan) = p.done.try_recv() else { return false }
+    p.pending = false
+    let r = plan.request
+    let .Transfer { sources, is_copy } = s.top.dialog else { return false }
+    if sources != r.sources || is_copy != r.is_copy || s.transfer_target() != r.typed { return false }
+    if !plan.error.is_empty() { s.say(plan.error, true); return true }
+    if plan.asks {
+        s.open(.Overwrite { sources: r.sources.clone(), target: r.typed.clone(), is_copy: r.is_copy, rows: plan.rows.clone() })
+    } else if plan.pairs.is_empty() {
+        s.close_all()
+        s.say("Skipped all existing items")
+    } else { transfer_plan(mut s, mut moving, plan) }
+    true
+}
+
+fn TransferPlanner.rest(p: TransferPlanner) -> u64 { if p.pending { tang.app.SOON } else { tang.app.LONG } }
+
+fn TransferPlanner.stop(move p: TransferPlanner) {
+    let TransferPlanner { lane, done, .. } = move p
+    lane.stop()
+    std.sync.Channel.close(done)
+    std.sync.Channel.release(move done)
+}
+
+test "transfer checks again after the choice and keeps both names from one action" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("tang-conflicts-") { dir =>
+            for part in ["a", "b", "target"] { std.sys.Fs.create_dir_mode("$dir/$part", 0o755)? }
+            let (a, b, target) = ("$dir/a/guide.tar.gz", "$dir/b/guide.tar.gz", "$dir/target")
+            let t = "$target/guide.tar.gz"
+            std.sys.Fs.write(a, std.bytes.of_str("a"))?
+            std.sys.Fs.write(b, std.bytes.of_str("b"))?
+            std.sys.Fs.write(t, std.bytes.of_str("older"))?
+            let r = TransferRequest { sources: [a.clone(), b.clone()], typed: "$target/", is_copy: true, choice: .Ask, seen: [] }
+            let first = plan_transfer(r)
+            assert first.asks
+            r.choice = .KeepBoth
+            r.seen = first.rows.clone()
+            std.sys.Fs.write(t, std.bytes.of_str("changed meanwhile"))?
+            let changed = plan_transfer(r)
+            assert changed.asks
+            r.seen = changed.rows.clone()
+            let ready = plan_transfer(r)
+            assert !ready.asks && ready.error.is_empty() && ready.pairs == [(a, "$target/guide 2.tar.gz"), (b, "$target/guide 3.tar.gz")]
+        }?
+    }
+}

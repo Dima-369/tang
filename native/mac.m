@@ -242,6 +242,7 @@ static NSMutableArray<NSDictionary *> *steps[BATCHES];
 static NSMutableArray<NSString *> *skipped[BATCHES];
 static NSString *test_trash[BATCHES];
 static NSData *reports[BATCHES];
+static NSDictionary *allowed[BATCHES];
 
 void fx_transfer_begin(uint64_t number, const uint8_t *trash, uint64_t len) {
     uint64_t i = number % BATCHES;
@@ -368,6 +369,24 @@ static BOOL copy_to(NSString *from, NSString *to, Batch *batch) {
     return NO;
 }
 
+void fx_transfer_allow(uint64_t number, const uint8_t *json, uint64_t len) {
+    NSData *data = [NSData dataWithBytes:json length:len];
+    dispatch_async(transfers(), ^{
+        id map = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        allowed[number % BATCHES] = [map isKindOfClass:NSDictionary.class] ? map : @{};
+    });
+}
+
+static BOOL may_replace(NSString *path, Batch *batch) {
+    NSDictionary *map = allowed[batch - batches];
+    if (!map) return YES;
+    NSDictionary *want = map[path];
+    struct stat st;
+    return want && !lstat(path.fileSystemRepresentation, &st) &&
+        [want[@"inode"] isEqual:@(st.st_ino)] && [want[@"size"] isEqual:@(st.st_size)] &&
+        [want[@"time"] isEqual:@(stamp(st))] && [want[@"mode"] isEqual:@(st.st_mode)];
+}
+
 static BOOL transfer_one(NSString *from, NSString *to, BOOL is_move, Batch *batch) {
     NSFileManager *files = NSFileManager.defaultManager;
     if (batch->stop || !is_there(from)) return NO;
@@ -384,6 +403,7 @@ static BOOL transfer_one(NSString *from, NSString *to, BOOL is_move, Batch *batc
     if (is_directory(from) && [to hasPrefix:[from stringByAppendingString:@"/"]]) return NO;
     if (!make_parents(to.stringByDeletingLastPathComponent, batch)) return NO;
     if (is_there(to)) {
+        if (!may_replace(to, batch)) { [skipped[batch - batches] addObject:to]; return NO; }
         if (is_directory(from) && is_directory(to)) {
             NSArray<NSString *> *names = [files contentsOfDirectoryAtPath:from error:nil];
             if (!names) return NO;
@@ -534,6 +554,7 @@ void fx_transfer_seal(uint64_t number) {
             steps[i] = nil;
             skipped[i] = nil;
             test_trash[i] = nil;
+            allowed[i] = nil;
         }
         batches[i].left--;
     });

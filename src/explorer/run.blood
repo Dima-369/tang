@@ -176,36 +176,18 @@ fn create(mut s: tang.app.App, path: str, text: Option<str>) needs { std.sys.Fs 
 }
 
 /// What moves now, for the history when all is done.
-fn transfer(mut s: tang.app.App, sources: Vec<str>, typed: str, is_copy: bool, overwrites: bool, mut moving: Moving) needs { std.sys.Fs, tang.mac.Mac } {
-    let target = typed.clone()
-    while target.len() > 1 && target.ends_with("/") { target = target[0..target.len() - 1].clone() }
-    let into = sources.len() > 1 || typed.ends_with("/") || is_dir(target)
-    let pairs: Vec<(str, str)> = []
-    let names: Vec<str> = []
-    for from in sources {
-        let to = if into { tang.files.join(target, tang.files.last(from)) } else { target.clone() }
-        if from == to {
-            s.say("Name already exists\n${tang.files.last(from)}", true)
-            return
-        }
-        if to.starts_with("$from/") {
-            s.say("A directory can not go into itself", true)
-            return
-        }
-        // Another case of the same name is a rename.
-        if is_there(to) && !(!is_copy && std.text.eq_fold(from, to)) { names.push(tang.files.last(to)) }
-        pairs.push((from.clone(), to))
-    }
-    if into && is_there(target) && !is_dir(target) {
-        s.say("Target path is not a directory", true)
-        return
-    }
-    if !names.is_empty() && !overwrites {
-        s.open(.Overwrite { sources: sources.clone(), target: typed.clone(), is_copy, names })
-        return
-    }
+fn transfer_plan(mut s: tang.app.App, mut moving: Moving, plan: TransferPlan) needs { tang.mac.Mac } {
+    let request = plan.request
+    let sources = request.sources
+    let is_copy = request.is_copy
+    let pairs = plan.pairs
+    let target = request.typed
     s.close_all()
     if !moving.begin() { s.say("Wait until the copy is done"); return }
+    let allowed: std.Map<str, tang.conflict.Facts> = std.Map.new<str, tang.conflict.Facts>()
+    if request.choice == .Overwrite { for row in plan.rows { allowed.insert(row.to.clone(), row.existing.clone()) } }
+    let json = std.json.encode(allowed)
+    tang.mac.Mac.transfer_allow(moving.made, json[0..json.len()])
     for (from, to) in pairs { tang.mac.Mac.transfer(from[0..from.len()], to[0..to.len()], if is_copy { 0 } else { 1 }, moving.made) }
     tang.mac.Mac.transfer_seal(moving.made)
     let (what, place) = (if sources.len() == 1 { tang.files.last(sources[0]) } else { "${sources.len()} items" }, "to ${s.short(target)}")

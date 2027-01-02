@@ -21,7 +21,7 @@ test "s asks where to copy, enter wishes it and nothing is done before" {
     s.wishes.clear()
     key(mut s, .Enter)
     assert s.wishes.len() == 1
-    assert s.wishes[0] == tang.app.Wish.Transfer { sources: ["/home/a/one.txt"], target: "/home/a/new", is_copy: true, overwrites: false }
+    assert s.wishes[0] == tang.app.Wish.Transfer { sources: ["/home/a/one.txt"], target: "/home/a/new", is_copy: true, overwrites: .Ask }
 }
 
 test "the marked files move to the other pane, R stays in this directory" {
@@ -257,7 +257,7 @@ test "a dialog above another one gives it back as it was" {
     key(mut s, .Down)
     key(mut s, .Enter)
     assert s.top.dialog is .Transfer { .. } && s.top.line.text == "~/c/" && s.below.is_empty()
-    s.open(.Overwrite { sources: ["/home/a/one.txt"], target: "/home/c", is_copy: true, names: ["one.txt"] })
+    s.open(.Overwrite { sources: ["/home/a/one.txt"], target: "/home/c", is_copy: true, rows: [tang.conflict.Row { name: "one.txt" }] })
     let b = s.dialog_box()
     click(mut s, b.x - 5.0, b.y - 5.0)
     assert s.top.dialog is .Transfer { .. } && s.top.line.text == "~/c/"
@@ -369,4 +369,14 @@ test "cmd e in the search of the file explorer writes the emoji into the search"
     text(mut s, "smile")
     key(mut s, .Enter)
     assert s.top.dialog is .Nothing && s.apps.files.all[s.shown(0)].files.search.text == "on😄"
+}
+
+test "conflict actions are chosen for the whole list" {
+    let s = app()
+    let rows: Vec<tang.conflict.Row> = [tang.conflict.Row { name: "one.txt" }]
+    for (ch, want) in [("b", tang.conflict.Choice.KeepBoth), ("s", .Skip)] {
+        s.open(.Overwrite { sources: ["/home/a/one.txt"], target: "/home/b/", is_copy: true, rows: rows.clone() })
+        text(mut s, ch)
+        assert s.wishes[s.wishes.len() - 1] == tang.app.Wish.Transfer { sources: ["/home/a/one.txt"], target: "/home/b/", is_copy: true, overwrites: want, seen: rows.clone() }
+    }
 }

@@ -170,6 +170,7 @@ pub fn App.dialog_box(s: App) -> ui.Rect {
     if s.top.has_help() { return s.help_box() }
     if s.top.dialog is .Pages { .. } { return s.pages_box() }
     if s.top.dialog is .Crop { .. } || s.top.dialog is .Trim { .. } { return s.crop_box() }
+    if s.top.dialog is .Overwrite { rows, .. } { return s.conflict_box(rows.len()) }
     if s.top.has_side() { return s.side_areas(s.top).box }
     s.box_place(s.top)
 }
@@ -201,6 +202,10 @@ pub fn App.buttons_of(s: App, l: Layer) -> Option<(ui.Rect, ui.Rect, str)> {
 fn App.dialog_down(mut s: App, x: f32, y: f32, clicks: u32) {
     if !inside(s.dialog_box(), x, y) {
         if s.top.has_path() { s.close() } else { s.dialog_key(.Escape, ui.Mods {}) }
+        return
+    }
+    if s.top.dialog is .Overwrite { rows, .. } {
+        for (at, _, choice) in conflict_buttons(s.conflict_box(rows.len())) { if inside(at, x, y) { s.conflict_action(choice); return } }
         return
     }
     if s.top.has_side() {
@@ -257,6 +262,11 @@ fn App.dialog_letter(mut s: App, ch: str) {
     if s.dialog_extra(ch) { return }
     let copied: Option<(str, str)> = .None
     match s.top.dialog {
+        .Overwrite { .. } => {
+            if ch == "b" { s.conflict_action(.KeepBoth) }
+            if ch == "s" { s.conflict_action(.Skip) }
+            return
+        }
         .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } => s.top.line.type_in(ch)
         .Pages { .. } => { s.pages_letter(ch); return }
         .Copy { choices, .. } => for c in choices { if c.key == ch { copied = .Some((c.label.clone(), c.value.clone())) } }
@@ -309,12 +319,14 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     if s.top.dialog is .Play { s.play_key(key, mods); return }
     if s.top.dialog is .Clips { s.clips_key(key, mods); return }
     if s.top.dialog is .Emoji { s.emoji_key(key, mods); return }
-    if s.top.dialog is .Overwrite { sources, target, is_copy, .. } {
-        let (from, to, copies) = (sources.clone(), target.clone(), is_copy)
-        if key is .Enter {
-            s.close()
-            s.wishes.push(.Transfer { sources: from, target: to, is_copy: copies, overwrites: true })
-        } else if key is .Escape { s.close() }
+    if s.top.dialog is .Overwrite { .. } {
+        match key {
+            .Enter => s.conflict_action(.Overwrite)
+            .Escape => s.conflict_action(.Ask)
+            .Up => s.conflict_scroll(-CONFLICT_ROW)
+            .Down => s.conflict_scroll(CONFLICT_ROW)
+            _ => {}
+        }
         return
     }
     if key is .Escape {

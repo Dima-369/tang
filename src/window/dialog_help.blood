@@ -37,7 +37,7 @@ pub fn App.message_box(s: App) -> Option<Box> { s.box_of(s.top) }
 pub fn App.box_of(s: App, l: Layer) -> Option<Box> {
     match l.dialog {
         .Trash { paths } => .Some(if paths.len() == 1 { message("Trash?", s.short(paths[0]), [], "Trash") } else { message("Trash?", "${paths.len()} marked paths", [tang.files.last(p) for p in paths], "Trash") })
-        .Overwrite { names, is_copy, .. } => .Some(message("Confirm overriding ${if is_copy { "copy" } else { "move" }}", "The following ${if names.len() == 1 { "file already exists" } else { "${names.len()} files already exist" }} and will go to the trash:", names, "Overwrite"))
+        .Overwrite { rows, .. } => .Some(message("Names already exist", "", [r.name.clone() for r in rows], ""))
         .Restart => .Some(message("Restart the app?", "The code is compiled first, with an error the app stays open. The agents run on.", [], "Build and restart"))
         .Kill { name, is_thread, .. } => .Some(message(if is_thread { "Kill thread?" } else { "Kill process?" }, start_of(name), [], "Kill"))
         .Failed { lines } => .Some(message("Not restarted, the code does not compile", "", lines, ""))
@@ -112,7 +112,8 @@ pub fn message_keys(is_question: bool) -> Vec<(str, str)> {
 pub fn App.dialog_keys(s: App) -> Option<Dialog> {
     let l = s.top
     let (title, rows): (str, Vec<(str, str)>) = match l.dialog {
-        .Trash(_) | .Overwrite { .. } | .Restart | .Changes { .. } | .Kill { .. } => ("Confirmation Dialog", message_keys(true))
+        .Overwrite { .. } => ("Names already exist", [("↵", "Overwrite"), ("b", "Keep both"), ("s", "Skip existing"), ("↑ ↓", "Scroll the list"), ("j", "Copy names"), ("⎋", "Cancel")])
+        .Trash(_) | .Restart | .Changes { .. } | .Kill { .. } => ("Confirmation Dialog", message_keys(true))
         .Failed { .. } => ("Message Dialog", message_keys(false))
         .Copy { choices, .. } => ("Copy Dialog", [(c.key.clone(), c.label.clone()) for c in choices])
         .Git { .. } => ("Git operations", git_rows())

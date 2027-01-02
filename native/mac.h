@@ -14,6 +14,7 @@ int32_t fx_picture_take(uint64_t picture, uint8_t *out, uint64_t cap);
 // Copies or moves on a queue of its own, one after the other. What is replaced goes to the trash, directories are merged.
 void fx_transfer_begin(uint64_t number, const uint8_t *trash, uint64_t len);
 void fx_transfer_ops(uint64_t number, const uint8_t *json, uint64_t len);
+void fx_transfer_allow(uint64_t number, const uint8_t *json, uint64_t len);
 void fx_transfer_seal(uint64_t number);
 uint64_t fx_transfer_report(uint64_t number, uint8_t *out, uint64_t cap);
 void fx_transfer(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len, int32_t is_move, uint64_t number);

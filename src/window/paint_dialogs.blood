@@ -167,6 +167,7 @@ fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.A
 
 /// A dialog without a list and a preview, also one which is below another.
 fn draw_small(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App, l: tang.app.Layer) {
+    if l.dialog is .Overwrite { rows, .. } { draw_conflicts(mut v, look, s, rows, l.scroll); return }
     if l.form is .Some(f) { tang.form.draw(mut v, look, f, s.w, s.h) } else if l.dialog is .Sites { draw_sites(mut v, look, s, l.chosen) } else if l.dialog is .Emoji {
         tang.pick_view.draw(mut v, look, "Insert emoji", l.line, l.picker, tang.pick_view.place(ui.Rect.new(0.0, 0.0, s.w, s.h)))
     } else if s.box_shown(l) is .Some(b) { draw_box(mut v, look, s, l, b) }
@@ -327,4 +328,46 @@ priv fn draw_time(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, t: tang.tr
             ui.kit.RangeSliderSpec { max: t.length.to_f32(), min_gap: 100.0, step: 1.0, width: at.w, disabled: t.plays() || t.length <= 100 },
             theme, { (low: f32, high: f32) -> tang.app.Msg => .TrimRange { low, high } })
     }
+}
+
+fn draw_conflicts(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App, rows: Vec<tang.conflict.Row>, scroll: f32) {
+    let box = s.conflict_box(rows.len())
+    let list = tang.app.conflict_list(box)
+    let name_w = list.w * 0.38
+    let col = (list.w - name_w) / 2.0
+    over_all(mut v, look, box) { mut v =>
+        write(mut v, look, if rows.len() == 1 { "A name already exists" } else { "${rows.len()} names already exist" }, ui.Rect.new(list.x, box.y + 14.0, list.w, 26.0), WHITE, TITLE)
+        write(mut v, look, "Choose one action for all conflicts.", ui.Rect.new(list.x, box.y + 46.0, list.w, 20.0), DIM)
+        for (x, name) in [(0.0f32, "Name"), (name_w, "Incoming"), (name_w + col, "Existing")] {
+            write(mut v, look, name, ui.Rect.new(list.x + x + 8.0, list.y - 25.0, col - 8.0, 18.0), DIM)
+        }
+        for (at, name, choice) in tang.app.conflict_buttons(box) { draw_button(mut v, look, at, name, choice == .Overwrite) }
+        cut(mut v, "conflict-rows", list) { mut v =>
+            let at = std.f32.clamp(scroll, 0.0, std.f32.max(rows.len().to_f32() * tang.app.CONFLICT_ROW - list.h, 0.0))
+            let first = (at / tang.app.CONFLICT_ROW).to_u64()
+            for i in first..rows.len() {
+                let row = rows[i]
+                let y = i.to_f32() * tang.app.CONFLICT_ROW - at
+                if y >= list.h { break }
+                fill(mut v, look, ui.Rect.new(0.0, y, list.w, tang.app.CONFLICT_ROW - 5.0), 0x30333B, 6.0)
+                let at = ui.Rect.new(8.0, y + 10.0, name_w - 16.0, 19.0)
+                write(mut v, look, fitting(mut v, row.name, at.w, NAME), at, INK)
+                if row.merges() || row.looks_same() {
+                    write(mut v, look, if row.merges() { "Folders are merged" } else { "Looks the same" }, ui.Rect.new(8.0, y + 33.0, name_w - 14.0, 21.0), DIM, ui.Font { size_pt: 12.0 })
+                }
+                draw_conflict_side(mut v, look, row.incoming, name_w, y, col, s.offset, row.incoming.time > row.existing.time)
+                draw_conflict_side(mut v, look, row.existing, name_w + col, y, col, s.offset, row.existing.time > row.incoming.time)
+            }
+        }
+    }
+}
+
+priv fn draw_conflict_side(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, f: tang.conflict.Facts, x: f32, y: f32, w: f32, offset: i64, newer: bool) {
+    let on = if newer { boxed(mut v, look, ui.Rect.new(x, y + 4.0, w - 4.0, 57.0), 0x293D5B, 5.0) } else { look }
+    let date = time(f.time, offset)
+    let size = if f.is_dir() { "Folder" } else { tang.files.human(f.size) }
+    let font = ui.Font { size_pt: 12.0, face: TEXT }
+    write(mut v, on, size, ui.Rect.new(x + 8.0, y + 9.0, w - 16.0, 20.0), INK, NAME)
+    write(mut v, on, fitting(mut v, date, w - 14.0, font), ui.Rect.new(x + 8.0, y + 35.0, w - 16.0, 18.0), DIM, font)
+    if newer && w > 112.0 { write(mut v, on, "Newer", ui.Rect.new(x + w - 50.0, y + 11.0, 45.0, 18.0), INK, font) }
 }

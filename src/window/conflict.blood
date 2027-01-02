@@ -1,0 +1,39 @@
+namespace tang.app
+
+pub const CONFLICT_ROW: f32 = 70.0
+
+pub fn App.conflict_box(s: App, rows: u64) -> ui.Rect {
+    let w = std.f32.max(180.0, std.f32.min(780.0, s.w - 24.0))
+    let h = std.f32.max(170.0, std.f32.min(s.h - 24.0, 160.0 + std.num.min(rows, 6).to_f32() * CONFLICT_ROW))
+    ui.Rect.new((s.w - w) / 2.0, (s.h - h) / 2.0, w, h)
+}
+
+pub fn conflict_list(box: ui.Rect) -> ui.Rect { ui.Rect.new(box.x + 14.0, box.y + 102.0, box.w - 28.0, box.h - 160.0) }
+
+pub fn conflict_buttons(box: ui.Rect) -> Vec<(ui.Rect, str, tang.conflict.Choice)> {
+    let scale = std.f32.min(1.0, (box.w - 28.0) / 374.0)
+    let y = box.y + box.h - 42.0
+    let right = box.x + box.w - 14.0
+    let out: Vec<(ui.Rect, str, tang.conflict.Choice)> = []
+    for (w, name, action) in [(96.0f32, "Overwrite", tang.conflict.Choice.Overwrite), (96.0f32, "Keep Both", .KeepBoth), (110.0f32, if scale < 0.85 { "Skip" } else { "Skip Existing" }, .Skip), (72.0f32, "Cancel", .Ask)] {
+        let width = (w - 4.0) * scale
+        right -= width
+        out.push((ui.Rect.new(right, y, width, 28.0), name.clone(), action))
+        right -= 4.0 * scale
+    }
+    out
+}
+
+fn App.conflict_action(mut s: App, choice: tang.conflict.Choice) {
+    let .Overwrite { sources, target, is_copy, rows } = s.top.dialog else { return }
+    if choice == .Ask { s.close(); return }
+    let wish = Wish.Transfer { sources: sources.clone(), target: target.clone(), is_copy, overwrites: choice, seen: rows.clone() }
+    s.close()
+    s.wishes.push(move wish)
+}
+
+fn App.conflict_scroll(mut s: App, by: f32) {
+    let .Overwrite { rows, .. } = s.top.dialog else { return }
+    let list = conflict_list(s.conflict_box(rows.len()))
+    s.top.scroll = std.f32.clamp(s.top.scroll + by, 0.0, std.f32.max(rows.len().to_f32() * CONFLICT_ROW - list.h, 0.0))
+}
