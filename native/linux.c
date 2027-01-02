@@ -55,9 +55,10 @@ void fx_net_stop(void) {}
 void fx_net_take(void) {}
 void fx_note_signals(void) {}
 void fx_oauth_cancel(void) {}
+int32_t fx_oauth_proof(uint8_t *verifier, uint64_t vcap, uint8_t *challenge, uint64_t ccap) { (void)verifier; (void)vcap; (void)challenge; (void)ccap; return 0; }
 void fx_oauth_close(int32_t fd) { (void)fd; }
 int32_t fx_oauth_listen(uint32_t *port) { (void)port; return -1; }
-uint64_t fx_oauth_wait(int32_t fd, uint32_t seconds, uint8_t *out, uint64_t cap) { (void)fd; (void)seconds; (void)out; (void)cap; return 0; }
+uint64_t fx_oauth_wait(int32_t fd, uint32_t seconds, const uint8_t *state, uint64_t state_len, uint8_t *out, uint64_t cap) { (void)fd; (void)seconds; (void)state; (void)state_len; (void)out; (void)cap; return 0; }
 int32_t fx_open(void) { return 0; }
 void fx_pdf_close(void) {}
 uint64_t fx_pdf_count(void) { return 0; }
@@ -70,7 +71,6 @@ int32_t fx_picture_take(void) { return 0; }
 void fx_place_window(void) {}
 int32_t fx_reveal(void) { return 0; }
 uint64_t fx_secret(void) { return 0; }
-int32_t fx_secret_set(const uint8_t *name, uint64_t len, const uint8_t *data, uint64_t data_len) { (void)name; (void)len; (void)data; (void)data_len; return 0; }
 void fx_show_answer(void) {}
 int32_t fx_show_is_busy(void) { return 0; }
 uint64_t fx_show_next(void) { return 0; }

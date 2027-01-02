@@ -68,12 +68,12 @@ pub shareable extern service OAuth {
     /// Listens on 127.0.0.1 at a free port. -1 when none could be opened.
     fn listen(mut port: u32) -> i32 = "fx_oauth_listen"
     /// Waits for the answer of the browser, returns its query, 0 when there was none.
-    fn wait(fd: i32, seconds: u32, mut out: [u8]) -> u64 = "fx_oauth_wait"
+    fn wait(fd: i32, seconds: u32, state: [u8], mut out: [u8]) -> u64 = "fx_oauth_wait"
     fn close(fd: i32) = "fx_oauth_close"
     /// Stops a waiting login, so that the program can end.
     fn cancel() = "fx_oauth_cancel"
-    /// Puts a secret into the keychain under this name. 1 when it worked.
-    fn keep(name: [u8], data: [u8]) -> i32 = "fx_secret_set"
+    fn proof(mut verifier: [u8], mut challenge: [u8]) -> i32 = "fx_oauth_proof"
+
 }
 
 /// A local listener for the answer of the browser after a login at Google. -1 when it could not start.
@@ -83,16 +83,26 @@ pub fn oauth_listen() -> (i32, u32) needs { OAuth } {
     (fd, if fd < 0 { 0 } else { port })
 }
 
-pub fn oauth_wait(fd: i32, seconds: u32) -> str needs { OAuth } {
+pub fn oauth_wait(fd: i32, seconds: u32, state: str) -> str needs { OAuth } {
     let room: Vec<u8> = Vec.filled(8192, 0u8)
-    let n = { let out: [u8] = room.slice_mut(0, 8192); OAuth.wait(fd, seconds, mut out) }
+    let n = { let out: [u8] = room.slice_mut(0, 8192); OAuth.wait(fd, seconds, state[0..state.len()], mut out) }
     std.text.from_utf8_lossy(room[0..n])
+}
+
+pub fn oauth_proof() -> Option<(str, str)> needs { OAuth } {
+    let verifier: Vec<u8> = Vec.filled(43, 0u8)
+    let challenge: Vec<u8> = Vec.filled(43, 0u8)
+    let made = {
+        let word = verifier.slice_mut(0, 43)
+        let proof = challenge.slice_mut(0, 43)
+        OAuth.proof(mut word, mut proof)
+    }
+    if made != 1 { return .None }
+    .Some((std.text.from_utf8_lossy(verifier), std.text.from_utf8_lossy(challenge)))
 }
 
 pub fn oauth_close(fd: i32) needs { OAuth } { OAuth.close(fd) }
 pub fn oauth_cancel() needs { OAuth } { OAuth.cancel() }
-
-pub fn keep_secret(name: str, data: str) -> bool needs { OAuth } { OAuth.keep(name[0..name.len()], data[0..data.len()]) == 1 }
 
 /// `w` and `h` are the size of the whole picture.
 pub struct Made { pub image: image.Image, pub w: u32, pub h: u32 }

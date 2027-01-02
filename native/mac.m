@@ -671,7 +671,6 @@ uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap
 }
 
 // A local listener for the answer of the browser after a login at Google. -1 on failure.
-static _Atomic int32_t oauth_socket = -1;
 static _Atomic bool oauth_cancelled = false;
 
 int32_t fx_oauth_listen(uint32_t *port) {
@@ -687,8 +686,6 @@ int32_t fx_oauth_listen(uint32_t *port) {
     socklen_t len = sizeof addr;
     if (getsockname(fd, (struct sockaddr *)&addr, &len) != 0) { close(fd); return -1; }
     *port = ntohs(addr.sin_port);
-    atomic_store(&oauth_socket, fd);
-    atomic_store(&oauth_cancelled, false);
     return fd;
 }
 
@@ -700,8 +697,40 @@ static int64_t now_ms(void) {
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+static NSData *oauth_base64(const uint8_t *bytes, size_t length) {
+    NSString *text = [[NSData dataWithBytes:bytes length:length] base64EncodedStringWithOptions:0];
+    text = [text stringByReplacingOccurrencesOfString:@"+" withString:@"-"];
+    text = [text stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    return [[text stringByReplacingOccurrencesOfString:@"=" withString:@""] dataUsingEncoding:NSASCIIStringEncoding];
+}
+
+int32_t fx_oauth_proof(uint8_t *verifier, uint64_t vcap, uint8_t *challenge, uint64_t ccap) {
+    @autoreleasepool {
+        uint8_t random[32], hash[CC_SHA256_DIGEST_LENGTH];
+        arc4random_buf(random, sizeof random);
+        NSData *word = oauth_base64(random, sizeof random);
+        CC_SHA256(word.bytes, (CC_LONG)word.length, hash);
+        NSData *proof = oauth_base64(hash, sizeof hash);
+        if (word.length != 43 || proof.length != 43 || word.length > vcap || proof.length > ccap) return 0;
+        memcpy(verifier, word.bytes, word.length);
+        memcpy(challenge, proof.bytes, proof.length);
+        return 1;
+    }
+}
+
+static BOOL same_login(const char *query, const uint8_t *state, size_t n) {
+    if (!n) return NO;
+    for (const char *part = query; part;) {
+        const char *end = strchr(part, '&');
+        size_t size = end ? (size_t)(end - part) : strlen(part);
+        if (size == 6 + n && !memcmp(part, "state=", 6) && !memcmp(part + 6, state, n)) return YES;
+        part = end ? end + 1 : NULL;
+    }
+    return NO;
+}
+
 // Waits for the query of the browser on the listener, answers the page and closes it. 0 on timeout or when stopped.
-uint64_t fx_oauth_wait(int32_t fd, uint32_t seconds, uint8_t *out, uint64_t cap) {
+uint64_t fx_oauth_wait(int32_t fd, uint32_t seconds, const uint8_t *state, uint64_t state_len, uint8_t *out, uint64_t cap) {
     if (fd < 0) return 0;
     uint64_t found = 0;
     int64_t deadline = now_ms() + (int64_t)seconds * 1000;
@@ -733,54 +762,23 @@ uint64_t fx_oauth_wait(int32_t fd, uint32_t seconds, uint8_t *out, uint64_t cap)
                 if (q) {
                     q++;
                     size_t len = strlen(q);
-                    if (len > 0 && len < cap) { memcpy(out, q, len); found = len; }
+                    if (end && q == target + 2 && target[0] == '/' && len < cap && same_login(q, state, state_len)) { memcpy(out, q, len); found = len; }
                 }
             }
         }
-        const char *body = "Done, this page can be closed.";
+        const char *body = found ? "You can return to tang." : "This request does not match the login.";
         char reply[256];
-        int rn = snprintf(reply, sizeof reply, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s", strlen(body), body);
+        int rn = snprintf(reply, sizeof reply, "HTTP/1.1 %s\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s", found ? "200 OK" : "404 Not Found", strlen(body), body);
         if (rn > 0) send(client, reply, (size_t)rn, 0);
         close(client);
     }
-    if (atomic_load(&oauth_socket) == fd) atomic_store(&oauth_socket, -1);
     close(fd);
     return found;
 }
 
 void fx_oauth_close(int32_t fd) {
     if (fd < 0) return;
-    if (atomic_load(&oauth_socket) == fd) atomic_store(&oauth_socket, -1);
     close(fd);
-}
-
-// Puts a secret in the keychain, through the input of `security -i` so that it is not in the list of processes.
-int32_t fx_secret_set(const uint8_t *name, uint64_t len, const uint8_t *data, uint64_t data_len) {
-    @autoreleasepool {
-        NSString *key = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
-        if (!key.length || data_len == 0 || data_len > 1000000) return 0;
-        for (NSUInteger i = 0; i < key.length; i++) {
-            unichar c = [key characterAtIndex:i];
-            if (c <= ' ' || c == '"' || c == '\\') return 0;
-        }
-        NSMutableString *line = [NSMutableString stringWithFormat:@"add-generic-password -U -a tang -s %@ -X ", key];
-        for (uint64_t i = 0; i < data_len; i++) [line appendFormat:@"%02x", data[i]];
-        [line appendString:@"\n"];
-        NSTask *task = [NSTask new];
-        task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/security"];
-        task.arguments = @[ @"-i" ];
-        NSPipe *input = [NSPipe pipe];
-        NSPipe *error = [NSPipe pipe];
-        task.standardInput = input;
-        task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
-        task.standardError = error;
-        if (![task launchAndReturnError:nil]) return 0;
-        [input.fileHandleForWriting writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-        [input.fileHandleForWriting closeFile];
-        NSData *err = [error.fileHandleForReading readDataToEndOfFile];
-        [task waitUntilExit];
-        return task.terminationStatus == 0 && err.length == 0 ? 1 : 0;
-    }
 }
 
 static __weak NSWindow *borderless;

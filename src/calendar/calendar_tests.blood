@@ -33,14 +33,13 @@ test "what Google answers" {
     assert problem_of("{\"error\":{\"code\":403,\"message\":\"Rate Limit\"}}", "HTTP 403") == "Rate Limit" && problem_of("x", "HTTP 500") == "HTTP 500"
 }
 
-test "a new login goes through the browser and the keychain" {
+test "a new login goes through the browser" {
     let client = "{\"installed\":{\"client_id\":\"i.apps.googleusercontent.com\",\"client_secret\":\"s/\"}}"
     assert client_of(client) == ("i.apps.googleusercontent.com", "s/") && client_of("{}") == ("", "")
-    let url = auth_url("i d", "http://127.0.0.1:4444", "st 1")
-    assert url.contains("client_id=i%20d") && url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A4444") && url.contains("access_type=offline") && url.ends_with("&state=st%201")
+    let url = auth_url("i d", "http://127.0.0.1:4444", "proof", "st 1")
+    assert url.contains("client_id=i%20d") && url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A4444") && url.contains("access_type=offline") && url.contains("code_challenge=proof&code_challenge_method=S256") && url.ends_with("&state=st%201")
     assert query_of("state=st%201&code=4%2F0Ab&scope=x", "code") == "4/0Ab" && query_of("state=st%201", "state") == "st 1" && query_of("", "code").is_empty()
     assert refresh_of("{\"access_token\":\"a\",\"expires_in\":3599,\"refresh_token\":\"1//r\"}") == "1//r" && refresh_of("{}").is_empty()
-    assert token_problem("{\"error\":\"invalid_grant\",\"error_description\":\"Bad Request\"}", "HTTP 400") == "Bad Request" && token_problem("x", "HTTP 500") == "HTTP 500"
 }
 
 test "what is sent" {

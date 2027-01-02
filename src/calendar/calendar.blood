@@ -17,7 +17,7 @@ const WAIT_AFTER_ERROR: i64 = 60
 /// A change is shown at once and taken back when the server refuses it.
 @derive(Eq)
 pub enum Change { Create { event: Event }, Edit { event: Event }, Delete { id: str }, DeleteFrom { id: str, series: str } }
-pub enum Job { Year { year: i64 }, Change { key: u64, change: Change }, Login { client: str, save: str, home: str } }
+pub enum Job { Year { year: i64 }, Change { key: u64, change: Change }, Login { client: str } }
 pub enum Done { Year { year: i64, events: Vec<Event> }, Failed { year: i64, why: str }, Changed { key: u64, event: Option<Event> }, Refused { key: u64, why: str }, LoggedIn, LoginFailed { why: str } }
 
 @derive(std.Json, Eq)
@@ -225,7 +225,7 @@ priv fn State.lay_out(mut s: State, area: ui.Rect) -> bool {
     let first = tang.days.of(year - YEARS, 1, 1) ?? 0
     s.monday = first - tang.days.weekday(first).to_i64()
     let last = tang.days.of(year + YEARS, 12, 31) ?? 0
-    s.all = [e.clone() for e in s.kept.events]
+    s.all = [e.clone() for e in s.kept.events if !e.is_holiday()]
     let seen = std.Set.new<str>()
     for e in s.all { if e.is_whole() { seen.insert("${e.from} ${e.title}") } }
     for y in year - YEARS..year + YEARS + 1 { for h in holidays(y, s.place) { if !seen.contains("${h.from} ${h.title}") { s.all.push(h.clone()) } } }
@@ -359,7 +359,7 @@ pub fn State.formed(mut s: State, f: tang.form.Form) -> (Vec<tang.frame.Ask>, st
 
 priv fn State.pick(mut s: State, id: str) {
     let y = year_of(s.day)
-    if y != s.middle { s.all = [e.clone() for e in s.kept.events] }
+    if y != s.middle { s.all = [e.clone() for e in s.kept.events if !e.is_holiday()] }
     let all = s.of_day(s.day)
     s.event = 0
     for i in 0..all.len() { if all[i].id == id { s.event = i } }

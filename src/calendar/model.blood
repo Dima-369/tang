@@ -63,11 +63,9 @@ priv struct Refused { error: Problem }
 @derive(std.Json)
 priv struct Granted { access_token: str = "", expires_in: i64 = 0, refresh_token: str = "" }
 @derive(std.Json)
-priv struct TokenFault { error: str = "", error_description: str = "" }
-@derive(std.Json)
 priv struct ClientKey { client_id: str = "", client_secret: str = "" }
 @derive(std.Json)
-priv struct ClientFile { installed: Option<ClientKey> = .None, web: Option<ClientKey> = .None, client_id: str = "", client_secret: str = "" }
+priv struct ClientFile { installed: Option<ClientKey> = .None, client_id: str = "", client_secret: str = "" }
 
 /// The names of the colors at Google are Lavender, Sage, Grape and so on.
 priv fn color_of(id: str) -> u32 {
@@ -120,12 +118,6 @@ pub fn refresh_of(text: str) -> str {
     g.refresh_token.clone()
 }
 
-/// Why the token endpoint refused.
-pub fn token_problem(text: str, status: str) -> str {
-    let f = std.json.decode<TokenFault>(text) catch { _ => return status.clone() }
-    if !f.error_description.is_empty() { f.error_description.clone() } else if !f.error.is_empty() { f.error.clone() } else { status.clone() }
-}
-
 /// Why the server refuses, in its own words.
 pub fn problem_of(text: str, status: str) -> str { let r = std.json.decode<Refused>(text) catch { _ => return status.clone() }; if r.error.message.is_empty() { status.clone() } else { r.error.message.clone() } }
 
@@ -139,20 +131,20 @@ pub fn login_of(text: str) -> Option<Login> { let l = std.json.decode<Login>(tex
 pub fn client_of(text: str) -> (str, str) {
     let c = std.json.decode<ClientFile>(text) catch { _ => return ("", "") }
     if c.installed is .Some(i) { if !i.client_id.is_empty() && !i.client_secret.is_empty() { return (i.client_id.clone(), i.client_secret.clone()) } }
-    if c.web is .Some(w) { if !w.client_id.is_empty() && !w.client_secret.is_empty() { return (w.client_id.clone(), w.client_secret.clone()) } }
     (c.client_id.clone(), c.client_secret.clone())
 }
 
 pub const SCOPE: str = "https://www.googleapis.com/auth/calendar"
 
 /// Where the browser goes for a new login.
-pub fn auth_url(client_id: str, redirect: str, state: str) -> str {
+pub fn auth_url(client_id: str, redirect: str, challenge: str, state: str) -> str {
     let id = tang.browser.address.encoded(client_id)
     let back = tang.browser.address.encoded(redirect)
     let scope = tang.browser.address.encoded(SCOPE)
     let ask = tang.browser.address.encoded("select_account consent")
     let st = tang.browser.address.encoded(state)
-    "https://accounts.google.com/o/oauth2/v2/auth?client_id=$id&redirect_uri=$back&response_type=code&scope=$scope&access_type=offline&prompt=$ask&state=$st"
+    let proof = tang.browser.address.encoded(challenge)
+    "https://accounts.google.com/o/oauth2/v2/auth?client_id=$id&redirect_uri=$back&response_type=code&scope=$scope&access_type=offline&prompt=$ask&code_challenge=$proof&code_challenge_method=S256&state=$st"
 }
 
 /// One value of a query like `state=x&code=y`, decoded.
