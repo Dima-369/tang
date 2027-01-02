@@ -80,6 +80,7 @@ pub struct State {
     pub sheet: Sheet = Sheet {}
     sheet_w: f32 = 0.0
     pub needs_sheet: bool = false
+    pub beside: bool = false
     pub widths: tang.mail.layout.Widths = tang.mail.layout.Widths.new()
     /// Letters whose width nobody knows yet.
     pub letters: std.Set<u64> = std.Set.new<u64>()
@@ -182,7 +183,7 @@ fn State.place(s: State, key: str) -> Option<(u64, u64)> {
 pub fn State.set_account(mut s: State, email: tang.settings.Email) -> bool {
     if s.email == email { return false }
     let letter = std.mem.replace(mut s.letter, Letter {})
-    let next = State { home: s.home.clone(), email: email.clone(), is_open: s.is_open, icons: s.icons.clone(), widths: std.mem.replace(mut s.widths, tang.mail.layout.Widths.new()), is_web: s.is_web, wall: s.wall, today: s.today, area: s.area, last: s.last.clone() }
+    let next = State { home: s.home.clone(), email: email.clone(), is_open: s.is_open, icons: s.icons.clone(), widths: std.mem.replace(mut s.widths, tang.mail.layout.Widths.new()), is_web: s.is_web, beside: s.beside, wall: s.wall, today: s.today, area: s.area, last: s.last.clone() }
     if s.dialog is .Write { next.letter = move letter; next.dialog = .Write }
     s = next
     if s.has_account() {
@@ -234,10 +235,7 @@ fn State.filter(mut s: State, wanted: Vec<str>) {
         next.push(i)
     }
     s.shown = next
-    s.places = tang.scroll.Rows {}
-    for k in 0..s.shown.len() {
-        s.places.add(card_h(s.row(k), s.pills(s.boxes[s.row(k).box].mails[s.row(k).at]).len() > 0))
-    }
+    s.place_rows()
     s.at = std.num.min(s.at, s.shown.len().saturating_sub(1))
     if !wanted.is_empty() {
         let places = std.Map.new<str, u64>()
@@ -247,7 +245,27 @@ fn State.filter(mut s: State, wanted: Vec<str>) {
     s.selected()
 }
 
-pub fn card_h(r: tang.mail.box.Row, has_pills: bool) -> f32 { if r.hides_subject { 48.0 } else if has_pills { 98.0 } else { 68.0 } }
+fn State.place_rows(mut s: State) {
+    s.places = tang.scroll.Rows {}
+    for k in 0..s.shown.len() {
+        s.places.add(card_h(s.row(k), !s.pills(s.mail(k)).is_empty(), s.beside))
+    }
+}
+
+pub fn card_h(r: tang.mail.box.Row, has_pills: bool, beside: bool = false) -> f32 {
+    if beside { if r.hides_subject { 30.0 } else if has_pills { 70.0 } else { 46.0 } }
+    else { if r.hides_subject { 48.0 } else if has_pills { 98.0 } else { 68.0 } }
+}
+
+pub fn State.set_beside(mut s: State, beside: bool) -> bool {
+    if s.beside == beside { return false }
+    s.beside = beside
+    s.place_rows()
+    s.center()
+    s.scroll = s.goal
+    s.needs_sheet = true
+    true
+}
 
 pub fn State.pills(s: State, m: tang.mail.box.Mail) -> Vec<(str, u32)> {
     let out: Vec<(str, u32)> = []

@@ -79,16 +79,18 @@ priv fn fit(w: tang.mail.layout.Widths, font: u8, text: str, room: f32) -> str {
 }
 
 /// The text with what is searched on orange.
-priv fn hits(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, text: str, x: f32, y: f32, w: f32, font: u8, color: u32) {
-    let shown = fit(s.widths, font, text, w)
-    let face = tang.mail.layout.FONTS[font.to_u64()]
+priv fn hits(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, text: str, x: f32, y: f32, w: f32, font: u8, color: u32, scale: f32 = 1.0) {
+    if w <= 0.0 { return }
+    let shown = fit(s.widths, font, text, w / scale)
+    let normal = tang.mail.layout.FONTS[font.to_u64()]
+    let face = ui.Font { size_pt: normal.size_pt * scale, ..normal }
     let h = tang.mail.layout.height(font)
     tang.paint.write(mut v, look, shown, ui.Rect.new(x, y, w + 4.0, h), color, face)
     if s.search.text.is_empty() { return }
     for (at, end) in tang.search.marks(shown, s.search.text) {
         let piece = shown[at..end].clone()
-        let from = x + s.widths.text(font, shown[0..at].clone())
-        let wide = s.widths.text(font, piece)
+        let from = x + s.widths.text(font, shown[0..at].clone()) * scale
+        let wide = s.widths.text(font, piece) * scale
         let look = tang.paint.ground(mut v, look, ui.Rect.new(from, y, wide, h - 1.0), .Marked, 2.0)
         tang.paint.write(mut v, look, piece, ui.Rect.new(from, y, wide + 4.0, h), 0xF3F4F6, face)
     }
@@ -113,9 +115,10 @@ priv fn draw_all(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mai
     let x = area.x + 12.0
     let w = area.w - 24.0
     let third = w / 3.0
-    let address_w = s.widths.text(tang.mail.layout.TITLE, s.email.address)
+    let heading = if s.beside { tang.mail.layout.SUBTITLE } else { tang.mail.layout.TITLE }
+    let address_w = std.f32.min(s.widths.text(heading, s.email.address), std.f32.max(w - 40.0, 0.0))
     let from = x + (w - address_w - 30.0) / 2.0
-    tang.paint.write(mut v, look, s.email.address, ui.Rect.new(from, area.y + 10.0, address_w + 8.0, 24.0), tang.paint.INK, ui.Font { size_pt: 19.0, face: ui.FACE_SEMIBOLD })
+    tang.paint.write(mut v, look, s.email.address, ui.Rect.new(from, area.y + 10.0, address_w + 8.0, 24.0), tang.paint.INK, tang.mail.layout.FONTS[heading.to_u64()])
     let y = area.y + 38.0
     let kind = if s.kind < s.kinds.len() { s.kinds[s.kind].name.clone() } else { "" }
     tang.paint.write(mut v, look, kind, ui.Rect.new(x, y + 20.0, third - 12.0, 20.0), tang.paint.INK, tang.paint.NAME)
@@ -192,49 +195,51 @@ priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
         let m = s.mail(k)
         let is_selected = k == s.at
         let is_marked = s.marks.contains(m.key())
-        let x: f32 = if row.is_reply { 33.0 } else { 0.0 }
+        let x: f32 = if row.is_reply { if s.beside { 14.0 } else { 33.0 } } else { 0.0 }
         let look = look.on(if is_selected { if s.in_preview { .Unfocused } else { .Selected } } else if is_marked { .Marked } else { .Window })
         let back = look.ground.color()
         let is_faded = s.in_preview && !is_selected && m.is_seen()
         if back != tang.paint.BG { tang.paint.fill(mut v, look, ui.Rect.new(x, y, list.w - x, h), if is_faded { faded(back) } else { back }, 5.0) }
         let sender = m.sender()
         let size: f32 = if row.hides_subject { 30.0 } else { 40.0 }
-        if !m.is_seen() { tang.paint.fill_exact(mut v, ui.Rect.new(x + 2.0, y + h / 2.0 - 4.0, 8.0, 8.0), if look.is_light { 0x155DFC } else { LINK }, 4.0) }
-        let cx = x + 12.0 + size / 2.0
-        let circle = ui.Rect.new(cx - size / 2.0, y + (h - size) / 2.0, size, size)
-        let own = if is_marked { tang.paint.WHITE } else { color_of(if sender.is_empty() { " " } else { sender.clone() }) }
-        let on = tang.paint.boxed(mut v, look, circle, if is_faded { faded(own) } else { own }, size / 2.0)
-        let letter = if is_marked { "✓" } else if sender.is_empty() { "" } else { first_letter(sender) }
-        let ink = if is_marked { tang.look.Ground.Marked.color() } else { tang.apca.on(look.of(own)) }
-        tang.paint.write(mut v, on, letter, ui.Rect.new(circle.x, circle.y + (size - 26.0) / 2.0, size, 26.0), if is_faded { faded(ink) } else { ink }, ui.Font { size_pt: 21.0, align: .Center })
+        if !m.is_seen() && !(s.beside && is_marked) { tang.paint.fill_exact(mut v, ui.Rect.new(x + 2.0, y + h / 2.0 - 4.0, 8.0, 8.0), if look.is_light { 0x155DFC } else { LINK }, 4.0) }
+        if !s.beside {
+            draw_sender(mut v, look, sender, x, y, h, size, is_marked, is_faded)
+        } else if is_marked {
+            tang.paint.write(mut v, look, "✓", ui.Rect.new(x + 1.0, y + h / 2.0 - 8.0, 12.0, 16.0), tang.paint.INK, ui.Font { size_pt: 11.0 })
+        }
         let is_trashed = !trash.is_empty() && m.folder == trash
         let color = if is_trashed { tang.paint.DIM } else if m.is_seen() || look.is_light { tang.paint.INK } else { YELLOW }
         if is_faded { color = faded(color) }
         let font = if m.is_seen() { tang.mail.layout.PLAIN } else { tang.mail.layout.BOLD }
-        let left = x + (if row.hides_subject { 48.0 } else { 64.0 })
+        let left = x + (if s.beside { 16.0 } else if row.hides_subject { 48.0 } else { 64.0 })
         let right = list.w - 8.0
         let date = tang.mail.box.date_short(m.day, m.minute, s.today)
-        let date_w = s.widths.text(tang.mail.layout.PLAIN, date) + 4.0
-        let small = ui.Font { size_pt: 13.0, align: .Right, face: if m.is_seen() { 0u8 } else { ui.FACE_SEMIBOLD } }
-        tang.paint.write(mut v, look, date, ui.Rect.new(right - date_w, y + 13.0, date_w, 18.0), color, small)
-        let taken = date_w + 12.0
+        let date_pt: f32 = if s.beside { 11.0 } else { 13.0 }
+        let date_w = if s.beside { s.widths.text(tang.mail.layout.PLAIN, date) * date_pt / 15.0 + 5.0 } else { s.widths.text(tang.mail.layout.PLAIN, date) + 4.0 }
+        let small = ui.Font { size_pt: date_pt, align: .Right, face: if m.is_seen() { 0u8 } else { ui.FACE_SEMIBOLD } }
+        let top = y + (if s.beside { 4.0 } else { 12.0 })
+        tang.paint.write(mut v, look, date, ui.Rect.new(right - date_w, top + 1.0, date_w, 18.0), color, small)
+        let taken = date_w + (if s.beside { 8.0 } else { 12.0 })
         if m.files > 0 {
-            icons.push((right - date_w - 13.0, y + 15.0, 13.0, if is_trashed { CLIP_DIM } else if m.is_seen() { CLIP } else { CLIP_YELLOW }))
-            taken += 19.0
+            icons.push((right - date_w - 13.0, top + 3.0, if s.beside { 12.0 } else { 13.0 }, if is_trashed { CLIP_DIM } else if m.is_seen() { CLIP } else { CLIP_YELLOW }))
+            taken += if s.beside { 16.0 } else { 19.0 }
         }
         if is_trashed {
-            icons.push((left, y + 13.0, 18.0, TRASH))
-            left += 26.0
+            icons.push((left, top + 1.0, if s.beside { 16.0 } else { 18.0 }, TRASH))
+            left += if s.beside { 20.0 } else { 26.0 }
         }
-        hits(mut v, look, s, sender, left, y + 12.0, right - left - taken, font, color)
-        if is_trashed { left -= 26.0 }
+        let scale = if s.beside { 13.0 / 15.0 } else { 1.0 }
+        hits(mut v, look, s, sender, left, top, right - left - taken, font, color, scale)
+        if is_trashed { left -= if s.beside { 20.0 } else { 26.0 } }
         if row.hides_subject { continue }
-        hits(mut v, look, s, m.title(), left, y + 36.0, right - left, font, color)
+        hits(mut v, look, s, m.title(), left, y + (if s.beside { 22.0 } else { 36.0 }), right - left, font, color, scale)
         let px = left
         for (text, pill) in s.pills(m) {
-            let wide = s.widths.text(tang.mail.layout.PLAIN, text) + 12.0
-            let on = tang.paint.boxed(mut v, look, ui.Rect.new(px, y + 60.0, wide, 26.0), if is_faded { faded(pill) } else { pill }, 5.0)
-            tang.paint.write(mut v, on, text, ui.Rect.new(px + 6.0, y + 63.0, wide, 20.0), tang.apca.on(look.of(if is_faded { faded(pill) } else { pill })), tang.paint.NAME)
+            let wide = s.widths.text(tang.mail.layout.PLAIN, text) * scale + 12.0
+            let tag = y + (if s.beside { 43.0 } else { 60.0 })
+            let on = tang.paint.boxed(mut v, look, ui.Rect.new(px, tag, wide, if s.beside { 21.0 } else { 26.0 }), if is_faded { faded(pill) } else { pill }, 5.0)
+            tang.paint.write(mut v, on, text, ui.Rect.new(px + 6.0, tag + (if s.beside { 2.0 } else { 3.0 }), wide, 20.0), tang.apca.on(look.of(if is_faded { faded(pill) } else { pill })), ui.Font { size_pt: 15.0 * scale })
             px += wide + 12.0
         }
     }
@@ -244,6 +249,16 @@ priv fn draw_list(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
         // A picture can not begin above its box.
         if which < s.icons.len() && y >= 0.0 { tang.paint.picture(mut v, "icon$i", clip, ui.Rect.new(x, y, size, size), s.icons[which]) }
     }
+}
+
+priv fn draw_sender(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, sender: str, x: f32, y: f32, h: f32, size: f32, is_marked: bool, is_faded: bool) {
+    let cx = x + 12.0 + size / 2.0
+    let circle = ui.Rect.new(cx - size / 2.0, y + (h - size) / 2.0, size, size)
+    let own = if is_marked { tang.paint.WHITE } else { color_of(if sender.is_empty() { " " } else { sender.clone() }) }
+    let on = tang.paint.boxed(mut v, look, circle, if is_faded { faded(own) } else { own }, size / 2.0)
+    let letter = if is_marked { "✓" } else if sender.is_empty() { "" } else { first_letter(sender) }
+    let ink = if is_marked { tang.look.Ground.Marked.color() } else { tang.apca.on(look.of(own)) }
+    tang.paint.write(mut v, on, letter, ui.Rect.new(circle.x, circle.y + (size - 26.0) / 2.0, size, 26.0), if is_faded { faded(ink) } else { ink }, ui.Font { size_pt: 21.0, align: .Center })
 }
 
 priv fn draw_mail(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.mail.State, w: f32, h: f32) {
@@ -257,7 +272,7 @@ priv fn draw_mail(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ma
         if y > h || y < -30.0 { continue }
         // The empty one is behind the date.
         let text = if word.text.is_empty() { " · ${tang.mail.box.relative(s.wall - m.at, s.today - m.day)}" } else { word.text.clone() }
-        if word.font == tang.mail.layout.TITLE { hits(mut v, look, s, text, word.x, y, word.w, word.font, word.color) } else { tang.paint.write(mut v, look, text, ui.Rect.new(word.x, y, word.w + 4.0, 22.0), word.color, tang.mail.layout.FONTS[word.font.to_u64()]) }
+        if word.font == tang.mail.layout.TITLE || word.font == tang.mail.layout.SUBTITLE { hits(mut v, look, s, text, word.x, y, word.w, word.font, word.color) } else { tang.paint.write(mut v, look, text, ui.Rect.new(word.x, y, word.w + 4.0, 22.0), word.color, tang.mail.layout.FONTS[word.font.to_u64()]) }
     }
     tang.paint.fill(mut v, look, ui.Rect.new(12.0, sheet.line + dy, w - 24.0, 1.0), tang.paint.RIM)
     let top = sheet.body + dy

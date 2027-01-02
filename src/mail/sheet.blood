@@ -20,7 +20,7 @@ pub fn State.lay_out(mut s: State) -> bool {
     let left: f32 = 20.0
     let w = std.f32.max(s.sheet_w - 40.0, 60.0)
     let out = Sheet {}
-    let y: f32 = 14.0
+    let y: f32 = if s.beside { 9.0 } else { 14.0 }
     let rows: Vec<(str, str)> = []
     rows.push(("Von", shown(m.from)))
     // Only when an answer goes to someone else.
@@ -34,7 +34,8 @@ pub fn State.lay_out(mut s: State) -> bool {
     let doc = if s.shows_page() { tang.mail.html.Doc {} } else if s.body is .Some(x) { x.doc.clone() } else { tang.mail.html.Doc {} }
 
     let missing = tang.mail.layout.missing(doc, s.widths)
-    s.widths.missing(tang.mail.layout.TITLE, m.title(), mut missing)
+    let title_font = if s.beside { tang.mail.layout.SUBTITLE } else { tang.mail.layout.TITLE }
+    s.widths.missing(title_font, m.title(), mut missing)
     for (_, text) in rows { s.widths.missing(tang.mail.layout.PLAIN, text, mut missing) }
     for f in files { s.widths.missing(tang.mail.layout.PLAIN, f, mut missing); s.widths.missing(tang.mail.layout.BOLD, ending(f), mut missing) }
     if !missing.is_empty() {
@@ -43,11 +44,11 @@ pub fn State.lay_out(mut s: State) -> bool {
     }
 
     let title = m.title()
-    for (from, to) in tang.mail.layout.wrap(title, [tang.mail.layout.Span { to: title.len(), font: tang.mail.layout.TITLE }], w, s.widths) {
-        out.words.push(Word { x: left, y, text: title[from..to].clone(), font: tang.mail.layout.TITLE, color: tang.paint.INK, w })
-        y += 26.0
+    for (from, to) in tang.mail.layout.wrap(title, [tang.mail.layout.Span { to: title.len(), font: title_font }], w, s.widths) {
+        out.words.push(Word { x: left, y, text: title[from..to].clone(), font: title_font, color: tang.paint.INK, w })
+        y += tang.mail.layout.height(title_font)
     }
-    y += 10.0
+    y += if s.beside { 6.0 } else { 10.0 }
     let label_w: f32 = if files.is_empty() && rows[1].0 != "Antwort" { 60.0 } else { 72.0 }
     for (label, text) in rows {
         if text.is_empty() { continue }
@@ -60,7 +61,7 @@ pub fn State.lay_out(mut s: State) -> bool {
             if label == "Datum" { out.words.push(Word { x: left + label_w + wide, y, text: "", font: tang.mail.layout.PLAIN, color: tang.paint.DIM, w: 200.0 }) }
             y += 20.0
         }
-        y += 8.0
+        y += if s.beside { 4.0 } else { 8.0 }
     }
     if !files.is_empty() {
         out.words.push(Word { x: left, y: y + 4.0, text: "Anhang", font: tang.mail.layout.PLAIN, color: tang.paint.DIM, w: label_w })
