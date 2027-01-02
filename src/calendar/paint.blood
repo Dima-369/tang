@@ -30,7 +30,9 @@ pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: State, area: 
     for k in 0..7 { tang.paint.write(mut v, look, tang.days.WEEKDAYS[k][0..2], ui.Rect.new(left + k.to_f32() * at.cell, area.y + 38.0, at.cell, 20.0), if tang.days.weekday(s.day) == k { tang.paint.WHITE } else { tang.paint.DIM }, bold) }
     // What is on its way or went wrong.
     let small = ui.Font { size_pt: 13.5, face: tang.paint.TEXT }
-    if !s.error.is_empty() { tang.paint.write(mut v, look, fitting(mut v, s.error, small, at.cell * 3.0), ui.Rect.new(left, area.y + 12.0, at.cell * 3.0, 18.0), 0xFF6467, small) } else if !s.waiting.is_empty() { tang.paint.write(mut v, look, "↻ ${s.waiting.len()} ${if s.waiting.len() == 1 { "change" } else { "changes" }} not saved at Google yet", ui.Rect.new(left, area.y + 12.0, at.cell * 3.0, 18.0), 0x51A2FF, small) } else if !s.loading.is_empty() { tang.paint.write(mut v, look, "Loading…", ui.Rect.new(left, area.y + 12.0, 200.0, 18.0), tang.paint.WEAK, small) }
+    // At the left edge above the weeks, not only above Monday.
+    let status = at.list.x
+    if !s.error.is_empty() { tang.paint.write(mut v, look, fitting(mut v, s.error, small, at.cell * 3.0), ui.Rect.new(status, area.y + 12.0, at.cell * 3.0, 18.0), 0xFF6467, small) } else if !s.waiting.is_empty() { tang.paint.write(mut v, look, "↻ ${s.waiting.len()} ${if s.waiting.len() == 1 { "change" } else { "changes" }} not saved at Google yet", ui.Rect.new(status, area.y + 12.0, at.cell * 3.0, 18.0), 0x51A2FF, small) } else if !s.loading.is_empty() { tang.paint.write(mut v, look, "Loading…", ui.Rect.new(status, area.y + 12.0, 200.0, 18.0), tang.paint.WEAK, small) }
     draw_side(mut v, look, s, at.side, has_keys)
     tang.paint.cut(mut v, "${id}weeks", at.list) { mut v =>
         for (k, y) in s.weeks.seen(s.list.y, at.list.h) { draw_week(mut v, look, s, k, y, at) }

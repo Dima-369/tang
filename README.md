@@ -90,8 +90,7 @@ Chess against Maia needs its networks, `maia-1100.pb.gz` to `maia-1900.pb.gz`, i
 
 Settings are in `~/.config/tang/settings.toml`. tang opens them with an explanation of each beside it.
 
-For Google Calendar make a client of the type Desktop in the Google Cloud console and run `tools/google-login.py client.json` once. The login is kept
-in the keychain.
+For Google Calendar make a client of the type Desktop in the Google Cloud console. Set `calendar.client` to its JSON file and `calendar.login = "keychain:tang-calendar"` in the settings, then press L in the calendar app. The login is kept in the keychain. `tools/google-login.py client.json` does the same from the terminal.
 
 ## Keyboard
 

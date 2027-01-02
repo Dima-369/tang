@@ -6,6 +6,8 @@ test "the template can be read, and what is missing has a value" {
     assert s.tab_width == 4 && s.agents.command == "claude" && s.email.password.is_empty()
     let t = tang.settings.parse("[agents]\nprojects = ['~/a', '/b']\n[editor]\ntab_width = 2\n", "/home")?
     assert t.agents.projects == ["/home/a", "/b"] && t.tab_width == 2
+    let c = tang.settings.parse("[calendar]\nclient = \"~/client.json\"\nholidays = \"\"\n", "/home")?
+    assert c.calendar.client == "~/client.json" && c.calendar.holidays.is_empty()
 }
 
 test "a wrong file says in which line" {
@@ -69,7 +71,7 @@ test "the editor gets the place of the error" {
 test "the explanation is a file which can be used, with every setting" {
     let docs = tang.settings.docs()
     assert tang.settings.check(docs) is .None
-    for part in ["[email]", "[[email.folder]]", "deepl = \"keychain:deepl\"", "# One of auto, light, dark.", "# A whole number from 1 to 16.", "$$USER"] { assert docs.contains(part) }
+    for part in ["[email]", "[[email.folder]]", "deepl = \"keychain:deepl\"", "# One of auto, light, dark.", "# A whole number from 1 to 16.", "$$USER", "Empty shows none", "L logs in with it"] { assert docs.contains(part) }
     // Without a file everything has the value of the explanation.
     let (none, fresh) = (tang.settings.parse("", "/home")?, tang.settings.Settings {})
     assert none.engine == fresh.engine && none.mode == fresh.mode && none.tab_width == fresh.tab_width && none.latitude == fresh.latitude && none.longitude == fresh.longitude

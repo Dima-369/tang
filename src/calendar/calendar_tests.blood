@@ -33,6 +33,16 @@ test "what Google answers" {
     assert problem_of("{\"error\":{\"code\":403,\"message\":\"Rate Limit\"}}", "HTTP 403") == "Rate Limit" && problem_of("x", "HTTP 500") == "HTTP 500"
 }
 
+test "a new login goes through the browser and the keychain" {
+    let client = "{\"installed\":{\"client_id\":\"i.apps.googleusercontent.com\",\"client_secret\":\"s/\"}}"
+    assert client_of(client) == ("i.apps.googleusercontent.com", "s/") && client_of("{}") == ("", "")
+    let url = auth_url("i d", "http://127.0.0.1:4444", "st 1")
+    assert url.contains("client_id=i%20d") && url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A4444") && url.contains("access_type=offline") && url.ends_with("&state=st%201")
+    assert query_of("state=st%201&code=4%2F0Ab&scope=x", "code") == "4/0Ab" && query_of("state=st%201", "state") == "st 1" && query_of("", "code").is_empty()
+    assert refresh_of("{\"access_token\":\"a\",\"expires_in\":3599,\"refresh_token\":\"1//r\"}") == "1//r" && refresh_of("{}").is_empty()
+    assert token_problem("{\"error\":\"invalid_grant\",\"error_description\":\"Bad Request\"}", "HTTP 400") == "Bad Request" && token_problem("x", "HTTP 500") == "HTTP 500"
+}
+
 test "what is sent" {
     let e = Event { id: "", title: "A \"b\"", from: TODAY_N, to: TODAY_N, start: 545, end: 600 }
     assert body_of(e, "Europe/Madrid") == "{\"summary\":\"A \\\"b\\\"\",\"description\":\"\",\"start\":{\"date\":null,\"dateTime\":\"2026-12-28T09:05:00\",\"timeZone\":\"Europe/Madrid\"},\"end\":{\"date\":null,\"dateTime\":\"2026-12-28T10:00:00\",\"timeZone\":\"Europe/Madrid\"}}"
@@ -63,6 +73,20 @@ test "public holidays" {
     assert all.len() == 11 && holidays(2027, "de").len() == 9 && holidays(2027, "").is_empty()
     // Easter was on the 28th of March.
     assert [tang.days.iso(e.from) for e in all if e.title == "Karfreitag" || e.title == "Fronleichnam"] == ["2027-03-26", "2027-05-27"]
+    // Without a place none are laid out, with one there are.
+    let s = filled()
+    s.place = "de"
+    s.is_new = true
+    let _ = s.tick(0.016, AREA)
+    let n: u64 = 0
+    for e in s.all { if e.is_holiday() { n += 1 } }
+    assert n > 0
+    s.place = ""
+    s.is_new = true
+    let _ = s.tick(0.016, AREA)
+    n = 0
+    for e in s.all { if e.is_holiday() { n += 1 } }
+    assert n == 0
 }
 
 test "longer events are above, one with a time takes the first free line" {
@@ -117,6 +141,17 @@ test "a change is there at once and goes back when Google refuses it" {
     assert s.kept.events.len() == 2 && s.jobs[1] is .Change { change: .Delete { id: "r" }, .. }
     assert s.hear(.Refused { key: s.keys, why: "no" }).len() == 1
     assert s.kept.events.len() == 3
+}
+
+test "L asks and starts a new login" {
+    let s = filled()
+    let .Form { form } = press(mut s, "l")[0] else { assert false; return }
+    assert form.title == "Log in to Google Calendar again?" && form.rows[0].title == "Log in"
+    assert s.formed(form).1.is_empty() && s.is_logging && s.wants_login && s.waits() && s.rest() == 200
+    let asks = s.hear(.LoginFailed { why: "no" })
+    assert asks.len() == 1 && asks[0] is .Finish { key: "calendar-login", is_error: true, .. } && !s.is_logging && !s.waits()
+    let done = s.hear(.LoggedIn)
+    assert done.len() == 1 && done[0] is .Finish { key: "calendar-login", is_error: false, .. } && !s.is_logging && s.jobs.len() == 2 && s.is_loading()
 }
 
 test "the end moves with the start" {

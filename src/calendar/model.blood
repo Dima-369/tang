@@ -61,7 +61,13 @@ priv struct Problem { message: str = "" }
 @derive(std.Json)
 priv struct Refused { error: Problem }
 @derive(std.Json)
-priv struct Granted { access_token: str = "", expires_in: i64 = 0 }
+priv struct Granted { access_token: str = "", expires_in: i64 = 0, refresh_token: str = "" }
+@derive(std.Json)
+priv struct TokenFault { error: str = "", error_description: str = "" }
+@derive(std.Json)
+priv struct ClientKey { client_id: str = "", client_secret: str = "" }
+@derive(std.Json)
+priv struct ClientFile { installed: Option<ClientKey> = .None, web: Option<ClientKey> = .None, client_id: str = "", client_secret: str = "" }
 
 /// The names of the colors at Google are Lavender, Sage, Grape and so on.
 priv fn color_of(id: str) -> u32 {
@@ -108,6 +114,18 @@ pub fn token_of(text: str) -> Option<(str, i64)> {
     if g.access_token.is_empty() { .None } else { .Some((g.access_token.clone(), g.expires_in)) }
 }
 
+/// The refresh token of a login answer, empty when there is none.
+pub fn refresh_of(text: str) -> str {
+    let g = std.json.decode<Granted>(text) catch { _ => return "" }
+    g.refresh_token.clone()
+}
+
+/// Why the token endpoint refused.
+pub fn token_problem(text: str, status: str) -> str {
+    let f = std.json.decode<TokenFault>(text) catch { _ => return status.clone() }
+    if !f.error_description.is_empty() { f.error_description.clone() } else if !f.error.is_empty() { f.error.clone() } else { status.clone() }
+}
+
 /// Why the server refuses, in its own words.
 pub fn problem_of(text: str, status: str) -> str { let r = std.json.decode<Refused>(text) catch { _ => return status.clone() }; if r.error.message.is_empty() { status.clone() } else { r.error.message.clone() } }
 
@@ -117,6 +135,37 @@ pub fn problem_of(text: str, status: str) -> str { let r = std.json.decode<Refus
 @derive(std.Json, Eq)
 pub struct Login { pub client_id: str = "", pub client_secret: str = "", pub refresh_token: str = "" }
 pub fn login_of(text: str) -> Option<Login> { let l = std.json.decode<Login>(text) catch { _ => return .None }; if l.client_id.is_empty() || l.refresh_token.is_empty() { .None } else { .Some(l) } }
+/// The client id and secret of the JSON file of a Desktop app at Google, empty when there are none.
+pub fn client_of(text: str) -> (str, str) {
+    let c = std.json.decode<ClientFile>(text) catch { _ => return ("", "") }
+    if c.installed is .Some(i) { if !i.client_id.is_empty() && !i.client_secret.is_empty() { return (i.client_id.clone(), i.client_secret.clone()) } }
+    if c.web is .Some(w) { if !w.client_id.is_empty() && !w.client_secret.is_empty() { return (w.client_id.clone(), w.client_secret.clone()) } }
+    (c.client_id.clone(), c.client_secret.clone())
+}
+
+pub const SCOPE: str = "https://www.googleapis.com/auth/calendar"
+
+/// Where the browser goes for a new login.
+pub fn auth_url(client_id: str, redirect: str, state: str) -> str {
+    let id = tang.browser.address.encoded(client_id)
+    let back = tang.browser.address.encoded(redirect)
+    let scope = tang.browser.address.encoded(SCOPE)
+    let ask = tang.browser.address.encoded("select_account consent")
+    let st = tang.browser.address.encoded(state)
+    "https://accounts.google.com/o/oauth2/v2/auth?client_id=$id&redirect_uri=$back&response_type=code&scope=$scope&access_type=offline&prompt=$ask&state=$st"
+}
+
+/// One value of a query like `state=x&code=y`, decoded.
+pub fn query_of(query: str, key: str) -> str {
+    for part in query.split("&") {
+        let eq = std.text.find(part, "=") catch { _ => continue }
+        if part[0..eq] != key { continue }
+        let value = part[eq + 1..part.len()].clone()
+        let bytes = std.enc.percent_decode_form_bytes(value[0..value.len()]) catch { _ => return "" }
+        return std.text.from_utf8_lossy(bytes)
+    }
+    ""
+}
 pub fn Login.body(l: Login) -> str {
     let (id, secret, token) = (tang.browser.address.encoded(l.client_id), tang.browser.address.encoded(l.client_secret), tang.browser.address.encoded(l.refresh_token))
     "grant_type=refresh_token&client_id=$id&client_secret=$secret&refresh_token=$token"
@@ -189,9 +238,9 @@ priv fn easter(year: i64) -> i64 {
     tang.days.of(year, (n / 31).to_u64(), (n % 31 + 1).to_u64()) ?? 0
 }
 
-/// Those of a state of Germany, `where` is like "de-nw", of others the ones which all states have.
+/// Those of a state of Germany, `where` is like "de-nw", of others the ones which all states have. Empty shows none.
 pub fn holidays(year: i64, place: str) -> Vec<Event> {
-    if !place.starts_with("de") { return [] }
+    if place.is_empty() || !place.starts_with("de") { return [] }
     let out: Vec<Event> = []
     let e = easter(year)
     let state = if place.starts_with("de-") { place[3..place.len()].clone() } else { "" }

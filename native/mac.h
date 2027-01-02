@@ -28,6 +28,15 @@ int32_t fx_write_private(const uint8_t *path, uint64_t len, const uint8_t *data,
 
 // What the keychain has under this name, with the `security` tool. Returns the length, 0 when there is nothing.
 uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap);
+// Puts a secret into the keychain under this name. 1 when it worked.
+int32_t fx_secret_set(const uint8_t *name, uint64_t len, const uint8_t *data, uint64_t data_len);
+// A listener on 127.0.0.1 at a free port for the answer of the browser after a login at Google. -1 on failure.
+int32_t fx_oauth_listen(uint32_t *port);
+// Waits for the query of the browser, answers its page and closes the listener. 0 on timeout or when stopped.
+uint64_t fx_oauth_wait(int32_t fd, uint32_t seconds, uint8_t *out, uint64_t cap);
+void fx_oauth_close(int32_t fd);
+// Stops a waiting login at its next check, so that the program can end.
+void fx_oauth_cancel(void);
 // Waits for the answer of DeepL to a form and returns its length. The status is 0 without a connection.
 uint64_t fx_translate(const uint8_t *key, uint64_t key_len, const uint8_t *body, uint64_t body_len, uint32_t *status, uint8_t *out, uint64_t cap);
 

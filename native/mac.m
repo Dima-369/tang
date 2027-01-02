@@ -13,6 +13,13 @@
 #include <stdatomic.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <poll.h>
+#include <time.h>
+#include <string.h>
+#include <sys/time.h>
 #include "sound.h"
 #include "sound_cover.h"
 
@@ -660,6 +667,119 @@ uint64_t fx_secret(const uint8_t *name, uint64_t len, uint8_t *out, uint64_t cap
         if (task.terminationStatus != 0 || n > cap) return 0;
         memcpy(out, bytes, n);
         return n;
+    }
+}
+
+// A local listener for the answer of the browser after a login at Google. -1 on failure.
+static _Atomic int32_t oauth_socket = -1;
+static _Atomic bool oauth_cancelled = false;
+
+int32_t fx_oauth_listen(uint32_t *port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(fd, 4) != 0) { close(fd); return -1; }
+    socklen_t len = sizeof addr;
+    if (getsockname(fd, (struct sockaddr *)&addr, &len) != 0) { close(fd); return -1; }
+    *port = ntohs(addr.sin_port);
+    atomic_store(&oauth_socket, fd);
+    atomic_store(&oauth_cancelled, false);
+    return fd;
+}
+
+void fx_oauth_cancel(void) { atomic_store(&oauth_cancelled, true); }
+
+static int64_t now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+// Waits for the query of the browser on the listener, answers the page and closes it. 0 on timeout or when stopped.
+uint64_t fx_oauth_wait(int32_t fd, uint32_t seconds, uint8_t *out, uint64_t cap) {
+    if (fd < 0) return 0;
+    uint64_t found = 0;
+    int64_t deadline = now_ms() + (int64_t)seconds * 1000;
+    while (found == 0) {
+        if (atomic_load(&oauth_cancelled)) break;
+        int64_t left = deadline - now_ms();
+        if (left <= 0) break;
+        struct pollfd p = { fd, POLLIN, 0 };
+        int wait = (int)(left < 100 ? left : 100);
+        int ready = poll(&p, 1, wait);
+        if (ready < 0) break;
+        if (ready == 0) continue;
+        int client = accept(fd, NULL, NULL);
+        if (client < 0) continue;
+        int no_sig = 1;
+        setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &no_sig, sizeof no_sig);
+        struct timeval tv = { 5, 0 };
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        char buf[8192];
+        ssize_t n = recv(client, buf, sizeof buf - 1, 0);
+        if (n > 0) {
+            buf[n] = 0;
+            char *at = strchr(buf, ' ');
+            if (at && strncmp(buf, "GET ", 4) == 0) {
+                char *target = at + 1;
+                char *end = strchr(target, ' ');
+                if (end) *end = 0;
+                char *q = strchr(target, '?');
+                if (q) {
+                    q++;
+                    size_t len = strlen(q);
+                    if (len > 0 && len < cap) { memcpy(out, q, len); found = len; }
+                }
+            }
+        }
+        const char *body = "Done, this page can be closed.";
+        char reply[256];
+        int rn = snprintf(reply, sizeof reply, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s", strlen(body), body);
+        if (rn > 0) send(client, reply, (size_t)rn, 0);
+        close(client);
+    }
+    if (atomic_load(&oauth_socket) == fd) atomic_store(&oauth_socket, -1);
+    close(fd);
+    return found;
+}
+
+void fx_oauth_close(int32_t fd) {
+    if (fd < 0) return;
+    if (atomic_load(&oauth_socket) == fd) atomic_store(&oauth_socket, -1);
+    close(fd);
+}
+
+// Puts a secret in the keychain, through the input of `security -i` so that it is not in the list of processes.
+int32_t fx_secret_set(const uint8_t *name, uint64_t len, const uint8_t *data, uint64_t data_len) {
+    @autoreleasepool {
+        NSString *key = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
+        if (!key.length || data_len == 0 || data_len > 1000000) return 0;
+        for (NSUInteger i = 0; i < key.length; i++) {
+            unichar c = [key characterAtIndex:i];
+            if (c <= ' ' || c == '"' || c == '\\') return 0;
+        }
+        NSMutableString *line = [NSMutableString stringWithFormat:@"add-generic-password -U -a tang -s %@ -X ", key];
+        for (uint64_t i = 0; i < data_len; i++) [line appendFormat:@"%02x", data[i]];
+        [line appendString:@"\n"];
+        NSTask *task = [NSTask new];
+        task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/security"];
+        task.arguments = @[ @"-i" ];
+        NSPipe *input = [NSPipe pipe];
+        NSPipe *error = [NSPipe pipe];
+        task.standardInput = input;
+        task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
+        task.standardError = error;
+        if (![task launchAndReturnError:nil]) return 0;
+        [input.fileHandleForWriting writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [input.fileHandleForWriting closeFile];
+        NSData *err = [error.fileHandleForReading readDataToEndOfFile];
+        [task waitUntilExit];
+        return task.terminationStatus == 0 && err.length == 0 ? 1 : 0;
     }
 }
 

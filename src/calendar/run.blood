@@ -5,7 +5,8 @@ pub linear struct Links { lane: tang.worker.Lane<Job>, done: std.sync.Channel<Do
 
 pub fn Links.new() -> Links { Links { lane: tang.worker.Lane.new<Job>(), done: std.sync.Channel.unbounded<Done>() } }
 
-pub fn Links.stop(move l: Links) {
+pub fn Links.stop(move l: Links) needs { tang.mac.OAuth } {
+    tang.mac.oauth_cancel()
     let Links { lane, done, .. } = move l
     lane.stop()
     std.sync.Channel.release(move done)
@@ -18,13 +19,61 @@ struct Talk { login: Option<Login>, is_set: bool, zone: str, token: str = "", un
 priv fn Talk.enter(mut t: Talk) -> str needs { tang.net.Net, std.sys.Clock } {
     let now = std.sys.Clock.now()
     if !t.token.is_empty() && now < t.until { return "" }
-    let .Some(login) = t.login.clone() else { return if t.is_set { "The login of the settings is not in the keychain, or it is no login" } else { "There is no login yet: calendar.login in the settings, Space H S" } }
+    let .Some(login) = t.login.clone() else { return if t.is_set { "The login is not in the keychain. L logs in" } else { "No login yet: set calendar.login and calendar.client, then L" } }
     let a = tang.net.fetch(tang.net.Request { url: TOKEN_API.clone(), method: "POST", headers: ["Content-Type: application/x-www-form-urlencoded"], body: login.body() })
-    if !a.is_ok() { return if a.text().contains("invalid_grant") { "The login of Google has expired, tools/google-login.py makes a new one" } else { a.why() } }
+    if !a.is_ok() { return if a.text().contains("invalid_grant") { "The login of Google has expired, L logs in again" } else { a.why() } }
     let .Some((token, seconds)) = token_of(a.text()) else { return "Unexpected answer of Google" }
     t.token = token
     t.until = now + std.num.max(seconds - 120, 0).to_u64() * 1_000_000_000
     ""
+}
+
+/// The browser opens the login page of Google, its answer is exchanged for a new login and kept in the keychain.
+priv fn Talk.sign_in(mut t: Talk, client: str, home: str, save: str) -> Done needs { tang.net.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, tang.mac.OAuth } {
+    let cid = ""
+    let csec = ""
+    if !client.is_empty() {
+        let path = if client.starts_with("~/") { "$home${client[1..client.len()]}" } else { client.clone() }
+        let data = std.sys.Fs.read(path) catch { _ => [] }
+        if !data.is_empty() {
+            let (id, secret) = client_of(std.text.from_utf8_lossy(data))
+            if !id.is_empty() && !secret.is_empty() { cid = id; csec = secret }
+        }
+    }
+    if cid.is_empty() {
+        if t.login is .Some(old) { if !old.client_id.is_empty() && !old.client_secret.is_empty() { cid = old.client_id.clone(); csec = old.client_secret.clone() } }
+    }
+    if cid.is_empty() || csec.is_empty() { return .LoginFailed { why: "There is no Google client. Set calendar.client to the JSON file of an app of the type Desktop, Space H S" } }
+    let name = if save.starts_with("keychain:") { save[9..save.len()].clone() } else { "" }
+    if name.is_empty() { return .LoginFailed { why: "Set calendar.login = \"keychain:tang-calendar\" in the settings, Space H S, so the login is kept" } }
+    let (fd, port) = tang.mac.oauth_listen()
+    if fd < 0 { return .LoginFailed { why: "The login server could not start" } }
+    let redirect = "http://127.0.0.1:$port"
+    let state = "${std.rand.below(1_000_000_000_000_000) catch { _ => std.sys.Clock.now() }}"
+    let url = auth_url(cid, redirect, state)
+    let cmd = std.sys.Command { program: "/usr/bin/open", args: [url], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 }
+    let opened = std.sys.Process.run_status(cmd) catch { _ => { tang.mac.oauth_close(fd); return .LoginFailed { why: "The login page could not be opened" } } }
+    let is_open = match opened.status { .Code { code } => code == 0, _ => false }
+    if !is_open { tang.mac.oauth_close(fd); return .LoginFailed { why: "The login page could not be opened" } }
+    let query = tang.mac.oauth_wait(fd, 300)
+    if query.is_empty() { return .LoginFailed { why: "The login page was not answered, or the login took too long" } }
+    let denied = query_of(query, "error")
+    if !denied.is_empty() { return .LoginFailed { why: "No login: $denied" } }
+    if query_of(query, "state") != state { return .LoginFailed { why: "The answer of Google was not for this login" } }
+    let code = query_of(query, "code")
+    if code.is_empty() { return .LoginFailed { why: "No login: no answer" } }
+    let body = "grant_type=authorization_code&code=${tang.browser.address.encoded(code)}&client_id=${tang.browser.address.encoded(cid)}&client_secret=${tang.browser.address.encoded(csec)}&redirect_uri=${tang.browser.address.encoded(redirect)}"
+    let a = tang.net.fetch(tang.net.Request { url: TOKEN_API.clone(), method: "POST", headers: ["Content-Type: application/x-www-form-urlencoded"], body })
+    if !a.is_ok() { return .LoginFailed { why: token_problem(a.text(), a.why()) } }
+    let refresh = refresh_of(a.text())
+    if refresh.is_empty() { return .LoginFailed { why: "Google sent no refresh token, the login would end after an hour" } }
+    let fresh = Login { client_id: cid, client_secret: csec, refresh_token: refresh }
+    if !tang.mac.keep_secret(name, std.json.encode(fresh.clone())) { return .LoginFailed { why: "The keychain did not take the login" } }
+    t.login = .Some(fresh)
+    t.is_set = true
+    t.token = ""
+    t.until = 0
+    .LoggedIn
 }
 
 priv fn Talk.ask(mut t: Talk, method: str, url: str, body: str) -> (str, str) needs { tang.net.Net, std.sys.Clock } {
@@ -71,11 +120,11 @@ priv fn Talk.change(mut t: Talk, key: u64, change: Change) -> Done needs { tang.
     .Changed { key, event: if text.is_empty() { .None } else { single_of(text) } }
 }
 
-priv fn work(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, login: str, zone: str) needs { tang.net.Net, std.sys.Clock } {
+priv fn work(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, login: str, zone: str) needs { tang.net.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, tang.mac.OAuth } {
     let t = Talk { login: login_of(login), is_set: !login.is_empty(), zone: zone.clone() }
     loop {
         let job: Job = jobs.recv() catch { _ => return }
-        let done: Done = match job { .Year { year } => t.year(year), .Change { key, change } => t.change(key, change) }
+        let done: Done = match job { .Year { year } => t.year(year), .Change { key, change } => t.change(key, change), .Login { client, save, home } => t.sign_in(client, home, save) }
         if out.send(move done) is .Err(_) { return }
     }
 }
@@ -88,7 +137,7 @@ priv fn zone() -> str needs { std.sys.Fs } {
 }
 
 /// In every round while the app is seen, and as long as a change is on its way.
-pub fn Links.serve(mut l: Links, mut s: State, set: tang.settings.Calendar, home: str, wall: i64, today: i64) -> (bool, Vec<tang.frame.Ask>) needs { std.sys.Threads, std.sys.Fs, std.sys.Clock, tang.net.Net, tang.mac.Mac } {
+pub fn Links.serve(mut l: Links, mut s: State, set: tang.settings.Calendar, home: str, wall: i64, today: i64) -> (bool, Vec<tang.frame.Ask>) needs { std.sys.Threads, std.sys.Random, std.sys.Fs, std.sys.Clock, std.sys.Process, tang.net.Net, tang.mac.Mac, tang.mac.OAuth } {
     let asks: Vec<tang.frame.Ask> = []
     let changed = s.today != today
     s.wall = wall
@@ -111,9 +160,14 @@ pub fn Links.serve(mut l: Links, mut s: State, set: tang.settings.Calendar, home
     }
     while move l.done.try_recv() is .Ok(x) { asks.append_move(s.hear(move x)); changed = true }
     s.look()
+    if s.wants_login {
+        s.wants_login = false
+        l.lane.ask(Job.Login { client: set.client.clone(), save: set.login.clone(), home: home.clone() })
+        changed = true
+    }
     for job in move std.mem.replace(mut s.jobs, []) { l.lane.ask(move job); changed = true }
     // What is only shown and not saved at Google is not written.
     if s.is_changed && s.waiting.is_empty() { s.is_changed = false; let _ = tang.store.save(file, std.json.encode(s.kept)) }
     (changed, asks)
 }
-pub fn State.waits(s: State) -> bool { !s.waiting.is_empty() }
+pub fn State.waits(s: State) -> bool { !s.waiting.is_empty() || s.is_logging || s.wants_login }
