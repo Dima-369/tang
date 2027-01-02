@@ -74,12 +74,18 @@ pub fn App.show_mail(mut s: App) {
     s.panes[s.active].tray_return = previous
 }
 
-/// On the mail list, Escape returns to the pane which was active before the menu bar click.
-fn App.close_tray_pane(mut s: App, ev: ui.InputEvent) -> bool {
+/// On the mail list, Escape does what Space E does for a menu bar pane.
+fn App.tray_escape(mut s: App, ev: ui.InputEvent) -> bool {
     if !(ev.kind is .Key { key: .Escape, repeat: false }) || ev.mods.cmd || ev.mods.opt || ev.mods.ctrl || ev.mods.shift { return false }
-    if s.panes.len() < 2 || s.program() != .Mail || !(s.leader is .Off) || !(s.top.dialog is .Nothing) { return false }
+    if s.program() != .Mail || !(s.leader is .Off) || !(s.top.dialog is .Nothing) || !s.apps.mail.at_list() { return false }
+    s.close_tray_pane()
+}
+
+/// The original pane gets focus even if there are other panes between them.
+fn App.close_tray_pane(mut s: App) -> bool {
+    if s.panes.len() < 2 { return false }
     let previous = s.panes[s.active].tray_return.clone()
-    if previous.is_empty() || !s.apps.mail.at_list() { return false }
+    if previous.is_empty() { return false }
     s.close_pane()
     for i in 0..s.panes.len() { if s.panes[i].own == previous { s.active = i; break } }
     true

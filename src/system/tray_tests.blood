@@ -78,3 +78,22 @@ test "Escape closes the menu bar mail pane only at the top level" {
     s.input(escape)
     assert s.panes.len() == 2 && s.program() == .Mail
 }
+
+test "Space E closes the menu bar mail pane and restores focus to the original pane" {
+    let s = tang.app.App.new("/home", "/work", "")
+    s.open_pane()
+    s.active = 0
+    s.switch_to(.Agents)
+    click(mut s, .Mail)
+    s.apps.mail.in_preview = true
+    let space = ui.InputEvent { kind: .Key { key: .Space, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.new(0.0, 0.0, 1000.0, 600.0), mods: ui.Mods {}, time_ns: 0 }
+    let e = ui.InputEvent { kind: .Text { text: "e" }, ..space.clone() }
+    s.input(space)
+    s.input(e)
+    assert s.panes.len() == 2 && s.active == 0 && s.program() == .Agents
+    s.switch_to(.Mail)
+    click(mut s, .Mail)
+    s.input(space)
+    s.input(e)
+    assert s.panes.len() == 2 && s.active == 0 && s.program() == .Agents
+}
