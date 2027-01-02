@@ -117,6 +117,10 @@ priv fn fit_form(mut f: tang.form.Form, sh: ui.Window, room: f32) -> bool needs 
 }
 
 priv fn fit_layer(mut l: tang.app.Layer, sh: ui.Window, room: f32) -> bool needs { ui.WindowHost } {
+    if l.dialog is .ReplayFiles { .. } {
+        let text = l.replay.text.clone()
+        return wrap_form(mut l.replay, sh, text, tang.app.replay_width(room) - 2.0 * tang.app.EDGE - 8.0, tang.form.LABEL_FONT)
+    }
     let .Some(f) = std.mem.replace(mut l.form, .None) else { return false }
     let any = fit_form(mut f, sh, room)
     l.form = .Some(move f)
@@ -198,7 +202,8 @@ priv fn fulfil(mut d: tang.paint.Desk, mut shell: Shell, sh: ui.Window, mut movi
                     let i = d.app.active
                     d.app.apps.files.all[d.app.shown(i)].files.in_preview = false
                 }
-                .UndoFiles { redo } => undo_files(mut d.app, mut moving, redo)
+                .UndoFiles { redo } => ask_undo_files(mut d.app, moving, redo)
+                .ReplayFiles { redo, deed } => undo_files(mut d.app, mut moving, redo, deed)
                 .ScanTwins { path } => twins.start(mut d.app, path)
                 .StopTwins => twins.stop(mut d.app)
                 .TrashTwins { groups, marked } => trash_twins(mut d.app, mut moving, groups, marked)

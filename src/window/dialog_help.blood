@@ -4,7 +4,7 @@ namespace tang.app
 
 /// The height of a row with a key.
 pub const KEY_ROW: f32 = 25.0
-const LIST_ROW: f32 = 22.0
+pub const LIST_ROW: f32 = 22.0
 pub const LINES_ROW: f32 = 20.0
 /// Between the edge of a small box and what is in it.
 pub const EDGE: f32 = 14.0
@@ -24,6 +24,7 @@ pub struct Box {
     /// A key and its text, or only a text in a list.
     pub rows: Vec<(str, str)> = []
     pub button: str = ""
+    pub row_limit: u64 = LISTED
 }
 
 fn git_rows() -> Vec<(str, str)> { [("c", "Commit and push"), ("l", "Pull"), ("p", "Push")] }
@@ -36,6 +37,10 @@ pub fn App.message_box(s: App) -> Option<Box> { s.box_of(s.top) }
 
 pub fn App.box_of(s: App, l: Layer) -> Option<Box> {
     match l.dialog {
+        .ReplayFiles { redo, .. } => {
+            let action = if redo { "Redo" } else { "Undo" }
+            .Some(message("$action file changes?", "Changed or blocked paths will be skipped.", l.replay.text.split("\n"), action))
+        }
         .TrashTwins { count } => .Some(message("Trash marked copies?", "$count marked item${if count == 1 { "" } else { "s" }}", [], "Trash"))
         .Trash { paths } => .Some(if paths.len() == 1 { message("Trash?", s.short(paths[0]), [], "Trash") } else { message("Trash?", "${paths.len()} marked paths", [tang.files.last(p) for p in paths], "Trash") })
         .Overwrite { rows, .. } => .Some(message("Names already exist", "", [r.name.clone() for r in rows], ""))
@@ -65,6 +70,12 @@ pub fn App.box_of(s: App, l: Layer) -> Option<Box> {
 /// The same as it is drawn, with the long messages of the compiler in several rows.
 pub fn App.box_shown(s: App, l: Layer) -> Option<Box> {
     let b = s.box_of(l)
+    if l.dialog is .ReplayFiles { .. } {
+        let .Some(x) = b else { return .None }
+        let rows = if l.replay.spans.is_empty() { x.rows.clone() } else { [("", l.replay.text[a..z].clone()) for (a, z) in l.replay.spans] }
+        let row_limit = std.f32.max((s.h - x.top() - 102.0) / x.row_h(), 1.0).to_u64()
+        return .Some(Box { rows, row_limit, ..x.clone() })
+    }
     if !(l.dialog is .Failed { .. }) { return b }
     let .Some(x) = b else { return .None }
     let rows: Vec<(str, str)> = []
@@ -76,7 +87,7 @@ pub fn App.box_shown(s: App, l: Layer) -> Option<Box> {
 pub fn Box.has_keys(b: Box) -> bool { for (key, _) in b.rows { if !key.is_empty() { return true } }; false }
 pub fn Box.row_h(b: Box) -> f32 { if b.has_keys() { KEY_ROW } else { LIST_ROW } }
 /// The rows which are seen, all of those with a key.
-pub fn Box.shown(b: Box) -> u64 { if b.row_h() == KEY_ROW { b.rows.len() } else { std.num.min(b.rows.len(), LISTED) } }
+pub fn Box.shown(b: Box) -> u64 { if b.row_h() == KEY_ROW { b.rows.len() } else { std.num.min(b.rows.len(), b.row_limit) } }
 /// Where the rows begin below the top of the box.
 pub fn Box.top(b: Box) -> f32 { (if !(b.field is .None) { 93.0 } else if b.sub.is_empty() { 47.0 } else { 71.0 }) + (if b.lines.is_empty() { 0.0 } else { b.lines.len().to_f32() * LINES_ROW + 10.0 }) }
 pub fn Box.h(b: Box) -> f32 { b.top() + b.shown().to_f32() * b.row_h() + (if b.button.is_empty() { 14.0 } else { 62.0 }) }
@@ -91,14 +102,14 @@ fn Box.text(b: Box) -> str {
 }
 
 /// It only says or asks something, so letters are free for `j`.
-fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .TrashTwins { .. } || l.dialog is .Overwrite { .. } || l.dialog is .Restart || l.dialog is .Changes { .. } || l.dialog is .Kill { .. } || l.dialog is .Failed { .. } }
+fn Layer.is_message(l: Layer) -> bool { l.dialog is .Trash(_) || l.dialog is .TrashTwins { .. } || l.dialog is .ReplayFiles { .. } || l.dialog is .Overwrite { .. } || l.dialog is .Restart || l.dialog is .Changes { .. } || l.dialog is .Kill { .. } || l.dialog is .Failed { .. } }
 
 /// What is typed goes into a field, so `?` and `j` are letters there. Each dialog is named
 /// here, so that a new one can not be forgotten.
 fn Layer.has_field(l: Layer) -> bool {
     match l.dialog {
         .Rename { .. } | .Create { .. } | .MarkKind | .PageNumber { .. } | .Names { .. } | .Filter { .. } | .Transfer { .. } | .Pick { .. } | .Jump | .Play | .Clips | .Emoji { .. } | .Help | .Keys(_) => true
-        .Nothing | .Form | .Trash(_) | .Twins { .. } | .TrashTwins { .. } | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy { .. } | .Git { .. } | .Menu | .Sound | .Spotify | .Sites | .Crop { .. } | .CropRatio | .Trim { .. } | .MiniHelp { .. } => false
+        .Nothing | .Form | .Trash(_) | .Twins { .. } | .TrashTwins { .. } | .ReplayFiles { .. } | .Overwrite { .. } | .Restart | .Changes { .. } | .OpenWith { .. } | .Pages { .. } | .Kill { .. } | .Failed { .. } | .Copy { .. } | .Git { .. } | .Menu | .Sound | .Spotify | .Sites | .Crop { .. } | .CropRatio | .Trim { .. } | .MiniHelp { .. } => false
     }
 }
 
@@ -115,6 +126,11 @@ pub fn App.dialog_keys(s: App) -> Option<Dialog> {
     let (title, rows): (str, Vec<(str, str)>) = match l.dialog {
         .Overwrite { .. } => ("Names already exist", [("↵", "Overwrite"), ("b", "Keep both"), ("s", "Skip existing"), ("↑ ↓", "Scroll the list"), ("j", "Copy names"), ("⎋", "Cancel")])
         .Twins { .. } => ("Duplicate files", twins_keys())
+        .ReplayFiles { .. } => {
+            let rows = message_keys(true)
+            rows.push(("↑ ↓", "Scroll the changes"))
+            ("File Changes", rows)
+        }
         .Trash(_) | .TrashTwins { .. } | .Restart | .Changes { .. } | .Kill { .. } => ("Confirmation Dialog", message_keys(true))
         .Failed { .. } => ("Message Dialog", message_keys(false))
         .Copy { choices, .. } => ("Copy Dialog", [(c.key.clone(), c.label.clone()) for c in choices])

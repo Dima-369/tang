@@ -1,0 +1,29 @@
+namespace tang.app
+
+pub fn replay_width(w: f32) -> f32 { std.f32.max(std.f32.min(w - 40.0, 620.0), 64.0) }
+
+pub fn App.open_replay(mut s: App, redo: bool, deed: tang.undo.Deed) {
+    s.open(.ReplayFiles { redo, deed: deed.clone() })
+    let rows: Vec<str> = []
+    for i in 0..deed.steps.len() {
+        let step = deed.steps[deed.steps.len() - 1 - i]
+        let from = s.short(step.to).replace("\n", "↵")
+        let to = s.short(step.from).replace("\n", "↵")
+        match step.kind {
+            "copy" => rows.push("Move to Trash  $from")
+            "rmdir" => rows.push("Create folder  $to")
+            "mkdir" => rows.push("Remove empty folder  $from")
+            "trash" => { rows.push("Restore from Trash  $from"); rows.push("To  $to") }
+            _ => { rows.push("Move  $from"); rows.push("To  $to") }
+        }
+    }
+    s.top.replay.text = std.text.join(rows, "\n")
+}
+
+pub fn Box.row_scroll(b: Box, y: f32) -> f32 {
+    std.f32.max(0.0, std.f32.min(y, b.rows.len().saturating_sub(b.shown()).to_f32() * b.row_h()))
+}
+
+fn App.replay_scroll(mut s: App, dy: f32) {
+    if s.box_shown(s.top) is .Some(b) { s.top.scroll = b.row_scroll(s.top.scroll + dy) }
+}

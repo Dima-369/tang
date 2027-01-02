@@ -35,11 +35,20 @@ fn queue_files(mut s: tang.app.App, mut m: Moving, work: FileWork, title: str, o
     m.batches.push(Batch { id: m.made, text: title.clone(), title: title.clone(), work })
 }
 
-fn undo_files(mut s: tang.app.App, mut m: Moving, redo: bool) needs { tang.mac.Mac } {
+fn ask_undo_files(mut s: tang.app.App, m: Moving, redo: bool) {
     if m.is_on() { s.say("Wait until the copy is done"); return }
     let deeds = if redo { m.history.redo } else { m.history.undo }
     if deeds.is_empty() { s.say(if redo { "Nothing to redo" } else { "Nothing to undo" }); return }
-    let deed = deeds[deeds.len() - 1]
+    s.open_replay(redo, deeds[deeds.len() - 1])
+}
+
+fn undo_files(mut s: tang.app.App, mut m: Moving, redo: bool, deed: tang.undo.Deed) needs { tang.mac.Mac } {
+    if m.is_on() { s.say("Wait until the copy is done"); return }
+    let deeds = if redo { m.history.redo } else { m.history.undo }
+    if deeds.is_empty() || deeds[deeds.len() - 1] != deed {
+        s.say("File history changed\nOpen the confirmation again")
+        return
+    }
     let ops: Vec<FileOp> = []
     for i in 0..deed.steps.len() {
         let step = deed.steps[deed.steps.len() - i - 1]

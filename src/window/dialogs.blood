@@ -186,7 +186,7 @@ const WIDEST: f32 = 760.0
 
 /// Where the small box of a dialog is.
 pub fn App.box_place(s: App, l: Layer) -> ui.Rect {
-    let w = std.f32.min(if l.dialog is .Failed { .. } { WIDEST } else { 560.0 }, s.w - 40.0)
+    let w = if l.dialog is .ReplayFiles { .. } { replay_width(s.w) } else { std.f32.min(if l.dialog is .Failed { .. } { WIDEST } else { 560.0 }, s.w - 40.0) }
     let h = if s.box_shown(l) is .Some(b) { b.h() } else { 0.0 }
     ui.Rect.new((s.w - w) / 2.0, (s.h - h) / 2.0, w, h)
 }
@@ -346,6 +346,10 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         }
         return
     }
+    if s.top.dialog is .ReplayFiles { .. } && (key is .Up || key is .Down) {
+        s.replay_scroll(if key is .Up { -LIST_ROW } else { LIST_ROW })
+        return
+    }
     if key is .Escape {
         s.close()
         return
@@ -364,6 +368,7 @@ fn App.dialog_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         match was.dialog {
             .Trash { paths } => s.wishes.push(.Trash { paths })
             .TrashTwins { .. } => s.twins_trash()
+            .ReplayFiles { redo, deed } => s.wishes.push(.ReplayFiles { redo, deed })
             .Restart => s.wishes.push(.Restart)
             .Changes { dir, renames, trashes } => {
                 s.apps.editor.drop_page()

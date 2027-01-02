@@ -154,10 +154,17 @@ fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App,
             write_line(mut v, look, line, ui.Rect.new(place.x + 9.0, place.y + 5.0, place.w - 18.0, 20.0), true, INK, ui.Font { size_pt: 15.0, face: TEXT })
         }
         for k in 0..b.lines.len() { write(mut v, look, b.lines[k], ui.Rect.new(x, at.y + 46.0 + k.to_f32() * tang.app.LINES_ROW, w, 18.0), DIM) }
-        let rows = b.rows[0..b.shown()].to_vec()
+        let replay = l.dialog is .ReplayFiles { .. }
+        let scroll = if replay { b.row_scroll(l.scroll) } else { 0.0 }
+        let first = (scroll / b.row_h()).to_u64()
+        let rows = b.rows[first..first + b.shown()].to_vec()
+        if replay && b.shown() < b.rows.len() {
+            let track = ui.Rect.new(at.x + at.w - 10.0, at.y + b.top(), 5.0, b.shown().to_f32() * b.row_h())
+            draw_bar(mut v, look, tang.app.bar(track, b.rows.len().to_f32() * b.row_h(), first.to_f32() * b.row_h()))
+        }
         if b.row_h() == tang.app.KEY_ROW { draw_keys(mut v, look, x, at.y + b.top(), w, rows) } else {
             // Nothing is left out silently.
-            if b.rows.len() > rows.len() { let last = rows.len() - 1; rows[last] = ("", "and ${b.rows.len() - last} more") }
+            if !replay && b.rows.len() > rows.len() { let last = rows.len() - 1; rows[last] = ("", "and ${b.rows.len() - last} more") }
             for k in 0..rows.len() { write(mut v, look, rows[k].1, ui.Rect.new(x, at.y + b.top() + k.to_f32() * b.row_h(), w, 18.0), INK) }
         }
         if s.buttons_of(l) is .Some((no, yes, text)) {

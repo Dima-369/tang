@@ -72,8 +72,14 @@ def exercise(root):
         assert all(p.exists() for p in protected), case
         if case == "delete":
             assert paths[0].is_file() and all(not p.exists() for p in paths[1:]), case
-            done(start(home, files, mode, "f ms:650", tag))
+            done(start(home, files, mode, f"f ms:250 shot:{home}/undo.png esc ms:250", tag))
+            assert all(not p.exists() for p in paths[1:]), "Undo ran without confirmation"
+            done(start(home, files, mode, "f ms:250 ret ms:650", tag))
             assert all(p.is_file() for p in paths), "Undo did not restore the copies"
+            done(start(home, files, mode, f"F ms:250 shot:{home}/redo.png esc ms:250", tag))
+            assert all(p.is_file() for p in paths), "Redo ran without confirmation"
+            done(start(home, files, mode, "F ms:250 ret ms:650", tag))
+            assert all(not p.exists() for p in paths[1:]), "Redo did not trash the copies"
         else:
             assert all(p.is_file() for p in paths), case
 
