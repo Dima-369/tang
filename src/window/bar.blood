@@ -9,11 +9,14 @@ priv const ICON: f32 = 15.0
 /// The track of Spotify, it is only seen when someone looks for it.
 priv const PLAYS: u32 = 0xB1B7C1
 priv const FUCHSIA: u32 = 0xED6AFF
-/// The colors are those of `tang.paint`.
-pub const HELP: str = "help D1D5DC"
-pub const KNIGHT: str = "knight D1D5DC"
-pub const FEEDS: str = "rss D1D5DC"
-pub const TELEGRAM: str = "telegram D1D5DC"
+priv const SOUND_OFF: u32 = 0x7D8086
+priv const SPOTIFY: u32 = 0x1ED760
+/// In the agents app, green like the ✓ of a finished Codex.
+priv const READY: u32 = 0x86EFAC
+priv const LINE: u32 = 0x333333
+
+/// "name COLOR", like the keys of `tang.icons`.
+fn icon_key(name: str, color: u32) -> str { "$name ${tang.icons.hex(color)}" }
 
 @derive(Copy, Eq, Show)
 pub enum Item { Sound, Spotify, Feeds, Agents, Telegram, Chess, Help, Moon }
@@ -79,10 +82,10 @@ pub fn cut(text: str, most: u64) -> str {
 /// The icons at the left, each with its size.
 pub fn sound_icons(p: tang.sound.Player) -> Vec<(str, f32)> {
     let plays = p.state == .Playing
-    let color = if plays { "ED6AFF" } else { "7D8086" }
-    let out: Vec<(str, f32)> = [(if !plays { "circle-pause $color" } else if p.is_quiet { "volume-1 $color" } else { "volume-2 $color" }, 17.0f32)]
-    if p.is_random { out.push(("shuffle $color", 14.0f32)) }
-    if p.loops { out.push(("refresh-cw $color", 15.0f32)) }
+    let color = if plays { FUCHSIA } else { SOUND_OFF }
+    let out: Vec<(str, f32)> = [(icon_key(if !plays { "circle-pause" } else if p.is_quiet { "volume-1" } else { "volume-2" }, color), 17.0f32)]
+    if p.is_random { out.push((icon_key("shuffle", color), 14.0f32)) }
+    if p.loops { out.push((icon_key("refresh-cw", color), 15.0f32)) }
     out
 }
 
@@ -100,13 +103,14 @@ fn sound_w(s: tang.app.App) -> f32 {
 /// Green while it plays.
 pub fn logo(s: tang.spotify.State) -> str {
     let is_playing = if s.track() is .Some(t) { t.is_playing } else { false }
-    if is_playing { "spotify 1ED760" } else { "spotify FFFFFF" }
+    icon_key("spotify", if is_playing { SPOTIFY } else { tang.paint.WHITE })
 }
 
 pub fn keys(s: tang.app.App) -> Vec<str> {
-    let out: Vec<str> = [HELP.clone(), TELEGRAM.clone(), KNIGHT.clone(), FEEDS.clone(), CLAUDE.clone(), CLAUDE_DONE.clone(), CLAUDE_READY.clone(), CLAUDE_ON.clone(), logo(s.spotify)]
+    let ink = tang.paint.INK
+    let out: Vec<str> = [icon_key("help", ink), icon_key("telegram", ink), icon_key("knight", ink), icon_key("rss", ink), icon_key("claude", tang.paint.AMBER), icon_key("claude", ink), icon_key("claude", READY), icon_key("claude", tang.paint.WHITE), logo(s.spotify)]
     if s.look.is_light && s.apps.agents.is_open {
-        for key in [CLAUDE_READY, CLAUDE_ON] { out.push("dark $key") }
+        for color in [READY, tang.paint.WHITE] { out.push("dark ${icon_key("claude", color)}") }
     }
     for (key, _) in sound_icons(s.sound) { out.push(key.clone()) }
     out
@@ -114,7 +118,7 @@ pub fn keys(s: tang.app.App) -> Vec<str> {
 
 /// The part below the icons.
 pub fn draw(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
-    tang.paint.fill(mut v, look, ui.Rect.new(0.0, s.h - H, s.w, 1.0), 0x333333)
+    tang.paint.fill(mut v, look, ui.Rect.new(0.0, s.h - H, s.w, 1.0), LINE)
     let x: f32 = 8.0
     let y = s.h - H
     for (_, side) in sound_icons(s.sound) { x += side + 6.0 }
@@ -171,14 +175,11 @@ fn agents_w(s: tang.agents.State) -> f32 {
     w
 }
 priv const LOGO: f32 = 19.0
-priv const CLAUDE: str = "claude FE9A00"
-priv const CLAUDE_DONE: str = "claude D1D5DC"
-/// In the agents app, green like the ✓ of a finished Codex.
-priv const CLAUDE_READY: str = "claude 86EFAC"
-priv const CLAUDE_ON: str = "claude FFFFFF"
 
 fn logos(d: tang.paint.Desk, prefix: str) -> tang.agents.Logos {
-    tang.agents.Logos { waits: d.icons.get_cloned_str("$prefix$CLAUDE_READY"), picked: d.icons.get_cloned_str("$prefix$CLAUDE_ON") }
+    let ready = icon_key("claude", READY)
+    let on = icon_key("claude", tang.paint.WHITE)
+    tang.agents.Logos { waits: d.icons.get_cloned_str("$prefix$ready"), picked: d.icons.get_cloned_str("$prefix$on") }
 }
 
 /// For the threads of the agents.
@@ -224,12 +225,12 @@ pub fn draw_icons(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, d: tang.pa
     }
     let left = place(.Agents, d.app).x
     for (sign, n) in signs(d.app.apps.agents) {
-        if sign == .Works || sign == .Done { tang.paint.icon(mut v, d, "bar-claude", clip, ui.Rect.new(left, clip.y + (H - LOGO) / 2.0, LOGO, LOGO), if sign == .Works { CLAUDE } else { CLAUDE_DONE }) }
+        if sign == .Works || sign == .Done { tang.paint.icon(mut v, d, "bar-claude", clip, ui.Rect.new(left, clip.y + (H - LOGO) / 2.0, LOGO, LOGO), icon_key("claude", if sign == .Works { tang.paint.AMBER } else { tang.paint.INK })) }
         left += sign_w(sign, n) + 10.0
     }
     for item in [Item.Feeds, Item.Telegram, Item.Chess, Item.Help] {
         let at = place(item, d.app)
         if at.w == 0.0 { continue }
-        tang.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, clip.y + (H - ICON) / 2.0, ICON, ICON), match item { .Help => HELP, .Telegram => TELEGRAM, .Feeds => FEEDS, _ => KNIGHT })
+        tang.paint.icon(mut v, d, "bar-$item", clip, ui.Rect.new(at.x, clip.y + (H - ICON) / 2.0, ICON, ICON), icon_key(match item { .Help => "help", .Telegram => "telegram", .Feeds => "rss", _ => "knight" }, tang.paint.INK))
     }
 }
