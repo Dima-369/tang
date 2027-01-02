@@ -59,6 +59,8 @@ enum Above { Nothing, List, Days, Discard }
     pub at: u64 = 0
     /// The letters go into the text.
     pub types: bool = false
+    /// One button which only closes a note, not a question with Cancel and the button at the right.
+    pub is_note: bool = false
     /// Why it can not be confirmed.
     pub problem: str = ""
     /// The text of the row, or the search in the choices.
@@ -78,6 +80,9 @@ enum Above { Nothing, List, Days, Discard }
     pub values: Vec<Wrapped> = []
     scroll: Option<i64> = .None
 }
+
+/// One button which is not a note is a question, drawn like the confirmation dialog.
+pub fn Form.is_question(f: Form) -> bool { !f.is_list && !f.is_note && f.rows.len() == 1 && f.rows[0].kind == .Button && f.above == .Nothing }
 
 pub fn Form.value(f: Form, id: str) -> str {
     for r in f.rows { if r.id == id { return r.value.clone() } }
@@ -256,6 +261,7 @@ priv fn Form.day_key(mut f: Form, key: ui.KeyIn, ch: str) -> Did {
 // The input.
 
 pub fn keys(f: Form) -> (str, Vec<(str, str)>) {
+    if f.is_question() { return ("Confirmation Dialog", [("j", "Copy title and text"), ("↵", "Confirm dialog"), ("⎋", "Dismiss dialog")]) }
     if f.above == .Days { return ("Date Picker Dialog", [("⇥", "Switch between the text and the calendar"), ("h n", "Previous or next day"), ("c t", "Previous or next week"), ("g r", "Previous or next month"), ("- +", "Previous or next year"), ("d", "Jump to today"), ("↵", "Confirm selection")]) }
     let rows: Vec<(str, str)> = [("c t", "Move up or down"), ("⇥", "Next field, ready for typing or picking, with ⇧ back"), ("⌫", "Clear current row"), ("↵", "Type, pick or toggle, in a text confirm dialog"), ("⌘ ↵", "Confirm dialog"), ("⌘ c", "Copy the value of the current row"), ("⌘ v", "Paste into text field"), ("F3", "Enter normal mode in the field"), ("⎋", "Dismiss dialog")]
     for (ch, help) in f.commands { rows.push(("⌘ $ch", help.clone())) }
@@ -359,6 +365,13 @@ pub fn Form.key(mut f: Form, key: ui.KeyIn, mods: ui.Mods) -> Did {
 
 pub fn Form.letters(mut f: Form, text: str) -> Did {
     if f.above == .Discard { return .Nothing }
+    if f.is_question() {
+        match text {
+            "?" => return .Help
+            "j" => return .Copy { text: if f.sub.is_empty() { f.title.clone() } else { "${f.title}\n\n${f.sub}" } }
+            _ => return .Nothing
+        }
+    }
     if f.above == .Days && f.month.in_grid { return f.day_key(.F { n: 24 }, text) }
     if f.field() is .Some(l) {
         l.type_in(text)
@@ -498,6 +511,12 @@ pub fn Form.mouse(mut f: Form, ev: ui.InputEvent, w: f32, h: f32) -> Did {
     }
     if f.above == .List {
         return match tang.pick_view.mouse(mut f.list, ev, f.list_place(w, h)) { .Take => f.take_choice(), .Close => { f.above = .Nothing; if f.is_list { .Close } else { .Nothing } }, .Nothing => .Nothing }
+    }
+    if f.is_question() && f.problem.is_empty() {
+        let area = ui.Rect.new(0.0, 0.0, w, h)
+        let lines: Vec<str> = if f.sub.is_empty() { [] } else { [f.sub.clone()] }
+        let box = tang.pick_view.confirmation(area, f.title, lines).box
+        return match tang.pick_view.confirm_mouse(ev, box, f.rows[0].title) { .Take => f.confirm(), .Close => f.leave(), .Nothing => .Nothing }
     }
     if f.above == .Nothing && ev.kind is .Wheel { dy, .. } {
         let p = f.places(w, h)

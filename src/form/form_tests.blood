@@ -48,6 +48,15 @@ test "a day is typed or taken from the calendar" {
     assert press(mut f, .Enter) == .Confirm
 }
 
+test "a single button is a confirmation dialog" {
+    let f = Form { title: "Log in?", sub: "Opens the page", program: .Calendar, tag: "login", rows: [Row { id: "yes", title: "Log in", kind: .Button }] }
+    assert f.is_question() && f.letters("j") == .Copy { text: "Log in?\n\nOpens the page" } && f.letters("?") == .Help
+    f.is_note = true
+    assert !f.is_question() && f.letters("j") == .Nothing
+    let top = Form { title: "Delete?", program: .Calendar, tag: "delete", rows: [Row { id: "yes", title: "Delete", kind: .Button, value: "red" }] }
+    assert top.is_question() && top.rows[0].value == "red"
+}
+
 test "a list confirms with its choice" {
     let f = Form { title: "One", program: .Residence, tag: "", is_list: true, rows: [Row { id: "x", title: "One", kind: .Pick, choices: ["a", "b"] }] }
     f.begin(0)

@@ -168,15 +168,16 @@ fn draw_box(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App,
             for k in 0..rows.len() { write(mut v, look, rows[k].1, ui.Rect.new(x, at.y + b.top() + k.to_f32() * b.row_h(), w, 18.0), INK) }
         }
         if s.buttons_of(l) is .Some((no, yes, text)) {
-            draw_button(mut v, look, no, "Cancel", false)
-            draw_button(mut v, look, yes, text, true)
+            draw_button(mut v, look, no, "Cancel", .Quiet)
+            draw_button(mut v, look, yes, text, .Primary)
         }
     }
 }
 
-fn draw_button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, text: str, is_blue: bool) {
-    let on = if is_blue { boxed(mut v, look, at, BLUE, 5.0) } else { look }
-    write(mut v, on, text, ui.Rect.new(at.x, at.y + 4.0, at.w, 20.0), if is_blue { tang.look.ON } else { DIM }, ui.Font { size_pt: 15.0, align: .Center })
+fn draw_button(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, at: ui.Rect, text: str, kind: ButtonKind) {
+    let color: Option<u32> = match kind { .Quiet => .None, .Primary => .Some(BLUE), .Danger => .Some(RED) }
+    let on = if color is .Some(c) { boxed(mut v, look, at, c, 5.0) } else { look }
+    write(mut v, on, text, ui.Rect.new(at.x, at.y + 4.0, at.w, 20.0), if color is .Some(_) { tang.look.ON } else { DIM }, ui.Font { size_pt: 15.0, align: .Center })
 }
 
 fn draw_dialog(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.app.App) {
@@ -359,7 +360,7 @@ fn draw_conflicts(mut v: ui.View<tang.app.Msg>, look: tang.look.Look, s: tang.ap
         for (x, name) in [(0.0f32, "Name"), (name_w, "Incoming"), (name_w + col, "Existing")] {
             write(mut v, look, name, ui.Rect.new(list.x + x + 8.0, list.y - 25.0, col - 8.0, 18.0), DIM)
         }
-        for (at, name, choice) in tang.app.conflict_buttons(box) { draw_button(mut v, look, at, name, choice == .Overwrite) }
+        for (at, name, choice) in tang.app.conflict_buttons(box) { draw_button(mut v, look, at, name, if choice == .Overwrite { .Primary } else { .Quiet }) }
         cut(mut v, "conflict-rows", list) { mut v =>
             let at = std.f32.clamp(scroll, 0.0, std.f32.max(rows.len().to_f32() * tang.app.CONFLICT_ROW - list.h, 0.0))
             let first = (at / tang.app.CONFLICT_ROW).to_u64()
